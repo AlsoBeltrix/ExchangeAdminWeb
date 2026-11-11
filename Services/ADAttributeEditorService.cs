@@ -570,7 +570,7 @@ public class ADAttributeEditorService
     /// </remarks>
     public void LogAllowlistSaveRefused(string performedBy, string ip, string refusedAt, string reason) =>
         WriteAllowlistSaveFailure(performedBy, ip, reason,
-            new Dictionary<string, object?> { ["refusedAt"] = refusedAt, ["mutationAttempted"] = false });
+            SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
     /// <summary>
     /// Records an allowlist save that failed with an exception (aud-a28f). Public and non-throwing
@@ -2203,7 +2203,7 @@ public class ADAttributeEditorService
             false,
             ticket,
             reason,
-            new Dictionary<string, object?> { ["refusedAt"] = step, ["mutationAttempted"] = false });
+            SelfGrantRefusalRecord.RefusalExtra(step));
     }
 
     /// <summary>

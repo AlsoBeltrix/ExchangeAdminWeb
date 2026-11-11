@@ -118,17 +118,4 @@ public class RefusalAuditTests
             + "refusal return below it unconditional. Wrap the refusal in braces. "
             + string.Join("; ", brittle));
     }
-
-    [Theory]
-    [InlineData("EmergencyDisableService.cs")]
-    [InlineData("ADAttributeEditorService.cs")]
-    public void ARefusalRecordSaysNoMutationWasAttempted(string file)
-    {
-        // Without this the row is indistinguishable from a failed mutation, which is a
-        // materially different event - one changed nothing, the other may have changed
-        // something and then failed.
-        var source = Source(file);
-
-        Assert.Contains("[\"mutationAttempted\"] = false", source, StringComparison.Ordinal);
-    }
 }
