@@ -283,7 +283,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | S6 | Correctness smells | open |
 | S7 | Hallucination residue | open |
 | S8 | Tests that cannot fail (source scans) | open |
-| S9 | Implementation pins (ClickGate line keys) | open |
+| S9 | Implementation pins (ClickGate line keys) | done on branch c9057c09 (2.1 re-key 5ed428ed, 2.2 un-squash eac6cad0, 2.3 playbook c9057c09) |
 | S10 | PowerShell | open |
 | S11 | Docs and process | open |
 | S12 | User-facing text | open |
