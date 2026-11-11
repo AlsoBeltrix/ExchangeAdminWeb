@@ -9,7 +9,7 @@
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject EmailService Email
-@inject ServiceNowService ServiceNow
+@inject TicketGate Tickets
 @inject ProtectedPrincipalService ProtectedPrincipalService
 @inject ProtectedPrincipalServicerService Servicers
 @inject ILogger<IntuneDevices> Logger
@@ -384,8 +384,8 @@
                                             <div class="row g-2 align-items-end">
                                                 <div class="col-md-4">
                                                     <label class="form-label mb-1" for="intuneDeviceTicket">Ticket number (required)</label>
-                                                    <input id="intuneDeviceTicket" class="form-control form-control-sm" @bind="actionTicket"
-                                                           @bind:event="oninput" placeholder="INC0000000" disabled="@ActionsDisabled" />
+                                                    <TicketBox id="intuneDeviceTicket" class="form-control form-control-sm" @bind-Value="actionTicket"
+                                                           placeholder="INC0000000" disabled="@ActionsDisabled" />
                                                 </div>
                                                 @* Wipe alone requires typing the device name: retire is recoverable by
                                                    re-enrolling, a wipe destroys the machine's contents. *@
@@ -400,7 +400,7 @@
                                                 <div class="col-md-4">
                                                     <button class="btn btn-danger btn-sm me-2"
                                                             @onclick="() => ExecuteActionAsync(device, confirmAction)"
-                                                            disabled="@(ActionsDisabled || !TicketPresence.IsPresentAsTyped(actionTicket) || !WipeNameConfirmed(device, confirmAction.Value))">
+                                                            disabled="@(ActionsDisabled || !TicketGate.IsPresent(actionTicket) || !WipeNameConfirmed(device, confirmAction.Value))">
                                                         @ActionLabel(confirmAction.Value)
                                                     </button>
                                                     <button class="btn btn-secondary btn-sm" @onclick="CancelAction"
@@ -946,7 +946,7 @@
         var deviceId = device.Id;
         var deviceName = DeviceLabel(device);
         var upn = device.UserPrincipalName;
-        var ticket = TicketPresence.Sanitize(actionTicket);
+        var ticket = actionTicket;
         var auditAction = AuditActionFor(action);
         var target = $"{deviceName} ({deviceId})";
         // Bound with the rest of the request: the operator's chosen flag set is what gets sent,
@@ -1027,21 +1027,10 @@
                 return;
             }
 
-            // 2. Ticket, mandatory. Presence is checked separately from validation because the
-            //    ServiceNow client passes every ticket while the integration is dormant, so
-            //    validation alone would admit a blank ticket on a deployment without it.
-            // 2026-11-09: the ticket is judged sanitized (TicketPresence.Sanitize); only a missing one is refused.
-            if (TicketPresence.Describe(ticket, "A ticket number is required.") is { } missing)
+            // 2. Ticket, mandatory.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                Refuse(missing, "Ticket number missing");
-                return;
-            }
-
-            var ticketValidation = await ServiceNow.ValidateTicketAsync(ticket);
-            if (!ticketValidation.IsValid)
-            {
-                Refuse($"Ticket validation failed: {ticketValidation.Message}",
-                    $"Ticket validation failed: {ticketValidation.Message}");
+                Refuse(ticketRefusal, ticketRefusal);
                 return;
             }
 

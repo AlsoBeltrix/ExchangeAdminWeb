@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace ExchangeAdminWeb.Services;
 
-public class ServiceNowService
+public class ServiceNowService : ITicketLookup
 {
     /// <summary>
     /// The only shape a ticket number may take before it is put into a ServiceNow query.
@@ -51,6 +51,16 @@ public class ServiceNowService
     /// nothing.
     /// </remarks>
     public bool Enabled => _enabled;
+
+    /// <summary>
+    /// The ticket gate's further check, as the operator reads it. Null while the integration is disabled: every
+    /// ticket then passes.
+    /// </summary>
+    public async Task<string?> RefusalAsync(string ticket)
+    {
+        var result = await ValidateTicketAsync(ticket);
+        return result.IsValid ? null : $"Ticket validation failed: {result.Message}";
+    }
 
     public async Task<TicketValidationResult> ValidateTicketAsync(string ticketNumber)
     {

@@ -97,7 +97,7 @@ public sealed class MfaResetNotificationGuardTests : IDisposable
         Inject(page, "Progress", Substitute.For<IActivityProgress>());
         Inject(page, "Audit", new AuditService(log, trace));
         Inject(page, "Email", email);
-        Inject(page, "ServiceNow", new ServiceNowService(config, NullLogger<ServiceNowService>.Instance, http));
+        Inject(page, "Tickets", new TicketGate(new ServiceNowService(config, NullLogger<ServiceNowService>.Instance, http)));
         Inject(page, "AuthStateProvider", authState);
         Inject(page, "AuthorizationService", authorization);
         Inject(page, "Logger", NullLogger<MfaReset>.Instance);

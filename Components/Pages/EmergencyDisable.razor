@@ -176,7 +176,7 @@
                             }
                         </div>
                         <button class="btn btn-danger w-100" @onclick="ExecuteDisable"
-                                disabled="@(isDisabling || !confirmed || !TicketPresence.IsPresentAsTyped(ticketNumber))">
+                                disabled="@(isDisabling || !confirmed || !TicketGate.IsPresent(ticketNumber))">
                             Disable Account Now
                         </button>
                     </div>
@@ -446,7 +446,7 @@
         // them too, so a keystroke or a tick landing there - or a lookup, which clears all three - changed
         // the account disabled and the ticket and lockdown choice the write and its record carried.
         var principal = resolvedPrincipal;
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = TicketGate.Sanitize(ticketNumber);
         var moveToLockdown = moveToLockdownOu;
 
         isDisabling = true;

@@ -204,19 +204,14 @@ public class IntuneDevicesPageTests
     [Fact]
     public void IntuneDevices_ExecuteAction_RequiresATicketBeforeAnyGraphCall()
     {
-        // Presence and validation are separate checks on purpose: ServiceNowService passes every
-        // ticket while the integration is dormant, so validation alone would admit a blank ticket on
-        // a deployment without ServiceNow. kd-45: presence is the shared TicketPresence rule, which
-        // also refuses a ticket with nothing visible in it.
+        // The ticket passes the gate - presence, then the registered lookup - before the Graph write. A tripwire for
+        // the order only: IntuneDevicesTicketPresenceTests runs the refusals.
         var body = MethodBody("ExecuteActionAsync");
 
-        var presenceIndex = body.IndexOf("TicketPresence.Describe(ticket, ", StringComparison.Ordinal);
-        var validateIndex = body.IndexOf("ServiceNow.ValidateTicketAsync(ticket)", StringComparison.Ordinal);
+        var checkIndex = body.IndexOf("Tickets.CheckAsync(ticket)", StringComparison.Ordinal);
 
-        Assert.True(presenceIndex >= 0, "ExecuteActionAsync does not require a ticket to be present.");
-        Assert.True(validateIndex >= 0, "ExecuteActionAsync does not validate the ticket.");
-        Assert.True(WriteIndex(body) > presenceIndex, "the ticket presence check does not precede the Graph write.");
-        Assert.True(WriteIndex(body) > validateIndex, "ticket validation does not precede the Graph write.");
+        Assert.True(checkIndex >= 0, "ExecuteActionAsync does not put the ticket through the gate.");
+        Assert.True(WriteIndex(body) > checkIndex, "the ticket check does not precede the Graph write.");
     }
 
     [Fact]
@@ -271,7 +266,7 @@ public class IntuneDevicesPageTests
         // (kd-4), unavailable-or-ambiguous resolution, CheckFailed and unserviced-protected on each of
         // the two resolution branches, and the fail-closed catch for a throwing check.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(6, returns.Count);
+        Assert.Equal(5, returns.Count);
 
         var previousExit = 0;
         foreach (Match exit in returns)

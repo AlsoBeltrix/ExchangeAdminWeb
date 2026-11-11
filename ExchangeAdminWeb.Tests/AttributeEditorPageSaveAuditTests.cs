@@ -130,7 +130,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
 
         var shown = Shown(page);
         Assert.False(shown.Success);
-        Assert.Equal("Ticket validation failed: " + TicketPresence.RequiredMessage, shown.Message);
+        Assert.Equal("Ticket validation failed: " + TicketGate.RequiredMessage, shown.Message);
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
         Assert.Equal("TicketValidation", Text(record, "refusedAt"));

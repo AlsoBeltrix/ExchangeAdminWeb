@@ -134,7 +134,7 @@
                             <button type="button" class="btn btn-outline-secondary btn-sm mt-1" @onclick="DownloadSampleCsv" disabled="@IsBusy">Sample CSV</button>
                         </div>
 
-                        <button class="btn btn-primary" @onclick="ProcessBulk" disabled="@(IsBusy || csvFile is null || !TicketPresence.IsPresentAsTyped(bulkTicketNumber))">
+                        <button class="btn btn-primary" @onclick="ProcessBulk" disabled="@(IsBusy || csvFile is null || !TicketGate.IsPresent(bulkTicketNumber))">
                             @* No spinner: the write reports to the status bar
                                (owner ruling 2026-10-02). isLoading still gates
                                the button - that is the click gate, not progress,
@@ -250,7 +250,7 @@
     private bool IsFormValid =>
         !string.IsNullOrWhiteSpace(targetMailbox) &&
         !string.IsNullOrWhiteSpace(affectedUser) &&
-        TicketPresence.IsPresentAsTyped(ticketNumber);
+        TicketGate.IsPresent(ticketNumber);
 
     protected override async Task OnInitializedAsync()
     {
@@ -350,7 +350,7 @@
         var isSet = tabIndex == 0;
         var target = targetMailbox.Trim();
         var user = affectedUser.Trim();
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = TicketGate.Sanitize(ticketNumber);
         var access = accessRight;
         string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
             () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
@@ -376,7 +376,7 @@
             if (await ReauthorizeAsync() is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
 
-            var ticketValidation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket); // kd-18: presence first, on the app's one rule (kd-24) - a dormant ServiceNow passes every ticket, a blank one included
+            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket); // kd-18: presence first, on the app's one rule (kd-24) - a dormant ServiceNow passes every ticket, a blank one included
             if (!ticketValidation.IsValid)
             {
                 result = PermissionResult.Fail(RefusedAt(SelfGrantRefusalRecord.TicketRefused(ticketValidation.Message), SelfGrantRefusalRecord.TicketRefusalStep)); // kd-40: recorded
@@ -620,7 +620,7 @@
         if (file is null) return;
 
         var isSet = bulkIsSet;
-        var ticket = TicketPresence.Sanitize(bulkTicketNumber);
+        var ticket = TicketGate.Sanitize(bulkTicketNumber);
         var ipAddress = clientIpAddress;
         string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
             () => Audit.LogCalendarPermission(currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
@@ -643,7 +643,7 @@
             if (await ReauthorizeAsync() is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
 
-            var ticketValidation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket); // kd-18: presence first, as SubmitSingle's
+            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket); // kd-18: presence first, as SubmitSingle's
             if (!ticketValidation.IsValid)
             {
                 result = PermissionResult.Fail(RefusedAt(SelfGrantRefusalRecord.TicketRefused(ticketValidation.Message), SelfGrantRefusalRecord.TicketRefusalStep)); // kd-40: recorded

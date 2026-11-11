@@ -76,8 +76,8 @@ public sealed class TicketValidationService : ITicketValidator
 
         // Presence is never waived, in either mode - judged by the one rule every presence gate
         // shares (kd-24), on the ticket as it is recorded: sanitized (decision 2026-11-09).
-        var ticket = TicketPresence.Sanitize(ticketNumber);
-        if (!TicketPresence.IsPresent(ticket))
+        var ticket = TicketGate.Sanitize(ticketNumber);
+        if (!TicketGate.IsPresent(ticket))
         {
             return new(TicketGateOutcome.Rejected, "A ticket number is required.");
         }

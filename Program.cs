@@ -367,6 +367,8 @@ try
     builder.Services.AddSingleton<ProtectedPrincipalServicerService>();
     builder.Services.AddSingleton<ServiceNowService>();
     builder.Services.AddSingleton<ITicketValidator, TicketValidationService>();
+    builder.Services.AddSingleton<ITicketLookup>(services => services.GetRequiredService<ServiceNowService>());
+    builder.Services.AddSingleton<TicketGate>();
     builder.Services.AddSingleton<DelineaService>();
     builder.Services.AddSingleton<ExoConnectionPool>();
     builder.Services.AddScoped<MigrationService>();

@@ -220,7 +220,7 @@
 
     private bool IsSetFormValid =>
         !string.IsNullOrWhiteSpace(setEmail)
-        && TicketPresence.IsPresentAsTyped(ticketNumber)
+        && TicketGate.IsPresent(ticketNumber)
         && (oofState == "Disabled" || !string.IsNullOrWhiteSpace(internalMessage));
 
     private string ScheduleZoneLabel =>
@@ -446,7 +446,7 @@
             // then ServiceNow where that integration is enabled - a dormant ServiceNow passes every ticket, a blank
             // one included. Refused before anything is read or written, and recorded as this page's other refusals are,
             // with the refusal fields saying nothing was attempted. The finally completes the activity with the refusal.
-            var ticketValidation = TicketPresence.Refusal(request.Ticket) ?? await ServiceNow.ValidateTicketAsync(request.Ticket);
+            var ticketValidation = TicketGate.Refusal(request.Ticket) ?? await ServiceNow.ValidateTicketAsync(request.Ticket);
             if (!ticketValidation.IsValid)
             {
                 var ticketRefusal = $"Ticket validation failed: {ticketValidation.Message}";

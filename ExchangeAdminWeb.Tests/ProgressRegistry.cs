@@ -1487,7 +1487,7 @@ public static class ProgressRegistry
             new("ToggleDetailAsync", "IntuneDeviceService.GetDeviceAsync"),
             new("ExecuteActionAsync",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "ProtectedPrincipalServicing.ForCloudUserAsync(",
                     "PerformActionAsync(",
                     "RemoveEntraObjectAsync(",
@@ -1584,12 +1584,12 @@ public static class ProgressRegistry
         [
             new("SearchGroups", "GroupService.SearchGroupsAsync"),
             new("SelectGroup", "GroupService.GetGroupDetailsAsync"),
-            new("SaveGroup", ["TicketRefusalAsync(", "GroupService.UpdateGroupAsync"],
+            new("SaveGroup", ["Tickets.CheckAsync(", "GroupService.UpdateGroupAsync"],
                 "kd-7 added the ticket check above the write, and it is named first: a ServiceNow "
                 + "round trip wherever that integration is enabled, so the Begin must stay above it"),
-            new("DeleteGroup", ["TicketRefusalAsync(", "GroupService.DeleteGroupAsync"],
+            new("DeleteGroup", ["Tickets.CheckAsync(", "GroupService.DeleteGroupAsync"],
                 "as SaveGroup: the kd-7 ticket check, then the delete"),
-            new("RunMemberOpAsync", ["TicketRefusalAsync(", "op("],
+            new("RunMemberOpAsync", ["Tickets.CheckAsync(", "op("],
                 "the shared member/owner pipeline. Its activity spans the delegate the four "
                 + "membership handlers hand it, which is where the Graph write actually happens, "
                 + "and the kd-7 ticket check above it, named first as on SaveGroup"),
@@ -1834,7 +1834,7 @@ public static class ProgressRegistry
         [
             new("ExecuteReset",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "ProtectedPrincipalServicing.ForCloudUserAsync(",
                     "MfaService.ResetAllMethodsAsync(",
                     "Email.SendAdminNotificationAsync(",
@@ -2269,7 +2269,7 @@ public static class ProgressRegistry
             new("ToggleHistoryAsync", "RiskyUsersService.GetHistoryAsync"),
             new("ExecuteActionAsync",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "ProtectedPrincipalServicing.ForCloudUserAsync(",
                     "RiskyUsersService.ApplyActionAsync(",
                     "Email.SendAdminNotificationAsync(",

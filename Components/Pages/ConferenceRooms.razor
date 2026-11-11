@@ -122,7 +122,7 @@
                             <input type="text" class="form-control" @bind="ticketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@IsBusy" />
                         </div>
                         <button class="btn btn-primary" @onclick="SetupSingleRoom"
-                                disabled="@(IsBusy || string.IsNullOrWhiteSpace(roomEmail) || !TicketPresence.IsPresentAsTyped(ticketNumber))">
+                                disabled="@(IsBusy || string.IsNullOrWhiteSpace(roomEmail) || !TicketGate.IsPresent(ticketNumber))">
                             @* No spinner: the single-room write reports to the bar. *@
                             Setup Room
                         </button>
@@ -148,14 +148,14 @@
                             <div class="alert alert-info py-2">
                                 <strong>@finderPreview.Count room(s)</strong> parsed. Review the preview below, then click Apply.
                             </div>
-                            @if (!TicketPresence.IsPresentAsTyped(csvFinderTicket))
+                            @if (!TicketGate.IsPresent(csvFinderTicket))
                             {
                                 <div class="alert alert-warning py-2">
                                     <small>Enter a <strong>Ticket Number</strong> above to enable Apply Changes.</small>
                                 </div>
                             }
                             <button class="btn btn-success" @onclick="ApplyFinderCsv"
-                                    disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(csvFinderTicket))">
+                                    disabled="@(IsBusy || !TicketGate.IsPresent(csvFinderTicket))">
                                 @* No spinner: the CSV apply reports to the bar. *@
                                 Apply Changes
                             </button>
@@ -309,7 +309,7 @@
                             <input type="text" class="form-control" @bind="typeTicketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@IsBusy" />
                         </div>
                         <button class="btn btn-primary" @onclick="SetSingleRoomType"
-                                disabled="@(IsBusy || string.IsNullOrWhiteSpace(typeRoomEmail) || string.IsNullOrWhiteSpace(selectedRoomType) || !TicketPresence.IsPresentAsTyped(typeTicketNumber))">
+                                disabled="@(IsBusy || string.IsNullOrWhiteSpace(typeRoomEmail) || string.IsNullOrWhiteSpace(selectedRoomType) || !TicketGate.IsPresent(typeTicketNumber))">
                             @* No spinner: the single-room write reports to the bar. *@
                             Set Type
                         </button>
@@ -336,7 +336,7 @@
                                 <strong>@typePreview.Count room(s)</strong> parsed. Review the preview below, then click Apply.
                             </div>
                             <button class="btn btn-success" @onclick="ApplyTypeCsv"
-                                    disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(csvTypeTicket))">
+                                    disabled="@(IsBusy || !TicketGate.IsPresent(csvTypeTicket))">
                                 @* No spinner: the CSV apply reports to the bar. *@
                                 Apply Changes
                             </button>
@@ -1059,7 +1059,7 @@
         // applied could disagree with what was applied. email and ticket were already captured, but
         // BELOW await Task.Yield(), which is a real yield back to the message loop.
         var email = roomEmail.Trim();
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = TicketGate.Sanitize(ticketNumber);
         var cityName = city.Trim();
         var country = countryOrRegion.Trim();
         var stateName = state.Trim();
@@ -1348,7 +1348,7 @@
         // the payload: HandleFinderCsvUpload REPLACES both lists, so a file picked in the round trip
         // before the disabled attribute reaches the browser could otherwise be submitted against a
         // preview nobody approved, or against an emptied one.
-        var ticket = TicketPresence.Sanitize(csvFinderTicket);
+        var ticket = TicketGate.Sanitize(csvFinderTicket);
         var csvRows = finderCsvData;
         var previewRows = finderPreview;
 
@@ -1462,7 +1462,7 @@
         // the operator never confirmed - and the audit row was read later still, so it could have
         // recorded either answer.
         var email = typeRoomEmail.Trim();
-        var ticket = TicketPresence.Sanitize(typeTicketNumber);
+        var ticket = TicketGate.Sanitize(typeTicketNumber);
         var typeName = selectedRoomType;
         var tz = typeTimezone.Trim();
         var site = typeSite;
@@ -1694,7 +1694,7 @@
         // The same three captures as ApplyFinderCsv, for the same three reasons: the catch needs the
         // ticket in scope so it stops re-reading the live field, and HandleTypeCsvUpload replaces
         // both payload lists.
-        var ticket = TicketPresence.Sanitize(csvTypeTicket);
+        var ticket = TicketGate.Sanitize(csvTypeTicket);
         var csvRows = typeCsvData;
         var previewRows = typePreview;
 

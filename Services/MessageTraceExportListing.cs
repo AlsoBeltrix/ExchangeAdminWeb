@@ -179,7 +179,7 @@ public class MessageTraceExportListing
     /// </summary>
     public async Task<MessageTraceExportDownloadResult> TryDownloadAsync(string jobId, string? ticket)
     {
-        if (TicketPresence.Describe(ticket, TicketRequiredMessage) is { } missing) // judged sanitized (decision 2026-11-09)
+        if (TicketGate.Describe(ticket, TicketRequiredMessage) is { } missing) // judged sanitized (decision 2026-11-09)
             return new MessageTraceExportDownloadResult { Error = missing };
 
         var item = Resolve(jobId);

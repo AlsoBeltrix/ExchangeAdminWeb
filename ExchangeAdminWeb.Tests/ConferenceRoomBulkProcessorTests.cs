@@ -485,7 +485,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var outcome = await f.RowAsync(job, 0);
 
         Assert.Equal(BulkJobRowStatus.Failed, outcome.Status);
-        Assert.Equal(disabled ? Disabled : $"Ticket validation failed: {TicketPresence.RequiredMessage}. Nothing was written.", outcome.Message);
+        Assert.Equal(disabled ? Disabled : $"Ticket validation failed: {TicketGate.RequiredMessage}. Nothing was written.", outcome.Message);
         Assert.Empty(f.Rooms.FinderCalls);
         AssertRefusalAudited(f, "room1@x", "", outcome.Message!);
     }

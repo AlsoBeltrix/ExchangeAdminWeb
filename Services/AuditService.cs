@@ -12,7 +12,7 @@ public class AuditService
     /// character whichever caller wrote it.
     /// </summary>
     private static string? RecordedTicket(string? ticketNumber) =>
-        TicketPresence.Sanitize(ticketNumber) is { Length: > 0 } recorded ? recorded : null;
+        TicketGate.Sanitize(ticketNumber) is { Length: > 0 } recorded ? recorded : null;
 
     /// <summary>
     /// <paramref name="usage"/> is the anonymous usage-telemetry sink

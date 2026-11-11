@@ -338,7 +338,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         Inject(page, "AuthStateProvider", authState);
         Inject(page, "AuthorizationService", authorization);
         Inject(page, "Email", Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance));
-        Inject(page, "ServiceNow", new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, _http));
+        Inject(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, _http)));
         Inject(page, "ProtectedPrincipalService", _protection);
         Inject(page, "Servicers", _servicers);
         Inject(page, "Progress", _progress);

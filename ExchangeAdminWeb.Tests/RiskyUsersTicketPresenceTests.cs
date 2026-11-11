@@ -16,7 +16,7 @@ using Page = ExchangeAdminWeb.Components.Pages.RiskyUsers;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// kd-45. A remediation's ticket presence is the shared <see cref="TicketPresence"/> rule, so a ticket made
+/// kd-45. A remediation's ticket presence is the shared <see cref="TicketGate"/> rule, so a ticket made
 /// only of control or zero-width characters is refused as a blank one is - it used to pass
 /// <c>IsNullOrWhiteSpace</c> and then the dormant ServiceNow client, and reach Graph.
 /// </summary>
@@ -75,8 +75,8 @@ public sealed class RiskyUsersTicketPresenceTests : IDisposable
         Assert.Equal("RiskyUsers", row.GetProperty("category").GetString());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal(Target, row.GetProperty("target").GetString());
-        Assert.Equal("Ticket number missing", row.GetProperty("error").GetString());
-        Assert.Equal("A ticket number is required.", Shown(page));
+        Assert.Equal(TicketGate.RequiredMessage, row.GetProperty("error").GetString());
+        Assert.Equal(TicketGate.RequiredMessage, Shown(page));
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class RiskyUsersTicketPresenceTests : IDisposable
 
         Assert.Equal(1, _protection.Resolves);
         Assert.Equal(1, _graphWrites);
-        Assert.DoesNotContain(AuditRows(), row => row.GetProperty("error").GetString() == "Ticket number missing");
+        Assert.DoesNotContain(AuditRows(), row => row.GetProperty("error").GetString() == TicketGate.RequiredMessage);
     }
 
     // Decision 2026-11-09: a ticket pasted with a zero-width space is not refused for it; the handler goes on, and every row
@@ -161,7 +161,7 @@ public sealed class RiskyUsersTicketPresenceTests : IDisposable
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         // ServiceNow:Enabled is unset, so the integration is dormant and every ticket it is asked about
         // validates - which is why the presence rule is what has to refuse these.
-        SetProperty(page, "ServiceNow", new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http));
+        SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http)));
         SetProperty(page, "ProtectedPrincipalService", _protection);
         SetProperty(page, "Servicers", new ProtectedPrincipalServicerService(
             sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance));

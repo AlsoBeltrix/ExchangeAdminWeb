@@ -90,7 +90,7 @@
                             </td>
                             <td class="text-end">
                                 <button type="button" class="btn btn-sm btn-outline-primary"
-                                        disabled="@(busy || !item.CanDownload || !TicketPresence.IsPresentAsTyped(ticketNumber))"
+                                        disabled="@(busy || !item.CanDownload || !TicketGate.IsPresent(ticketNumber))"
                                         @onclick="() => Download(item.JobId)">
                                     @* No spinner: the download reports to the status bar. *@
                                     Download
@@ -150,7 +150,7 @@
         error = null;
         busy = true;
         busyJobId = jobId;
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = TicketGate.Sanitize(ticketNumber);
         try
         {
             using var activity = Progress.Begin(

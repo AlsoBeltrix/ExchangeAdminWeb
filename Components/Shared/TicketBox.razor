@@ -1,0 +1,29 @@
+@* The ticket box. The page binds the ticket as it is recorded (sanitized); the box itself keeps what was typed,
+   so a space in the middle of a ticket can be typed. Every other attribute goes onto the input as given. *@
+<input type="text" @attributes="Attributes" required="@Required" value="@typed" @oninput="OnInput" />
+
+@code {
+    private string typed = "";
+
+    /// <summary>The ticket as it is recorded: sanitized. Setting it to something the box does not already show replaces what was typed.</summary>
+    [Parameter] public string? Value { get; set; }
+
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>False where the page takes an empty ticket. Marks the input as required; the page's check decides.</summary>
+    [Parameter] public bool Required { get; set; } = true;
+
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? Attributes { get; set; }
+
+    protected override void OnParametersSet() => typed = Shown(typed, Value);
+
+    private Task OnInput(ChangeEventArgs e)
+    {
+        typed = e.Value?.ToString() ?? "";
+        return ValueChanged.InvokeAsync(TicketGate.Sanitize(typed));
+    }
+
+    /// <summary>What the box shows: what was typed while the page still holds that ticket, otherwise the page's value.</summary>
+    internal static string Shown(string typed, string? value) =>
+        string.Equals(TicketGate.Sanitize(typed), value ?? "", StringComparison.Ordinal) ? typed : value ?? "";
+}

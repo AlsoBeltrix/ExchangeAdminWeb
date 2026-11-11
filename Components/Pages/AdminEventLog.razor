@@ -451,7 +451,7 @@
             </button>
             @if (undoPreview.CanUndo && undoSuccess == null)
             {
-                <button class="btn btn-warning btn-sm" @onclick="ExecuteUndo" disabled="@(undoExecuting || !TicketPresence.IsPresentAsTyped(undoTicket))">
+                <button class="btn btn-warning btn-sm" @onclick="ExecuteUndo" disabled="@(undoExecuting || !TicketGate.IsPresent(undoTicket))">
                     @* No spinner: the undo reports to the status bar. *@
                     Confirm Undo
                 </button>
@@ -1148,7 +1148,7 @@
         if (target == null || preview == null)
             return;
 
-        var ticket = TicketPresence.Sanitize(undoTicket);
+        var ticket = TicketGate.Sanitize(undoTicket);
         var clientIp = ClientInfo.IpAddress;
         string? userName = null;
         var moduleCalled = false;
@@ -1184,7 +1184,7 @@
             // rule (kd-24), then ServiceNow where that integration is enabled - a dormant ServiceNow passes every ticket, a blank
             // one included (kd-18). Refused before the module is called, so it is recorded here, in the module's own
             // refused-undo record, as the authorization refusal below is (aud-a28l).
-            var ticketValidation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
+            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
             if (!ticketValidation.IsValid)
             {
                 undoError = $"Ticket validation failed: {ticketValidation.Message}";

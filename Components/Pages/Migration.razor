@@ -64,7 +64,7 @@
                     </div>
                 </div>
 
-                <button class="btn btn-primary" @onclick="CheckSingleEligibility" disabled="@(IsBusy || string.IsNullOrWhiteSpace(singleEmail) || !TicketPresence.IsPresentAsTyped(singleTicketNumber))">
+                <button class="btn btn-primary" @onclick="CheckSingleEligibility" disabled="@(IsBusy || string.IsNullOrWhiteSpace(singleEmail) || !TicketGate.IsPresent(singleTicketNumber))">
                     @if (isLoading)
                     {
                         @* spinner removed: reported to the status bar *@
@@ -238,7 +238,7 @@
                     </div>
                 </div>
 
-                <button class="btn btn-primary" @onclick="CheckBulkEligibility" disabled="@(IsBusy || csvFile == null || !TicketPresence.IsPresentAsTyped(bulkTicketNumber))">
+                <button class="btn btn-primary" @onclick="CheckBulkEligibility" disabled="@(IsBusy || csvFile == null || !TicketGate.IsPresent(bulkTicketNumber))">
                     @if (isLoading)
                     {
                         @* spinner removed: reported to the status bar *@
@@ -1525,7 +1525,7 @@
             <span class="text-muted small">@ScheduleTimePreview</span>
         }
         <button class="btn btn-sm btn-primary" @onclick="ConfirmPendingAction"
-                disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(pendingActionTicket)
+                disabled="@(IsBusy || !TicketGate.IsPresent(pendingActionTicket)
                             || (ScheduleTimeIsRequired && PendingScheduleUtc == null))">
             @if (actionInProgress != null)
             {
@@ -1990,7 +1990,7 @@
         // controls reach the browser's disabled state a round trip late.
         var email = singleEmail;
         var direction = singleMigrationDirection;
-        var ticket = TicketPresence.Sanitize(singleTicketNumber);
+        var ticket = TicketGate.Sanitize(singleTicketNumber);
 
         isLoading = true;
         singleResult = null;
@@ -2064,7 +2064,7 @@
         // yield - into the batch, its audit rows and the notice - and the direction select and the ticket box are
         // not disabled while a create runs, so a change landing there created a batch nobody submitted.
         var direction = singleMigrationDirection;
-        var ticket = TicketPresence.Sanitize(singleTicketNumber);
+        var ticket = TicketGate.Sanitize(singleTicketNumber);
         var batchName = singleBatchName;
         var autoStart = singleAutoStart;
         var autoComplete = singleAutoComplete;
@@ -2175,7 +2175,7 @@
         // and the ticket were read after it, into the check, its audit rows and the notice.
         var file = csvFile;
         var direction = migrationDirection;
-        var ticket = TicketPresence.Sanitize(bulkTicketNumber);
+        var ticket = TicketGate.Sanitize(bulkTicketNumber);
 
         isLoading = true;
         bulkResult = null;
@@ -2241,7 +2241,7 @@
         // What this create writes and records, read once, above the first await, as in
         // CreateSingleMigrationBatch: the direction select and the ticket box are not disabled while a create runs.
         var direction = migrationDirection;
-        var ticket = TicketPresence.Sanitize(bulkTicketNumber);
+        var ticket = TicketGate.Sanitize(bulkTicketNumber);
         var batchName = bulkBatchName;
         var autoStart = bulkAutoStart;
         var autoComplete = bulkAutoComplete;
@@ -3368,7 +3368,7 @@
     // several rows away once a skipped row is annotated between them.
     private async Task HandleConfirmKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" && TicketPresence.IsPresentAsTyped(pendingActionTicket)) // sweep item 40: the Confirm button's own rule
+        if (e.Key == "Enter" && TicketGate.IsPresent(pendingActionTicket)) // sweep item 40: the Confirm button's own rule
             await ConfirmPendingAction();
     }
 
@@ -3391,7 +3391,7 @@
     {
         // Sweep item 41: the ticket is not judged here, where a refusal returned unrecorded - the action it confirms refuses a
         // missing or rejected ticket itself, recorded (TicketRefusalAsync). Confirm and Enter are enabled only for a ticket
-        // that is present (TicketPresence.IsPresentAsTyped), so this is reached with one only through a raced click.
+        // that is present (TicketGate.IsPresentAsTyped), so this is reached with one only through a raced click.
         if (pendingActionCallback == null) return;
 
         // R13. Confirm is disabled without a valid time, but Enter arrives here through
@@ -3405,7 +3405,7 @@
         confirmedScheduleUtc = PendingScheduleUtc;
 
         var callback = pendingActionCallback;
-        var ticket = TicketPresence.Sanitize(pendingActionTicket);
+        var ticket = TicketGate.Sanitize(pendingActionTicket);
         CancelPendingAction();
         await callback(ticket);
     }
@@ -3418,7 +3418,7 @@
     /// </summary>
     private async Task<string?> TicketRefusalAsync(string auditAction, string target, string ticket, IReadOnlyList<string>? targets = null)
     {
-        var validation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
+        var validation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
         return validation.IsValid
             ? null
             : MigrationService.RecordTicketRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, validation.Message, targets);

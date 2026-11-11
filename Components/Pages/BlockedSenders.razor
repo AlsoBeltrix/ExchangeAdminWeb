@@ -119,7 +119,7 @@
                            placeholder="Why this sender is being unblocked"
                            @bind="reason" />
                 </div>
-                <button class="btn btn-danger me-2" @onclick="ConfirmUnblock" disabled="@(isLoading || !TicketPresence.IsPresentAsTyped(ticketNumber))">
+                <button class="btn btn-danger me-2" @onclick="ConfirmUnblock" disabled="@(isLoading || !TicketGate.IsPresent(ticketNumber))">
                                         Confirm Unblock
                 </button>
                 <button class="btn btn-secondary" @onclick="CancelUnblock" disabled="@isLoading">Cancel</button>
@@ -319,7 +319,7 @@
         // line after it, so a keystroke in the ticket box, or Cancel, landing in the yield changed the
         // address unblocked and the ticket and reason recorded.
         var address = confirmAddress;
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = TicketGate.Sanitize(ticketNumber);
         var unblockReason = reason.Trim();
 
         isLoading = true;
@@ -380,7 +380,7 @@
             // Sweep item 41. The ticket, checked here behind the button, which was its only gate: presence by the shared rule
             // (kd-24), then ServiceNow where that integration is enabled - a dormant ServiceNow passes every ticket, a blank one
             // included (kd-18). Refused before anything is read or written, and recorded as this page's other refusals are.
-            var ticketValidation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
+            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
             if (!ticketValidation.IsValid)
             {
                 var ticketRefusal = $"Ticket validation failed: {ticketValidation.Message}";

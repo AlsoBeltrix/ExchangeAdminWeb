@@ -6,40 +6,69 @@ using System.Text;
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>
-/// kd-24. The one rule for whether a ticket number was given at all, shared by the presence checks
-/// in front of ticket-required writes and by <see cref="TicketValidationService"/>, and the one form
-/// a ticket is recorded in (<see cref="Sanitize"/>).
+/// A further check a ticket must pass once one was given, such as a lookup in a ticketing system. At most one is
+/// registered; <see cref="TicketGate"/> asks it and nothing else does.
+/// </summary>
+public interface ITicketLookup
+{
+    /// <summary>Null when <paramref name="ticket"/> passes, otherwise the refusal as the operator reads it.</summary>
+    Task<string?> RefusalAsync(string ticket);
+}
+
+/// <summary>What <see cref="TicketGate.CheckAsync"/> made of a typed ticket.</summary>
+/// <param name="Ticket">The ticket as it is recorded: sanitized, "" when none was given.</param>
+/// <param name="Refusal">Null when the write may go on, otherwise why it may not, as the operator reads it.</param>
+public readonly record struct TicketCheck(string Ticket, string? Refusal);
+
+/// <summary>
+/// The one place a ticket passes before a write: the form it is recorded in (<see cref="Sanitize"/>), whether one
+/// was given at all (<see cref="IsPresent"/>), and the check in front of the write (<see cref="CheckAsync"/>).
 /// </summary>
 /// <remarks>
 /// <para>
 /// A ticket is recorded as typed with every character that is never part of a ticket removed - control
-/// characters (kd-24), Unicode format characters such as a zero-width space or a bidi mark (kd-48), and
-/// unpaired surrogates - then trimmed (.agents/decisions.md 2026-11-09, "A ticket is sanitized, not refused,
-/// for invisible characters"). A pasted "INC0042" carrying a zero-width space is recorded as "INC0042"; it is
-/// not refused. Removing every format character, not just one standing alone, also keeps a bidi mark from
-/// making a ticket that only displays as "INC0042" a different record of the same click.
+/// characters, Unicode format characters such as a zero-width space or a bidi mark, and unpaired surrogates - then
+/// trimmed. A pasted "INC0042" carrying a zero-width space is recorded as "INC0042"; it is not refused. Removing
+/// every format character, not just one standing alone, also keeps a bidi mark from making a ticket that only
+/// displays as "INC0042" a different record of the same click.
 /// </para>
 /// <para>
 /// Present means: after sanitizing, at least one visible character remains. Visible means not white space,
 /// and not a character that draws nothing by itself: a combining mark, an unassigned or private-use code
-/// point. White space inside a ticket stays ("CHG 0042"). <see cref="ServiceNowService.ValidateTicketAsync"/>
-/// passes every ticket while the integration is dormant, so this is the only refusal a ticket meets today.
+/// point. White space inside a ticket stays ("CHG 0042").
 /// </para>
 /// <para>
-/// Deliberately not the ServiceNow shape (<see cref="ServiceNowService.TicketNumberPattern"/>): with
-/// validation off, any ticket a person typed is plain audit metadata, punctuation and spaces included
-/// (.agents/decisions.md 2026-08-31), and the pattern guards only what is put into a ServiceNow query.
-/// Callers judge and record the same <see cref="Sanitize"/>d string, so the check and the record agree.
+/// Deliberately not the ServiceNow shape (<see cref="ServiceNowService.TicketNumberPattern"/>): any ticket a
+/// person typed is plain audit metadata, punctuation and spaces included, and the pattern guards only what is put
+/// into a ServiceNow query. The check and the record use the same <see cref="Sanitize"/>d string, so they agree.
 /// </para>
 /// </remarks>
-public static class TicketPresence
+public sealed class TicketGate
 {
-    /// <summary>
-    /// The words a missing ticket is refused with where the refusal is shaped as ServiceNow's: the
-    /// ones <see cref="ServiceNowService"/> gives a blank ticket when it is enabled, so the operator
-    /// reads the same refusal whether or not it is.
-    /// </summary>
+    /// <summary>The words a missing ticket is refused with, everywhere.</summary>
     public const string RequiredMessage = "Ticket number is required";
+
+    private readonly ITicketLookup? _lookup;
+
+    /// <param name="lookup">The registered further check, or null when none is: presence is then the whole check.</param>
+    public TicketGate(ITicketLookup? lookup = null) => _lookup = lookup;
+
+    /// <summary>
+    /// The check in front of a write. The ticket comes back sanitized either way. A required ticket that is not
+    /// present is refused with <see cref="RequiredMessage"/>; an optional one may be empty. A ticket that was given
+    /// is then put to the registered <see cref="ITicketLookup"/>, when there is one.
+    /// </summary>
+    public async Task<TicketCheck> CheckAsync(string? typed, bool required = true)
+    {
+        var ticket = Sanitize(typed);
+        if (required && Problem(ticket) is { } missing)
+            return new TicketCheck(ticket, missing);
+
+        if (ticket.Length > 0 && _lookup is not null && await _lookup.RefusalAsync(ticket) is { } refused)
+            return new TicketCheck(ticket, refused);
+
+        return new TicketCheck(ticket, null);
+    }
 
     /// <summary>
     /// The ticket as it is judged and recorded: <paramref name="typed"/> with every control character, Unicode
@@ -70,15 +99,12 @@ public static class TicketPresence
         return (kept?.ToString() ?? typed).Trim();
     }
 
-    /// <summary>True when <paramref name="ticket"/>, sanitized, is a ticket at all; see the class remarks.</summary>
+    /// <summary>
+    /// True when <paramref name="ticket"/>, sanitized, is a ticket at all; see the class remarks. A button is
+    /// enabled by this, so it and the check behind it agree.
+    /// </summary>
     public static bool IsPresent([NotNullWhen(true)] string? ticket) => Problem(ticket) is null;
 
-    /// <summary>
-    /// Sweep item 40. <see cref="IsPresent"/> for a ticket as the operator typed it, sanitized as every check in front of a
-    /// write sanitizes it before it judges and records it - what a submit button's enabled state is decided by, so the button
-    /// and the check behind it agree: a button is enabled only for a ticket that check will take as present.
-    /// </summary>
-    public static bool IsPresentAsTyped(string? typed) => IsPresent(Sanitize(typed));
 
     /// <summary>
     /// Why <paramref name="ticket"/> is not a ticket: null when, sanitized, it is one, and <see cref="RequiredMessage"/>

@@ -712,7 +712,7 @@
         var sourceEmails = parsedEmails;
         var emails = sourceEmails.ToArray();
         var sourceFileName = uploadedFileName;
-        var trimmedTicket = TicketPresence.Sanitize(ticketNumber);
+        var trimmedTicket = TicketGate.Sanitize(ticketNumber);
         ticketNumber = trimmedTicket;
         var parseRejected = rejectedBeforeLookup.Count > 0;
         isLoading = true;

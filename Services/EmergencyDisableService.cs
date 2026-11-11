@@ -172,7 +172,7 @@ public class EmergencyDisableService
     {
         // Decision 2026-11-09: the ticket is judged, traced and recorded sanitized - control and format characters
         // removed, then trimmed.
-        ticket = TicketPresence.Sanitize(ticket);
+        ticket = TicketGate.Sanitize(ticket);
 
         using var opScope = _operationTrace.BeginOperation(
             module: "EmergencyDisable",
@@ -184,7 +184,7 @@ public class EmergencyDisableService
 
         var steps = new List<DisableStepResult>();
 
-        if (!TicketPresence.IsPresent(ticket))
+        if (!TicketGate.IsPresent(ticket))
         {
             const string ticketRefusal = "Ticket number is required for emergency disable operations.";
             _operationTrace.Step("TicketValidation", "Failed");

@@ -1169,7 +1169,7 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         refusal = check is null ? "No eligibility check has been run for this mailbox; nothing was created."
             : check.Status != MigrationStatus.Eligible ? $"{check.EmailAddress}'s eligibility check reads {check.Status}, and only an eligible mailbox can be migrated; nothing was created."
-            : TicketPresence.Describe(ticket, "A ticket number is required.") is { } missing ? $"{missing.TrimEnd('.')}; nothing was created."
+            : TicketGate.Describe(ticket, "A ticket number is required.") is { } missing ? $"{missing.TrimEnd('.')}; nothing was created."
             : null;
         return refusal is not null;
     }
@@ -1178,7 +1178,7 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         refusal = check is null ? "No eligibility check of a file has been run; nothing was created."
             : check.EligibleUsers == 0 ? "No mailbox in the checked file is eligible; nothing was created."
-            : TicketPresence.Describe(ticket, "A ticket number is required.") is { } missing ? $"{missing.TrimEnd('.')}; nothing was created."
+            : TicketGate.Describe(ticket, "A ticket number is required.") is { } missing ? $"{missing.TrimEnd('.')}; nothing was created."
             : null;
         return refusal is not null;
     }

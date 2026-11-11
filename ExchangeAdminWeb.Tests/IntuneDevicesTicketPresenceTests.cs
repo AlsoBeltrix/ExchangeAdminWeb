@@ -16,7 +16,7 @@ using Page = ExchangeAdminWeb.Components.Pages.IntuneDevices;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// kd-45. The device action's ticket presence is the shared <see cref="TicketPresence"/> rule, so a ticket
+/// kd-45. The device action's ticket presence is the shared <see cref="TicketGate"/> rule, so a ticket
 /// made only of control or zero-width characters is refused as a blank one is - it used to pass
 /// <c>IsNullOrWhiteSpace</c> and then the dormant ServiceNow client, and reach Graph.
 /// </summary>
@@ -73,8 +73,8 @@ public sealed class IntuneDevicesTicketPresenceTests : IDisposable
         Assert.Equal("IntuneDevices_Retire", row.GetProperty("action").GetString());
         Assert.Equal("IntuneDevices", row.GetProperty("category").GetString());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
-        Assert.Equal("Ticket number missing", row.GetProperty("error").GetString());
-        Assert.Contains("A ticket number is required.", Shown(page, device.Id), StringComparison.Ordinal);
+        Assert.Equal(TicketGate.RequiredMessage, row.GetProperty("error").GetString());
+        Assert.Contains(TicketGate.RequiredMessage, Shown(page, device.Id), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public sealed class IntuneDevicesTicketPresenceTests : IDisposable
         await Execute(page, device);
 
         Assert.Equal(1, _graphWrites);
-        Assert.DoesNotContain(AuditRows(), row => row.GetProperty("error").GetString() == "Ticket number missing");
+        Assert.DoesNotContain(AuditRows(), row => row.GetProperty("error").GetString() == TicketGate.RequiredMessage);
     }
 
     // Decision 2026-11-09: a ticket pasted with a zero-width space is not refused for it; the write is attempted and every
@@ -155,7 +155,7 @@ public sealed class IntuneDevicesTicketPresenceTests : IDisposable
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         // ServiceNow:Enabled is unset, so the integration is dormant and every ticket it is asked about
         // validates - which is why the presence rule is what has to refuse these.
-        SetProperty(page, "ServiceNow", new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http));
+        SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http)));
         SetProperty(page, "ProtectedPrincipalService", new ProtectedPrincipalService(
             env, _config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_temp.Path), delinea,
             NullLogger<ProtectedPrincipalService>.Instance));

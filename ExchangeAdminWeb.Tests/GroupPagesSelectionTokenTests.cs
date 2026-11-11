@@ -278,7 +278,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         SetProperty(page, "AuthorizationService", Allowing());
         SetProperty(page, "Logger", NullLogger<M365Page>.Instance);
         SetProperty(page, "Progress", _progress);
-        SetProperty(page, "ServiceNow", DormantServiceNow());
+        SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         return page;

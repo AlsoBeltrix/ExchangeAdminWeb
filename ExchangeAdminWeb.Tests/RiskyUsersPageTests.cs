@@ -473,19 +473,14 @@ public class RiskyUsersPageTests
     [Fact]
     public void RiskyUsers_ExecuteAction_RequiresATicketBeforeAnyGraphCall()
     {
-        // AC14. Presence and validation are separate checks on purpose: ServiceNowService passes
-        // every ticket while the integration is dormant, so validation alone would admit a blank
-        // ticket on a deployment without ServiceNow. kd-45: presence is the shared TicketPresence
-        // rule, which also refuses a ticket with nothing visible in it.
+        // The ticket passes the gate - presence, then the registered lookup - before the Graph write. A tripwire for
+        // the order only: RiskyUsersTicketPresenceTests runs the refusals.
         var body = MethodBody("ExecuteActionAsync");
 
-        var presenceIndex = body.IndexOf("TicketPresence.Describe(ticket, ", StringComparison.Ordinal);
-        var validateIndex = body.IndexOf("ServiceNow.ValidateTicketAsync(ticket)", StringComparison.Ordinal);
+        var checkIndex = body.IndexOf("Tickets.CheckAsync(ticket)", StringComparison.Ordinal);
 
-        Assert.True(presenceIndex >= 0, "ExecuteActionAsync does not require a ticket to be present.");
-        Assert.True(validateIndex >= 0, "ExecuteActionAsync does not validate the ticket.");
-        Assert.True(WriteIndex(body) > presenceIndex, "the ticket presence check does not precede the Graph write.");
-        Assert.True(WriteIndex(body) > validateIndex, "ticket validation does not precede the Graph write.");
+        Assert.True(checkIndex >= 0, "ExecuteActionAsync does not put the ticket through the gate.");
+        Assert.True(WriteIndex(body) > checkIndex, "the ticket check does not precede the Graph write.");
     }
 
     [Fact]
@@ -511,7 +506,7 @@ public class RiskyUsersPageTests
         var gate = view[(guardReturn + "return;".Length)..];
 
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(5, returns.Count);
+        Assert.Equal(4, returns.Count);
 
         // Each exit must have its OWN Refuse between it and the previous exit - not merely a
         // Refuse somewhere nearby, which a neighbouring gate's refusal would satisfy.
