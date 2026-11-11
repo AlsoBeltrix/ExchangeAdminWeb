@@ -273,6 +273,54 @@ public sealed class CloudUserProtectionTests : IDisposable
         Assert.Equal([$"User:{FarUpn}"], decision.MatchedRules);
     }
 
+    // ----- a SID reported, an account with no mail: the address it is known by is a name, never an object id -----
+
+    [Fact]
+    public async Task AnAccountWithNoMail_LabelledByItsObjectId_IsKnownByTheUpnGraphGives_SoAnExclusionOfThatUpnRefuses()
+    {
+        const string graphUpn = "far.renamed@fabrikam.test";
+        _h.GraphUpns[FarObjectId] = graphUpn;
+        ExcludeLegacy(graphUpn);
+        var protection = Protection(new ProtectedPrincipalConfig());
+
+        var decision = await Decide(protection, upn: FarObjectId);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.False(decision.Unresolved);
+        Assert.Equal([$"LegacyExclusion:{graphUpn}"], decision.MatchedRules);
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoMail_LabelledByItsObjectId_WithNoUpnFromGraph_IsKnownByItsOwnUpn_NeverTheObjectId()
+    {
+        var protection = Protection(new ProtectedPrincipalConfig());
+
+        var (principal, status, _) = await protection.ResolveCloudUserAsync(FarObjectId, FarObjectId);
+
+        Assert.Equal(ProtectedPrincipalService.ResolutionStatus.Resolved, status);
+        Assert.Equal(FarUpn, principal!.PrimarySmtpAddress);
+        Assert.Equal(FarUpn, principal.UserPrincipalName);
+        Assert.Equal(_far.Sid, principal.ObjectSid);
+        Assert.Equal(FarObjectId, principal.EntraObjectId);
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoMailAndNoUpn_LabelledByItsObjectId_HasNoAddress_AndItsRulesStillApply()
+    {
+        var bare = _h.Forest.AddUser("bare", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn, domainSid: FabrikamSid);
+        _h.GraphSids[FarObjectId] = bare.Sid;
+        var protection = Protection(new ProtectedPrincipalConfig { Users = ["bare"], UserIds = [$"{bare.Sid}|bare"] });
+
+        var (principal, status, _) = await protection.ResolveCloudUserAsync(FarObjectId, FarObjectId);
+        var decision = await Decide(protection, upn: FarObjectId);
+
+        Assert.Equal(ProtectedPrincipalService.ResolutionStatus.Resolved, status);
+        Assert.Null(principal!.PrimarySmtpAddress);
+        Assert.Equal("", principal.UserPrincipalName);
+        Assert.Equal(bare.Sid, principal.ObjectSid);
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+    }
+
     [Fact]
     public async Task TwoObjectsHoldingTheSid_Refuse_AsAmbiguous()
     {
@@ -290,15 +338,65 @@ public sealed class CloudUserProtectionTests : IDisposable
         Assert.Equal(CloudUserRefusal.Ambiguous, decision.Refusal);
     }
 
-    [Fact]
-    public async Task ABlankUpn_Refuses_AsUnavailable_AskingNothing()
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task ABlankUpn_Refuses_AsUnavailable_AskingNothing(string objectId)
     {
         var protection = Protection(SomeoneElseProtected());
 
-        var decision = await Decide(protection, upn: " ");
+        var decision = await Decide(protection, objectId: objectId, upn: " ");
 
         Assert.Equal(CloudUserRefusal.Unavailable, decision.Refusal);
         Assert.Equal(0, _h.GraphSidReads);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task ABlankUpn_WithAnObjectId_IsCheckedByThatObjectId_AndTheProtectedAccountRefuses(string upn)
+    {
+        var protection = Protection(new ProtectedPrincipalConfig { Users = [FarUpn], UserIds = [$"{_far.Sid}|{FarUpn}"] });
+
+        var decision = await Decide(protection, upn: upn);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.Equal([$"User:{FarUpn}"], decision.MatchedRules);
+        Assert.Equal(1, _h.GraphSidReads);
+    }
+
+    [Fact]
+    public async Task ABlankUpn_WithAnObjectIdNoRuleNames_IsChecked_AndProceeds()
+    {
+        var protection = Protection(SomeoneElseProtected());
+
+        var decision = await Decide(protection, upn: "");
+
+        Assert.True(decision.Allowed);
+        Assert.Equal(1, _h.GraphSidReads);
+    }
+
+    [Fact]
+    public async Task ABlankUpn_WithAnObjectIdGraphCannotBeAskedAbout_Refuses_AsUnavailable()
+    {
+        _h.GraphSids.Remove(FarObjectId);
+        var protection = Protection(SomeoneElseProtected());
+
+        var decision = await Decide(protection, upn: "");
+
+        Assert.Equal(CloudUserRefusal.Unavailable, decision.Refusal);
+    }
+
+    [Fact]
+    public async Task AnAllZeroObjectId_WithAUpn_IsNoObjectId_AndTheUserIsReadFromGraphByThatUpn()
+    {
+        _h.GraphUsersByUpn[FarUpn] = FarObjectId;
+        var protection = Protection(new ProtectedPrincipalConfig { Users = [FarUpn], UserIds = [$"{_far.Sid}|{FarUpn}"] });
+
+        var decision = await Decide(protection, objectId: "00000000-0000-0000-0000-000000000000");
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
     }
 
     // ----- a write that names its user by UPN alone -----
@@ -343,13 +441,30 @@ public sealed class CloudUserProtectionTests : IDisposable
 
     // ----- cloud-only: checked as the cloud-identity modules checked it -----
 
+    private static IIdentityResolver ExchangeKnowsCloudOnly(string address, string? objectId)
+    {
+        var resolver = Substitute.For<IIdentityResolver>();
+        resolver.ResolveRecipientAsync(Arg.Any<string>()).Returns((ResolvedRecipient?)null);
+        resolver.ResolveRecipientAsync(address).Returns(
+            new ResolvedRecipient(address, objectId, "UserMailbox", ExistsOnPrem: false, ExchangeGuid: Guid.NewGuid()));
+        return resolver;
+    }
+
+    private void GraphSaysCloudOnly()
+    {
+        _h.GraphSids[FarObjectId] = null;
+        _h.GraphSyncFlags[FarObjectId] = false;
+    }
+
+    private void ExcludeLegacy(string entry) =>
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["ExcludedUsers"] = entry });
+
     [Fact]
     public async Task ACloudOnlyUserExchangeKnows_IsCheckedAsTheCloudOnlyRecipient_AndProceeds()
     {
         const string cloud = "cloud@contoso.test";
-        _h.GraphSids[FarObjectId] = null;
-        _h.GraphSyncFlags[FarObjectId] = false;
-        var exchange = ExchangeWriteHarness.ExchangeKnows(cloud, cloud, Guid.NewGuid());
+        GraphSaysCloudOnly();
+        var exchange = ExchangeKnowsCloudOnly(cloud, FarObjectId.ToUpperInvariant());
         var protection = Protection(SomeoneElseProtected(), exchange);
 
         var decision = await Decide(protection, upn: cloud);
@@ -357,6 +472,49 @@ public sealed class CloudUserProtectionTests : IDisposable
         Assert.True(decision.Allowed);
         Assert.False(decision.Unresolved);
         await exchange.Received().ResolveRecipientAsync(cloud);
+    }
+
+    [Fact]
+    public async Task ACloudOnlyUserExchangeNamesUnderAnotherObjectId_Refuses_AsUnavailable()
+    {
+        const string cloud = "cloud@contoso.test";
+        GraphSaysCloudOnly();
+        var protection = Protection(SomeoneElseProtected(), ExchangeKnowsCloudOnly(cloud, "11111111-2222-4333-8444-555555555555"));
+
+        var decision = await Decide(protection, upn: cloud);
+
+        Assert.Equal(CloudUserRefusal.Unavailable, decision.Refusal);
+    }
+
+    [Fact]
+    public async Task ACloudOnlyUserExchangeGivesNoObjectIdFor_IsStillRefusedByALegacyExclusionOfItsObjectId()
+    {
+        const string cloud = "cloud@contoso.test";
+        GraphSaysCloudOnly();
+        ExcludeLegacy(FarObjectId);
+        var protection = Protection(new ProtectedPrincipalConfig(), ExchangeKnowsCloudOnly(cloud, null));
+
+        var decision = await Decide(protection, upn: cloud);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.False(decision.Unresolved);
+        Assert.Equal([$"LegacyExclusion:{FarObjectId}"], decision.MatchedRules);
+    }
+
+    [Fact]
+    public async Task ACloudOnlyUserWhoseNameAnAccountInTheDefaultDomainCarries_IsStillRefusedByALegacyExclusionOfItsObjectId()
+    {
+        const string cloud = "cloud@contoso.test";
+        GraphSaysCloudOnly();
+        _h.Forest.AddUser("namesake", upn: cloud);
+        ExcludeLegacy(FarObjectId);
+        var protection = Protection(new ProtectedPrincipalConfig());
+
+        var decision = await Decide(protection, upn: cloud);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.False(decision.Unresolved);
+        Assert.Equal([$"LegacyExclusion:{FarObjectId}"], decision.MatchedRules);
     }
 
     [Fact]
@@ -372,6 +530,76 @@ public sealed class CloudUserProtectionTests : IDisposable
         Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
         Assert.True(decision.Unresolved);
         Assert.Equal([$"LegacyExclusion:{FarObjectId}"], decision.MatchedRules);
+    }
+
+    // ----- cloud-only: the name the rules are compared against is the one Graph gives -----
+
+    [Fact]
+    public async Task ACloudOnlyUserLabelledByItsObjectId_IsCheckedByTheUpnGraphGives_SoAnExclusionOfThatUpnRefuses()
+    {
+        const string cloud = "cloud@contoso.test";
+        GraphSaysCloudOnly();
+        _h.GraphUpns[FarObjectId] = cloud;
+        ExcludeLegacy(cloud);
+        var protection = Protection(new ProtectedPrincipalConfig());
+
+        var decision = await Decide(protection, upn: FarObjectId);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.Equal([$"LegacyExclusion:{cloud}"], decision.MatchedRules);
+        Assert.Equal(1, _h.GraphSidReads);
+    }
+
+    [Fact]
+    public async Task ACloudOnlyUserLabelledByAnotherName_IsCheckedByTheUpnGraphGives_AndResolvedByIt()
+    {
+        const string cloud = "cloud@contoso.test";
+        GraphSaysCloudOnly();
+        _h.GraphUpns[FarObjectId] = cloud;
+        ExcludeLegacy(cloud);
+        var exchange = ExchangeKnowsCloudOnly(cloud, FarObjectId);
+        var protection = Protection(new ProtectedPrincipalConfig(), exchange);
+
+        var decision = await Decide(protection, upn: "a label that is no address");
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.False(decision.Unresolved);
+        await exchange.Received().ResolveRecipientAsync(cloud);
+        await exchange.DidNotReceive().ResolveRecipientAsync("a label that is no address");
+    }
+
+    [Fact]
+    public async Task ACloudOnlyUserWithNoUpnFromGraph_LabelledByItsObjectId_IsCheckedByItsObjectIdAlone()
+    {
+        GraphSaysCloudOnly();
+        ExcludeLegacy(FarObjectId);
+        var exchange = ExchangeKnowsCloudOnly("cloud@contoso.test", FarObjectId);
+        var protection = Protection(new ProtectedPrincipalConfig(), exchange);
+
+        var (principal, status, unresolved) = await protection.ResolveCloudUserAsync(FarObjectId, FarObjectId.ToUpperInvariant());
+        var decision = await Decide(protection, upn: FarObjectId.ToUpperInvariant());
+
+        Assert.Equal(ProtectedPrincipalService.ResolutionStatus.Resolved, status);
+        Assert.True(unresolved);
+        Assert.Equal("", principal!.UserPrincipalName);
+        Assert.Null(principal.PrimarySmtpAddress);
+        Assert.Equal(FarObjectId, principal.EntraObjectId);
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.True(decision.Unresolved);
+        Assert.Equal([$"LegacyExclusion:{FarObjectId}"], decision.MatchedRules);
+        await exchange.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task ACloudOnlyUserWithNoUpnFromGraph_AndNoRuleNamingIt_Proceeds()
+    {
+        GraphSaysCloudOnly();
+        var protection = Protection(SomeoneElseProtected());
+
+        var decision = await Decide(protection, upn: FarObjectId);
+
+        Assert.True(decision.Allowed);
+        Assert.True(decision.Unresolved);
     }
 
     [Fact]

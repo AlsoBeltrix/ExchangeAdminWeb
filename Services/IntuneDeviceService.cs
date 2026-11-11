@@ -427,7 +427,7 @@ public sealed class IntuneDeviceService
     /// (AC24). A value that is not a GUID is refused for the same fail-closed reason.
     /// </summary>
     internal static bool IsUsableEntraDeviceId(string? azureAdDeviceId) =>
-        Guid.TryParse((azureAdDeviceId ?? "").Trim(), out var parsed) && parsed != Guid.Empty;
+        !EntraIds.IsUnset(azureAdDeviceId) && Guid.TryParse(azureAdDeviceId!.Trim(), out _);
 
     /// <summary>
     /// Removes one device's Entra ID device object (S5 / D3), behind IntuneDevicesEntraDelete and

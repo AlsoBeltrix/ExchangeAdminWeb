@@ -655,6 +655,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// <summary>The users the stand-in Graph holds by user principal name: UPN to object id. Any other UPN is a 404.</summary>
     public Hashtable GraphUsersByUpn { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>The user principal name the stand-in Graph gives with an answer by object id. An object not listed has none.</summary>
+    public Hashtable GraphUpns { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
     private sealed class StandInSidSource(ExchangeWriteHarness harness) : IOnPremisesSidSource
     {
         public string Name => "Graph";
@@ -667,7 +670,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 return OnPremisesSidAnswer.NotAnswered("Graph answered 404") with { UserNotFound = true };
             }
             var answer = await ReadAsync(objectId);
-            return answer.Outcome == OnPremisesSidOutcome.NotAnswered ? answer : answer with { ObjectId = objectId };
+            return answer.Outcome == OnPremisesSidOutcome.NotAnswered
+                ? answer
+                : answer with { ObjectId = objectId, UserPrincipalName = null };
         }
 
         public Task<OnPremisesSidAnswer> ReadAsync(string externalDirectoryObjectId)
@@ -675,10 +680,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
             Interlocked.Increment(ref harness._graphSidReads);
             if (!harness.GraphSids.ContainsKey(externalDirectoryObjectId))
                 return Task.FromResult(OnPremisesSidAnswer.NotAnswered("not scripted"));
+            var upn = harness.GraphUpns[externalDirectoryObjectId] as string;
             return Task.FromResult(harness.GraphSids[externalDirectoryObjectId] is string sid
-                ? new OnPremisesSidAnswer(OnPremisesSidOutcome.Reported, sid, Synced: harness.GraphSyncFlags[externalDirectoryObjectId] as bool?)
+                ? new OnPremisesSidAnswer(OnPremisesSidOutcome.Reported, sid, Synced: harness.GraphSyncFlags[externalDirectoryObjectId] as bool?,
+                    UserPrincipalName: upn)
                 : new OnPremisesSidAnswer(OnPremisesSidOutcome.NoneReported,
-                    Synced: harness.GraphSyncFlags[externalDirectoryObjectId] as bool?));
+                    Synced: harness.GraphSyncFlags[externalDirectoryObjectId] as bool?, UserPrincipalName: upn));
         }
     }
 

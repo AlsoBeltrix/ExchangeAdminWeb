@@ -104,13 +104,14 @@ public static class ProtectedPrincipalServicing
     /// <summary>
     /// The one protected-principal gate for a write to an Entra user: may <paramref name="actingUser"/> change the user
     /// whose object id is <paramref name="entraObjectId"/>? <paramref name="userPrincipalName"/> names it; a write that names
-    /// its user by UPN alone passes no object id, and the user is read from Graph by that UPN.
+    /// its user by UPN alone passes no object id (or an unset one, <see cref="EntraIds.IsUnset"/>), and the user is read
+    /// from Graph by that UPN. A write that knows only the object id passes a blank UPN, and Graph gives the user's name.
     /// </summary>
     /// <remarks>
     /// The user is resolved by its object id (<see cref="ProtectedPrincipalService.ResolveCloudUserAsync"/>), so the object
     /// checked is the object the write touches, and a synced user's account is found by its on-premises SID in whatever domain
-    /// holds it. Fail closed: a blank UPN, a user Graph does not hold, an ambiguous or unavailable resolution and a failed
-    /// check each refuse. A protected user proceeds only for an authorised servicer, with the note naming the group and the
+    /// holds it. Fail closed: neither an object id nor a UPN, a user Graph does not hold, an ambiguous or unavailable
+    /// resolution and a failed check each refuse. A protected user proceeds only for an authorised servicer, with the note naming the group and the
     /// rules it overrode - qualified "directory-unresolved" when the user was checked by UPN and object id alone. One timed
     /// check, one directory-read credential fetch. An exception is the caller's to catch: it says nothing about the user, so
     /// it refuses.
@@ -123,11 +124,15 @@ public static class ProtectedPrincipalServicing
         ClaimsPrincipal? actingUser,
         string moduleId)
     {
-        if (string.IsNullOrWhiteSpace(userPrincipalName))
+        var objectId = EntraIds.IsUnset(entraObjectId) ? null : entraObjectId!.Trim();
+        var named = !string.IsNullOrWhiteSpace(userPrincipalName);
+        if (objectId is null && !named)
             return new(CloudUserRefusal.Unavailable, null, [], false, null);
 
-        using var check = protection.BeginCheck(userPrincipalName);
-        var (principal, status, unresolved) = await protection.ResolveCloudUserAsync(entraObjectId?.Trim(), userPrincipalName);
+        // The timing line's label only: the UPN argument stays as it was given, blank when the write knows no name.
+        var label = named ? userPrincipalName! : objectId!;
+        using var check = protection.BeginCheck(label);
+        var (principal, status, unresolved) = await protection.ResolveCloudUserAsync(objectId, named ? userPrincipalName! : "");
         if (status == ProtectedPrincipalService.ResolutionStatus.Ambiguous)
             return new(CloudUserRefusal.Ambiguous, null, [], false, null);
         if (status == ProtectedPrincipalService.ResolutionStatus.NotFound)

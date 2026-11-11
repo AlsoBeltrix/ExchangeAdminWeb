@@ -78,6 +78,24 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
         Assert.Equal(0, _secretFetches);
     }
 
+    [Theory]
+    [InlineData("""{"onPremisesSecurityIdentifier":null,"onPremisesSyncEnabled":null,"userPrincipalName":" jo@contoso.test "}""", "jo@contoso.test")]
+    [InlineData("""{"onPremisesSecurityIdentifier":"S-1-5-21-2000-3000-4000-5101","onPremisesSyncEnabled":true,"userPrincipalName":"jo@contoso.test"}""", "jo@contoso.test")]
+    [InlineData("""{"onPremisesSecurityIdentifier":null,"onPremisesSyncEnabled":null,"userPrincipalName":null}""", null)]
+    [InlineData("""{"onPremisesSecurityIdentifier":null,"onPremisesSyncEnabled":null,"userPrincipalName":"  "}""", null)]
+    [InlineData("""{"onPremisesSecurityIdentifier":null,"onPremisesSyncEnabled":null,"userPrincipalName":42}""", null)]
+    [InlineData("""{"onPremisesSecurityIdentifier":null,"onPremisesSyncEnabled":null}""", null)]
+    public async Task AReadByObjectId_CarriesTheUpnGraphGivesForTheUser_InTheSameRequest(string body, string? expected)
+    {
+        SetGraphSecret("4242");
+        _graph.Answer = (HttpStatusCode.OK, body);
+
+        var answer = await Source().ReadAsync(ObjectId);
+
+        Assert.Equal(expected, answer.UserPrincipalName);
+        Assert.Single(_graph.Requests, r => r.Host == "graph.microsoft.com");
+    }
+
     [Fact]
     public async Task AReportedSid_IsReturnedCanonical_FromTheUsersEndpoint_AndTheFirstIsLoggedByItsDomainOnly()
     {
@@ -91,7 +109,7 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
         Assert.Equal(new OnPremisesSidAnswer(OnPremisesSidOutcome.Reported, Sid, Synced: true), first);
         Assert.Equal(OnPremisesSidOutcome.Reported, second.Outcome);
         Assert.All(_graph.Requests.Where(r => r.Host == "graph.microsoft.com"), r => Assert.Equal(
-            $"/v1.0/users/{ObjectId}?$select=onPremisesSecurityIdentifier,onPremisesSyncEnabled", r.PathAndQuery));
+            $"/v1.0/users/{ObjectId}?$select=onPremisesSecurityIdentifier,onPremisesSyncEnabled,userPrincipalName", r.PathAndQuery));
         var firstRead = Assert.Single(_log.Lines, line => line.Contains("for the first time", StringComparison.Ordinal));
         Assert.Contains("S-1-5-21-2000-3000-4000", firstRead, StringComparison.Ordinal);
         Assert.DoesNotContain("5101", firstRead, StringComparison.Ordinal);

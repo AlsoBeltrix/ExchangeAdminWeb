@@ -1093,6 +1093,19 @@ public class IntuneDeviceServiceTests
         Assert.Equal(expected, IntuneDeviceService.IsUsableEntraDeviceId(azureAdDeviceId));
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("   ", true)]
+    [InlineData("00000000-0000-0000-0000-000000000000", true)]
+    [InlineData(" 00000000-0000-0000-0000-000000000000 ", true)]
+    [InlineData("not-a-guid", false)]
+    [InlineData("6fa60d52-01e7-4b18-8fc7-8f9d1b9b1a5c", false)]
+    public void AnEntraId_OnlyAbsentBlankOrAllZeros_IsUnset(string? id, bool expected)
+    {
+        Assert.Equal(expected, EntraIds.IsUnset(id));
+    }
+
     [Fact]
     public async Task RemoveEntraDeviceAsync_GraphClientUnavailable_Throws()
     {

@@ -47,7 +47,7 @@ public sealed class ProtectionCheckCallSiteTests
         // The Entra-user gate MFA Reset, Risky Users, Intune Devices, Microsoft 365 groups and Cloud Password Reset share: the
         // user's resolution by object id and its check (one fetch, proved in CloudUserProtectionTests).
         { "Services/ProtectedPrincipalServicing.cs", "public static async Task<CloudUserDecision> ForCloudUserAsync(",
-            "protection.BeginCheck(userPrincipalName)", "protection.ResolveCloudUserAsync(" },
+            "protection.BeginCheck(label)", "protection.ResolveCloudUserAsync(" },
         // S7 Conference Rooms: no longer a protection call site - protected principals do not apply to it (owner ruling
         // 2026-11-03); see ConferenceRoomBinder_RunsNoProtectionCheck below.
         // S8 Blocked Senders: the sender's resolution and its check, or the raw address's check.
