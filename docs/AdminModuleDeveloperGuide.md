@@ -616,36 +616,20 @@ public sealed class GraphTokenClient
 }
 ```
 
-Required construction pattern:
+Required construction pattern - the shared `GraphClientFactory`, never a copy of the secret read in the module:
 
 ```csharp
-private async Task<GraphTokenClient> GetGraphClientAsync()
-{
-    var secretIdValue = _moduleConfig.GetValue("MyModule", "GraphDelineaSecretId")
-                     ?? _moduleConfig.GetValue("MyModule", "DelineaSecretId");
-    if (!int.TryParse(secretIdValue, out var secretId) || secretId <= 0)
-        throw new InvalidOperationException("MyModule is not configured. Set Graph App Delinea Secret ID in Module Config.");
+public MyModuleService(GraphClientFactory graphClients) => _graphClients = graphClients;
 
-    var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-    if (fields is null)
-        throw new InvalidOperationException("Cannot retrieve MyModule Graph app secret from Secret Server.");
+public bool IsAvailable => _graphClients.IsConfigured("MyModule");
 
-    var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-    var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-    var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-    if (string.IsNullOrWhiteSpace(tenantId) ||
-        string.IsNullOrWhiteSpace(clientId) ||
-        string.IsNullOrWhiteSpace(clientSecret))
-        throw new InvalidOperationException("Graph API credentials incomplete in Secret Server.");
-
-    return new GraphTokenClient(
-        tenantId,
-        clientId,
-        clientSecret,
-        _httpClientFactory.CreateClient("MicrosoftGraph"));
-}
+private async Task<GraphTokenClient> GetGraphClientAsync() =>
+    (await _graphClients.GetClientAsync("MyModule")).ClientOrThrow("My Module");
 ```
+
+`GetClientAsync` takes the module's own id and reads that module's `GraphDelineaSecretId`. It returns the client, or
+no client and the reason (Secret ID not set, secret not returned, secret short of a field). `ClientOrThrow` turns the
+reason into the message the page shows; a service that reports a refusal another way reads `Client` and `Failure`.
 
 Rules:
 

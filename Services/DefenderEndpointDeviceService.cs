@@ -330,8 +330,7 @@ public sealed class DefenderEndpointDeviceService
     }
 
     /// <summary>
-    /// Builds the Defender-host client from this module's own Delinea secret. Same shape as
-    /// ServiceHealthService.GetGraphClientAsync, reading DefenderEndpointDevices /
+    /// Builds the Defender-host client from this module's own Delinea secret, reading DefenderEndpointDevices /
     /// GraphDelineaSecretId and never another module's configuration.
     /// </summary>
     private async Task<DefenderApiClient?> GetApiClientAsync() =>
