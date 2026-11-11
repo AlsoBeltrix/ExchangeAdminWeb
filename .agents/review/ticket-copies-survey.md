@@ -104,7 +104,7 @@ SelfServiceGroups, AdminBulkJobs, Home and the other pages have no ticket box an
   presence rule alone.
 - **Message Trace**: no check at all (optional, audit only). Only its box moves.
 
-## Outcome (branch `refactor/p3-1-ticket`, tip of the code commits `16cb896f`)
+## Outcome (branch `refactor/p3-1-ticket`, tip of the code commits `8cecd337`)
 
 - One box: `Components/Shared/TicketBox.razor`, on 23 pages (30 boxes). It binds on input and hands the page the
   ticket sanitized, so the pages no longer sanitize.
