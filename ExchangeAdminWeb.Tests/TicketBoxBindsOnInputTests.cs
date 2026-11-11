@@ -98,12 +98,14 @@ public sealed class TicketBoxBindsOnInputTests
     public async Task TheTicketBox_DrawsOneInput_BoundOnInput_Required_CarryingWhatThePageGaveIt()
     {
         using var renderer = new QuietRenderer();
+        Action<Microsoft.AspNetCore.Components.Web.KeyboardEventArgs> onKey = _ => { };
         var box = await Drawn(renderer, new()
         {
             ["Value"] = "INC0042",
             ["class"] = "form-control",
             ["placeholder"] = "INC/REQ number",
             ["disabled"] = true,
+            ["onkeydown"] = EventCallback.Factory.Create(this, onKey),
         });
 
         var input = Assert.Single(Elements(box.Markup));
@@ -113,6 +115,7 @@ public sealed class TicketBoxBindsOnInputTests
         Assert.Equal("form-control", input.Attributes["class"]);
         Assert.Equal("INC/REQ number", input.Attributes["placeholder"]);
         Assert.True(input.Disabled);
+        Assert.Same(onKey, input.Attributes["onkeydown"]); // the page's key handler sits on the input that carries disabled
         Assert.Equal(true, input.Attributes["required"]);
         Assert.True(input.Attributes.ContainsKey("oninput"));
         Assert.False(input.Attributes.ContainsKey("onchange"));

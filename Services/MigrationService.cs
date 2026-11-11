@@ -1131,15 +1131,15 @@ https://admin.exchange.microsoft.com/#/migration";
     }
 
     /// <summary>
-    /// Sweep item 41. A staged batch or mailbox action refused for its ticket - missing, or
-    /// rejected by ServiceNow - recorded as <see cref="RecordDenial"/> records an authorization denial: the "_Denied" row, its
-    /// target and targets as that row names them, nothing attempted, and the step that refused (refusedAt TicketValidation).
+    /// A staged batch or mailbox action refused by the ticket gate, recorded as <see cref="RecordDenial"/> records an
+    /// authorization denial: the "_Denied" row, its target and targets as that row names them, nothing attempted, and
+    /// the step that refused (refusedAt TicketValidation). <paramref name="reason"/> is the gate's refusal.
     /// Returns what the operator is shown. Never throws: a failed audit write is logged.
     /// </summary>
     internal static string RecordTicketRefusal(AuditService audit, ILogger logger, string actor, string ipAddress,
         string auditAction, string target, string ticket, string reason, IReadOnlyList<string>? targets = null)
     {
-        var refusal = $"Ticket validation failed: {reason.Trim().TrimEnd('.')}";
+        var refusal = reason.Trim().TrimEnd('.');
         try
         {
             var extra = new Dictionary<string, object?> { ["mutationAttempted"] = false, ["refusedAt"] = "TicketValidation" };
@@ -1169,7 +1169,7 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         refusal = check is null ? "No eligibility check has been run for this mailbox; nothing was created."
             : check.Status != MigrationStatus.Eligible ? $"{check.EmailAddress}'s eligibility check reads {check.Status}, and only an eligible mailbox can be migrated; nothing was created."
-            : TicketGate.Describe(ticket, "A ticket number is required.") is { } missing ? $"{missing.TrimEnd('.')}; nothing was created."
+            : TicketGate.Problem(ticket) is { } missing ? $"{missing}; nothing was created."
             : null;
         return refusal is not null;
     }
@@ -1178,7 +1178,7 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         refusal = check is null ? "No eligibility check of a file has been run; nothing was created."
             : check.EligibleUsers == 0 ? "No mailbox in the checked file is eligible; nothing was created."
-            : TicketGate.Describe(ticket, "A ticket number is required.") is { } missing ? $"{missing.TrimEnd('.')}; nothing was created."
+            : TicketGate.Problem(ticket) is { } missing ? $"{missing}; nothing was created."
             : null;
         return refusal is not null;
     }

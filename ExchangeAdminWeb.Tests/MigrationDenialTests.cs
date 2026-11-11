@@ -172,7 +172,7 @@ public sealed class MigrationDenialTests : IDisposable
     [InlineData("no check", "No eligibility check has been run for this mailbox; nothing was created.")]
     [InlineData("ineligible", "alice@contoso.test's eligibility check reads Ineligible, and only an eligible mailbox can be migrated; nothing was created.")]
     [InlineData("undetermined", "alice@contoso.test's eligibility check reads Undetermined, and only an eligible mailbox can be migrated; nothing was created.")]
-    [InlineData("no ticket", "A ticket number is required; nothing was created.")]
+    [InlineData("no ticket", "Ticket number is required; nothing was created.")]
     public async Task ASingleCreateGuard_SaysWhyNothingWasCreated(string how, string expected)
     {
         var page = Page(deny: null);
@@ -195,7 +195,7 @@ public sealed class MigrationDenialTests : IDisposable
     [Theory]
     [InlineData("no check", "No eligibility check of a file has been run; nothing was created.")]
     [InlineData("none eligible", "No mailbox in the checked file is eligible; nothing was created.")]
-    [InlineData("no ticket", "A ticket number is required; nothing was created.")]
+    [InlineData("no ticket", "Ticket number is required; nothing was created.")]
     public async Task ABulkCreateGuard_SaysWhyNothingWasCreated(string how, string expected)
     {
         var page = Page(deny: null);
@@ -379,7 +379,7 @@ public sealed class MigrationDenialTests : IDisposable
 
         Assert.False(await RunHandler(page, handler, ticket));
 
-        var expected = $"Ticket validation failed: {TicketGate.RequiredMessage}; nothing was done.";
+        var expected = $"{TicketGate.RequiredMessage}; nothing was done.";
         var shown = Assert.IsType<PermissionResult>(Field("batchActionResult").GetValue(page));
         Assert.Equal((false, expected), (shown.Success, shown.Message));
         Assert.Equal(expected, OneTicketRefusal().GetProperty("error").GetString() + "; nothing was done.");
@@ -395,7 +395,7 @@ public sealed class MigrationDenialTests : IDisposable
     {
         var page = Page(deny: null);
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        Set(page, "ServiceNow", serviceNow);
+        Set(page, "Tickets", new TicketGate(serviceNow));
 
         Assert.False(await RunHandler(page, handler, Ticket));
 
@@ -427,7 +427,7 @@ public sealed class MigrationDenialTests : IDisposable
     {
         var page = Page(deny: null);
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        Set(page, "ServiceNow", serviceNow);
+        Set(page, "Tickets", new TicketGate(serviceNow));
         typeof(ExchangeAdminWeb.Components.Pages.Migration).GetMethod("CompleteBatch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(page, [Batch]);
         Field("pendingActionTicket").SetValue(page, TicketPresenceTests.WithZeroWidthSpace(Ticket));

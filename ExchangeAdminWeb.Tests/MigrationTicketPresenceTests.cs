@@ -11,7 +11,7 @@ namespace ExchangeAdminWeb.Tests;
 /// </summary>
 public class MigrationTicketPresenceTests
 {
-    private const string Required = "A ticket number is required; nothing was created.";
+    private const string Required = "Ticket number is required; nothing was created.";
 
     private static MigrationEligibilityResult Eligible() =>
         new() { EmailAddress = "jo.doe@contoso.com", Status = MigrationStatus.Eligible };

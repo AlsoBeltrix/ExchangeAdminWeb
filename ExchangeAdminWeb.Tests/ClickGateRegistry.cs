@@ -238,14 +238,14 @@ public static class ClickGateRegistry
             new DomSyncedControl("@bind=\"singleEmail\"", "input", "disabled=\"@isLoading\""),
             new DomSyncedControl("@bind=\"singleMigrationDirection\"", "select",
                 "disabled=\"@isLoading\""),
-            new DomSyncedControl("@bind=\"singleTicketNumber\"", "input", "disabled=\"@isLoading\""),
+            new DomSyncedControl("@bind-Value=\"singleTicketNumber\"", "TicketBox", "disabled=\"@isLoading\""),
             new DomSyncedControl("@bind=\"singleBatchName\"", "input", "disabled=\"@isCreating\""),
             new DomSyncedControl("@bind=\"singleAutoStart\"", "input", "disabled=\"@isCreating\""),
             new DomSyncedControl("@bind=\"singleAutoComplete\"", "input", "disabled=\"@isCreating\""),
             new DomSyncedControl("OnChange=\"HandleCsvUpload\"", "InputFile",
                 "disabled=\"@isLoading\""),
             new DomSyncedControl("@bind=\"migrationDirection\"", "select", "disabled=\"@isLoading\""),
-            new DomSyncedControl("@bind=\"bulkTicketNumber\"", "input", "disabled=\"@isLoading\""),
+            new DomSyncedControl("@bind-Value=\"bulkTicketNumber\"", "TicketBox", "disabled=\"@isLoading\""),
             new DomSyncedControl("@bind=\"bulkBatchName\"", "input", "disabled=\"@isCreating\""),
             new DomSyncedControl("@bind=\"bulkAutoStart\"", "input", "disabled=\"@isCreating\""),
             new DomSyncedControl("@bind=\"bulkAutoComplete\"", "input", "disabled=\"@isCreating\""),
@@ -267,7 +267,7 @@ public static class ClickGateRegistry
             // button's own emptiness clause, which a field cannot apply to itself.
             new DomSyncedControl("placeholder=\"Search batch or user email...\"", "input",
                 "disabled=\"@IsBusy\""),
-            new DomSyncedControl("placeholder=\"Ticket # (required)\"", "input",
+            new DomSyncedControl("placeholder=\"Ticket # (required)\"", "TicketBox",
                 "disabled=\"@IsBusy\""),
 
             // S2. The batch pane's sort control, which replaced seven clickable table headers.
@@ -391,7 +391,7 @@ public static class ClickGateRegistry
                 + "the first races it and the later reply wins",
                 GatedTwinButton: "@onclick=\"SearchUser\""),
 
-            new KeyboardPath("placeholder=\"Ticket # (required)\"", "input",
+            new KeyboardPath("placeholder=\"Ticket # (required)\"", "TicketBox",
                 "keydown", "HandleConfirmKeyDown", "ConfirmPendingAction",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBusy\"",
                 "Enter EXECUTES the staged action - a batch start, stop or remove, the destructive "
