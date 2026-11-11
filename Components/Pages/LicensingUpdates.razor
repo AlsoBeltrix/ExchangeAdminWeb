@@ -382,7 +382,7 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "LicensingUpdates_Update", "LicensingUpdates",
                         $"(bulk) {preview.Rows.Count} rows", false, ticket, operationResult.Value.message,
-                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
                 }
                 catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the ticket refusal of a licensing apply"); }
                 return;

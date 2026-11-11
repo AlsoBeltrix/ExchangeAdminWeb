@@ -385,7 +385,7 @@
                     Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",
                         "BlockedSenders", address, success: false, ticketNumber: ticket,
                         errorDetail: ticketRefusal,
-                        extra: new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                        extra: SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
                 }
                 catch (Exception ex)
                 {

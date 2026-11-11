@@ -699,7 +699,7 @@ public sealed class ModuleCatalog
             // by its on-premises SID (ppi S3).
             // 1.1.5: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.1.6: Check Status - a reported time of Kind Local (what the remoting deserializer makes of a time with an offset) is shown as the instant it names; only one that names no zone reads "(time zone not reported)" (sweep-f item 26).
-            Version = "1.1.9",
+            Version = "1.1.10",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -735,7 +735,7 @@ public sealed class ModuleCatalog
             // Exchange Online call claims the send stops that call from sending - each filed Cancelled, nothing changed
             // (kd-76). A cancel after the send still leaves the outcome Undetermined.
             // 1.5.4: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.5.6",
+            Version = "1.5.7",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1029,7 +1029,7 @@ public sealed class ModuleCatalog
             // 1.6.1: the UPN box binds on input, so Enter lists the user it shows rather than the one it held
             // before, and a second submit during a listing is ignored (kd-72).
             // 1.6.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "1.6.7",
+            Version = "1.6.8",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -1440,7 +1440,7 @@ public sealed class ModuleCatalog
             // it refused and that nothing was attempted, as authorize already did (kd-49).
             // 1.9.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.9.2: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.9.4",
+            Version = "1.9.5",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -1703,7 +1703,7 @@ public sealed class ModuleCatalog
             // 1.1.7: a second click on Apply during an apply is ignored, so a double click no longer runs a second bulk
             // licence change over the same rows (kd-74).
             // 1.1.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.1.11",
+            Version = "1.1.12",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",

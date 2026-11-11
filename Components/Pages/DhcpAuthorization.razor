@@ -307,7 +307,7 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
                         ticket, ticketRefusal,
-                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
                 }
                 catch (Exception auditEx)
                 {
@@ -428,7 +428,7 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
                         $"{server.DnsName} ({server.IpAddress})", false, ticket, ticketRefusal,
-                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
                 }
                 catch (Exception auditEx)
                 {

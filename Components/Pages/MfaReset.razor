@@ -352,7 +352,7 @@
                 result = new MfaResetResult { Success = false, Message = ticketRefusal };
                 Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
                     errorDetail: ticketRefusal,
-                    extra: new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                    extra: SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
                 return;
             }
 
