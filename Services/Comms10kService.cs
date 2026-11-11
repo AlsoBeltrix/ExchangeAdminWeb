@@ -98,7 +98,7 @@ public class Comms10kService
         ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
         InvokeAndClear(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
         return ReadMemberDns(ps, credential);
     }
@@ -190,7 +190,7 @@ public class Comms10kService
         ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
         InvokeAndClear(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var props = new[] { "sAMAccountName", "mail", "DisplayName" };
 
         foreach (var batch in Comms10kMemberResolver.Batch(distinguishedNames))
@@ -324,7 +324,7 @@ public class Comms10kService
         ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
         InvokeAndClear(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         return ReadAddressCandidates(ps, credential, addresses);
     }
 
@@ -467,7 +467,7 @@ public class Comms10kService
             ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
             InvokeAndClear(ps);
 
-            var credential = CreateCredential(creds.username, creds.password, creds.domain);
+            var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
             // Re-read by objectGUID. The Constitution requires a re-read before write where
             // practical, and here it is one cheap query that also proves the object still exists. It
@@ -803,18 +803,9 @@ public class Comms10kService
         ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
         InvokeAndClear(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
         return ReadTargetByGuid(ps, credential, TargetGroupGuid);
-    }
-
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 }
 

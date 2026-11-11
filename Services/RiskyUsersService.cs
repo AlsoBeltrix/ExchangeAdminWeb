@@ -13,16 +13,14 @@ namespace ExchangeAdminWeb.Services;
 public sealed class RiskyUsersService
 {
     private readonly ModuleConfigService? _moduleConfig;
-    private readonly DelineaService? _delineaService;
-    private readonly IHttpClientFactory? _httpClientFactory;
+    private readonly GraphClientFactory? _graphClients;
     private readonly Func<Task<GraphTokenClient?>> _graphClientFactory;
 
-    public RiskyUsersService(ModuleConfigService moduleConfig, DelineaService delineaService, IHttpClientFactory httpClientFactory)
+    public RiskyUsersService(ModuleConfigService moduleConfig, GraphClientFactory graphClients)
     {
         _moduleConfig = moduleConfig;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
-        _graphClientFactory = GetGraphClientAsync;
+        _graphClients = graphClients;
+        _graphClientFactory = async () => (await graphClients.GetClientAsync("RiskyUsers")).Client;
     }
 
     /// <summary>
@@ -36,36 +34,7 @@ public sealed class RiskyUsersService
         _graphClientFactory = graphClientFactory;
     }
 
-    private async Task<GraphTokenClient?> GetGraphClientAsync()
-    {
-        if (_moduleConfig == null || _delineaService == null || _httpClientFactory == null)
-            return null;
-
-        var secretIdStr = _moduleConfig.GetValue("RiskyUsers", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            return null;
-
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        if (fields == null) return null;
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            return null;
-
-        return new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
-    }
-
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig?.GetValue("RiskyUsers", "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _graphClients?.IsConfigured("RiskyUsers") ?? false;
 
     private const string RiskyUsersEndpoint = "/identityProtection/riskyUsers";
     private const string SelectFields = "id,isDeleted,isProcessing,riskLastUpdatedDateTime,riskLevel,riskState,riskDetail,userDisplayName,userPrincipalName";

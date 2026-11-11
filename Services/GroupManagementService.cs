@@ -119,7 +119,7 @@ public class GroupManagementService
 
             ActiveDirectoryModuleImport.Import(ps);
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             // The term is a value in an LDAP filter, escaped: it is matched as typed, and a * in it is
             // a character, not a wildcard.
             var escaped = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(searchTerm);
@@ -293,7 +293,7 @@ public class GroupManagementService
 
                 ActiveDirectoryModuleImport.Import(ps);
 
-                var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+                var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
 
                 // -Identity with the DN, not a filter: the DN is already unambiguous and
                 // crosses domains without needing the global catalog.
@@ -402,7 +402,7 @@ public class GroupManagementService
 
             ActiveDirectoryModuleImport.Import(ps);
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             // fsr-1: a DN identity (the search row) is used as-is - the name resolver is
             // local-domain-bound and would return the local namesake for a foreign group.
             var resolvedDn = ServerFromDn(groupIdentity) is not null
@@ -684,7 +684,7 @@ public class GroupManagementService
 
             ActiveDirectoryModuleImport.Import(ps);
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             // pgwt T2: the DN comes from the SAME snapshot the target gate cleared.
             var resolvedGroupDn = resolvedGroup.Principal!.DistinguishedName!;
             var candidateDn = resolvedMember.Principal!.DistinguishedName!;
@@ -858,7 +858,7 @@ public class GroupManagementService
 
             ActiveDirectoryModuleImport.Import(ps);
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             // pgwt T2: the DN comes from the SAME snapshot the target gate cleared.
             var resolvedGroupDn = resolvedGroup.Principal!.DistinguishedName!;
             var memberDnResolved = resolvedMember.Principal!.DistinguishedName!;
@@ -961,7 +961,7 @@ public class GroupManagementService
 
         ActiveDirectoryModuleImport.Import(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var catalog = ResolveSearchGlobalCatalog(ps, credential);
         var props = new[] { "Name", "DisplayName", "UserPrincipalName", "SamAccountName", "mail", "DistinguishedName", "ObjectGUID" };
 
@@ -1177,7 +1177,7 @@ public class GroupManagementService
 
         ActiveDirectoryModuleImport.Import(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var props = new[] { "DisplayName", "UserPrincipalName", "SamAccountName", "mail", "DistinguishedName", "ObjectGUID", "objectSid" };
 
         PSObject? obj;
@@ -1391,7 +1391,7 @@ public class GroupManagementService
 
         ActiveDirectoryModuleImport.Import(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
         // fsr-1: an identity that IS a DN (the search row's Identity) resolves exactly, by
         // -Identity routed to the DN's owning domain. The candidate loop below matches
@@ -1561,15 +1561,6 @@ public class GroupManagementService
 
         var tried = string.Join(", ", candidates);
         throw new InvalidOperationException($"AD group not found. Tried: {tried}");
-    }
-
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 }
 

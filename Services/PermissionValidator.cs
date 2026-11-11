@@ -1252,7 +1252,7 @@ public class PermissionValidator
         if (secret is not { } found || string.IsNullOrWhiteSpace(found.username) || string.IsNullOrEmpty(found.password))
             return (null, DirectoryReadCredentialNotRetrieved);
 
-        return (CreateCredential(found.username, found.password, found.domain), null);
+        return (VaultCredential.ToPSCredential(found.username, found.password, found.domain), null);
     }
 
     /// <summary>The directory-read secret for <paramref name="secretId"/>, from the secret store (aud-a60).</summary>
@@ -1262,15 +1262,6 @@ public class PermissionValidator
         var store = scope.ServiceProvider.GetService<DelineaService>()
             ?? throw new InvalidOperationException("no secret store is registered");
         return await store.GetCredentialsBySecretIdAsync(secretId);
-    }
-
-    // The protected-principal check's form of the account: DOMAIN\name unless the secret names it qualified already.
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@') ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 
     // The sign-in's UPN claim, as EstablishOperator reads it: the UPN claim type, else preferred_username.

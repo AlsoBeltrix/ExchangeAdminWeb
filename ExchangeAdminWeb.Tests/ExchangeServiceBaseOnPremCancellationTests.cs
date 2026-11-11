@@ -199,6 +199,18 @@ public sealed class ExchangeServiceBaseOnPremCancellationTests : IDisposable
         Assert.Equal("stand-in-remote-session", session.PowerShell.Runspace.SessionStateProxy.GetVariable("onpremSession")?.ToString());
     }
 
+    // The real ConnectOnPrem opens the session as the account the secret names, qualified with the secret's domain.
+    [Fact]
+    public void AConnect_OpensTheSessionAsTheSecretsAccountInItsDomain()
+    {
+        var service = Service();
+        using var session = new ConnectSession(failures: 0);
+
+        service.RealConnect(session.PowerShell, CancellationToken.None);
+
+        Assert.Equal(@"CONTOSO\svc-lookup", Assert.Single(session.ConnectedAs));
+    }
+
     // ---- between the reads ---------------------------------------------------------------------------------------------
 
     // Cancelled as the session opens - the connect has run to its end - each read ends before its first command is sent.
@@ -374,6 +386,7 @@ public sealed class ExchangeServiceBaseOnPremCancellationTests : IDisposable
             _runspace = RunspaceFactory.CreateRunspace();
             _runspace.Open();
             _runspace.SessionStateProxy.SetVariable("connectCalls", Calls);
+            _runspace.SessionStateProxy.SetVariable("connectedAs", ConnectedAs);
             _runspace.SessionStateProxy.SetVariable("failuresLeft", new int[] { failures });
             _runspace.SessionStateProxy.SetVariable("connect", this);
             using (var init = PowerShell.Create())
@@ -384,6 +397,7 @@ public sealed class ExchangeServiceBaseOnPremCancellationTests : IDisposable
                     function global:New-PSSession {
                         [CmdletBinding()] param($ConfigurationName, $ConnectionUri, $Authentication, $Credential, $SessionOption)
                         [void]$global:connectCalls.Add('New-PSSession')
+                        [void]$global:connectedAs.Add($Credential.UserName)
                         if ($global:failuresLeft[0] -gt 0) {
                             $global:failuresLeft[0]--
                             $global:connect.FirstFailure()
@@ -399,6 +413,9 @@ public sealed class ExchangeServiceBaseOnPremCancellationTests : IDisposable
         }
 
         public ArrayList Calls { get; } = ArrayList.Synchronized(new ArrayList());
+
+        /// <summary>The account each New-PSSession was given, in order.</summary>
+        public ArrayList ConnectedAs { get; } = ArrayList.Synchronized(new ArrayList());
 
         public PowerShell PowerShell { get; }
 

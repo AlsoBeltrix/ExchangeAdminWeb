@@ -13,9 +13,7 @@ namespace ExchangeAdminWeb.Services;
 /// </summary>
 public sealed class ServiceHealthService
 {
-    private readonly ModuleConfigService? _moduleConfig;
-    private readonly DelineaService? _delineaService;
-    private readonly IHttpClientFactory? _httpClientFactory;
+    private readonly GraphClientFactory? _graphClients;
     private readonly Func<Task<GraphTokenClient?>> _graphClientFactory;
 
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
@@ -27,12 +25,10 @@ public sealed class ServiceHealthService
     /// </summary>
     internal const int CacheTtlSeconds = 600;
 
-    public ServiceHealthService(ModuleConfigService moduleConfig, DelineaService delineaService, IHttpClientFactory httpClientFactory)
+    public ServiceHealthService(GraphClientFactory graphClients)
     {
-        _moduleConfig = moduleConfig;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
-        _graphClientFactory = GetGraphClientAsync;
+        _graphClients = graphClients;
+        _graphClientFactory = async () => (await graphClients.GetClientAsync("ServiceHealth")).ClientOrThrow("Service Health");
     }
 
     /// <summary>
@@ -45,37 +41,7 @@ public sealed class ServiceHealthService
         _graphClientFactory = graphClientFactory;
     }
 
-    private async Task<GraphTokenClient?> GetGraphClientAsync()
-    {
-        if (_moduleConfig == null || _delineaService == null || _httpClientFactory == null)
-            return null;
-
-        var secretIdStr = _moduleConfig.GetValue("ServiceHealth", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            throw new InvalidOperationException("Service Health is not configured. Set Graph App Delinea Secret ID in Module Config.");
-
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        if (fields == null)
-            throw new InvalidOperationException($"Cannot retrieve Service Health Graph app secret {secretId} from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.");
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            throw new InvalidOperationException("Graph API credentials incomplete in Secret Server.");
-
-        return new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
-    }
-
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig?.GetValue("ServiceHealth", "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _graphClients?.IsConfigured("ServiceHealth") ?? false;
 
     private const string HealthOverviewsEndpoint = "/admin/serviceAnnouncement/healthOverviews";
     private const string IssuesEndpoint = "/admin/serviceAnnouncement/issues?$filter=isResolved%20eq%20false";

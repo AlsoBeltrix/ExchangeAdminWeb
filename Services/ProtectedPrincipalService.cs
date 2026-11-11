@@ -630,7 +630,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                         try
                         {
                             var directory = new PowerShellProtectedGroupDirectory(
-                                session.PowerShell, CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
+                                session.PowerShell, VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
                             var (matches, incomplete) = ProtectedOuMembership.Evaluate(ouIds, targetDn, directory, _logger);
                             if (incomplete)
                                 session.Fail();
@@ -1425,7 +1425,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         try
         {
             var directory = new PowerShellProtectedGroupDirectory(
-                session.PowerShell, CreateCredential(username, password, domain), Volatile.Read(ref _globalCatalog));
+                session.PowerShell, VaultCredential.ToPSCredential(username, password, domain), Volatile.Read(ref _globalCatalog));
             var found = directory.FindObjectsBySidAtCatalog(sid);
             Volatile.Write(ref _globalCatalog, directory.KnownGlobalCatalog);
             return found;
@@ -1476,7 +1476,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                     {
                         using var session = DirectorySessions.Lease(SessionWait);
                         var directory = new VerifySessionDirectory(new PowerShellProtectedGroupDirectory(
-                            session.PowerShell, CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain),
+                            session.PowerShell, VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain),
                             Volatile.Read(ref _globalCatalog)));
                         try
                         {
@@ -1663,7 +1663,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         using var session = DirectorySessions.Lease(SessionWait);
         var ps = session.PowerShell;
 
-        var credential = CreateCredential(username, password, domain);
+        var credential = VaultCredential.ToPSCredential(username, password, domain);
         var escaped = EscapeLdapFilter(identity);
         var filter = $"(|(userPrincipalName={escaped})(mail={escaped})(sAMAccountName={escaped}))";
 
@@ -2374,7 +2374,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     {
         var matches = new List<string>();
 
-        var credential = CreateCredential(username, password, domain);
+        var credential = VaultCredential.ToPSCredential(username, password, domain);
 
         string? targetDn = target.DistinguishedName;
         if (string.IsNullOrEmpty(targetDn) && !string.IsNullOrEmpty(target.SamAccountName))
@@ -2543,15 +2543,6 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             }
         }
         return sb.ToString();
-    }
-
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 
     private sealed class ProtectedPrincipalsFileWrapper

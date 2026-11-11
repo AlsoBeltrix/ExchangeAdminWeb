@@ -116,7 +116,7 @@ public sealed class GraphPagingTruncationTests : IDisposable
             extendedLog, trace, _ => ("api-user", "api-key"));
 
         return new NamedLocationsService(
-            Substitute.For<ILogger<NamedLocationsService>>(), moduleConfig, delinea, factory);
+            Substitute.For<ILogger<NamedLocationsService>>(), new GraphClientFactory(moduleConfig, delinea, factory));
     }
 
     [Fact]

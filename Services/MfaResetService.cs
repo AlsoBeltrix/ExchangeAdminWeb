@@ -5,45 +5,17 @@ namespace ExchangeAdminWeb.Services;
 public class MfaResetService
 {
     private readonly ILogger<MfaResetService> _logger;
-    private readonly ModuleConfigService _moduleConfig;
-    private readonly DelineaService _delineaService;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly GraphClientFactory _graphClients;
 
-    public MfaResetService(ILogger<MfaResetService> logger, ModuleConfigService moduleConfig, DelineaService delineaService, IHttpClientFactory httpClientFactory)
+    public MfaResetService(ILogger<MfaResetService> logger, GraphClientFactory graphClients)
     {
         _logger = logger;
-        _moduleConfig = moduleConfig;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
+        _graphClients = graphClients;
     }
 
-    private async Task<GraphTokenClient?> GetGraphClientAsync()
-    {
-        var secretIdStr = _moduleConfig.GetValue("MfaReset", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            return null;
+    private async Task<GraphTokenClient?> GetGraphClientAsync() => (await _graphClients.GetClientAsync("MfaReset")).Client;
 
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        if (fields == null) return null;
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            return null;
-
-        return new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
-    }
-
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig.GetValue("MfaReset", "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _graphClients.IsConfigured("MfaReset");
 
     public async Task<List<AuthMethod>> GetUserMethodsAsync(string userPrincipalName)
     {

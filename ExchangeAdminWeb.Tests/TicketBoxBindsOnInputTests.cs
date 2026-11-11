@@ -180,7 +180,7 @@ public sealed class TicketBoxBindsOnInputTests
         var extendedLog = new ExtendedLogService(
             config, env, TestConfigStore.CreateAppSettings(root), NullLogger<ExtendedLogService>.Instance);
         var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, extendedLog, trace);
-        return new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, moduleConfig, delinea, http);
+        return new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, new GraphClientFactory(moduleConfig, delinea, http));
     }
 
     // ---- the pages, drawing nothing for the renderer and their real markup on request ----

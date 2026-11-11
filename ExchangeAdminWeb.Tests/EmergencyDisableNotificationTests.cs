@@ -337,8 +337,7 @@ public class EmergencyDisableNotificationTests : IDisposable
             operationTrace,
             audit,
             _email,
-            delinea,
-            httpClientFactory,
+            new GraphClientFactory(moduleConfig, delinea, httpClientFactory),
             config,
             Substitute.For<ILogger<EmergencyDisableService>>());
     }

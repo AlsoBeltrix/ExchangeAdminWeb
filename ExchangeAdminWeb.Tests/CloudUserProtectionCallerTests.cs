@@ -472,7 +472,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
     // ----- fixtures -----
 
     private M365GroupManagementService M365(StandInGraph graph) =>
-        new(_moduleConfig, _delinea, _http, _protection, _servicers, NullLogger<M365GroupManagementService>.Instance)
+        new(new GraphClientFactory(_moduleConfig, _delinea, _http), _protection, _servicers, NullLogger<M365GroupManagementService>.Instance)
         {
             GraphClientForTests = () => new GraphTokenClient("tenant", "client", "secret", new HttpClient(graph, disposeHandler: false)),
         };
@@ -481,7 +481,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
     {
         var page = new Components.Pages.MfaReset();
         InjectCommon(page);
-        Inject(page, "MfaService", new MfaResetService(NullLogger<MfaResetService>.Instance, _moduleConfig, _delinea, _http));
+        Inject(page, "MfaService", new MfaResetService(NullLogger<MfaResetService>.Instance, new GraphClientFactory(_moduleConfig, _delinea, _http)));
         SetField(page, "listedUpn", FarUpn);
         SetField(page, "ticketNumber", "INC0042");
         SetField(page, "resetConfirmPending", true);

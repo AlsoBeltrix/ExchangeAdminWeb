@@ -1189,7 +1189,7 @@ public class ADAttributeEditorService
 
         ActiveDirectoryModuleImport.Import(ps);
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var searchBases = GetConfiguredSearchBases();
 
         var escaped = ProtectedPrincipalService.EscapeLdapFilter(identity);
@@ -1376,7 +1376,7 @@ public class ADAttributeEditorService
 
             ActiveDirectoryModuleImport.Import(ps);
 
-            credential = CreateCredential(creds.username, creds.password, creds.domain);
+            credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
             (server, schemaContext, pinned) = PinDomainController(ps, server, credential, target.UserPrincipalName);
 
@@ -2397,15 +2397,6 @@ public class ADAttributeEditorService
         foreach (var attr in allowlist)
             props.Add(attr.Name);
         return props.ToArray();
-    }
-
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 
     private sealed class AttributeAllowlistFile

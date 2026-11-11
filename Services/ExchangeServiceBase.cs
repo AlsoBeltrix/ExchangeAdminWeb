@@ -691,16 +691,7 @@ public abstract class ExchangeServiceBase
     // None, the default, connects as before.
     protected virtual void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
     {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username
-            : $"{domain}\\{username}";
-
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password)
-            securePassword.AppendChar(c);
-        securePassword.MakeReadOnly();
-
-        var credential = new PSCredential(fullUsername, securePassword);
+        var credential = VaultCredential.ToPSCredential(username, password, domain);
 
         for (int attempt = 1; attempt <= maxRetries; attempt++)
         {

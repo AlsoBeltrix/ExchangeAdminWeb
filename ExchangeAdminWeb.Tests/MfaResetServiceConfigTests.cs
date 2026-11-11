@@ -70,6 +70,6 @@ public class MfaResetServiceConfigTests
         var extendedLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(contentRoot), Substitute.For<ILogger<ExtendedLogService>>());
         var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
 
-        return new MfaResetService(Substitute.For<ILogger<MfaResetService>>(), moduleConfig, delinea, httpClientFactory);
+        return new MfaResetService(Substitute.For<ILogger<MfaResetService>>(), new GraphClientFactory(moduleConfig, delinea, httpClientFactory));
     }
 }
