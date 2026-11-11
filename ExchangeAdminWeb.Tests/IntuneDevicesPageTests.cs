@@ -217,7 +217,7 @@ public class IntuneDevicesPageTests
     [Fact]
     public void IntuneDevices_ExecuteAction_DeviceWithNoPrimaryUserIsDeterminateNotFailClosed()
     {
-        // T4 / AC10: an empty userPrincipalName on a SUCCESSFULLY read device (shared, kiosk, or
+        // T4 / AC10: no user id and an empty userPrincipalName on a SUCCESSFULLY read device (shared, kiosk, or
         // Autopilot pre-provisioned) is a determinate answer - there is no principal to protect - so
         // the action proceeds. Get it wrong in this direction and every shared device is stranded.
         // Anchored on the CODE view (prog-8 sweep): "else" is an ordinary English word and
@@ -230,7 +230,7 @@ public class IntuneDevicesPageTests
         var code = ProgressScan.CodeView(body);
         var gate = code[..WriteIndex(body)];
 
-        var emptyUpnBranch = gate.IndexOf("if (string.IsNullOrWhiteSpace(upn))", StringComparison.Ordinal);
+        var emptyUpnBranch = gate.IndexOf("if (userId is null && string.IsNullOrWhiteSpace(upn))", StringComparison.Ordinal);
         Assert.True(emptyUpnBranch >= 0, "the no-primary-user case is no longer handled explicitly.");
 
         // The branch logs and proceeds; it must not refuse, or shared devices become unactionable.

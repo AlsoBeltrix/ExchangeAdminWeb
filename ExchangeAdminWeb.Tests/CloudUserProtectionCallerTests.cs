@@ -220,6 +220,97 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         Assert.Equal("Protection check unavailable for the device's primary user. - blocked", RefusalError());
     }
 
+    // ----- Intune Devices: which user, if any, the device names -----
+
+    private const string NoUserId = "00000000-0000-0000-0000-000000000000";
+
+    /// <summary>Runs Retire on a device whose primary user is listed as given; returns the page and how often the write was reached.</summary>
+    private async Task<(Components.Pages.IntuneDevices Page, IntuneDevice Device, int Writes)> RetireDeviceOf(string userId, string upn)
+    {
+        var writes = 0;
+        var page = new Components.Pages.IntuneDevices();
+        InjectCommon(page);
+        Inject(page, "IntuneDeviceService", new IntuneDeviceService(() =>
+        {
+            Interlocked.Increment(ref writes);
+            return Task.FromResult<GraphTokenClient?>(null);
+        }));
+        var device = new IntuneDevice
+        {
+            Id = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+            DeviceName = "LAPTOP-0042",
+            UserPrincipalName = upn,
+            UserId = userId,
+        };
+        page.GetType().GetMethod("BeginAction", PrivateInstance)!.Invoke(page, [device, IntuneDeviceAction.Retire]);
+        SetField(page, "actionTicket", "INC0042");
+
+        await (Task)page.GetType().GetMethod("ExecuteActionAsync", PrivateInstance)!.Invoke(page, [device, IntuneDeviceAction.Retire])!;
+
+        return (page, device, writes);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task IntuneDevices_AUserIdWithNoUpnListed_IsStillChecked_AndTheProtectedUserIsRefused_BeforeTheWrite(string upn)
+    {
+        var (page, device, writes) = await RetireDeviceOf(FarObjectId, upn);
+
+        Assert.Equal(0, writes);
+        Assert.StartsWith("The primary user of this device is a protected principal.", Outcome(page, "deviceOutcomes", device.Id));
+        Assert.Equal($"Protected principal - matched rules: User:{FarUpn}", RefusalError());
+    }
+
+    [Fact]
+    public async Task IntuneDevices_ACloudOnlyUserIdWithNoUpnListed_IsCheckedByTheUpnGraphGives()
+    {
+        const string cloud = "cloud@contoso.test";
+        _h.GraphSids[FarObjectId] = null;
+        _h.GraphSyncFlags[FarObjectId] = false;
+        _h.GraphUpns[FarObjectId] = cloud;
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["ExcludedUsers"] = cloud });
+
+        var (page, device, writes) = await RetireDeviceOf(FarObjectId, "");
+
+        Assert.Equal(0, writes);
+        Assert.StartsWith("The primary user of this device is a protected principal.", Outcome(page, "deviceOutcomes", device.Id));
+    }
+
+    [Fact]
+    public async Task IntuneDevices_AUserIdThatIsNoGuid_WithNoUpnListed_RefusesAsUnavailable_BeforeTheWrite()
+    {
+        var (page, device, writes) = await RetireDeviceOf("not-a-guid", "");
+
+        Assert.Equal(0, writes);
+        Assert.Equal("Protection check unavailable for the device's primary user.", Outcome(page, "deviceOutcomes", device.Id));
+    }
+
+    [Theory]
+    [InlineData(NoUserId)]
+    [InlineData("")]
+    public async Task IntuneDevices_NoUserId_WithAUpnListed_ChecksTheUserByThatUpn_AndRefusesTheProtectedOne(string userId)
+    {
+        _h.GraphUsersByUpn[FarUpn] = FarObjectId;
+
+        var (page, device, writes) = await RetireDeviceOf(userId, FarUpn);
+
+        Assert.Equal(0, writes);
+        Assert.StartsWith("The primary user of this device is a protected principal.", Outcome(page, "deviceOutcomes", device.Id));
+        Assert.Equal($"Protected principal - matched rules: User:{FarUpn}", RefusalError());
+    }
+
+    [Theory]
+    [InlineData(NoUserId)]
+    [InlineData("")]
+    public async Task IntuneDevices_NoUserIdAndNoUpn_IsADeviceWithNoPrimaryUser_AndProceedsToTheWrite_AskingNothing(string userId)
+    {
+        var (_, _, writes) = await RetireDeviceOf(userId, "");
+
+        Assert.Equal(1, writes);
+        Assert.Equal(0, _h.GraphSidReads);
+    }
+
     // ----- Microsoft 365 groups -----
 
     [Fact]

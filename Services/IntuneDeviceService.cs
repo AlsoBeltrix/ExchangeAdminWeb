@@ -427,7 +427,15 @@ public sealed class IntuneDeviceService
     /// (AC24). A value that is not a GUID is refused for the same fail-closed reason.
     /// </summary>
     internal static bool IsUsableEntraDeviceId(string? azureAdDeviceId) =>
-        Guid.TryParse((azureAdDeviceId ?? "").Trim(), out var parsed) && parsed != Guid.Empty;
+        !IsUnsetEntraId(azureAdDeviceId) && Guid.TryParse(azureAdDeviceId!.Trim(), out _);
+
+    /// <summary>
+    /// Whether a managedDevice's Entra id property - its azureADDeviceId, its primary user's userId - names nothing: Intune
+    /// leaves it absent, empty, or as the all-zero GUID. A value that is neither unset nor a GUID is not "none"; it is
+    /// unreadable, and its caller refuses it.
+    /// </summary>
+    internal static bool IsUnsetEntraId(string? id) =>
+        string.IsNullOrWhiteSpace(id) || (Guid.TryParse(id.Trim(), out var parsed) && parsed == Guid.Empty);
 
     /// <summary>
     /// Removes one device's Entra ID device object (S5 / D3), behind IntuneDevicesEntraDelete and
