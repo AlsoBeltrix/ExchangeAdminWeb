@@ -74,7 +74,7 @@ public class OperationTraceService
             Actor: SamName(actor),
             IpAddress: ipAddress,
             Target: string.IsNullOrWhiteSpace(target) ? null : target,
-            Ticket: TicketGate.Sanitize(ticket) is { Length: > 0 } recorded ? recorded : null, // decision 2026-11-09: sanitized as the audit row records it
+            Ticket: TicketGate.Sanitize(ticket) is { Length: > 0 } recorded ? recorded : null, // sanitized, as the audit row records it
             Started: Stopwatch.StartNew(),
             PriorContext: parent);
 

@@ -4,7 +4,7 @@ using ExchangeAdminWeb.Services;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// kd-45. The two create refusals judge the ticket by the shared <see cref="TicketGate"/> rule, so a
+/// The two create refusals judge the ticket by the shared <see cref="TicketGate"/> rule, so a
 /// ticket made only of control or zero-width characters is refused as a blank one is. It used to pass
 /// <c>IsNullOrWhiteSpace</c>, and nothing downstream asks again: Migration records the ticket and never
 /// validates it (plan D2), so this check is the whole of the requirement.

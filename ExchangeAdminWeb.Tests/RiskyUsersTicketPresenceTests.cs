@@ -16,7 +16,7 @@ using Page = ExchangeAdminWeb.Components.Pages.RiskyUsers;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// kd-45. A remediation's ticket presence is the shared <see cref="TicketGate"/> rule, so a ticket made
+/// A remediation's ticket presence is the shared <see cref="TicketGate"/> rule, so a ticket made
 /// only of control or zero-width characters is refused as a blank one is - it used to pass
 /// <c>IsNullOrWhiteSpace</c> and then the dormant ServiceNow client, and reach Graph.
 /// </summary>

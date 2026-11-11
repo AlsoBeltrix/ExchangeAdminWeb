@@ -31,7 +31,7 @@ public sealed class AccountLockoutRemediationTests
         Assert.True(permission.FailClosed);
     }
 
-    // rev-j1: both execute buttons are enabled by the rule of the check behind them - TicketGate, on the ticket
+    // Both execute buttons are enabled by the rule of the check behind them - TicketGate, on the ticket
     // sanitized - so a ticket of only a zero-width space leaves them disabled, and one carrying a zero-width space inside
     // a real ticket enables them (it is recorded as "INC0042").
     [Theory]

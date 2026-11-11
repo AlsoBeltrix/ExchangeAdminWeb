@@ -188,7 +188,7 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
         AssertTarget(write, row);
 
         // A blank ticket is recorded as none: the writer leaves a null field out of the row.
-        if (TicketGate.Sanitize(ticket).Length == 0) // decision 2026-11-09: recorded sanitized; nothing left is recorded as none
+        if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none
             Assert.False(row.TryGetProperty("ticket", out var recorded) && recorded.ValueKind != JsonValueKind.Null);
         else
             Assert.Equal(TicketGate.Sanitize(ticket), row.GetProperty("ticket").GetString());
