@@ -125,21 +125,7 @@ public sealed class TicketGate
         return RequiredMessage;
     }
 
-    /// <summary>
-    /// <see cref="Problem"/> in a caller's own words: null when present, <paramref name="whenMissing"/> when no visible
-    /// ticket was given - for the checks that refuse a missing ticket in words of their own.
-    /// </summary>
-    public static string? Describe(string? ticket, string whenMissing) => Problem(ticket) is null ? null : whenMissing;
-
     private static bool DrawsNothingAlone(UnicodeCategory category) => category is
         UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or
         UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse;
-
-    /// <summary>
-    /// The refusal for a missing ticket, as a ServiceNow result, or null when one was given - for the
-    /// pages whose check is <c>Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket)</c>, with
-    /// <c>ticket</c> already <see cref="Sanitize"/>d.
-    /// </summary>
-    public static TicketValidationResult? Refusal(string? ticket) =>
-        Problem(ticket) is { } problem ? new TicketValidationResult { IsValid = false, Message = problem } : null;
 }

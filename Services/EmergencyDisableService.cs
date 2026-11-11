@@ -184,9 +184,8 @@ public class EmergencyDisableService
 
         var steps = new List<DisableStepResult>();
 
-        if (!TicketGate.IsPresent(ticket))
+        if (TicketGate.Problem(ticket) is { } ticketRefusal)
         {
-            const string ticketRefusal = "Ticket number is required for emergency disable operations.";
             _operationTrace.Step("TicketValidation", "Failed");
             steps.Add(new DisableStepResult("TicketValidation", "FAILED", ticketRefusal));
             opScope.Complete(false, ticketRefusal);

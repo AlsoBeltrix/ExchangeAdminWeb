@@ -52,8 +52,8 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label mb-1" for="ticketNumber">Ticket (required)</label>
-                    <input id="ticketNumber" class="form-control" @bind="ticketNumber"
-                           @bind:event="oninput" @onkeydown="OnSearchKeyDown"
+                    <TicketBox id="ticketNumber" class="form-control" @bind-Value="ticketNumber"
+                           @onkeydown="OnSearchKeyDown"
                            placeholder="INC/REQ number" />
                 </div>
                 <div class="col-md-2">
@@ -297,7 +297,7 @@
         var byKeyId = !string.IsNullOrWhiteSpace(keyId);
         var submittedKeyId = keyId;
         var submittedTerm = searchTerm;
-        var submittedTicket = TicketGate.Sanitize(ticketNumber);
+        var submittedTicket = ticketNumber;
         var liveAd = includeLiveAd;
 
         isSearching = true;

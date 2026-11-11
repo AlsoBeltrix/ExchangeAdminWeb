@@ -795,14 +795,20 @@ audit-only exception.
 
 UI rules:
 
-- Required ticket inputs must use `@bind:event="oninput"` if button enabled
-  state depends on the value.
+- The ticket input is the shared box, `<TicketBox @bind-Value="ticketNumber" ... />`
+  (`Required="false"` where the ticket is optional). It binds on input and hands
+  the page the ticket already sanitized. Do not write an `<input>` for a ticket.
+- A button the ticket enables uses `TicketGate.IsPresent(ticketNumber)`.
 - Capture the ticket into a local variable before confirmation/write.
+- Before the write, pass it through the shared gate and stop on a refusal:
+  `if ((await Tickets.CheckAsync(ticket)).Refusal is { } refusal) { ... }`
+  (`required: false` where the ticket is optional). Show and audit `refusal` as given.
 - Use the captured ticket for execution and audit.
 - Do not execute against mutable form fields after a confirmation dialog.
 
-ServiceNow validation is not part of the default module contract. Do not add it
-unless the module request explicitly requires it.
+ServiceNow validation is not part of the default module contract, and a module
+never calls ServiceNow itself. The gate asks the one registered `ITicketLookup`
+(today ServiceNow, which passes every ticket unless `ServiceNow:Enabled` is on).
 
 UI labels should say `Ticket Number` unless ServiceNow validation is explicitly
 part of the request. Do not label the field `ServiceNow` just because tickets
@@ -1136,7 +1142,7 @@ Before a module is accepted, review these points:
 - Granular permissions are fail-closed where needed.
 - Mutating operations re-check auth immediately before write.
 - Tickets are required for mutating actions unless explicitly exempted.
-- Ticket-bound buttons use `@bind:event="oninput"`.
+- The ticket comes from `TicketBox` and passes `TicketGate.CheckAsync` before the write.
 - Module credentials are isolated through module config.
 - Missing/corrupt config fails closed.
 - Protected principals are enforced for identity-impacting writes.

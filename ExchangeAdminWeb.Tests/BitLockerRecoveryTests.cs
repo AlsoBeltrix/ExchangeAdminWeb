@@ -803,7 +803,7 @@ public sealed class BitLockerRecoveryTests : IDisposable
         CreateArchive(("PC1", "111111-AAAAAA", "7a159302-48bb-435e-9a81-3f1aef9a7a40", null));
         var validator = new FakeTicketValidator
         {
-            Result = new(TicketGateOutcome.Rejected, "A ticket number is required."),
+            Result = new(TicketGateOutcome.Rejected, TicketGate.RequiredMessage),
         };
         var service = CreateService(CreateArchiveConfig(_archivePath), ticketValidator: validator);
 
@@ -812,10 +812,10 @@ public sealed class BitLockerRecoveryTests : IDisposable
 
         Assert.False(byName.Success);
         Assert.Empty(byName.Keys);
-        Assert.Equal("A ticket number is required.", byName.Error);
+        Assert.Equal(TicketGate.RequiredMessage, byName.Error);
         Assert.False(byKeyId.Success);
         Assert.Empty(byKeyId.Keys);
-        Assert.Equal("A ticket number is required.", byKeyId.Error);
+        Assert.Equal(TicketGate.RequiredMessage, byKeyId.Error);
     }
 
     [Fact]

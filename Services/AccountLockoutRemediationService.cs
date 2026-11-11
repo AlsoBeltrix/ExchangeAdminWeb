@@ -310,7 +310,7 @@ public sealed class AccountLockoutRemediationService
             return null;
 
         if (!TicketGate.IsPresent(ticketNumber))
-            return TicketRequiredMessage;
+            return TicketGate.RequiredMessage;
 
         var logoff = await _authorization.AuthorizeAsync(context.Principal, LogoffPolicy);
         if (logoff.Succeeded)
@@ -364,8 +364,8 @@ public sealed class AccountLockoutRemediationService
 
             if (execute && !TicketGate.IsPresent(ticketNumber))
             {
-                scope.Complete(false, TicketRequiredMessage);
-                return EmptyLogoffResult(TicketRequiredMessage);
+                scope.Complete(false, TicketGate.RequiredMessage);
+                return EmptyLogoffResult(TicketGate.RequiredMessage);
             }
 
             if (execute)
@@ -1190,7 +1190,6 @@ if (-not $found) {
     private static ComputerSessionActionRow BlankSourceRow(AccountLockoutEventRow blank)
         => new("(unknown)", blank.UserRaw, "", "", "blank-source", false, blank.Detail);
 
-    private const string TicketRequiredMessage = "Ticket Number is required for logoff execution.";
     private const string LogoffDeniedMessage = "You are not authorized to log users off.";
 
     // A request that stopped before any logoff was attempted.
@@ -1209,7 +1208,7 @@ if (-not $found) {
         AccountLockoutOperatorContext context)
     {
         var executeRequested = sourceRequest?.Execute ?? scopedRequest?.Execute ?? false;
-        if (!executeRequested || result.Message == TicketRequiredMessage)
+        if (!executeRequested || result.Message == TicketGate.RequiredMessage)
             return;
 
         var users = sourceRequest?.Users ?? scopedRequest?.Users ?? [];

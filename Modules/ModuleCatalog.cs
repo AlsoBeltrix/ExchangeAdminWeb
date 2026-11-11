@@ -607,7 +607,7 @@ public sealed class ModuleCatalog
             // waited its turn and ran first. A read already sent finishes. The leave prompt says so.
             // 1.8.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.8.9: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.8.13",
+            Version = "1.8.14",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1073,7 +1073,7 @@ public sealed class ModuleCatalog
             // 1.2.1: the module card and the Access permission say one thing each again; the employee-ID detail
             // lives in the settings' own hints and the README (owner, 2026-10-30).
             // 1.2.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.2.5",
+            Version = "1.2.6",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -1106,7 +1106,7 @@ public sealed class ModuleCatalog
             IsSystemModule = false,
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
             // 1.3.5: rev-j1 - the execute buttons and the service gate judge the ticket sanitized (TicketPresence), so they agree.
-            Version = "1.3.6",
+            Version = "1.3.7",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
@@ -1311,7 +1311,7 @@ public sealed class ModuleCatalog
             // 1.7.3: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.7.4: help sweep - its settings' help cut to one sentence each, and the page warning's no-recipient branch from two
             // sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.7.5",
+            Version = "1.7.6",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
@@ -1475,7 +1475,7 @@ public sealed class ModuleCatalog
             // 1.3.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each, and the export-date tip to one
             // (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.3.4",
+            Version = "1.3.5",
             // Fail-closed: a recovery key decrypts an entire disk.
             MainPermission = new(
                 "Access",

@@ -186,7 +186,7 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
     // ---- Execute refusals that need no directory come first; Executed means a logoff was attempted ----
 
     private const string LogoffPolicy = "AccountLockoutRemediationLogoff";
-    private const string TicketRequired = "Ticket Number is required for logoff execution.";
+    private const string TicketRequired = TicketGate.RequiredMessage;
     private const string LogoffDenied = "You are not authorized to log users off.";
 
     public enum LogoffPath { Sources, Sweep }
@@ -342,7 +342,7 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
             execute: true, ZeroWidthSpace, 0, Context(), []);
 
         Assert.False(result.Success);
-        Assert.Equal("Ticket Number is required for logoff execution.", result.Message);
+        Assert.Equal(TicketGate.RequiredMessage, result.Message);
         await authorization.DidNotReceive().AuthorizeAsync(
             Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), "AccountLockoutRemediationLogoff");
     }

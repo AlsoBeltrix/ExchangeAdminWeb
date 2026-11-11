@@ -35,7 +35,7 @@
     <div class="row g-3 mb-3 align-items-end">
         <div class="col-md-3">
             <label class="form-label">Ticket Number</label>
-            <input type="text" class="form-control" @bind="ticketNumber" @bind:event="oninput"
+            <TicketBox class="form-control" @bind-Value="ticketNumber"
                    placeholder="required to download" disabled="@busy" />
         </div>
         <div class="col-md-2">
@@ -150,7 +150,7 @@
         error = null;
         busy = true;
         busyJobId = jobId;
-        var ticket = TicketGate.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
         try
         {
             using var activity = Progress.Begin(
