@@ -557,9 +557,8 @@ public class ProgressRegistryTests
     }
 
     /// <summary>
-    /// The price of keying by name instead of by line: a rename must not silently orphan an
-    /// entry. A line-keyed registry fails loudly on any edit, which is its whole cost; this one
-    /// survives edits and so needs this one guard to catch the edit it cannot survive.
+    /// The price of keying by name: a rename must not silently orphan an entry. The registry
+    /// survives every other edit and so needs this one guard to catch the edit it cannot survive.
     /// </summary>
     [Fact]
     public void EveryRegisteredOperationNamesAMethodThatStillExists()

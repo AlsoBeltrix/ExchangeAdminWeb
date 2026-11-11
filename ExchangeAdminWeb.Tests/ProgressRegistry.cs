@@ -23,11 +23,10 @@ namespace ExchangeAdminWeb.Tests;
 /// Components/Pages that is absent here FAILS, so forgetting is not one of the options.
 /// </para>
 /// <para>
-/// 2. Entries are keyed by METHOD NAME, not by line number. ClickGateRegistry is line-keyed, which
-/// is why any page edit invalidates every entry below it and needs the five-trap manual procedure
-/// in .agents/playbooks/clickgate-reanchor.md. A name-keyed registry survives every edit that does
-/// not rename the method. Lines appear only inside a <see cref="KnownGap"/>, where they are a
-/// human pointer to a defect and nothing is asserted about them.
+/// 2. Entries are keyed by METHOD NAME, not by line number, as ClickGateRegistry's are keyed by
+/// control identity. A name-keyed registry survives every edit that does not rename the method.
+/// Lines appear only inside a <see cref="KnownGap"/>, where they are a human pointer to a defect
+/// and nothing is asserted about them.
 /// </para>
 /// <para>
 /// THE RULE THAT MAKES THIS GUARD REAL: a <see cref="Reported"/> entry NAMES the slow or mutating

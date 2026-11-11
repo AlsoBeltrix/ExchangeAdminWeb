@@ -28,8 +28,8 @@ namespace ExchangeAdminWeb.Tests;
 /// <see cref="ExchangeWriteHarness"/>'s validator, a stand-in resolver and <see cref="SelfGrantDirectoryStandIn"/>.
 /// </summary>
 /// <remarks>
-/// The pages are line-keyed by ClickGateRegistry, so their self-grant call changed on its own line only; this is what shows
-/// the line hands the check the signed-in principal end to end. aud-a44: when the refusal's record cannot be written the
+/// This is what shows each page's self-grant call hands the check the signed-in principal end to end.
+/// aud-a44: when the refusal's record cannot be written the
 /// banner is the validator's own refusal and says so, with no exception text. Nothing here reaches Exchange or a directory.
 /// </remarks>
 public sealed class PermissionPagesSelfGrantTests : IDisposable

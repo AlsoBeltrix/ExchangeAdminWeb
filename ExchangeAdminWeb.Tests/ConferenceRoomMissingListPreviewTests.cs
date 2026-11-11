@@ -9,9 +9,7 @@ namespace ExchangeAdminWeb.Tests;
 /// </summary>
 /// <remarks>
 /// Source-level, because this repo has no bUnit harness and the page's markup cannot be rendered in a test - the same
-/// reason <see cref="ValidatedWriteCallSiteTests"/> and the ClickGate and Progress registries scan the page's text. The
-/// page is line-keyed, so the restore was made in place: <c>ClickGateTests</c> holds the line count (1758) and fails if it
-/// moved.
+/// reason <see cref="ValidatedWriteCallSiteTests"/> and the ClickGate and Progress registries scan the page's text.
 /// </remarks>
 public sealed class ConferenceRoomMissingListPreviewTests
 {
