@@ -95,7 +95,7 @@ public class SelfServiceGroupService
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             PrepareAdRunspace(ps);
 
             var callerDn = ResolveCallerDn(ps, credential, callerSid);
@@ -165,7 +165,7 @@ public class SelfServiceGroupService
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             PrepareAdRunspace(ps);
 
             var callerDn = ResolveCallerDn(ps, credential, callerSid);
@@ -237,7 +237,7 @@ public class SelfServiceGroupService
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
-            var credential = CreateCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
+            var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             PrepareAdRunspace(ps);
 
             // Re-read the group by its immutable objectGUID (never a display name); null => gone.
@@ -545,7 +545,7 @@ public class SelfServiceGroupService
                 using var ps = PowerShell.Create();
                 ps.Runspace = runspace;
 
-                var credential = CreateCredential(creds.username, creds.password, creds.domain);
+                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
                 PrepareAdRunspace(ps);
 
                 var callerDn = ResolveCallerDn(ps, credential, callerSid);
@@ -856,7 +856,7 @@ public class SelfServiceGroupService
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         PrepareAdRunspace(ps);
         var props = new[] { "Name", "DisplayName", "UserPrincipalName", "SamAccountName", "mail", "DistinguishedName", "ObjectGUID" };
 
@@ -916,7 +916,7 @@ public class SelfServiceGroupService
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         PrepareAdRunspace(ps);
 
         var named = new List<string>();
@@ -978,7 +978,7 @@ public class SelfServiceGroupService
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
         ps.Invoke();
         ps.Commands.Clear();
@@ -1137,7 +1137,7 @@ public class SelfServiceGroupService
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
         ps.Invoke();
         ps.Commands.Clear();
@@ -1237,7 +1237,7 @@ public class SelfServiceGroupService
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        return GroupWithIdentityExists(ps, CreateCredential(creds.username, creds.password, creds.domain), memberIdentity);
+        return GroupWithIdentityExists(ps, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain), memberIdentity);
     }
 
     /// <summary>
@@ -1604,14 +1604,5 @@ public class SelfServiceGroupService
             throw new InvalidOperationException("Self-service group service is busy. Please try again shortly.");
         try { return await operation(); }
         finally { _adThrottle.Release(); }
-    }
-
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 }

@@ -497,7 +497,7 @@ public class EmergencyDisableService
 
                 ActiveDirectoryModuleImport.Import(ps);
 
-                var credential = CreatePSCredential(creds.username, creds.password, creds.domain);
+                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
                 ps.AddCommand("Get-ADUser")
                   .AddParameter("Identity", target.DistinguishedName)
@@ -669,7 +669,7 @@ public class EmergencyDisableService
 
                 ActiveDirectoryModuleImport.Import(ps);
 
-                var credential = CreatePSCredential(creds.username, creds.password, creds.domain);
+                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
                 var verifyError = VerifyBoundObject(ps, target, credential);
                 if (verifyError != null)
@@ -737,7 +737,7 @@ public class EmergencyDisableService
 
                 ActiveDirectoryModuleImport.Import(ps);
 
-                var credential = CreatePSCredential(creds.username, creds.password, creds.domain);
+                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
                 var verifyError = VerifyBoundObject(ps, target, credential);
                 if (verifyError != null)
@@ -900,7 +900,7 @@ public class EmergencyDisableService
 
                 ActiveDirectoryModuleImport.Import(ps);
 
-                var credential = CreatePSCredential(creds.username, creds.password, creds.domain);
+                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
                 var verifyError = VerifyBoundObject(ps, target, credential);
                 if (verifyError != null)
@@ -1320,14 +1320,5 @@ public class EmergencyDisableService
         for (int i = 0; i < length; i++)
             password[i] = chars[RandomNumberGenerator.GetInt32(chars.Length)];
         return new string(password);
-    }
-
-    private static PSCredential CreatePSCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 }
