@@ -358,6 +358,61 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
     }
 
     [Fact]
+    public async Task M365_RemovingAProtectedMemberListedWithNoUpnOrMail_ChecksItByObjectId_AndRefuses()
+    {
+        var graph = new StandInGraph { [$"/users/{FarObjectId}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{FarObjectId}}"}""") };
+        var service = M365(graph);
+
+        var result = await service.RemoveMemberAsync("group-1", FarObjectId, "", _h.Operator);
+
+        Assert.False(result.Success);
+        Assert.Equal("This member is a protected principal. Operation not permitted.", result.Message);
+        Assert.DoesNotContain(graph.Requests, r => r.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task M365_RemovingAMemberNoRuleNames_ListedWithNoUpnOrMail_ChecksItByObjectId_AndRemovesIt()
+    {
+        const string plainId = "cccccccc-1111-4222-8333-444444444444";
+        var plain = _h.Forest.AddUser("plain", upn: "plain@fabrikam.test", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn,
+            domainSid: FabrikamSid);
+        _h.GraphSids[plainId] = plain.Sid;
+        var graph = new StandInGraph
+        {
+            [$"/users/{plainId}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{plainId}}"}"""),
+            [$"/groups/group-1/members/{plainId}/$ref"] = (HttpStatusCode.NoContent, ""),
+        };
+        var service = M365(graph);
+
+        var result = await service.RemoveMemberAsync("group-1", plainId, "", _h.Operator);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Contains($"DELETE /groups/group-1/members/{plainId}/$ref", graph.Requests);
+        Assert.Equal(1, _h.GraphSidReads);
+    }
+
+    [Fact]
+    public async Task RiskyUsers_AUserListedWithNoUpn_IsCheckedByItsObjectId_AndTheProtectedOneIsRefused_BeforeTheWrite()
+    {
+        var writes = 0;
+        var page = new Components.Pages.RiskyUsers();
+        InjectCommon(page);
+        Inject(page, "RiskyUsersService", new RiskyUsersService(() =>
+        {
+            Interlocked.Increment(ref writes);
+            return Task.FromResult<GraphTokenClient?>(null);
+        }));
+        SetField(page, "actionTicket", "INC0042");
+        var user = new RiskyUser { Id = FarObjectId, UserPrincipalName = "", RiskLevel = "high", RiskState = "atRisk" };
+
+        await (Task)page.GetType().GetMethod("ExecuteActionAsync", PrivateInstance)!.Invoke(page, [user, RiskyUserAction.Dismiss])!;
+
+        Assert.Equal(0, writes);
+        Assert.Equal("This user is a protected principal. Risk remediation is not permitted.", Outcome(page, "rowOutcomes", FarObjectId));
+        Assert.Equal($"Protected principal - matched rules: User:{FarUpn}", RefusalError());
+    }
+
+    [Fact]
     public async Task M365_ABlankIdentity_Refuses_WithNoGraphCall()
     {
         var graph = new StandInGraph();

@@ -230,7 +230,7 @@ public class IntuneDevicesPageTests
         var code = ProgressScan.CodeView(body);
         var gate = code[..WriteIndex(body)];
 
-        var emptyUpnBranch = gate.IndexOf("if (userId is null && string.IsNullOrWhiteSpace(upn))", StringComparison.Ordinal);
+        var emptyUpnBranch = gate.IndexOf("if (EntraIds.IsUnset(device.UserId) && string.IsNullOrWhiteSpace(upn))", StringComparison.Ordinal);
         Assert.True(emptyUpnBranch >= 0, "the no-primary-user case is no longer handled explicitly.");
 
         // The branch logs and proceeds; it must not refuse, or shared devices become unactionable.

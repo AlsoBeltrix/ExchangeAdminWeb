@@ -338,15 +338,65 @@ public sealed class CloudUserProtectionTests : IDisposable
         Assert.Equal(CloudUserRefusal.Ambiguous, decision.Refusal);
     }
 
-    [Fact]
-    public async Task ABlankUpn_Refuses_AsUnavailable_AskingNothing()
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task ABlankUpn_Refuses_AsUnavailable_AskingNothing(string objectId)
     {
         var protection = Protection(SomeoneElseProtected());
 
-        var decision = await Decide(protection, upn: " ");
+        var decision = await Decide(protection, objectId: objectId, upn: " ");
 
         Assert.Equal(CloudUserRefusal.Unavailable, decision.Refusal);
         Assert.Equal(0, _h.GraphSidReads);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task ABlankUpn_WithAnObjectId_IsCheckedByThatObjectId_AndTheProtectedAccountRefuses(string upn)
+    {
+        var protection = Protection(new ProtectedPrincipalConfig { Users = [FarUpn], UserIds = [$"{_far.Sid}|{FarUpn}"] });
+
+        var decision = await Decide(protection, upn: upn);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.Equal([$"User:{FarUpn}"], decision.MatchedRules);
+        Assert.Equal(1, _h.GraphSidReads);
+    }
+
+    [Fact]
+    public async Task ABlankUpn_WithAnObjectIdNoRuleNames_IsChecked_AndProceeds()
+    {
+        var protection = Protection(SomeoneElseProtected());
+
+        var decision = await Decide(protection, upn: "");
+
+        Assert.True(decision.Allowed);
+        Assert.Equal(1, _h.GraphSidReads);
+    }
+
+    [Fact]
+    public async Task ABlankUpn_WithAnObjectIdGraphCannotBeAskedAbout_Refuses_AsUnavailable()
+    {
+        _h.GraphSids.Remove(FarObjectId);
+        var protection = Protection(SomeoneElseProtected());
+
+        var decision = await Decide(protection, upn: "");
+
+        Assert.Equal(CloudUserRefusal.Unavailable, decision.Refusal);
+    }
+
+    [Fact]
+    public async Task AnAllZeroObjectId_WithAUpn_IsNoObjectId_AndTheUserIsReadFromGraphByThatUpn()
+    {
+        _h.GraphUsersByUpn[FarUpn] = FarObjectId;
+        var protection = Protection(new ProtectedPrincipalConfig { Users = [FarUpn], UserIds = [$"{_far.Sid}|{FarUpn}"] });
+
+        var decision = await Decide(protection, objectId: "00000000-0000-0000-0000-000000000000");
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
     }
 
     // ----- a write that names its user by UPN alone -----

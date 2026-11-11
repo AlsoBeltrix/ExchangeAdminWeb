@@ -1052,10 +1052,9 @@
             //    user is resolved by its Entra object id, so a synced user's account is checked by its
             //    on-premises SID in whatever domain holds it.
             //    Intune gives an all-zero user id for "none": the user is then named by the UPN alone.
-            var userId = IntuneDeviceService.IsUnsetEntraId(device.UserId) ? null : device.UserId.Trim();
             try
             {
-                if (userId is null && string.IsNullOrWhiteSpace(upn))
+                if (EntraIds.IsUnset(device.UserId) && string.IsNullOrWhiteSpace(upn))
                 {
                     // A device with no primary user (shared, kiosk, or Autopilot pre-provisioned) is
                     // a DETERMINATE answer - there is no principal to protect, so the action
@@ -1067,10 +1066,9 @@
                 }
                 else
                 {
-                    // A user id with no UPN listed still names a user: it is checked by that id, which also labels it.
+                    // A user id with no UPN listed still names a user: it is checked by that id.
                     var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
-                        ProtectedPrincipalService, Servicers, userId, string.IsNullOrWhiteSpace(upn) ? userId : upn,
-                        authState.User, ServicerModuleId);
+                        ProtectedPrincipalService, Servicers, device.UserId, upn, authState.User, ServicerModuleId);
                     if (!protection.Allowed)
                     {
                         var reason = protection.Refusal switch
