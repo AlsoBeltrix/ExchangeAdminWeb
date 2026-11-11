@@ -40,7 +40,7 @@ public static class SettingsSaveAudit
         string reason,
         IReadOnlyCollection<string>? sections = null)
     {
-        var extra = new Dictionary<string, object?> { ["refusedAt"] = refusedAt, ["mutationAttempted"] = false };
+        var extra = SelfGrantRefusalRecord.RefusalExtra(refusedAt);
         Write(audit, logger, performedBy, ip, section, reason, sections, extra);
     }
 

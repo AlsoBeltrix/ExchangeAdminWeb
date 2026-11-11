@@ -451,7 +451,7 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress,
                         "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, ticketRefusal,
-                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
                 }
                 catch (Exception ex)
                 {

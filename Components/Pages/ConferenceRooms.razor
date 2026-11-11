@@ -1011,8 +1011,7 @@
                 ticketNumber: job.Ticket ?? "", errorDetail: error,
                 oldValues: new Dictionary<string, object?> { ["JobType"] = job.JobType, ["Status"] = job.Status.ToString(),
                     ["SubmittedBy"] = job.SubmittedBy, ["SubmittedAtUtc"] = job.SubmittedAtUtc, ["TotalRows"] = job.TotalRows },
-                extra: refusedAt is null ? null : new Dictionary<string, object?> { ["refusedAt"] = refusedAt,
-                    ["mutationAttempted"] = false });
+                extra: refusedAt is null ? null : SelfGrantRefusalRecord.RefusalExtra(refusedAt));
         }
         catch (Exception ex)
         {
@@ -1843,7 +1842,7 @@
         try
         {
             Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal,
-                extra: new Dictionary<string, object?> { ["refusedAt"] = refusedAt, ["mutationAttempted"] = false });
+                extra: SelfGrantRefusalRecord.RefusalExtra(refusedAt));
         }
         catch (Exception ex)
         {

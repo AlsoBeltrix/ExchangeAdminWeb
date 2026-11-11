@@ -1088,7 +1088,7 @@ public class EmergencyDisableService
             false,
             ticket,
             reason,
-            new Dictionary<string, object?> { ["refusedAt"] = step, ["mutationAttempted"] = false });
+            SelfGrantRefusalRecord.RefusalExtra(step));
     }
 
     private void LogAudit(

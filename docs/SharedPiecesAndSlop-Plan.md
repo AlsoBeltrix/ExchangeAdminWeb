@@ -259,10 +259,10 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | A45 | Route `/message-trace` | declined by the agent, accepted by the supervisor, owner may overturn - a route an administrator can still reach by bookmark or typed address; `docs/MessageTracePermissionSplit-Plan.md` (in progress) and `ModuleCatalogTests.cs:799` treat it as the legacy alias |
 | A46 | `tools/test-plan-bulk-csv.md` | done, merged 4a2d01d2 |
 | B1 | Ticket box and its gate | partly done, merged be63ea1c - not moved: the Comms-10k box; the presence-only service checks (Account Lockout, Emergency Disable, Message Trace report download, Migration create, Conference Rooms job row); the per-module `ValidateTickets` policy (BitLocker Recovery, Cloud Password Reset). Differences in `.agents/review/ticket-copies-survey.md` |
-| B2 | Audit rows: refusal shape and result values | open |
+| B2 | Audit rows: refusal shape and result values | partly done on branch c5a1520b - moved: the 14 hand-built refusal dictionaries that were already the builder's exact fields. Not moved: the 10 that differ (Admin Bulk Jobs, Event Log undo, Group Management x3, AD Attribute Editor no-change row and undo, Conference Rooms `WithRefusal`, Migration x2), which wait on owner question 2; result values, the unwritten-row report and the exception guards are untouched. Differences in `.agents/review/refusal-rows-survey.md` |
 | B3 | Protected-principal check for a cloud (Graph) user | done, merged adfb2a89 |
 | B4 | Authorization of a queued job when it runs | done, merged 5896bae9 |
-| B5 | Admin and user notifications | open |
+| B5 | Admin and user notifications | partly done, merged 27f53db7 (Migration and Out of Office on the row-shaped call) - not moved on branch c5a1520b: the seven permission callers (Mailbox Permissions x3, Calendar Permissions x3, `PermissionChangeNotifier`). The row-shaped call cannot send their mail unchanged: subject `[Exchange Admin] ...` becomes `[Admin] ...` and the heading "Permission Change Notification" becomes the action name. The mailbox-shaped overload stays until the owner rules on that |
 | B6 | Operation trace scopes | open |
 | B7 | Graph client and secret setup | open |
 | B8 | PSCredential from a vault secret | open |
