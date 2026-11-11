@@ -48,3 +48,9 @@ No test names any of these methods or pins their text.
 is null or empty, so every copy fed from the vault never sees an empty domain or an empty name. A domain of white
 space only does pass that check: it is the one blank domain a copy can receive in production, and for a bare name the
 twelve built `   \svc` from it where BitLocker built `svc`.
+
+## What was moved (branch `refactor/p3-7-graph-pscred`)
+
+`VaultCredential.ToPSCredential(username, password, domain)` in `Services/ModuleCredentialService.cs` is the one
+builder: BitLocker's user-name rule, password read-only. All thirteen copies call it and their own methods are gone.
+`DelineaService.Keep` is unchanged.

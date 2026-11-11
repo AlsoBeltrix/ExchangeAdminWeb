@@ -264,8 +264,8 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | B4 | Authorization of a queued job when it runs | done, merged 5896bae9 |
 | B5 | Admin and user notifications | partly done, merged 27f53db7 (Migration and Out of Office on the row-shaped call) - not moved at 6a758c88: the seven permission callers (Mailbox Permissions x3, Calendar Permissions x3, `PermissionChangeNotifier`). The row-shaped call cannot send their mail unchanged: subject `[Exchange Admin] ...` becomes `[Admin] ...` and the heading "Permission Change Notification" becomes the action name. The mailbox-shaped overload stays until the owner rules on that |
 | B6 | Operation trace scopes | open |
-| B7 | Graph client and secret setup | open |
-| B8 | PSCredential from a vault secret | open |
+| B7 | Graph client and secret setup | partly done on branch 37a5d857 - moved onto `GraphClientFactory`: MFA Reset, Risky Users, Intune Devices, Emergency Disable, Named Locations, M365 Group Management, Service Health; each keeps its own refusal wording (one word added in Service Health). Not moved: Cloud Password Reset (keeps its client five minutes, own vault-read test seam and log lines), the True Last Logon cloud half and Defender for Endpoint Devices (another client type, base URL and HTTP client), the protected-principal Graph SID source (another setting, read fail-closed, client kept and dropped on an authorisation failure). Differences in `.agents/review/graph-setup-survey.md` |
+| B8 | PSCredential from a vault secret | done on branch fc371307 - all thirteen builders on `VaultCredential.ToPSCredential`, with BitLocker Recovery's blank-domain rule; `DelineaService.Keep` is not a copy (it stores the raw name). Survey in `.agents/review/pscredential-survey.md` |
 | B9 | Importing the ActiveDirectory module | open |
 | B10 | Bulk upload limits, CSV reading, results | open |
 | B11 | Module config defaults written twice | open |

@@ -57,3 +57,18 @@ have their own.
 All copies use `int.TryParse` and "greater than zero", as `ModuleCredentialService` does for the AD secret. That
 accepts forms the settings page's digits-only rule refuses (surrounding spaces, a leading plus sign). The shared piece
 keeps `int.TryParse`: tightening it would change which stored values work.
+
+## What was moved (branch `refactor/p3-7-graph-pscred`)
+
+`Services/GraphClientFactory.cs` holds the four steps once. `GetClientAsync(moduleId)` returns the client, or no
+client with the reason (`SecretIdNotSet`, `SecretNotReturned`, `SecretIncomplete`) and the Secret ID; `IsConfigured`
+is the one "is configured" read. It keeps nothing between calls and logs nothing of its own.
+
+- Group A (MFA Reset, Risky Users, Intune Devices, Emergency Disable) reads `.Client` and refuses in the words it
+  used before. Intune's `ExtractGraphCredentials` and its tests are gone; the factory's tests run the same cases.
+- Group B (Named Locations, M365 Group Management, Service Health) calls `.ClientOrThrow(name)`, which produces
+  group B's three sentences. Service Health's first sentence gains the word "module", matching its page banner.
+- The four copies under "differ in more than the wording" are not moved.
+
+The wording is still two families (one sentence for every cause in group A, three in group B). Which family every
+module should use is the owner's to rule; moving group A to `ClientOrThrow` is a one-line change per use site.
