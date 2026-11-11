@@ -2969,20 +2969,6 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     }
 
     /// <summary>
-    /// kd-7. The refusal a blank ticket gets on the Conference Rooms page, or null when one was given; the page asks
-    /// ServiceNow only about a ticket that is present.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="ServiceNowService.ValidateTicketAsync"/> passes every ticket - a blank one included - while the integration is
-    /// dormant, so the page's ServiceNow check alone admitted a blank ticket on a deployment without it and the buttons'
-    /// emptiness clauses were the only enforcement. The message is the one that service gives a blank ticket when it is enabled,
-    /// so the operator reads the same refusal either way. Since kd-24 it is the shared
-    /// <see cref="TicketGate"/> rule, which also refuses a ticket carrying a control character; the page and the bulk
-    /// processor (kd-23) keep calling it by this name.
-    /// </remarks>
-    public static TicketValidationResult? RequireTicket(string? ticket) => TicketGate.Refusal(ticket);
-
-    /// <summary>
     /// aud-a2r. The admin notification's row carrying <see cref="RoomOperationResult.DirectoryAttributesConfirmed"/>
     /// (<see cref="NotificationDetails"/>).
     /// </summary>

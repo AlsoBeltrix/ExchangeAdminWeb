@@ -88,7 +88,7 @@ public sealed class ConferenceRoomTicketPresenceTests : IDisposable
 
         await Run(page, write);
 
-        AssertRefused(page, write, ticket, "Ticket validation failed: " + TicketGate.RequiredMessage);
+        AssertRefused(page, write, ticket, TicketGate.RequiredMessage);
     }
 
     [Theory]
@@ -146,17 +146,6 @@ public sealed class ConferenceRoomTicketPresenceTests : IDisposable
         Assert.Equal("Authorization denied.", shown.Message);
     }
 
-    [Fact]
-    public void RequireTicket_RefusesOnlyABlankTicket()
-    {
-        Assert.False(ConferenceRoomService.RequireTicket(null)!.IsValid);
-        Assert.False(ConferenceRoomService.RequireTicket("")!.IsValid);
-        Assert.False(ConferenceRoomService.RequireTicket(" \t ")!.IsValid);
-        Assert.False(ConferenceRoomService.RequireTicket("\u0000")!.IsValid); // kd-24
-        Assert.False(ConferenceRoomService.RequireTicket("\u0001")!.IsValid);
-        Assert.Null(ConferenceRoomService.RequireTicket(Ticket));
-    }
-
     // ---- assertions ---------------------------------------------------------------------------
 
     private void AssertRefused(Page page, string write, string ticket, string refusal)
@@ -199,7 +188,7 @@ public sealed class ConferenceRoomTicketPresenceTests : IDisposable
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"))));
 
         SetProperty(page, "Audit", _audit);
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);

@@ -502,7 +502,7 @@ public sealed class ConferenceRoomPageTests : IDisposable
             NullLogger<ConferenceRoomService>.Instance));
         SetProperty(page, "Audit", _h.Audit);
         SetProperty(page, "Email", Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance));
-        SetProperty(page, "ServiceNow", new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients()));
+        SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization(authorized));
         SetProperty(page, "OpTrace", _h.Trace);

@@ -181,7 +181,7 @@ public sealed class ConferenceRoomCsvApplyCompletionTests : IDisposable
     {
         var page = new Page();
         Set(page, "Audit", _h.Audit);
-        Set(page, "ServiceNow", new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients()));
+        Set(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         Set(page, "AuthStateProvider", Authentication());
         Set(page, "AuthorizationService", Authorization(granted));
         Set(page, "BulkJobs", _jobs);

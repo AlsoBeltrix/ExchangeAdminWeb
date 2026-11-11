@@ -1227,7 +1227,7 @@ public sealed class ModuleCatalog
             // directory runspace for all its AD steps (the two preflights, the City/State/Country write, the on-prem room-list add).
             // 2.20.2: help sweep - its settings' help cut to one sentence each, and the job-removal tip to one (help is
             // behaviour: Constitution, Code Change Discipline).
-            Version = "2.20.5",
+            Version = "2.20.6",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",

@@ -1070,7 +1070,7 @@ public static class ProgressRegistry
             new("ApplyTypeCsv", "EnqueueConferenceRoomJob"),
             new("SetSingleRoomType",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "RoomBinder.BindThenRunAsync(",
                     "RoomService.SetRoomTypeAsync(",
                     "NotifyRoomAdminAsync(",
@@ -1103,7 +1103,7 @@ public static class ProgressRegistry
                 + "suspended at an email await"),
             new("SetupSingleRoom",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "RoomBinder.BindThenRunAsync(",
                     "RoomService.GetRoomInfoAsync(",
                     "RoomService.SetRoomMetadataAndListAsync(",
