@@ -258,7 +258,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | A44 | `ConfigFieldType.AdUser` | done, merged 4a2d01d2 |
 | A45 | Route `/message-trace` | declined by the agent, accepted by the supervisor, owner may overturn - a route an administrator can still reach by bookmark or typed address; `docs/MessageTracePermissionSplit-Plan.md` (in progress) and `ModuleCatalogTests.cs:799` treat it as the legacy alias |
 | A46 | `tools/test-plan-bulk-csv.md` | done, merged 4a2d01d2 |
-| B1 | Ticket box and its gate | open |
+| B1 | Ticket box and its gate | partly done on branch 16cb896f - not moved: the Comms-10k box; the presence-only service checks (Account Lockout, Emergency Disable, Message Trace report download, Migration create, Conference Rooms job row); the per-module `ValidateTickets` policy (BitLocker Recovery, Cloud Password Reset). Differences in `.agents/review/ticket-copies-survey.md` |
 | B2 | Audit rows: refusal shape and result values | open |
 | B3 | Protected-principal check for a cloud (Graph) user | done, merged adfb2a89 |
 | B4 | Authorization of a queued job when it runs | done, merged 5896bae9 |

@@ -103,3 +103,25 @@ SelfServiceGroups, AdminBulkJobs, Home and the other pages have no ticket box an
   when it is switched on`. Their boxes, predicates and missing-ticket words move; the service check stays the
   presence rule alone.
 - **Message Trace**: no check at all (optional, audit only). Only its box moves.
+
+## Outcome (branch `refactor/p3-1-ticket`, tip of the code commits `16cb896f`)
+
+- One box: `Components/Shared/TicketBox.razor`, on 23 pages (30 boxes). It binds on input and hands the page the
+  ticket sanitized, so the pages no longer sanitize.
+- One gate: `Services/TicketGate.cs` (`TicketPresence` renamed, with `CheckAsync` added). 17 pages call
+  `Tickets.CheckAsync` at 29 points, each where the page's own check stood. The one extension point is
+  `ITicketLookup`; `ServiceNowService` is registered as it and stays switched by `ServiceNow:Enabled`.
+- A missing ticket is refused with "Ticket number is required" everywhere. A ServiceNow answer keeps
+  "Ticket validation failed: <answer>". A page's own tail stays (". Nothing was written.", "; nothing was done.",
+  "; nothing was created.").
+
+Not moved, each for a difference the slice's rules do not cover:
+
+- `not moved - Comms10k box: bound to a property that locks while a confirmation stands; the handler writes the
+  cleaned ticket back into it, and the page's tests pin that on the rendered input`. Its optional check is on the gate.
+- `not moved - presence only, ServiceNow never asked`: the service checks of Account Lockout Remediation, Emergency
+  Disable, the Message Trace report download, Migration create, and the Conference Rooms bulk job row. They call
+  the gate's presence rule (`TicketGate.Problem` / `IsPresent`), not `CheckAsync`, which would start asking
+  ServiceNow on these paths when it is switched on.
+- `not moved - per-module ValidateTickets policy`: BitLocker Recovery and Cloud Password Reset stay on
+  `ITicketValidator` / `TicketValidationService`, which uses the gate's presence rule and wording.
