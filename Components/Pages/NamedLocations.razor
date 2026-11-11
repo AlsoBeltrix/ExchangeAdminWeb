@@ -127,7 +127,7 @@
                     @if (!showForm)
                     {
                         <p class="text-muted mb-3">Select a named location to edit it, or create a new one.</p>
-                        <button class="btn btn-primary btn-sm" @onclick="ShowCreateForm" disabled="@IsBusy">New Location</button>
+                        <button class="btn btn-primary btn-sm" data-gate="new-location-placeholder" @onclick="ShowCreateForm" disabled="@IsBusy">New Location</button>
                     }
                     else
                     {

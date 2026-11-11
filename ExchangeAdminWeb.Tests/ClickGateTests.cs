@@ -129,10 +129,10 @@ public class ClickGateTests
         // passes, as this suite's header warns.
         var entry = Entry(page);
         var source = ClickGateSource.Load(page);
-        var exemptLines = entry.ExemptControls.Select(exempt => exempt.Line).ToHashSet();
+        var exempt = entry.ExemptControls.Select(control => control.Identity).ToList();
 
         var ungated = source.ClickableButtons()
-            .Where(tag => !exemptLines.Contains(tag.Line))
+            .Where(tag => !CarriesAny(tag.Text, exempt))
             .Select(tag => (Tag: tag, Gate: ClickGateSource.AttributeValue(tag.Text, "disabled")))
             .Where(found => found.Gate is null || !NamesAnyPredicate(entry, found.Gate))
             .Select(found => $"{page}:{found.Tag.Line} {ClickGateSource.HandlerOf(found.Tag)} "
@@ -155,26 +155,21 @@ public class ClickGateTests
     public void EveryRegisteredExemptionStillPointsAtARealControl(string page)
     {
         // Exemptions are the part of a blanket rule that rots. This pins each one to the control it
-        // was granted for, so a button that moves or disappears forces the entry to be revisited
-        // rather than silently covering some other control that drifted onto that line.
+        // was granted for, so a button that is renamed or disappears forces the entry to be revisited
+        // rather than silently covering some other control.
         var entry = Entry(page);
         var source = ClickGateSource.Load(page);
-        var buttons = source.ClickableButtons().ToDictionary(tag => tag.Line);
+        var buttons = source.ClickableButtons();
 
         foreach (var exempt in entry.ExemptControls)
         {
-            Assert.True(buttons.TryGetValue(exempt.Line, out var tag),
-                $"{page}: no clickable button at line {exempt.Line}, where an exemption is "
-                + $"registered ({exempt.Reason})");
-
-            Assert.True(tag!.Text.Contains(exempt.Snippet, StringComparison.Ordinal),
-                $"{page}:{exempt.Line} no longer contains '{exempt.Snippet}'. The exemption may now "
-                + $"be covering a different control. Registered reason: {exempt.Reason}");
+            var tag = TheOneControl(page, "clickable button", buttons, exempt.Identity,
+                $"an exemption is registered ({exempt.Reason})");
 
             if (exempt.KeepsItsOwnGuard is { } guard)
             {
                 Assert.True(tag.Text.Contains(guard, StringComparison.Ordinal),
-                    $"{page}:{exempt.Line} lost its own narrower guard '{guard}'. It is exempt from "
+                    $"{page} [{exempt.Identity}] lost its own narrower guard '{guard}'. It is exempt from "
                     + $"the page predicate only because it keeps that one.");
             }
         }
@@ -384,10 +379,10 @@ public class ClickGateTests
         // not a rule.
         var entry = Entry(page);
         var source = ClickGateSource.Load(page);
-        var registered = entry.NonButtonTargets.Select(target => target.Line).ToHashSet();
+        var registered = entry.NonButtonTargets.Select(target => target.Identity).ToList();
 
         var unregistered = source.NonButtonClickTargets()
-            .Where(tag => !registered.Contains(tag.Line))
+            .Where(tag => !CarriesAny(tag.Text, registered))
             .Select(tag => $"{page}:{tag.Line} {ClickGateSource.HandlerOf(tag)}")
             .ToList();
 
@@ -403,15 +398,14 @@ public class ClickGateTests
         var entry = Entry(page);
         var source = ClickGateSource.Load(page);
         var tags = source.Tags("a").Concat(source.NonButtonClickTargets())
-            .GroupBy(tag => tag.Line)
-            .ToDictionary(group => group.Key, group => group.First());
+            .GroupBy(tag => tag.Index)
+            .Select(group => group.First())
+            .ToList();
 
         foreach (var target in entry.NonButtonTargets)
         {
-            Assert.True(tags.TryGetValue(target.Line, out var tag),
-                $"{page}: no non-button click target at line {target.Line}");
-            Assert.True(tag!.Text.Contains(target.Snippet, StringComparison.Ordinal),
-                $"{page}:{target.Line} no longer contains '{target.Snippet}'");
+            var tag = TheOneControl(page, "non-button click target", tags, target.Identity,
+                "a non-button click target is registered");
 
             switch (target.Mechanism)
             {
@@ -427,7 +421,7 @@ public class ClickGateTests
                 case RefusalMechanism.DisabledAttribute:
                     var gate = ClickGateSource.AttributeValue(tag.Text, "disabled");
                     Assert.True(gate != null && NamesAnyPredicate(entry, gate),
-                        $"{page}:{target.Line} declares DisabledAttribute but carries no readable "
+                        $"{page} [{target.Identity}] declares DisabledAttribute but carries no readable "
                         + "disabled= attribute whose VALUE names a predicate. A predicate named "
                         + "elsewhere in the tag does not refuse anything.");
                     break;
@@ -437,7 +431,7 @@ public class ClickGateTests
                     Assert.True(
                         tag.Text.Contains("Disabled=", StringComparison.Ordinal)
                         && parameter != null && NamesAnyPredicate(entry, parameter),
-                        $"{page}:{target.Line} declares ChildComponentParameter but passes no "
+                        $"{page} [{target.Identity}] declares ChildComponentParameter but passes no "
                         + "Disabled= parameter whose VALUE names a predicate.");
                     break;
 
@@ -449,7 +443,7 @@ public class ClickGateTests
                     Assert.True(
                         entry.Predicates.Any(predicate =>
                             body.Contains($"if ({predicate.Name}) return;", StringComparison.Ordinal)),
-                        $"{page}:{target.Line} handler {method} does not refuse while the page is "
+                        $"{page} [{target.Identity}] handler {method} does not refuse while the page is "
                         + "busy, and the element it hangs off cannot be disabled in markup");
                     break;
 
@@ -457,7 +451,7 @@ public class ClickGateTests
                 case RefusalMechanism.SnapshotNotGate:
                 case RefusalMechanism.NoneNeeded:
                     Assert.False(string.IsNullOrWhiteSpace(target.WhyNotHandlerGuard),
-                        $"{page}:{target.Line} declares {target.Mechanism} but records no reason");
+                        $"{page} [{target.Identity}] declares {target.Mechanism} but records no reason");
                     break;
             }
         }
@@ -477,17 +471,17 @@ public class ClickGateTests
         foreach (var target in entry.NonButtonTargets.Where(IsDomSynced))
         {
             Assert.True(target.Mechanism != RefusalMechanism.HandlerGuard,
-                $"{page}:{target.Line} is DOM-synced ({target.Snippet}) and declares a handler "
+                $"{page} [{target.Identity}] is DOM-synced ({target.Identity}) and declares a handler "
                 + "guard. Refusing in the handler desyncs the browser from the server: use the "
                 + "disabled attribute or a child Disabled= parameter instead.");
 
             Assert.False(string.IsNullOrWhiteSpace(target.WhyNotHandlerGuard),
-                $"{page}:{target.Line} is DOM-synced but records no WhyNotHandlerGuard");
+                $"{page} [{target.Identity}] is DOM-synced but records no WhyNotHandlerGuard");
         }
 
         static bool IsDomSynced(NonButtonTarget target) =>
-            target.Snippet.Contains("@bind", StringComparison.Ordinal)
-            || target.Snippet.Contains("checked", StringComparison.OrdinalIgnoreCase)
+            target.Identity.Contains("@bind", StringComparison.Ordinal)
+            || target.Identity.Contains("checked", StringComparison.OrdinalIgnoreCase)
             || target.Tag.Equals("InputFile", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -537,20 +531,20 @@ public class ClickGateTests
             Assert.True(
                 control.DisabledExpression.StartsWith("disabled=", StringComparison.Ordinal)
                 || control.DisabledExpression.StartsWith("Disabled=", StringComparison.Ordinal),
-                $"{page}:{control.Line} registers '{control.DisabledExpression}' as its gate, which "
+                $"{page} [{control.Identity}] registers '{control.DisabledExpression}' as its gate, which "
                 + "is not a whole disabled=/Disabled= attribute. Register the attribute exactly as "
                 + "the markup writes it: a bare identifier can be matched incidentally elsewhere in "
                 + "the same tag, so containment of one proves nothing.");
 
             Assert.True(NamesAnyBusySignal(entry, control.DisabledExpression),
-                $"{page}:{control.Line} registers the gate '{control.DisabledExpression}', which "
+                $"{page} [{control.Identity}] registers the gate '{control.DisabledExpression}', which "
                 + "names no predicate and no flag this page registers. A DOM-synced control greyed "
                 + "by something that is not a busy signal is not gated at all.");
 
-            var tag = LocateDomSyncedControl(page, found, control.Line, control.Snippet, control.Tag);
+            var tag = LocateDomSyncedControl(page, found, control.Identity, control.Tag);
 
             Assert.True(tag.Text.Contains(control.DisabledExpression, StringComparison.Ordinal),
-                $"{page}:{control.Line} no longer carries {control.DisabledExpression}. This control "
+                $"{page} [{control.Identity}] no longer carries {control.DisabledExpression}. This control "
                 + "renders server state into the DOM, so that attribute is the only safe refusal it "
                 + "has: refuse in the handler instead and the field is unchanged, the render diff "
                 + "emits no correction, and the browser keeps an action the server never took. If "
@@ -570,14 +564,14 @@ public class ClickGateTests
         // fails the suite and names itself.
         //
         // Asserted in BOTH directions, which is what keeps the enumerator honest as well as the
-        // registry. Forward: a control on disk in neither list fails. Backward: a registered line
+        // registry. Forward: a control on disk in neither list fails. Backward: a registered control
         // the enumeration no longer finds fails - so breaking DomSyncedTags, or stripping the
         // Disabled= that makes a child component visible to it, fails here too. M6 therefore trips
         // this assertion as well as the one above: with its parameter gone, CountryCodePicker stops
         // being a child component the scan can see at all.
         //
         // What is the cheapest broken implementation that still passes this?
-        //   - "delete the feature" fails: if DomSyncedTags returns nothing, every registered line is
+        //   - "delete the feature" fails: if DomSyncedTags returns nothing, every registered control is
         //     unfound and the backward direction names them all.
         //   - "never call the thing under test" is the same failure - the enumeration is the thing
         //     under test in one direction and the registry in the other.
@@ -593,29 +587,35 @@ public class ClickGateTests
         var source = ClickGateSource.Load(page);
         var found = DomSyncedTags(source);
 
-        // The line is the registry key, here as everywhere else in this file, so two DOM-synced
-        // controls starting on one line would hide one of them from both directions below.
-        var collisions = found.GroupBy(tag => tag.Line)
-            .Where(group => group.Count() > 1)
-            .Select(group => $"{page}:{group.Key} ({group.Count()} controls)")
+        var gated = entry.DomSyncedControls.Select(control => control.Identity).ToList();
+        var ungated = entry.UngatedDomSyncedControls.Select(control => control.Identity).ToList();
+
+        var both = found
+            .Where(tag => CarriesAny(tag.Text, gated) && CarriesAny(tag.Text, ungated))
+            .Select(tag => $"{page}:{tag.Line} {FirstLineOf(tag.Text)}")
             .ToList();
-        Assert.True(collisions.Count == 0,
-            "two or more DOM-synced controls start on one line, and the line is what the registry "
-            + "keys on, so one of them cannot be registered or checked. Put them on separate "
-            + "lines:\n  " + string.Join("\n  ", collisions));
-
-        var gated = entry.DomSyncedControls.Select(control => control.Line).ToList();
-        var ungated = entry.UngatedDomSyncedControls.Select(control => control.Line).ToList();
-
-        var both = gated.Intersect(ungated).OrderBy(line => line).ToList();
         Assert.True(both.Count == 0,
-            $"{page}: line(s) {string.Join(", ", both)} are registered as gated AND as ungated. One "
-            + "of the two entries is stale.");
+            "these controls are registered as gated AND as ungated. One of the two entries is "
+            + "stale:\n  " + string.Join("\n  ", both));
 
-        var accounted = gated.Concat(ungated).ToHashSet();
+        var accounted = gated.Concat(ungated).ToList();
+
+        // An identity is a key only while one control carries it. Two entries on one control, or
+        // one identity on two controls, would let an unregistered control hide behind a neighbour.
+        var shared = found
+            .Where(tag => accounted.Count(identity => tag.Text.Contains(identity, StringComparison.Ordinal)) > 1)
+            .Select(tag => $"{page}:{tag.Line} {FirstLineOf(tag.Text)} is named by more than one entry")
+            .Concat(accounted
+                .Where(identity => found.Count(tag => tag.Text.Contains(identity, StringComparison.Ordinal)) > 1)
+                .Select(identity => $"{page} [{identity}] is carried by more than one control"))
+            .ToList();
+        Assert.True(shared.Count == 0,
+            "a DOM-synced entry and its control must pair one to one. Register an identity only "
+            + "that control carries, or give the control a data-gate attribute:\n  "
+            + string.Join("\n  ", shared));
 
         var unregistered = found
-            .Where(tag => !accounted.Contains(tag.Line))
+            .Where(tag => !CarriesAny(tag.Text, accounted))
             .Select(tag => $"{page}:{tag.Line} {FirstLineOf(tag.Text)}")
             .ToList();
         Assert.True(unregistered.Count == 0,
@@ -624,12 +624,14 @@ public class ClickGateTests
             + "such a control - a handler guard corrupts data - so each needs its gate registered, "
             + "or a written reason it has none:\n  " + string.Join("\n  ", unregistered));
 
-        var onDisk = found.Select(tag => tag.Line).ToHashSet();
-        var phantom = accounted.Except(onDisk).OrderBy(line => line).ToList();
+        var phantom = accounted
+            .Where(identity => !found.Any(tag => tag.Text.Contains(identity, StringComparison.Ordinal)))
+            .Select(identity => $"[{identity}]")
+            .ToList();
         Assert.True(phantom.Count == 0,
-            $"{page}: line(s) {string.Join(", ", phantom)} are registered as DOM-synced controls but "
-            + "no input, select, textarea or Disabled-bearing child component starts there. Either "
-            + "the control moved, or it lost the Disabled= parameter that is the only thing making a "
+            $"{page}: {string.Join(", ", phantom)} are registered as DOM-synced controls but no "
+            + "input, select, textarea or Disabled-bearing child component carries them. Either the "
+            + "control was renamed or removed, or it lost the Disabled= parameter that is the only thing making a "
             + "child component visible to this scan - which for a component like CountryCodePicker "
             + "is the whole defect, not a bookkeeping error.");
     }
@@ -668,14 +670,14 @@ public class ClickGateTests
         foreach (var control in entry.UngatedDomSyncedControls)
         {
             Assert.False(string.IsNullOrWhiteSpace(control.WhyUngated),
-                $"{page}:{control.Line} is recorded as an ungated DOM-synced control with no reason. "
+                $"{page} [{control.Identity}] is recorded as an ungated DOM-synced control with no reason. "
                 + "An inferred exemption is an oversight that looks like a decision.");
 
-            var tag = LocateDomSyncedControl(page, found, control.Line, control.Snippet, control.Tag);
+            var tag = LocateDomSyncedControl(page, found, control.Identity, control.Tag);
 
             Assert.False(
                 DisabledAttribute.IsMatch(tag.Text) && NamesAnyBusySignal(entry, tag.Text),
-                $"{page}:{control.Line} is recorded as ungated but now carries a disabled attribute "
+                $"{page} [{control.Identity}] is recorded as ungated but now carries a disabled attribute "
                 + "naming a busy signal. If it was gated on purpose, move it to DomSyncedControls "
                 + $"with the expression registered verbatim. Recorded reason: {control.WhyUngated}");
         }
@@ -742,33 +744,27 @@ public class ClickGateTests
             "these keyboard handlers sit in no element this scan can delimit, so nothing can check "
             + "which element refuses them:\n  " + string.Join("\n  ", untagged));
 
-        // Line plus event is the registry key, so two handlers for one event on one element's line
-        // would hide one of them from both directions below.
-        var collisions = found
-            .GroupBy(site => KeyOf(source, site), StringComparer.Ordinal)
-            .Where(group => group.Count() > 1)
-            .Select(group => $"{page}:{group.Key} ({group.Count()} handlers)")
+        // The element's identity plus the event is the registry key.
+        var gated = entry.KeyboardPaths.Select(path => (path.Identity, path.Event)).ToList();
+        var harmless = entry.HarmlessKeyboardPaths.Select(path => (path.Identity, path.Event)).ToList();
+
+        static bool Names((string Identity, string Event) key, KeyboardHandlerSite site) =>
+            string.Equals(site.Event, key.Event, StringComparison.Ordinal)
+            && site.TagText.Contains(key.Identity, StringComparison.Ordinal);
+
+        var both = found
+            .Where(site => gated.Any(key => Names(key, site)) && harmless.Any(key => Names(key, site)))
+            .Select(site => $"{page}:{source.LineAt(site.TagIndex)} @on{site.Event} -> {site.Handler}")
             .ToList();
-        Assert.True(collisions.Count == 0,
-            "two or more handlers for the same key event start on one line, and line plus event is "
-            + "what the registry keys on, so one of them cannot be registered or checked. Put them "
-            + "on separate lines:\n  " + string.Join("\n  ", collisions));
-
-        var gated = entry.KeyboardPaths.Select(path => $"{path.Line}:{path.Event}").ToList();
-        var harmless = entry.HarmlessKeyboardPaths
-            .Select(path => $"{path.Line}:{path.Event}").ToList();
-
-        var both = gated.Intersect(harmless, StringComparer.Ordinal)
-            .OrderBy(key => key, StringComparer.Ordinal).ToList();
         Assert.True(both.Count == 0,
-            $"{page}: {string.Join(", ", both)} are registered as gated keyboard paths AND as "
-            + "harmless. One of the two entries is stale.");
+            "these are registered as gated keyboard paths AND as harmless. One of the two entries "
+            + "is stale:\n  " + string.Join("\n  ", both));
 
-        var accounted = gated.Concat(harmless).ToHashSet(StringComparer.Ordinal);
+        var accounted = gated.Concat(harmless).ToList();
 
         var unregistered = found
-            .Where(site => !accounted.Contains(KeyOf(source, site)))
-            .Select(site => $"{page}:{KeyOf(source, site)} -> {site.Handler}")
+            .Where(site => !accounted.Any(key => Names(key, site)))
+            .Select(site => $"{page}:{source.LineAt(site.TagIndex)} @on{site.Event} -> {site.Handler}")
             .ToList();
         Assert.True(unregistered.Count == 0,
             "these keyboard handlers are in neither KeyboardPaths nor HarmlessKeyboardPaths. A key "
@@ -776,11 +772,13 @@ public class ClickGateTests
             + "one that reaches nothing needs a written reason. Neither can be inferred, which is "
             + "the whole lesson of 2eb8c15:\n  " + string.Join("\n  ", unregistered));
 
-        var onDisk = found.Select(site => KeyOf(source, site)).ToHashSet(StringComparer.Ordinal);
-        var phantom = accounted.Except(onDisk).OrderBy(key => key, StringComparer.Ordinal).ToList();
+        var phantom = accounted
+            .Where(key => !found.Any(site => Names(key, site)))
+            .Select(key => $"[{key.Identity}] @on{key.Event}")
+            .ToList();
         Assert.True(phantom.Count == 0,
             $"{page}: {string.Join(", ", phantom)} are registered keyboard paths that the scan no "
-            + "longer finds. Either the element moved, or it lost the handler - and if the handler "
+            + "longer finds. Either the element was renamed or removed, or it lost the handler - and if the handler "
             + "really is gone the entry goes in the same commit, so the removal is visible rather "
             + "than leaving a registry that describes a page that no longer exists.");
     }
@@ -792,14 +790,14 @@ public class ClickGateTests
         // The refusal half. Two legitimate answers, both checked against the file: the element
         // carries a gate consulting a registered busy signal, or the handler carries its own guard.
         //
-        // The GatedTwinButtonLine check is 2eb8c15's defect stated as an invariant. The hole was not
+        // The GatedTwinButton check states one defect as an invariant. The hole was not
         // that the key path was ungated in the abstract - it was that the button beside it WAS
         // gated, so every reading of the page said "this operation is refused while busy" and Enter
         // fired it anyway. Tying the two together means neither half can be changed alone.
         //
         // What is the cheapest broken implementation that still passes this? Worked through:
         //   - "delete the feature" fails: strip the disabled attribute from the element and the
-        //     verbatim containment check fails naming the page, the line and the operation. That is
+        //     verbatim containment check fails naming the page, the control and the operation. That is
         //     the headline probe, and it is the 2eb8c15 defect restored.
         //   - "hard-code one value" fails twice over. Gate = "" is contained in every string, so the
         //     containment check alone would be decoration; the whole-attribute shape check and the
@@ -821,17 +819,17 @@ public class ClickGateTests
         foreach (var path in entry.KeyboardPaths)
         {
             var site = LocateKeyboardPath(
-                page, source, found, path.Line, path.Event, path.Snippet, path.Tag);
+                page, source, found, path.Event, path.Identity, path.Tag);
 
             Assert.True(
                 string.Equals(
                     ClickGateSource.CalledMethod(site.Handler), path.Handler, StringComparison.Ordinal),
-                $"{page}:{path.Line} @on{path.Event} now binds '{site.Handler}', registered as "
+                $"{page} [{path.Identity}] @on{path.Event} now binds '{site.Handler}', registered as "
                 + $"'{path.Handler}'. The refusal on record was granted against the old handler.");
 
             var handlerBody = source.MethodBody(path.Handler);
             Assert.False(string.IsNullOrEmpty(handlerBody),
-                $"{page}:{path.Line} binds @on{path.Event} to {path.Handler}, which this page does "
+                $"{page} [{path.Identity}] binds @on{path.Event} to {path.Handler}, which this page does "
                 + "not declare.");
 
             Assert.True(Regex.IsMatch(handlerBody, ClickGateSource.WholeWord(path.ReachesOperation)),
@@ -845,18 +843,18 @@ public class ClickGateTests
                     Assert.True(
                         path.Gate.StartsWith("disabled=", StringComparison.Ordinal)
                         || path.Gate.StartsWith("Disabled=", StringComparison.Ordinal),
-                        $"{page}:{path.Line} registers '{path.Gate}' as its gate, which is not a "
+                        $"{page} [{path.Identity}] registers '{path.Gate}' as its gate, which is not a "
                         + "whole disabled=/Disabled= attribute. Register it exactly as the markup "
                         + "writes it: a bare identifier can be matched incidentally elsewhere in the "
                         + "same tag, so containment of one proves nothing.");
 
                     Assert.True(NamesAnyBusySignal(entry, path.Gate),
-                        $"{page}:{path.Line} registers the gate '{path.Gate}', which names no "
+                        $"{page} [{path.Identity}] registers the gate '{path.Gate}', which names no "
                         + "predicate and no flag this page registers. A key path greyed by something "
                         + "that is not a busy signal is not gated at all.");
 
                     Assert.True(site.TagText.Contains(path.Gate, StringComparison.Ordinal),
-                        $"{page}:{path.Line} no longer carries {path.Gate}, so @on{path.Event} fires "
+                        $"{page} [{path.Identity}] no longer carries {path.Gate}, so @on{path.Event} fires "
                         + $"during an operation and {path.ReachesOperation} runs from the keyboard "
                         + "while the button beside it is refusing clicks. A disabled form control "
                         + $"fires no key events; nothing else on this element does. {path.Why}");
@@ -867,10 +865,11 @@ public class ClickGateTests
                     if (FormElementTags.Contains(site.TagName, StringComparer.OrdinalIgnoreCase))
                     {
                         var domSynced = entry.DomSyncedControls
-                            .FirstOrDefault(control => control.Line == path.Line);
+                            .FirstOrDefault(control =>
+                                site.TagText.Contains(control.Identity, StringComparison.Ordinal));
 
                         Assert.True(domSynced is not null,
-                            $"{page}:{path.Line} declares a disabled-attribute refusal on a control "
+                            $"{page} [{path.Identity}] declares a disabled-attribute refusal on a control "
                             + "that renders server state into the DOM, but it is not in "
                             + "DomSyncedControls. Either it is unregistered there, or it is recorded "
                             + "as ungated - and the two halves of the registry cannot say opposite "
@@ -879,7 +878,7 @@ public class ClickGateTests
                         Assert.True(
                             string.Equals(
                                 domSynced!.DisabledExpression, path.Gate, StringComparison.Ordinal),
-                            $"{page}:{path.Line} registers the gate as '{path.Gate}' here and as "
+                            $"{page} [{path.Identity}] registers the gate as '{path.Gate}' here and as "
                             + $"'{domSynced.DisabledExpression}' in DomSyncedControls. The element "
                             + "has one attribute; one of the two entries is stale.");
                     }
@@ -888,7 +887,7 @@ public class ClickGateTests
 
                 case KeyboardRefusal.HandlerGuard:
                     Assert.True(NamesAnyBusySignal(entry, path.Gate),
-                        $"{page}:{path.Line} registers the guard '{path.Gate}', which names no "
+                        $"{page} [{path.Identity}] registers the guard '{path.Gate}', which names no "
                         + "predicate and no flag this page registers, so it does not refuse a busy "
                         + "page.");
 
@@ -905,18 +904,16 @@ public class ClickGateTests
                     break;
             }
 
-            if (path.GatedTwinButtonLine is { } twinLine)
+            if (path.GatedTwinButton is { } twin)
             {
-                var button = source.ClickableButtons().FirstOrDefault(tag => tag.Line == twinLine);
-                Assert.True(button is not null,
-                    $"{page}:{path.Line} records the button at {twinLine} as the gated twin of this "
-                    + "key path, and there is no clickable button there any more.");
+                var button = TheOneControl(page, "clickable button", source.ClickableButtons(), twin,
+                    $"the gated twin of the key path [{path.Identity}] is registered");
 
-                var twinReaches = ClickGateSource.CalledMethod(ClickGateSource.HandlerOf(button!));
+                var twinReaches = ClickGateSource.CalledMethod(ClickGateSource.HandlerOf(button));
                 Assert.True(
                     string.Equals(twinReaches, path.ReachesOperation, StringComparison.Ordinal),
-                    $"{page}:{twinLine} reaches {twinReaches}, not {path.ReachesOperation}, so it is "
-                    + $"no longer the twin of the key path at {path.Line} and the pairing on record "
+                    $"{page} [{twin}] reaches {twinReaches}, not {path.ReachesOperation}, so it is "
+                    + $"no longer the twin of the key path [{path.Identity}] and the pairing on record "
                     + "is describing two different operations.");
 
                 // The twin's gate is read out of its disabled attribute, not out of its tag, for the
@@ -925,10 +922,10 @@ public class ClickGateTests
                 // gated button beside an ungated key path, so a twin that only LOOKS gated - the
                 // predicate in its tooltip, the attribute gone - restores the exact reading of the
                 // page that hid the original hole.
-                var twinGate = ClickGateSource.AttributeValue(button!.Text, "disabled");
+                var twinGate = ClickGateSource.AttributeValue(button.Text, "disabled");
                 Assert.True(twinGate != null && NamesAnyPredicate(entry, twinGate),
-                    $"{page}:{twinLine} no longer names a busy predicate in its disabled attribute, "
-                    + $"and it is on record as the gated twin of the key path at {path.Line}. If "
+                    $"{page} [{twin}] no longer names a busy predicate in its disabled attribute, "
+                    + $"and it is on record as the gated twin of the key path [{path.Identity}]. If "
                     + "that button is genuinely exempt now, the key path's own refusal is the only "
                     + "thing left and this entry needs re-checking by hand.");
             }
@@ -966,10 +963,10 @@ public class ClickGateTests
                      .Where(path => path.Refusal == KeyboardRefusal.DisabledAttribute))
         {
             var site = LocateKeyboardPath(
-                page, source, found, path.Line, path.Event, path.Snippet, path.Tag);
+                page, source, found, path.Event, path.Identity, path.Tag);
 
             Assert.True(HonoursDisabled.Contains(site.TagName),
-                $"{page}:{path.Line} is a <{site.TagName}> and declares a disabled-attribute "
+                $"{page} [{path.Identity}] is a <{site.TagName}> and declares a disabled-attribute "
                 + "refusal. Only input, select, textarea and button honour disabled; every other "
                 + $"element ignores it and keeps firing @on{path.Event}, so {path.ReachesOperation} "
                 + "still runs and the greying is styling rather than refusal. Move the handler onto "
@@ -1017,21 +1014,21 @@ public class ClickGateTests
         foreach (var path in entry.HarmlessKeyboardPaths)
         {
             Assert.False(string.IsNullOrWhiteSpace(path.WhyHarmless),
-                $"{page}:{path.Line} is recorded as a harmless keyboard path with no reason. An "
+                $"{page} [{path.Identity}] is recorded as a harmless keyboard path with no reason. An "
                 + "inferred exemption is an oversight that looks like a decision.");
 
             var site = LocateKeyboardPath(
-                page, source, found, path.Line, path.Event, path.Snippet, path.Tag);
+                page, source, found, path.Event, path.Identity, path.Tag);
 
             Assert.True(
                 string.Equals(
                     ClickGateSource.CalledMethod(site.Handler), path.Handler, StringComparison.Ordinal),
-                $"{page}:{path.Line} @on{path.Event} now binds '{site.Handler}', recorded as "
+                $"{page} [{path.Identity}] @on{path.Event} now binds '{site.Handler}', recorded as "
                 + $"'{path.Handler}'. The harmlessness on record is about the old handler.");
 
             var body = source.MethodBody(path.Handler);
             Assert.False(string.IsNullOrEmpty(body),
-                $"{page}:{path.Line} binds @on{path.Event} to {path.Handler}, which this page does "
+                $"{page} [{path.Identity}] binds @on{path.Event} to {path.Handler}, which this page does "
                 + "not declare.");
 
             var reaches = raisers
@@ -1040,7 +1037,7 @@ public class ClickGateTests
                 .ToList();
 
             Assert.True(reaches.Count == 0,
-                $"{page}:{path.Line} is recorded as reaching no operation, but {path.Handler} names "
+                $"{page} [{path.Identity}] is recorded as reaching no operation, but {path.Handler} names "
                 + $"{string.Join(", ", reaches)}, which raise a busy flag this page registers. A key "
                 + "press that reaches an operation is a click-equivalent: move it to KeyboardPaths "
                 + $"with the refusal that stops it. Recorded reason: {path.WhyHarmless}");
@@ -1822,7 +1819,6 @@ public class ClickGateTests
         var entry = new PageGateEntry
         {
             Page = "fixture",
-            ExpectedLineCount = 0,
             Predicates = [new PredicateScope("IsBusy", ["isLoading"], AppliesWhen: "the fixture")],
         };
 
@@ -1926,7 +1922,7 @@ public class ClickGateTests
         // registry would still read as though it had been reasoned about.
         //
         // The tie to machinery is the field name, read out of the exemption's own registered
-        // snippet, so the two cannot be pointed at different things. It is asserted in both
+        // identity, so the two cannot be pointed at different things. It is asserted in both
         // directions: a prerequisite demands a matching obligation, and an obligation on a field an
         // exempt control writes demands the prerequisite be written down.
         //
@@ -1941,7 +1937,7 @@ public class ClickGateTests
 
         foreach (var exempt in entry.ExemptControls)
         {
-            var field = FieldWrittenBy(exempt.Snippet);
+            var field = FieldWrittenBy(exempt.Identity);
             var covering = entry.PostAwaitLiveReads
                 .Where(obligation =>
                     string.Equals(obligation.LiveField, field, StringComparison.Ordinal))
@@ -1950,14 +1946,14 @@ public class ClickGateTests
             if (exempt.PrerequisiteBeforeExemptionHolds is { } prerequisite)
             {
                 Assert.False(string.IsNullOrEmpty(field),
-                    $"{page}:{exempt.Line} records a prerequisite but its snippet '{exempt.Snippet}' "
+                    $"{page} [{exempt.Identity}] records a prerequisite but its identity "
                     + "assigns no page field, so there is nothing to tie the prerequisite to. Either "
                     + "state it as a PostAwaitLiveRead on the field the control mutates, or move the "
                     + "note to ConditionThatKeepsItTrue, where it is honestly prose. Recorded "
                     + $"prerequisite: {prerequisite}");
 
                 Assert.True(covering.Count > 0,
-                    $"{page}:{exempt.Line} is exempt only because of a prerequisite elsewhere in the "
+                    $"{page} [{exempt.Identity}] is exempt only because of a prerequisite elsewhere in the "
                     + $"page, but no PostAwaitLiveReads entry names {field}, so nothing checks that "
                     + $"the prerequisite still holds. Recorded prerequisite: {prerequisite}");
 
@@ -1967,7 +1963,7 @@ public class ClickGateTests
             else
             {
                 Assert.True(covering.Count == 0,
-                    $"{page}:{exempt.Line} stays clickable while the page is busy and assigns "
+                    $"{page} [{exempt.Identity}] stays clickable while the page is busy and assigns "
                     + $"{field}, which {covering.Count} registered handler obligation(s) depend on "
                     + "not changing mid-flight - yet the exemption records no "
                     + "PrerequisiteBeforeExemptionHolds. Write down what has to stay true, or the "
@@ -2066,31 +2062,29 @@ public class ClickGateTests
         // interesting one: an AttributeValue that returned the whole tag would restore exactly the
         // weakness being fixed here, so it is pinned separately and against a fixture by
         // AttributeValueReadsOnlyTheAttributeItNames. "Never call the thing under test" fails on the
-        // tag lookup, which requires a clickable button at the registered line.
+        // tag lookup, which requires the one clickable button carrying the registered identity.
         var entry = Entry(page);
         var source = ClickGateSource.Load(page);
-        var tags = source.ClickableButtons().ToDictionary(tag => tag.Line);
+        var tags = source.ClickableButtons();
 
         foreach (var control in entry.AnnotatedControls)
         {
-            Assert.True(tags.TryGetValue(control.Line, out var tag),
-                $"{page}: no clickable button at annotated line {control.Line}");
-            Assert.True(tag!.Text.Contains(control.Snippet, StringComparison.Ordinal),
-                $"{page}:{control.Line} no longer contains '{control.Snippet}'");
+            var tag = TheOneControl(page, "clickable button", tags, control.Identity,
+                "an annotated control is registered");
 
             if (control.PreserveClauses.Count == 0)
                 continue;
 
             var gate = ClickGateSource.AttributeValue(tag.Text, "disabled");
             Assert.True(gate != null,
-                $"{page}:{control.Line} registers {control.PreserveClauses.Count} clause(s) that "
+                $"{page} [{control.Identity}] registers {control.PreserveClauses.Count} clause(s) that "
                 + "must survive, but the control no longer carries a readable disabled attribute at "
                 + "all, so there is nothing left holding them.");
 
             foreach (var clause in control.PreserveClauses)
             {
                 Assert.True(gate!.Contains(clause, StringComparison.Ordinal),
-                    $"{page}:{control.Line} lost the clause '{clause}' from its disabled expression, "
+                    $"{page} [{control.Identity}] lost the clause '{clause}' from its disabled expression, "
                     + $"which now reads '{gate}'. It is not a busy condition and the predicate does "
                     + "not replace it; it must be OR-ed alongside. A copy of the clause elsewhere in "
                     + "the tag - in the title that explains the refusal, say - does not count.");
@@ -2113,21 +2107,6 @@ public class ClickGateTests
                 $"{page}: the spinner condition '{expression}' is gone. If it was folded into the "
                 + "predicate, the page now shows the wrong number of spinners.");
         }
-    }
-
-    [Theory]
-    [MemberData(nameof(ConvertedPages))]
-    public void TheRegisteredLineCountStillMatchesTheFile(string page)
-    {
-        // Every other assertion keys on line numbers, and registered coordinates drift faster than
-        // anyone expects. This fails loudly on any size change rather than letting an exemption
-        // silently re-point at whatever moved onto its line.
-        var entry = Entry(page);
-        var actual = File.ReadAllLines(Path.Combine(ClickGateSource.PagesDirectory(), page)).Length;
-
-        Assert.True(actual == entry.ExpectedLineCount,
-            $"{page} is now {actual} lines, registered as {entry.ExpectedLineCount}. Re-check every "
-            + "registered line number for this page, then update ExpectedLineCount.");
     }
 
     // ---- helpers -----------------------------------------------------------------------------
@@ -2265,34 +2244,61 @@ public class ClickGateTests
     private static string FirstLineOf(string text) =>
         text.Split('\n')[0].Trim();
 
+    /// <summary>True when <paramref name="tagText"/> carries any of <paramref name="identities"/>.</summary>
+    private static bool CarriesAny(string tagText, IReadOnlyList<string> identities) =>
+        identities.Any(identity => tagText.Contains(identity, StringComparison.Ordinal));
+
     /// <summary>
-    /// The live tag a registered DOM-synced entry points at. Located by line, disambiguated by
-    /// snippet, and checked for element type - so an entry cannot silently start covering whatever
-    /// drifted onto its line, which is the failure mode ExemptControl.Snippet was added for.
+    /// The one control among <paramref name="candidates"/> whose tag carries
+    /// <paramref name="identity"/>. Fails when none does - the entry has no control - and when more
+    /// than one does, because an identity two controls share says nothing about which is meant.
+    /// </summary>
+    private static ClickGateSource.Tag TheOneControl(
+        string page,
+        string kind,
+        IReadOnlyList<ClickGateSource.Tag> candidates,
+        string identity,
+        string registeredAs)
+    {
+        Assert.False(string.IsNullOrWhiteSpace(identity),
+            $"{page}: {registeredAs} with a blank identity, which every control carries.");
+
+        var matches = candidates
+            .Where(tag => tag.Text.Contains(identity, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.True(matches.Count > 0,
+            $"{page}: no {kind} carries '{identity}', where {registeredAs}. The control was renamed "
+            + "or removed, or the entry may have been meant for a different control; re-check it "
+            + "against the file rather than updating the identity to whatever is there.");
+
+        Assert.True(matches.Count == 1,
+            $"{page}: {matches.Count} {kind}s carry '{identity}' (lines "
+            + $"{string.Join(", ", matches.Select(tag => tag.Line))}), where {registeredAs}, so the "
+            + "entry does not say which one it means. Register an identity only one of them "
+            + "carries, or give that control a data-gate attribute.");
+
+        return matches[0];
+    }
+
+    /// <summary>
+    /// The live tag a registered DOM-synced entry points at: the one carrying its identity, checked
+    /// for element type - so an entry cannot silently start covering a different control.
     /// </summary>
     private static ClickGateSource.Tag LocateDomSyncedControl(
         string page,
         IReadOnlyList<ClickGateSource.Tag> found,
-        int line,
-        string snippet,
+        string identity,
         string tagName)
     {
-        var onLine = found.Where(tag => tag.Line == line).ToList();
-        Assert.True(onLine.Count > 0,
-            $"{page}: no input, select, textarea or Disabled-bearing child component starts at line "
-            + $"{line}, where a DOM-synced control is registered.");
+        var match = TheOneControl(page, "DOM-synced control", found, identity,
+            "a DOM-synced control is registered");
 
-        var match = onLine.FirstOrDefault(tag => tag.Text.Contains(snippet, StringComparison.Ordinal));
-        Assert.True(match is not null,
-            $"{page}:{line} no DOM-synced control there contains '{snippet}'. The entry may now be "
-            + "covering a different control; re-check it against the file rather than updating the "
-            + "snippet to whatever is there.");
-
-        Assert.True(string.Equals(TagNameOf(match!), tagName, StringComparison.Ordinal),
-            $"{page}:{line} is registered as <{tagName}> but is now <{TagNameOf(match!)}>. The "
+        Assert.True(string.Equals(TagNameOf(match), tagName, StringComparison.Ordinal),
+            $"{page} [{identity}] is registered as <{tagName}> but is now <{TagNameOf(match)}>. The "
             + "refusal mechanism depends on which element this is, so re-check the entry.");
 
-        return match!;
+        return match;
     }
 
     /// <summary>
@@ -2571,49 +2577,43 @@ public class ClickGateTests
     }
 
     /// <summary>
-    /// The registry key for a keyboard path: the line the ELEMENT starts on, plus the event. The
-    /// element's line rather than the attribute's, which is often a continuation line - 390 and not
-    /// 392 for Migration's search box - so a gated path can be checked against the
-    /// <see cref="DomSyncedControl"/> entry for the same control.
-    /// </summary>
-    private static string KeyOf(ClickGateSource source, KeyboardHandlerSite site) =>
-        $"{source.LineAt(site.TagIndex)}:{site.Event}";
-
-    /// <summary>
-    /// The live handler a registered keyboard path points at. Located by line and event,
-    /// disambiguated by snippet, and checked for element type - so an entry cannot silently start
-    /// covering whatever drifted onto its line, and cannot claim a refusal that depends on the
-    /// element being something it is not.
+    /// The live handler a registered keyboard path points at: the one element with a handler for
+    /// the event that carries the identity, checked for element type - so an entry cannot silently
+    /// start covering a different control, and cannot claim a refusal that depends on the element
+    /// being something it is not.
     /// </summary>
     private static KeyboardHandlerSite LocateKeyboardPath(
         string page,
         ClickGateSource source,
         IReadOnlyList<KeyboardHandlerSite> found,
-        int line,
         string keyEvent,
-        string snippet,
+        string identity,
         string tagName)
     {
-        var onLine = found
-            .Where(site => source.LineAt(site.TagIndex) == line
-                           && string.Equals(site.Event, keyEvent, StringComparison.Ordinal))
+        Assert.False(string.IsNullOrWhiteSpace(identity),
+            $"{page}: a keyboard path is registered with a blank identity, which every element carries.");
+
+        var matches = found
+            .Where(site => string.Equals(site.Event, keyEvent, StringComparison.Ordinal)
+                           && site.TagText.Contains(identity, StringComparison.Ordinal))
             .ToList();
 
-        Assert.True(onLine.Count > 0,
-            $"{page}: no @on{keyEvent} on an element starting at line {line}, where a keyboard path "
-            + "is registered.");
+        Assert.True(matches.Count > 0,
+            $"{page}: no element with an @on{keyEvent} carries '{identity}', where a keyboard path "
+            + "is registered. The element was renamed or removed, or it lost the handler; re-check "
+            + "the entry against the file rather than updating the identity to whatever is there.");
 
-        var match = onLine.FirstOrDefault(
-            site => site.TagText.Contains(snippet, StringComparison.Ordinal));
-        Assert.True(match is not null,
-            $"{page}:{line} no @on{keyEvent} element there contains '{snippet}'. The entry may now "
-            + "be covering a different control; re-check it against the file rather than updating "
-            + "the snippet to whatever is there.");
+        Assert.True(matches.Count == 1,
+            $"{page}: {matches.Count} elements with an @on{keyEvent} carry '{identity}' (lines "
+            + $"{string.Join(", ", matches.Select(site => source.LineAt(site.TagIndex)))}), so the "
+            + "entry does not say which one it means. Register an identity only one of them "
+            + "carries, or give that element a data-gate attribute.");
 
-        Assert.True(string.Equals(match!.TagName, tagName, StringComparison.Ordinal),
-            $"{page}:{line} is registered as <{tagName}> but is now <{match.TagName}>. Which element "
-            + "this is decides whether the disabled attribute refuses anything at all, so re-check "
-            + "the entry.");
+        var match = matches[0];
+        Assert.True(string.Equals(match.TagName, tagName, StringComparison.Ordinal),
+            $"{page} [{identity}] is registered as <{tagName}> but is now <{match.TagName}>. Which "
+            + "element this is decides whether the disabled attribute refuses anything at all, so "
+            + "re-check the entry.");
 
         return match;
     }

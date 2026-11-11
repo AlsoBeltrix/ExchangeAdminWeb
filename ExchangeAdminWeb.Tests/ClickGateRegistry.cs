@@ -123,7 +123,6 @@ public static class ClickGateRegistry
     private static PageGateEntry Migration => new()
     {
         Page = "Migration.razor",
-        ExpectedLineCount = 4483,
 
         Predicates =
         [
@@ -166,16 +165,16 @@ public static class ClickGateRegistry
 
         ExemptControls =
         [
-            new ExemptControl(225, "@onclick=\"DownloadSampleCsv\"",
+            new ExemptControl("@onclick=\"DownloadSampleCsv\"",
                 "serves a compile-time constant; touches no page state and no in-flight operation",
                 ConditionThatKeepsItTrue:
                 "DownloadSampleCsv must not grow a call into Exchange; asserted separately"),
-            new ExemptControl(454, "@onclick=\"() => batchActionResult = null\"",
+            new ExemptControl("@onclick=\"() => batchActionResult = null\"",
                 "dismisses a result banner; gating it would trap the message on screen for the "
                 + "whole of the next operation"),
-            new ExemptControl(1252, "@onclick=\"DismissReportModal\"",
+            new ExemptControl("@onclick=\"DismissReportModal\"",
                 "rendered only once a report has landed, so there is no pull for it to interrupt"),
-            new ExemptControl(1540, "@onclick=\"CancelPendingAction\"",
+            new ExemptControl("@onclick=\"CancelPendingAction\"",
                 "the operator must always be able to back out of a staged action. It keeps a "
                 + "narrower guard of its own instead of IsBusy",
                 KeepsItsOwnGuard: "disabled=\"@(actionInProgress != null)\""),
@@ -187,11 +186,11 @@ public static class ClickGateRegistry
         // a refusing handler desyncs the browser from the server. See RefusalMechanism.
         NonButtonTargets =
         [
-            new NonButtonTarget(32, "@onclick=\"() => SelectTab(0)\"", "a",
+            new NonButtonTarget("@onclick=\"() => SelectTab(0)\"", "a",
                 RefusalMechanism.HandlerGuard, "SelectTab"),
-            new NonButtonTarget(35, "@onclick=\"() => SelectTab(1)\"", "a",
+            new NonButtonTarget("@onclick=\"() => SelectTab(1)\"", "a",
                 RefusalMechanism.HandlerGuard, "SelectTab"),
-            new NonButtonTarget(38, "@onclick=\"SelectStatusTab\"", "a",
+            new NonButtonTarget("@onclick=\"SelectStatusTab\"", "a",
                 RefusalMechanism.HandlerGuard, "SelectStatusTab"),
 
             // S2. The batch row became the click target that opens a batch, replacing a Details
@@ -210,7 +209,7 @@ public static class ClickGateRegistry
             // operation - CloseBatchActionsMenu sets one bool and awaits nothing - so there is
             // nothing for a busy state to refuse. Registered rather than left out, because "it
             // only closes a menu" has to be written down to be checked.
-            new NonButtonTarget(1433, "@onclick=\"CloseBatchActionsMenu\"", "div",
+            new NonButtonTarget("@onclick=\"CloseBatchActionsMenu\"", "div",
                 RefusalMechanism.NoneNeeded, "CloseBatchActionsMenu",
                 WhyNotHandlerGuard:
                     "reaches no operation: it clears openBatchMenu and nothing "
@@ -219,14 +218,14 @@ public static class ClickGateRegistry
 
             // The mailbox pane twin of the sheet at 582, added when R12 made both action bars
             // the same shape. Same reasoning: it reaches no operation.
-            new NonButtonTarget(890, "@onclick=\"CloseMailboxActionsMenu\"", "div",
+            new NonButtonTarget("@onclick=\"CloseMailboxActionsMenu\"", "div",
                 RefusalMechanism.NoneNeeded, "CloseMailboxActionsMenu",
                 WhyNotHandlerGuard:
                     "reaches no operation: it flips mailboxActionsMenuOpen to false and nothing "
                     + "else. Refusing the close while busy would leave the menu stuck open over "
                     + "the confirm bar"),
 
-            new NonButtonTarget(630, "class=\"mig-clickable", "tr",
+            new NonButtonTarget("class=\"mig-clickable", "tr",
                 RefusalMechanism.HandlerGuard, "SelectOnlyBatch"),
         ],
 
@@ -238,20 +237,20 @@ public static class ClickGateRegistry
         // because they were gated later to close the keydown paths recorded below.
         DomSyncedControls =
         [
-            new DomSyncedControl(52, "@bind=\"singleEmail\"", "input", "disabled=\"@isLoading\""),
-            new DomSyncedControl(56, "@bind=\"singleMigrationDirection\"", "select",
+            new DomSyncedControl("@bind=\"singleEmail\"", "input", "disabled=\"@isLoading\""),
+            new DomSyncedControl("@bind=\"singleMigrationDirection\"", "select",
                 "disabled=\"@isLoading\""),
-            new DomSyncedControl(63, "@bind=\"singleTicketNumber\"", "input", "disabled=\"@isLoading\""),
-            new DomSyncedControl(156, "@bind=\"singleBatchName\"", "input", "disabled=\"@isCreating\""),
-            new DomSyncedControl(162, "@bind=\"singleAutoStart\"", "input", "disabled=\"@isCreating\""),
-            new DomSyncedControl(166, "@bind=\"singleAutoComplete\"", "input", "disabled=\"@isCreating\""),
-            new DomSyncedControl(224, "OnChange=\"HandleCsvUpload\"", "InputFile",
+            new DomSyncedControl("@bind=\"singleTicketNumber\"", "input", "disabled=\"@isLoading\""),
+            new DomSyncedControl("@bind=\"singleBatchName\"", "input", "disabled=\"@isCreating\""),
+            new DomSyncedControl("@bind=\"singleAutoStart\"", "input", "disabled=\"@isCreating\""),
+            new DomSyncedControl("@bind=\"singleAutoComplete\"", "input", "disabled=\"@isCreating\""),
+            new DomSyncedControl("OnChange=\"HandleCsvUpload\"", "InputFile",
                 "disabled=\"@isLoading\""),
-            new DomSyncedControl(230, "@bind=\"migrationDirection\"", "select", "disabled=\"@isLoading\""),
-            new DomSyncedControl(237, "@bind=\"bulkTicketNumber\"", "input", "disabled=\"@isLoading\""),
-            new DomSyncedControl(326, "@bind=\"bulkBatchName\"", "input", "disabled=\"@isCreating\""),
-            new DomSyncedControl(332, "@bind=\"bulkAutoStart\"", "input", "disabled=\"@isCreating\""),
-            new DomSyncedControl(336, "@bind=\"bulkAutoComplete\"", "input", "disabled=\"@isCreating\""),
+            new DomSyncedControl("@bind=\"migrationDirection\"", "select", "disabled=\"@isLoading\""),
+            new DomSyncedControl("@bind=\"bulkTicketNumber\"", "input", "disabled=\"@isLoading\""),
+            new DomSyncedControl("@bind=\"bulkBatchName\"", "input", "disabled=\"@isCreating\""),
+            new DomSyncedControl("@bind=\"bulkAutoStart\"", "input", "disabled=\"@isCreating\""),
+            new DomSyncedControl("@bind=\"bulkAutoComplete\"", "input", "disabled=\"@isCreating\""),
 
             // Gated 2026-09-18, closing the two Enter-key holes this entry had recorded as found
             // rather than granted. Each input carries an @onkeydown whose handler reaches the very
@@ -268,9 +267,9 @@ public static class ClickGateRegistry
             // registered ExcludedField, and folding it in would disable the ticket box at the only
             // moment it is ever rendered. The gate matches Confirm at 1250 exactly, less that
             // button's own emptiness clause, which a field cannot apply to itself.
-            new DomSyncedControl(395, "placeholder=\"Search batch or user email...\"", "input",
+            new DomSyncedControl("placeholder=\"Search batch or user email...\"", "input",
                 "disabled=\"@IsBusy\""),
-            new DomSyncedControl(1490, "placeholder=\"Ticket # (required)\"", "input",
+            new DomSyncedControl("placeholder=\"Ticket # (required)\"", "input",
                 "disabled=\"@IsBusy\""),
 
             // S2. The batch pane's sort control, which replaced seven clickable table headers.
@@ -278,14 +277,14 @@ public static class ClickGateRegistry
             // rather than a handler guard: a refusing handler would leave the browser showing a
             // sort key the server never adopted, and the next sort would read the stale one.
             // IsBusy whole, matching the direction toggle beside it.
-            new DomSyncedControl(529, "id=\"batchSortColumn\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"batchSortColumn\"", "select", "disabled=\"@IsBusy\""),
 
             // S6, R26. The batch-NAME filter. A different control from the person search at 394,
             // which finds a mailbox in any batch and jumps to it rather than narrowing anything.
             // Renders batchFilter back into the DOM, so it takes the disabled attribute: a
             // refusing handler would leave the browser showing a filter the server never applied
             // and the next keystroke would extend a string the server does not have.
-            new DomSyncedControl(518, "placeholder=\"Filter batch names\"", "input",
+            new DomSyncedControl("placeholder=\"Filter batch names\"", "input",
                 "disabled=\"@IsBusy\""),
 
             // S5. The mailbox table gained a filter and a sort where it had neither. Both render
@@ -296,7 +295,7 @@ public static class ClickGateRegistry
             // R13. The scheduled-completion time. Bound by hand rather than with @bind - Blazor
             // coerces a datetime-local to DateTime - but it is still a control whose value the
             // server re-renders, so the disabled attribute is the only safe refusal.
-            new DomSyncedControl(1507, "<input type=\"datetime-local\" class=\"form-control\"",
+            new DomSyncedControl("<input type=\"datetime-local\" class=\"form-control\"",
                 "input", "disabled=\"@IsBusy\""),
 
             // WIDENED BY pendingActionLabel, which no other control on this pane folds in
@@ -309,14 +308,14 @@ public static class ClickGateRegistry
             // disappear. pendingActionLabel is a registered ExcludedField, which forbids it in a
             // PREDICATE and not in one control's own gate; the ticket box at 1490 still must not
             // carry it, because that would disable the box at the only moment it is rendered.
-            new DomSyncedControl(976, "placeholder=\"Filter these mailboxes\"", "input",
+            new DomSyncedControl("placeholder=\"Filter these mailboxes\"", "input",
                 "disabled=\"@(IsBusy || pendingActionLabel != null)\""),
-            new DomSyncedControl(981, "id=\"mailboxSortColumn\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"mailboxSortColumn\"", "select", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls =
         [
-            new UngatedDomSyncedControl(508, "title=\"Select all loaded batches\"", "input",
+            new UngatedDomSyncedControl("title=\"Select all loaded batches\"", "input",
                 "left live on purpose, and the purpose is written into the page. The selection "
                 + "toolbar comment at 524-533 records owner ruling D2(a): the bulk-action buttons "
                 + "are never conditioned on eligibility, and the staged callback re-plans from the "
@@ -332,13 +331,13 @@ public static class ClickGateRegistry
             // and not a value in flight. Nothing can be executed from this state while the page is
             // busy - every mailbox action button carries
             // disabled="@(IsBusy || pendingActionLabel != null)".
-            new UngatedDomSyncedControl(959, "title=\"Tick every mailbox matching the filter", "input",
+            new UngatedDomSyncedControl("title=\"Tick every mailbox matching the filter", "input",
                 "the mailbox half of the same selection, on the same owner ruling and the same "
                 + "re-plan. ToggleSelectAllMailboxes writes only to selectedMailboxes, clears the "
                 + "staged preview and clamps the two mailbox pagers; it makes no call and awaits "
                 + "nothing"),
 
-            new UngatedDomSyncedControl(1277, "title=\"Select for a bulk action\"", "input",
+            new UngatedDomSyncedControl("data-gate=\"mailbox-tick\"", "input",
                 "the per-row mailbox half, inside the MailboxRow fragment. ToggleMailboxSelected "
                 + "writes only to selectedMailboxes and moves the row between the pinned block and "
                 + "the list below it; it makes no call and awaits nothing"),
@@ -365,7 +364,7 @@ public static class ClickGateRegistry
             // in S1 and the browser's Back button is not a control this page can disable.
             //
             // MigrationBatchTickBoxTests holds the tripwire.
-            new UngatedDomSyncedControl(637, "title=\"Select for a bulk action\"", "input",
+            new UngatedDomSyncedControl("data-gate=\"batch-tick\"", "input",
                 "the per-row BATCH half of the same selection, on the same owner ruling and the "
                 + "same re-plan at 2526. ToggleBatchSelected writes to selectedBatches, nulls the "
                 + "result banner and awaits AdoptSelectionAsOpenBatch, which may fetch; it carries "
@@ -385,16 +384,16 @@ public static class ClickGateRegistry
         // were bare - so both take the page predicate whole.
         KeyboardPaths =
         [
-            new KeyboardPath(395, "placeholder=\"Search batch or user email...\"", "input",
+            new KeyboardPath("placeholder=\"Search batch or user email...\"", "input",
                 "keydown", "HandleSearchKeyDown", "SearchUser",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBusy\"",
                 "Enter runs the batch/user search that the Find button at 405 refuses while the page "
                 + "is busy. SearchUser raises isSearching, replaces the expanded batch's user rows "
                 + "and calls into Exchange twice, so a second one started from the keyboard during "
                 + "the first races it and the later reply wins",
-                GatedTwinButtonLine: 405),
+                GatedTwinButton: "@onclick=\"SearchUser\""),
 
-            new KeyboardPath(1490, "placeholder=\"Ticket # (required)\"", "input",
+            new KeyboardPath("placeholder=\"Ticket # (required)\"", "input",
                 "keydown", "HandleConfirmKeyDown", "ConfirmPendingAction",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBusy\"",
                 "Enter EXECUTES the staged action - a batch start, stop or remove, the destructive "
@@ -405,7 +404,7 @@ public static class ClickGateRegistry
                 + "PendingActionConfirm fragment, and blanks pendingActionTicket so a second press "
                 + "fails the handler's own emptiness check. Nothing in that is a busy gate, and "
                 + "nothing in it survives a handler that stages differently",
-                GatedTwinButtonLine: 1513),
+                GatedTwinButton: "@onclick=\"ConfirmPendingAction\""),
         ],
 
         // Migration had no AnnotatedControls list until the no-selection Remove completed control
@@ -424,7 +423,7 @@ public static class ClickGateRegistry
         // disabled and says so, rather than staging an action whose preview is empty.
         AnnotatedControls =
         [
-            new AnnotatedControl(1016, "@onclick=\"StageRemoveCompletedMailboxes\"",
+            new AnnotatedControl("@onclick=\"StageRemoveCompletedMailboxes\"",
                 ["pendingActionLabel != null", "RemoveCompletedCount == 0"]),
         ],
 
@@ -481,7 +480,6 @@ public static class ClickGateRegistry
     private static PageGateEntry DhcpAuthorization => new()
     {
         Page = "DhcpAuthorization.razor",
-        ExpectedLineCount = 467,
 
         Predicates =
         [
@@ -524,7 +522,7 @@ public static class ClickGateRegistry
 
         ExemptControls =
         [
-            new ExemptControl(40, "@onclick=\"() => operationResult = null\"",
+            new ExemptControl("@onclick=\"() => operationResult = null\"",
                 "dismisses the result banner. Gating it on IsBusy would trap the previous "
                 + "operation's message on screen for the whole of a refresh or a CSV export, which "
                 + "is the same reason Migration's banner dismiss at 442 is exempt. Neither "
@@ -546,7 +544,7 @@ public static class ClickGateRegistry
                 + "round trip stale, so the guard narrows that window and the local is what closes "
                 + "it. Reinstate the field reads and this exemption is a live defect again"),
 
-            new ExemptControl(83, "@onclick=\"() => confirmRemove = null\"",
+            new ExemptControl("@onclick=\"() => confirmRemove = null\"",
                 "backs out of a staged deauthorization, and the operator must always be able to do "
                 + "that. The pair can still be on screen during another operation because "
                 + "AuthorizeServer does not clear confirmRemove, and cancelling only resets a "
@@ -567,9 +565,9 @@ public static class ClickGateRegistry
         // only in concluding that nothing could check it.
         DomSyncedControls =
         [
-            new DomSyncedControl(110, "@bind=\"newDnsName\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(114, "@bind=\"newIpAddress\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(118, "@bind=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"newDnsName\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"newIpAddress\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls = [],
@@ -586,20 +584,20 @@ public static class ClickGateRegistry
 
         AnnotatedControls =
         [
-            new AnnotatedControl(50, "@onclick=\"DownloadCsvAsync\"",
+            new AnnotatedControl("@onclick=\"DownloadCsvAsync\"",
                 ["servers.Count == 0"],
                 RendersOnlyWhen:
                 "always. The clause is the only thing stopping an export of an empty list being "
                 + "offered, and a mechanical rewrite to the bare predicate would delete it"),
 
-            new AnnotatedControl(82, "@onclick=\"() => RemoveServer(server)\"",
+            new AnnotatedControl("@onclick=\"() => RemoveServer(server)\"",
                 ["!TicketPresence.IsPresentAsTyped(ticketNumber)"],
                 RendersOnlyWhen:
                 "only while confirmRemove == server. RemoveServer re-checks the ticket itself, so "
                 + "this clause is not the sole enforcement the way IntuneDevices 403 was, but it is "
                 + "still a precondition and not a busy condition"),
 
-            new AnnotatedControl(121, "@onclick=\"AuthorizeServer\"",
+            new AnnotatedControl("@onclick=\"AuthorizeServer\"",
                 [
                     "string.IsNullOrWhiteSpace(newDnsName)",
                     "string.IsNullOrWhiteSpace(newIpAddress)",
@@ -741,7 +739,6 @@ public static class ClickGateRegistry
     private static PageGateEntry NamedLocations => new()
     {
         Page = "NamedLocations.razor",
-        ExpectedLineCount = 662,
 
         Predicates =
         [
@@ -790,7 +787,7 @@ public static class ClickGateRegistry
 
         ExemptControls =
         [
-            new ExemptControl(45, "@onclick=\"() => operationResult = null\"",
+            new ExemptControl("@onclick=\"() => operationResult = null\"",
                 "dismisses the result banner. Gating it on IsBusy would trap the previous "
                 + "operation's message on screen for the whole of a refresh or a CSV export, the "
                 + "same reason Migration's dismiss at 442 and DhcpAuthorization's at 40 are exempt. "
@@ -814,7 +811,7 @@ public static class ClickGateRegistry
                 + "the local is what closes it. Reinstate the field reads and this exemption is a "
                 + "live defect again"),
 
-            new ExemptControl(197, "@onclick=\"() => confirmDelete = null\"",
+            new ExemptControl("@onclick=\"() => confirmDelete = null\"",
                 "backs out of a staged deletion, and the operator must always be able to do that. "
                 + "It can still be on screen during a refresh or an export because neither clears "
                 + "confirmDelete, and cancelling only resets a staged selection - Confirm Delete "
@@ -837,19 +834,19 @@ public static class ClickGateRegistry
         // Disabled="@IsBusy" and the whole suite stayed green.
         DomSyncedControls =
         [
-            new DomSyncedControl(136, "@bind=\"formDisplayName\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(143, "@bind=\"formType\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(161, "@bind=\"formIpRanges\"", "textarea", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(164, "@bind=\"formIsTrusted\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(177, "@bind-Value=\"formCountryCodes\"", "CountryCodePicker",
+            new DomSyncedControl("@bind=\"formDisplayName\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formType\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formIpRanges\"", "textarea", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formIsTrusted\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind-Value=\"formCountryCodes\"", "CountryCodePicker",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(180, "@bind=\"formIncludeUnknown\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(187, "@bind=\"formTicketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formIncludeUnknown\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formTicketNumber\"", "input", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls =
         [
-            new UngatedDomSyncedControl(153, "NamedLocationType.Ip ? \"IP Ranges\"", "input",
+            new UngatedDomSyncedControl("NamedLocationType.Ip ? \"IP Ranges\"", "input",
                 "inert. It is the read-only echo of an existing location's type, rendered only in "
                 + "the editingLocation != null branch: no @bind, no @onchange, no handler of any "
                 + "kind, and a static `disabled` with no expression. There is nothing here for a "
@@ -872,13 +869,13 @@ public static class ClickGateRegistry
 
         AnnotatedControls =
         [
-            new AnnotatedControl(55, "@onclick=\"DownloadCsvAsync\"",
+            new AnnotatedControl("@onclick=\"DownloadCsvAsync\"",
                 ["locations.Count == 0"],
                 RendersOnlyWhen:
                 "always. The clause is the only thing stopping an export of an empty list being "
                 + "offered, and a mechanical rewrite to the bare predicate would delete it"),
 
-            new AnnotatedControl(130, "@onclick=\"ShowCreateForm\"",
+            new AnnotatedControl("data-gate=\"new-location-placeholder\"",
                 [],
                 RendersOnlyWhen:
                 "only while !showForm - it is the placeholder panel's New Location button, and the "
@@ -887,7 +884,7 @@ public static class ClickGateRegistry
                 + "see: 60 and 130 have byte-identical markup, so a reviewer reading either in "
                 + "isolation cannot tell they are two controls rather than one moved line"),
 
-            new AnnotatedControl(196, "@onclick=\"() => DeleteLocation(editingLocation)\"",
+            new AnnotatedControl("@onclick=\"() => DeleteLocation(editingLocation)\"",
                 ["!TicketPresence.IsPresentAsTyped(formTicketNumber)"],
                 RendersOnlyWhen:
                 "only while confirmDelete == editingLocation.Id. DeleteLocation re-checks the "
@@ -895,7 +892,7 @@ public static class ClickGateRegistry
                 + "enforcement of the ticket requirement on a deletion, but it is still the click "
                 + "gate's precondition. It is OR-ed with IsBusy and must never be replaced by it"),
 
-            new AnnotatedControl(205, "@onclick=\"SaveLocation\"",
+            new AnnotatedControl("@onclick=\"SaveLocation\"",
                 [
                     "string.IsNullOrWhiteSpace(formDisplayName)",
                     "!TicketPresence.IsPresentAsTyped(formTicketNumber)",
@@ -1133,7 +1130,6 @@ public static class ClickGateRegistry
     private static PageGateEntry MailboxPermissions => new()
     {
         Page = "MailboxPermissions.razor",
-        ExpectedLineCount = 838,
 
         // One flag, one page-wide predicate, and that was checked rather than assumed: Revision 1
         // found a single predicate provably wrong on two OTHER pages. This page has one view. The
@@ -1167,7 +1163,7 @@ public static class ClickGateRegistry
 
         ExemptControls =
         [
-            new ExemptControl(135, "@onclick=\"DownloadSampleCsv\"",
+            new ExemptControl("@onclick=\"DownloadSampleCsv\"",
                 "serves a compile-time constant string through JS interop. It touches no page state, "
                 + "reads no field and calls nothing that could be in flight - the same grant as "
                 + "Migration's sample CSV at 223",
@@ -1175,7 +1171,7 @@ public static class ClickGateRegistry
                 "DownloadSampleCsv must not grow a call into Exchange or a read of any page field. "
                 + "The moment it does it is an operation and belongs behind IsBusy with the rest"),
 
-            new ExemptControl(162, "@onclick=\"CancelOnPrem\"",
+            new ExemptControl("@onclick=\"CancelOnPrem\"",
                 "backs out of a staged on-premises write, and the operator must always be able to do "
                 + "that. Continue beside it at 158 is gated and ConfirmOnPrem refuses a stale click, "
                 + "so nothing can be executed from this state while the page is busy; cancelling only "
@@ -1189,7 +1185,7 @@ public static class ClickGateRegistry
                 + "as a PrerequisiteBeforeExemptionHolds because this snippet names a method rather "
                 + "than assigning a field, so there is nothing for that field to tie to"),
 
-            new ExemptControl(179, "@onclick=\"() => result = null\"",
+            new ExemptControl("@onclick=\"() => result = null\"",
                 "dismisses the single-operation result banner. Gating it on IsBusy would trap the "
                 + "previous operation's message on screen for the whole of the next one, the same "
                 + "reason Migration's dismiss at 442, DhcpAuthorization's at 40 and NamedLocations' "
@@ -1207,7 +1203,7 @@ public static class ClickGateRegistry
                 + "result after an await, this exemption becomes the DhcpAuthorization 40 defect: a "
                 + "write that SUCCEEDED audited and emailed as failed"),
 
-            new ExemptControl(212, "@onclick=\"() => bulkResult = null\"",
+            new ExemptControl("@onclick=\"() => bulkResult = null\"",
                 "dismisses the bulk-operation summary, on the same footing as the banner above. The "
                 + "summary can still be on screen during an unrelated single-mailbox write, because "
                 + "SubmitSingle does not clear bulkResult",
@@ -1236,22 +1232,22 @@ public static class ClickGateRegistry
 
         DomSyncedControls =
         [
-            new DomSyncedControl(47, "@bind=\"grantFullAccess\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(51, "@bind=\"grantSendAs\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"grantFullAccess\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"grantSendAs\"", "input", "disabled=\"@IsBusy\""),
 
             // The two write-target pickers. Disabled= reaches their inner input and their own Enter
             // key path; it does NOT reach their suggestion rows. See the remarks on this entry.
-            new DomSyncedControl(58, "@bind-Value=\"targetMailbox\"", "RecipientAutocomplete",
+            new DomSyncedControl("@bind-Value=\"targetMailbox\"", "RecipientAutocomplete",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(66, "@bind-Value=\"affectedUser\"", "RecipientAutocomplete",
+            new DomSyncedControl("@bind-Value=\"affectedUser\"", "RecipientAutocomplete",
                 "Disabled=\"@IsBusy\""),
 
-            new DomSyncedControl(74, "id=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(83, "@bind=\"autoMapping\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(119, "id=\"radioAdd\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(121, "id=\"radioRemove\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(127, "id=\"bulkTicket\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(134, "OnChange=\"HandleCsvUpload\"", "InputFile",
+            new DomSyncedControl("id=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"autoMapping\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"radioAdd\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"radioRemove\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"bulkTicket\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("OnChange=\"HandleCsvUpload\"", "InputFile",
                 "disabled=\"@IsBusy\""),
         ],
 
@@ -1307,7 +1303,7 @@ public static class ClickGateRegistry
 
         AnnotatedControls =
         [
-            new AnnotatedControl(90, "@onclick=\"SubmitSingle\"",
+            new AnnotatedControl("@onclick=\"SubmitSingle\"",
                 ["!IsFormValid"],
                 RendersOnlyWhen:
                 "only while tabIndex < 2 - it is the Add/Remove tab's submit, and the bulk tab "
@@ -1316,7 +1312,7 @@ public static class ClickGateRegistry
                 + "in front of, never substituted for. SubmitSingle re-checks none of it, so this "
                 + "clause is the only enforcement - the IntuneDevices 403 shape"),
 
-            new AnnotatedControl(138, "@onclick=\"ProcessBulk\"",
+            new AnnotatedControl("@onclick=\"ProcessBulk\"",
                 ["csvFile is null", "!TicketPresence.IsPresentAsTyped(bulkTicketNumber)"],
                 RendersOnlyWhen:
                 "only while tabIndex == 2. ProcessBulk re-checks the file itself - that null check "
@@ -1534,7 +1530,6 @@ public static class ClickGateRegistry
     private static PageGateEntry CalendarPermissions => new()
     {
         Page = "CalendarPermissions.razor",
-        ExpectedLineCount = 792,
 
         // One flag, one page-wide predicate, on the twin's reasoning re-checked against this file
         // rather than copied: the tab strip, the single-mailbox form, the bulk form, the on-prem
@@ -1569,7 +1564,7 @@ public static class ClickGateRegistry
 
         ExemptControls =
         [
-            new ExemptControl(161, "@onclick=\"CancelOnPrem\"",
+            new ExemptControl("@onclick=\"CancelOnPrem\"",
                 "backs out of a staged on-premises write, and the operator must always be able to do "
                 + "that. Continue beside it at 157 is gated and ConfirmOnPrem refuses a stale click, "
                 + "so nothing can be executed from this state while the page is busy; cancelling only "
@@ -1583,7 +1578,7 @@ public static class ClickGateRegistry
                 + "as a PrerequisiteBeforeExemptionHolds because this snippet names a method rather "
                 + "than assigning a field, so there is nothing for that field to tie to"),
 
-            new ExemptControl(178, "@onclick=\"() => result = null\"",
+            new ExemptControl("@onclick=\"() => result = null\"",
                 "dismisses the single-operation result banner. Gating it on IsBusy would trap the "
                 + "previous operation's message on screen for the whole of the next one, the same "
                 + "reason Migration's dismiss at 442, DhcpAuthorization's at 40, NamedLocations' at "
@@ -1601,7 +1596,7 @@ public static class ClickGateRegistry
                 + "result after an await, this exemption becomes the DhcpAuthorization 40 defect: a "
                 + "write that SUCCEEDED audited and emailed as failed"),
 
-            new ExemptControl(211, "@onclick=\"() => bulkResult = null\"",
+            new ExemptControl("@onclick=\"() => bulkResult = null\"",
                 "dismisses the bulk-operation summary, on the same footing as the banner above. The "
                 + "summary can still be on screen during an unrelated single-mailbox write, because "
                 + "SubmitSingle does not clear bulkResult",
@@ -1633,17 +1628,17 @@ public static class ClickGateRegistry
         [
             // The two write-target pickers. Disabled= reaches their inner input and their own Enter
             // key path; it does NOT reach their suggestion rows. See the remarks on this entry.
-            new DomSyncedControl(46, "@bind-Value=\"targetMailbox\"", "RecipientAutocomplete",
+            new DomSyncedControl("@bind-Value=\"targetMailbox\"", "RecipientAutocomplete",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(54, "@bind-Value=\"affectedUser\"", "RecipientAutocomplete",
+            new DomSyncedControl("@bind-Value=\"affectedUser\"", "RecipientAutocomplete",
                 "Disabled=\"@IsBusy\""),
 
-            new DomSyncedControl(62, "id=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(72, "id=\"accessLevel\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(118, "id=\"radioSet\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(120, "id=\"radioRemove\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(126, "id=\"bulkTicket\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(133, "OnChange=\"HandleCsvUpload\"", "InputFile",
+            new DomSyncedControl("id=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"accessLevel\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"radioSet\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"radioRemove\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("id=\"bulkTicket\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("OnChange=\"HandleCsvUpload\"", "InputFile",
                 "disabled=\"@IsBusy\""),
         ],
 
@@ -1698,7 +1693,7 @@ public static class ClickGateRegistry
 
         AnnotatedControls =
         [
-            new AnnotatedControl(88, "@onclick=\"SubmitSingle\"",
+            new AnnotatedControl("@onclick=\"SubmitSingle\"",
                 ["!IsFormValid"],
                 RendersOnlyWhen:
                 "only while tabIndex < 2 - it is the Set/Remove tab's submit, and the bulk tab "
@@ -1707,7 +1702,7 @@ public static class ClickGateRegistry
                 + "substituted for. SubmitSingle re-checks none of it, so this clause is the only "
                 + "enforcement - the IntuneDevices 403 shape"),
 
-            new AnnotatedControl(137, "@onclick=\"ProcessBulk\"",
+            new AnnotatedControl("@onclick=\"ProcessBulk\"",
                 ["csvFile is null", "!TicketPresence.IsPresentAsTyped(bulkTicketNumber)"],
                 RendersOnlyWhen:
                 "only while tabIndex == 2. ProcessBulk re-checks the file itself - that null check "
@@ -1948,7 +1943,6 @@ public static class ClickGateRegistry
     private static PageGateEntry IntuneDevices => new()
     {
         Page = "IntuneDevices.razor",
-        ExpectedLineCount = 1631,
 
         // Kept as ActionsDisabled rather than renamed to IsBusy, which is what the four pages before
         // it call their predicate. The name was already on the page and is quoted by
@@ -2044,7 +2038,7 @@ public static class ClickGateRegistry
 
         ExemptControls =
         [
-            new ExemptControl(151, "@onclick=\"() => showActionHelp = !showActionHelp\"",
+            new ExemptControl("@onclick=\"() => showActionHelp = !showActionHelp\"",
                 "opens and closes the plain-English help panel. It is a pure render toggle: the "
                 + "handler flips one bool, makes no call and awaits nothing, and the panel explains "
                 + "what delete, retire and wipe actually do. Gating it would lock the panel in "
@@ -2055,7 +2049,7 @@ public static class ClickGateRegistry
                 "the handler stays an inline field flip. The moment anything else is wired to this "
                 + "button it is an operation and belongs behind ActionsDisabled with the rest"),
 
-            new ExemptControl(407, "@onclick=\"CancelAction\"",
+            new ExemptControl("@onclick=\"CancelAction\"",
                 "backs out of a staged action, and the operator must always be able to do that - on "
                 + "this page more than most, because what is staged may be a factory wipe. Confirm "
                 + "beside it at 402 is gated, so nothing can be executed from this state while the "
@@ -2087,24 +2081,24 @@ public static class ClickGateRegistry
         // queued wipe.
         DomSyncedControls =
         [
-            new DomSyncedControl(56, "id=\"searchTerm\"", "input", "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(266, "id=\"wipeKeepUserData\"", "input",
+            new DomSyncedControl("id=\"searchTerm\"", "input", "disabled=\"@ActionsDisabled\""),
+            new DomSyncedControl("id=\"wipeKeepUserData\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(275, "id=\"wipeKeepEnrollmentData\"", "input",
+            new DomSyncedControl("id=\"wipeKeepEnrollmentData\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(281, "id=\"wipePersistEsimDataPlan\"", "input",
+            new DomSyncedControl("id=\"wipePersistEsimDataPlan\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(289, "id=\"wipeMacOsUnlockCode\"", "input",
+            new DomSyncedControl("id=\"wipeMacOsUnlockCode\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(297, "id=\"wipeObliterationBehavior\"", "select",
+            new DomSyncedControl("id=\"wipeObliterationBehavior\"", "select",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(329, "id=\"notifyPrimaryUser\"", "input",
+            new DomSyncedControl("id=\"notifyPrimaryUser\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(362, "id=\"alsoRemoveEntra\"", "input",
+            new DomSyncedControl("id=\"alsoRemoveEntra\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(388, "id=\"intuneDeviceTicket\"", "input",
+            new DomSyncedControl("id=\"intuneDeviceTicket\"", "input",
                 "disabled=\"@ActionsDisabled\""),
-            new DomSyncedControl(397, "id=\"wipeConfirmName\"", "input",
+            new DomSyncedControl("id=\"wipeConfirmName\"", "input",
                 "disabled=\"@ActionsDisabled\""),
         ],
 
@@ -2158,7 +2152,7 @@ public static class ClickGateRegistry
 
         AnnotatedControls =
         [
-            new AnnotatedControl(402, "@onclick=\"() => ExecuteActionAsync(device, confirmAction)\"",
+            new AnnotatedControl("@onclick=\"() => ExecuteActionAsync(device, confirmAction)\"",
                 [
                     "!TicketPresence.IsPresentAsTyped(actionTicket)",
                     "!WipeNameConfirmed(device, confirmAction.Value)",
@@ -2174,7 +2168,7 @@ public static class ClickGateRegistry
                 + "with ActionsDisabled and neither may be replaced by it; see this entry's remarks "
                 + "for the verification and for the handler's re-check"),
 
-            new AnnotatedControl(523, "@onclick=\"() => BeginAction(device, IntuneDeviceAction.EntraDelete)\"",
+            new AnnotatedControl("@onclick=\"() => BeginAction(device, IntuneDeviceAction.EntraDelete)\"",
                 [],
                 RendersOnlyWhen:
                 "three conditions deep and none of them visible to the scanner: inside the expanded "
@@ -2237,7 +2231,7 @@ public static class ClickGateRegistry
         // browser's copy of the attribute is stale, and it is not what this entry rests on.
         KeyboardPaths =
         [
-            new KeyboardPath(56, "id=\"searchTerm\"", "input",
+            new KeyboardPath("id=\"searchTerm\"", "input",
                 "keydown", "OnSearchKeyDown", "SearchAsync",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@ActionsDisabled\"",
                 "Enter runs the device search that the Search button at 74 refuses while the page is "
@@ -2247,7 +2241,7 @@ public static class ClickGateRegistry
                 + "verdict - the row is gone from the new list, so neither the spinner nor the "
                 + "outcome alert can render - while the audit row and the administrator email still "
                 + "say the wipe was queued",
-                GatedTwinButtonLine: 74),
+                GatedTwinButton: "@onclick=\"SearchAsync\""),
         ],
 
         HarmlessKeyboardPaths = [],
@@ -2358,7 +2352,6 @@ public static class ClickGateRegistry
         // well below every registered control (the lowest is 315), so no line key moved -
         // only the count. Verified by running the ClickGate suite after the edit. kd-18 and kd-24
         // the same.
-        ExpectedLineCount = 1226,
 
         // One page-wide predicate, tested against this file rather than assumed. This page has a
         // single view: Search replaces searchResults and nulls the selection, SelectGroup replaces
@@ -2498,7 +2491,7 @@ public static class ClickGateRegistry
         // under AnnotatedControls, where Revision 1 predicted them.
         ExemptControls =
         [
-            new ExemptControl(179, "@onclick=\"() => opResult = null\"",
+            new ExemptControl("@onclick=\"() => opResult = null\"",
                 "dismisses the single-operation result banner. Gating it on IsBusy would trap the "
                 + "previous operation's message on screen for the whole of the next one, the same "
                 + "reason Migration's dismiss at 442, DhcpAuthorization's at 40, NamedLocations' at "
@@ -2516,7 +2509,7 @@ public static class ClickGateRegistry
                 + "moment a handler reads it after an await this becomes the DhcpAuthorization 40 "
                 + "defect: a write that SUCCEEDED audited and reported as failed"),
 
-            new ExemptControl(219, "@onclick=\"() => bulkOutcome = null\"",
+            new ExemptControl("@onclick=\"() => bulkOutcome = null\"",
                 "dismisses the batch outcome table, on the same footing as the banner above. The "
                 + "table can still be on screen during an unrelated single-member write, because "
                 + "neither AddMember nor RemoveMember clears bulkOutcome. Reachability, again as the "
@@ -2529,7 +2522,7 @@ public static class ClickGateRegistry
                 + "email and the banner text are all computed from the summary. Nothing reads the "
                 + "field back, so this control cannot null it out from under a dereference"),
 
-            new ExemptControl(206, "@onclick=\"() => showRemoveConfirm = false\"",
+            new ExemptControl("@onclick=\"() => showRemoveConfirm = false\"",
                 "backs out of a staged bulk removal, and the operator must always be able to do "
                 + "that. Remove beside it at 202 is gated on IsBusy, so nothing can be executed from "
                 + "this state while the page is busy; cancelling only clears one bool and makes no "
@@ -2560,15 +2553,15 @@ public static class ClickGateRegistry
         // for a primary-group or unresolved member whatever the page is doing.
         DomSyncedControls =
         [
-            new DomSyncedControl(35, "placeholder=\"Search groups by name or email...\"", "input",
+            new DomSyncedControl("placeholder=\"Search groups by name or email...\"", "input",
                 "disabled=\"@IsBusy\""),
-            new DomSyncedControl(101, "placeholder=\"Ticket #\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(111, "ObjectKind=\"Any\"", "ADIdentityAutocomplete",
+            new DomSyncedControl("placeholder=\"Ticket #\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("ObjectKind=\"Any\"", "ADIdentityAutocomplete",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(134, "@bind=\"pasteText\"", "textarea", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(245, "checked=\"@AllSelectableSelected\"", "input",
+            new DomSyncedControl("@bind=\"pasteText\"", "textarea", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("checked=\"@AllSelectableSelected\"", "input",
                 "disabled=\"@(IsBusy || SelectableMembers().Count == 0)\""),
-            new DomSyncedControl(260, "checked=\"@selectedGuids.Contains(member.ObjectGuid)\"", "input",
+            new DomSyncedControl("checked=\"@selectedGuids.Contains(member.ObjectGuid)\"", "input",
                 "disabled=\"@(IsBusy || !CanRemove(member))\""),
         ],
 
@@ -2629,14 +2622,14 @@ public static class ClickGateRegistry
         // The entry is live now that the walker is fixed; see this entry's remarks.
         AnnotatedControls =
         [
-            new AnnotatedControl(39, "@onclick=\"Search\"",
+            new AnnotatedControl("@onclick=\"Search\"",
                 ["string.IsNullOrWhiteSpace(searchTerm)"],
                 RendersOnlyWhen:
                 "always, once the authorization check has completed. The clause stops an empty search "
                 + "being submitted; HandleSearchKey applies the same emptiness test to the Enter path "
                 + "beside it, which is registered under KeyboardPaths"),
 
-            new AnnotatedControl(118, "@onclick=\"AddMember\"",
+            new AnnotatedControl("@onclick=\"AddMember\"",
                 [
                     "string.IsNullOrWhiteSpace(newMember)",
                     "!TicketPresence.IsPresentAsTyped(ticketNumber)",
@@ -2648,7 +2641,7 @@ public static class ClickGateRegistry
                 + "clauses are belt and braces here - but they are what keeps the operator from "
                 + "submitting a write that can only be refused"),
 
-            new AnnotatedControl(137, "@onclick=\"ResolvePasteAsync\"",
+            new AnnotatedControl("@onclick=\"ResolvePasteAsync\"",
                 ["string.IsNullOrWhiteSpace(pasteText)"],
                 RendersOnlyWhen:
                 "only inside the bulk add panel, so only while showBulkAdd is true and the operator "
@@ -2660,7 +2653,7 @@ public static class ClickGateRegistry
             // bare, either would have kept passing after being deleted from the disabled attribute.
             // The "|| " occurs only in the gate, and it says something the bare clause does not:
             // this condition is OR-ed alongside the predicate, never the whole of the gate.
-            new AnnotatedControl(141, "@onclick=\"AddResolvedAsync\"",
+            new AnnotatedControl("@onclick=\"AddResolvedAsync\"",
                 [
                     "|| ResolvedCount == 0",
                     "|| !TicketPresence.IsPresentAsTyped(ticketNumber)",
@@ -2674,7 +2667,7 @@ public static class ClickGateRegistry
             // Anchored on the same finding as 141 above and 274 below: the title at 192 names both
             // of this gate's non-busy clauses in the prose that explains them, so bare registrations
             // were satisfied by the tooltip and would have survived deletion from the gate.
-            new AnnotatedControl(190, "@onclick=\"() => showRemoveConfirm = true\"",
+            new AnnotatedControl("@onclick=\"() => showRemoveConfirm = true\"",
                 [
                     "|| SelectedCount == 0",
                     "|| !TicketPresence.IsPresentAsTyped(ticketNumber)",
@@ -2701,7 +2694,7 @@ public static class ClickGateRegistry
             // predicate rather than being the whole of the gate. ticketNumber appears once in this
             // tag and needs no anchor, which is left as the record that an anchor is a response to
             // a duplicate and not a house style.
-            new AnnotatedControl(274, "@onclick=\"() => RemoveMember(member)\"",
+            new AnnotatedControl("@onclick=\"() => RemoveMember(member)\"",
                 [
                     "!TicketPresence.IsPresentAsTyped(ticketNumber)",
                     "|| string.IsNullOrEmpty(member.ObjectGuid)",
@@ -2838,7 +2831,7 @@ public static class ClickGateRegistry
         // attribute closes the key path and the typing path together.
         KeyboardPaths =
         [
-            new KeyboardPath(35, "placeholder=\"Search groups by name or email...\"", "input",
+            new KeyboardPath("placeholder=\"Search groups by name or email...\"", "input",
                 "keydown", "HandleSearchKey", "Search",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBusy\"",
                 "Enter runs the group search that the Search button at 39 refuses while the page is "
@@ -2847,7 +2840,7 @@ public static class ClickGateRegistry
                 + "or a queued batch it throws away the selection those operations are acting on - "
                 + "and LoadMembers used to dereference the field it nulls, which is how this page's "
                 + "circuit-teardown defect was reachable from the keyboard as well as the mouse",
-                GatedTwinButtonLine: 39),
+                GatedTwinButton: "@onclick=\"Search\""),
         ],
 
         HarmlessKeyboardPaths = [],
@@ -2939,7 +2932,6 @@ public static class ClickGateRegistry
     private static PageGateEntry M365GroupManagement => new()
     {
         Page = "M365GroupManagement.razor",
-        ExpectedLineCount = 904,
 
         Predicates =
         [
@@ -3088,7 +3080,7 @@ public static class ClickGateRegistry
         // see this entry's remarks for why that one is gated instead.
         ExemptControls =
         [
-            new ExemptControl(44, "@onclick=\"() => operationResult = null\"",
+            new ExemptControl("@onclick=\"() => operationResult = null\"",
                 "dismisses the result banner. Gating it on IsBusy would trap the previous "
                 + "operation's message on screen for the whole of the next search, details load or "
                 + "write, the same reason Migration's dismiss at 442, DhcpAuthorization's at 40, "
@@ -3114,7 +3106,7 @@ public static class ClickGateRegistry
                 + "whole of a search or a details load, which is the case the exemption exists for. "
                 + "Reinstate the field reads and this exemption is a live defect again"),
 
-            new ExemptControl(150, "@onclick=\"() => confirmRemoveMember = null\"",
+            new ExemptControl("@onclick=\"() => confirmRemoveMember = null\"",
                 "backs out of a staged member removal, and the operator must always be able to do "
                 + "that. Confirm beside it at 144 is gated on IsBusy, so nothing can be executed "
                 + "from this state while the page is busy; cancelling only nulls one id and makes "
@@ -3126,14 +3118,14 @@ public static class ClickGateRegistry
                 + "callback assigns it and never reads it; the moment a handler READS it "
                 + "mid-flight, this control can null it under them and the exemption stops holding"),
 
-            new ExemptControl(192, "@onclick=\"() => confirmRemoveOwner = null\"",
+            new ExemptControl("@onclick=\"() => confirmRemoveOwner = null\"",
                 "backs out of a staged owner removal, on exactly the footing of 145 above and with "
                 + "the same narrower guard. Confirm beside it at 186 is gated",
                 KeepsItsOwnGuard: "disabled=\"@isMemberOp\"",
                 ConditionThatKeepsItTrue:
                 "nothing reads confirmRemoveOwner after an await, as for confirmRemoveMember"),
 
-            new ExemptControl(292, "@onclick=\"() => confirmDelete = null\"",
+            new ExemptControl("@onclick=\"() => confirmDelete = null\"",
                 "backs out of a staged group deletion. THIS is the staged cancel the usual "
                 + "exemption is written for, and the contrast with the form Cancel at 216 is the "
                 + "point: this one resets one nullable that no handler reads after an await, while "
@@ -3162,21 +3154,21 @@ public static class ClickGateRegistry
         // value the server never took.
         DomSyncedControls =
         [
-            new DomSyncedControl(58, "placeholder=\"Search by display name...\"", "input",
+            new DomSyncedControl("placeholder=\"Search by display name...\"", "input",
                 "disabled=\"@IsBusy\""),
-            new DomSyncedControl(123, "@bind=\"memberTicketNumber\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(128, "@bind=\"addMemberIdentity\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(170, "@bind=\"addOwnerIdentity\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(248, "@bind=\"formDisplayName\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(255, "@bind=\"formMailNickname\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(269, "@bind=\"formDescription\"", "textarea", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(274, "@bind=\"formVisibility\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(282, "@bind=\"formTicketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"memberTicketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"addMemberIdentity\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"addOwnerIdentity\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formDisplayName\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formMailNickname\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formDescription\"", "textarea", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formVisibility\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"formTicketNumber\"", "input", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls =
         [
-            new UngatedDomSyncedControl(263, "value=\"@editingGroup.Mail\"", "input",
+            new UngatedDomSyncedControl("value=\"@editingGroup.Mail\"", "input",
                 "inert, and the same shape as NamedLocations 153. It is the read-only echo of an "
                 + "existing group's mail address, rendered only in the editingGroup != null branch: "
                 + "no @bind, no @onchange, no handler of any kind, and a static `disabled` with no "
@@ -3218,14 +3210,14 @@ public static class ClickGateRegistry
         // or invalid one themselves; the clauses stay, as the click gate's precondition.
         AnnotatedControls =
         [
-            new AnnotatedControl(60, "@onclick=\"SearchGroups\"",
+            new AnnotatedControl("@onclick=\"SearchGroups\"",
                 ["string.IsNullOrWhiteSpace(searchTerm)"],
                 RendersOnlyWhen:
                 "always, once the authorization check has completed. The clause stops an empty "
                 + "search being submitted; HandleSearchKeyDown applies the same emptiness test to "
                 + "the Enter path on the box beside it, registered under KeyboardPaths"),
 
-            new AnnotatedControl(129, "@onclick=\"AddMember\"",
+            new AnnotatedControl("@onclick=\"AddMember\"",
                 [
                     "string.IsNullOrWhiteSpace(addMemberIdentity)",
                     "!TicketPresence.IsPresentAsTyped(memberTicketNumber)",
@@ -3235,14 +3227,14 @@ public static class ClickGateRegistry
                 + "!= null && !showForm. RunMemberOpAsync re-checks the ticket (kd-7) but not the "
                 + "identity, and the service takes no ticket at all"),
 
-            new AnnotatedControl(149, "@onclick=\"() => RemoveMember(m)\"",
+            new AnnotatedControl("@onclick=\"() => RemoveMember(m)\"",
                 ["!TicketPresence.IsPresentAsTyped(memberTicketNumber)"],
                 RendersOnlyWhen:
                 "once per member row, inside the member panel, and then only while "
                 + "confirmRemoveMember == m.Id. RunMemberOpAsync re-checks the ticket (kd-7); "
                 + "the clause is the click gate's half of that requirement"),
 
-            new AnnotatedControl(171, "@onclick=\"AddOwner\"",
+            new AnnotatedControl("@onclick=\"AddOwner\"",
                 [
                     "string.IsNullOrWhiteSpace(addOwnerIdentity)",
                     "!TicketPresence.IsPresentAsTyped(memberTicketNumber)",
@@ -3250,13 +3242,13 @@ public static class ClickGateRegistry
                 RendersOnlyWhen:
                 "as AddMember at 124, on the owners half of the same panel"),
 
-            new AnnotatedControl(191, "@onclick=\"() => RemoveOwner(o)\"",
+            new AnnotatedControl("@onclick=\"() => RemoveOwner(o)\"",
                 ["!TicketPresence.IsPresentAsTyped(memberTicketNumber)"],
                 RendersOnlyWhen:
                 "once per owner row, only while confirmRemoveOwner == o.Id. Same footing as 149, "
                 + "on the half where removing the last row leaves a group nobody owns"),
 
-            new AnnotatedControl(221, "@onclick=\"CancelForm\"",
+            new AnnotatedControl("@onclick=\"CancelForm\"",
                 [],
                 RendersOnlyWhen:
                 "only while showForm - it is the card header's Cancel, and it is registered with no "
@@ -3269,14 +3261,14 @@ public static class ClickGateRegistry
                 + "here, a later reader sweeping the page for exempt Cancels would find this one "
                 + "gated and helpfully 'fix' it"),
 
-            new AnnotatedControl(291, "@onclick=\"() => DeleteGroup(editingGroup)\"",
+            new AnnotatedControl("@onclick=\"() => DeleteGroup(editingGroup)\"",
                 ["!TicketPresence.IsPresentAsTyped(formTicketNumber)"],
                 RendersOnlyWhen:
                 "only while showForm && editingGroup != null && confirmDelete == editingGroup.Id. "
                 + "DeleteGroup re-checks the ticket since kd-7; this clause is the click gate's half "
                 + "of the requirement on the most destructive action in the module"),
 
-            new AnnotatedControl(300, "@onclick=\"SaveGroup\"",
+            new AnnotatedControl("@onclick=\"SaveGroup\"",
                 [
                     "string.IsNullOrWhiteSpace(formDisplayName)",
                     "!TicketPresence.IsPresentAsTyped(formTicketNumber)",
@@ -3426,7 +3418,7 @@ public static class ClickGateRegistry
         // path together.
         KeyboardPaths =
         [
-            new KeyboardPath(58, "placeholder=\"Search by display name...\"", "input",
+            new KeyboardPath("placeholder=\"Search by display name...\"", "input",
                 "keydown", "HandleSearchKeyDown", "SearchGroups",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBusy\"",
                 "Enter runs the group search the Search button at 60 refuses while the page is "
@@ -3435,7 +3427,7 @@ public static class ClickGateRegistry
                 + "throws away the selection that write is acting on - and RunMemberOpAsync used to "
                 + "dereference the field it nulls, which is how this page's circuit-teardown path "
                 + "was reachable from the keyboard as well as the mouse",
-                GatedTwinButtonLine: 60),
+                GatedTwinButton: "@onclick=\"SearchGroups\""),
         ],
 
         HarmlessKeyboardPaths = [],
@@ -3554,7 +3546,6 @@ public static class ClickGateRegistry
     private static PageGateEntry ConferenceRooms => new()
     {
         Page = "ConferenceRooms.razor",
-        ExpectedLineCount = 1848,
 
         Predicates =
         [
@@ -3701,7 +3692,7 @@ public static class ClickGateRegistry
         // Bulk Jobs controls that belong to the second scope.
         ExemptControls =
         [
-            new ExemptControl(48, "@onclick='() => activeTab = \"finder\"'",
+            new ExemptControl("@onclick='() => activeTab = \"finder\"'",
                 "a view switch. Every control on the destination tab carries the gate, so nothing "
                 + "can be executed from the new tab while the page is busy; gating it would instead "
                 + "trap the operator on whichever tab a long CSV parse started from, unable to "
@@ -3710,12 +3701,12 @@ public static class ClickGateRegistry
                 "the handler stays a bare assignment to activeTab. The moment a tab switch loads "
                 + "anything it is an operation and belongs behind IsBusy"),
 
-            new ExemptControl(51, "@onclick='() => activeTab = \"type\"'",
+            new ExemptControl("@onclick='() => activeTab = \"type\"'",
                 "the same view switch on the Room Type tab, on the same reasoning",
                 ConditionThatKeepsItTrue:
                 "as 48: the handler stays a bare assignment to activeTab"),
 
-            new ExemptControl(54, "@onclick='() => activeTab = \"jobs\"'",
+            new ExemptControl("@onclick='() => activeTab = \"jobs\"'",
                 "the same view switch, and the one that must NOT be gated even if the other two "
                 + "ever are. Cancel at 511 is the only way to stop a running server-side job, and "
                 + "it lives behind this tab: gating the tab on the form predicate would strand a "
@@ -3730,7 +3721,7 @@ public static class ClickGateRegistry
                 + "somewhere reachable without this tab, re-derive the exemption rather than "
                 + "keeping it"),
 
-            new ExemptControl(145, "@onclick=\"DownloadFinderSampleCsv\"",
+            new ExemptControl("@onclick=\"DownloadFinderSampleCsv\"",
                 "serves a compile-time constant. The handler builds a string literal, base64s it "
                 + "and hands it to the downloadFile interop; it reads no page state and touches no "
                 + "in-flight operation, so a click during a parse is definitively executed",
@@ -3739,12 +3730,12 @@ public static class ClickGateRegistry
                 + "The moment it reads finderPreview, or calls into Exchange to build a real "
                 + "sample, it is an operation and belongs behind IsBusy"),
 
-            new ExemptControl(332, "@onclick=\"DownloadTypeSampleCsv\"",
+            new ExemptControl("@onclick=\"DownloadTypeSampleCsv\"",
                 "the Room Type half of the same constant download",
                 ConditionThatKeepsItTrue:
                 "as 145: DownloadTypeSampleCsv must keep building its content from string literals"),
 
-            new ExemptControl(452, "@onclick=\"() => result = null\"",
+            new ExemptControl("@onclick=\"() => result = null\"",
                 "dismisses the shared result banner. Gating it on IsBusy would trap the previous "
                 + "operation's message on screen for the whole of the next one, the same reason "
                 + "Migration's dismiss at 442 and DhcpAuthorization's at 40 are exempt. No handler "
@@ -3764,7 +3755,7 @@ public static class ClickGateRegistry
             // byte-identical, same label and same handler in two different loops, which is exactly
             // the case ExemptControl.Snippet exists for and exactly the case a snippet could not
             // disambiguate. They now carry distinct titles, so the snippet is a real key again.
-            new ExemptControl(508, "title=\"Show or hide the rows of this active job\"",
+            new ExemptControl("title=\"Show or hide the rows of this active job\"",
                 "expands or collapses one ACTIVE job's rows. A view toggle keyed by job.Id: it "
                 + "reads no collection the background callback replaces, and an id means the same "
                 + "job whichever snapshot of the list is current. It must stay clickable during a "
@@ -3773,7 +3764,7 @@ public static class ClickGateRegistry
                 ConditionThatKeepsItTrue:
                 "ToggleJobDetails keeps taking an id and keeps reading nothing but BulkJobs.GetRows"),
 
-            new ExemptControl(511, "@onclick=\"() => CancelJob(job)\"",
+            new ExemptControl("@onclick=\"() => CancelJob(job)\"",
                 "cancels or dequeues a running server-side job, and it belongs to the jobs scope, "
                 + "not the form scope. The form predicate has no authority over it in either "
                 + "direction: nothing the panel does raises IsBusy, and nothing IsBusy describes is "
@@ -3787,13 +3778,13 @@ public static class ClickGateRegistry
                 "CancelJob keeps taking the rendered BulkJob and never looks a row up in activeJobs, "
                 + "recentJobs or any other collection RefreshJobs replaces"),
 
-            new ExemptControl(572, "title=\"Show or hide the rows of this finished job\"",
+            new ExemptControl("title=\"Show or hide the rows of this finished job\"",
                 "the FINISHED-job half of the same view toggle, in the second loop. Textually "
                 + "identical to 508 until the titles were added; see the note above this group",
                 ConditionThatKeepsItTrue:
                 "as 508"),
 
-            new ExemptControl(575, "@onclick=\"() => RemoveJob(job)\"",
+            new ExemptControl("@onclick=\"() => RemoveJob(job)\"",
                 "hard-deletes one finished job record, and it is the control that taught this page "
                 + "its lesson. It is exempt from IsBusy for the jobs-scope reason - tidying the job "
                 + "list has nothing to do with a form operation, and gating it would only stop the "
@@ -3824,34 +3815,34 @@ public static class ClickGateRegistry
         // RecipientAutocomplete pair, are the instances the page-3 entry predicted would land here.
         DomSyncedControls =
         [
-            new DomSyncedControl(70, "@bind-Value=\"roomEmail\"", "RecipientAutocomplete",
+            new DomSyncedControl("@bind-Value=\"roomEmail\"", "RecipientAutocomplete",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(75, "@bind=\"city\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(79, "@bind=\"countryOrRegion\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(85, "@bind=\"state\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(89, "@bind=\"building\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(96, "@bind=\"capacity\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(100, "@bind=\"floor\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(104, "@bind=\"floorLabel\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(110, "@bind=\"displayDevice\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(114, "@bind=\"videoDevice\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(119, "@bind-Value=\"timezone\"", "TimezonePicker",
+            new DomSyncedControl("@bind=\"city\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"countryOrRegion\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"state\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"building\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"capacity\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"floor\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"floorLabel\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"displayDevice\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"videoDevice\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind-Value=\"timezone\"", "TimezonePicker",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(123, "@bind=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(140, "@bind=\"csvFinderTicket\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(144, "OnChange=\"HandleFinderCsvUpload\"", "InputFile",
+            new DomSyncedControl("@bind=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"csvFinderTicket\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("OnChange=\"HandleFinderCsvUpload\"", "InputFile",
                 "disabled=\"@IsBusy\""),
-            new DomSyncedControl(260, "@bind-Value=\"typeRoomEmail\"", "RecipientAutocomplete",
+            new DomSyncedControl("@bind-Value=\"typeRoomEmail\"", "RecipientAutocomplete",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(264, "@bind=\"selectedRoomType\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(278, "@bind=\"typeSite\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(286, "@bind-Value=\"typeTimezone\"", "TimezonePicker",
+            new DomSyncedControl("@bind=\"selectedRoomType\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"typeSite\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind-Value=\"typeTimezone\"", "TimezonePicker",
                 "Disabled=\"@IsBusy\""),
-            new DomSyncedControl(290, "@bind=\"typeArbiter\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(293, "@bind=\"typeRemovePerms\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(310, "@bind=\"typeTicketNumber\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(327, "@bind=\"csvTypeTicket\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(331, "OnChange=\"HandleTypeCsvUpload\"", "InputFile",
+            new DomSyncedControl("@bind=\"typeArbiter\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"typeRemovePerms\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"typeTicketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"csvTypeTicket\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("OnChange=\"HandleTypeCsvUpload\"", "InputFile",
                 "disabled=\"@IsBusy\""),
         ],
 
@@ -3929,7 +3920,7 @@ public static class ClickGateRegistry
         // would be a live defect rather than a tidy-up.
         AnnotatedControls =
         [
-            new AnnotatedControl(125, "@onclick=\"SetupSingleRoom\"",
+            new AnnotatedControl("@onclick=\"SetupSingleRoom\"",
                 [
                     "string.IsNullOrWhiteSpace(roomEmail)",
                     "!TicketPresence.IsPresentAsTyped(ticketNumber)",
@@ -3941,7 +3932,7 @@ public static class ClickGateRegistry
                 + "clause is belt and braces - ServiceNow validation would reject an empty ticket - "
                 + "but it is still a precondition and not a busy condition"),
 
-            new AnnotatedControl(158, "@onclick=\"ApplyFinderCsv\"",
+            new AnnotatedControl("@onclick=\"ApplyFinderCsv\"",
                 ["!TicketPresence.IsPresentAsTyped(csvFinderTicket)"],
                 RendersOnlyWhen:
                 "only while finderPreview.Count > 0 && !finderApplied - the staged triple. That "
@@ -3950,7 +3941,7 @@ public static class ClickGateRegistry
                 + "moment it renders. The clause is re-checked by ServiceNow validation, and the "
                 + "warning panel at 152-157 explains it to the operator in prose"),
 
-            new AnnotatedControl(312, "@onclick=\"SetSingleRoomType\"",
+            new AnnotatedControl("@onclick=\"SetSingleRoomType\"",
                 [
                     "string.IsNullOrWhiteSpace(typeRoomEmail)",
                     "string.IsNullOrWhiteSpace(selectedRoomType)",
@@ -3961,7 +3952,7 @@ public static class ClickGateRegistry
                 + "roomEmail is at 125. selectedRoomType is re-checked by the Enum.TryParse below "
                 + "the awaits, so that one is belt and braces"),
 
-            new AnnotatedControl(339, "@onclick=\"ApplyTypeCsv\"",
+            new AnnotatedControl("@onclick=\"ApplyTypeCsv\"",
                 ["!TicketPresence.IsPresentAsTyped(csvTypeTicket)"],
                 RendersOnlyWhen:
                 "only while typePreview.Count > 0 && !typeApplied - the second staged triple, same "
@@ -4250,7 +4241,6 @@ public static class ClickGateRegistry
     private static PageGateEntry SelfServiceGroups => new()
     {
         Page = "SelfServiceGroups.razor",
-        ExpectedLineCount = 1288,
 
         // Two, and the list field exists for exactly this. Both scopes have real flags and real
         // controls; see the remarks for why a single page-wide predicate cannot work here and why
@@ -4360,7 +4350,7 @@ public static class ClickGateRegistry
         // the same shape as ConferenceRooms 452 and DhcpAuthorization 40.
         ExemptControls =
         [
-            new ExemptControl(205, "@onclick=\"BackToGroups\"",
+            new ExemptControl("@onclick=\"BackToGroups\"",
                 "the view switch out of the manage view, and the control the adversarial review "
                 + "called this page unsound over. Gating it on IsManageBusy traps the operator: all "
                 + "four mutating handlers end with await LoadMembers(), so every successful "
@@ -4387,7 +4377,7 @@ public static class ClickGateRegistry
                 + "out of this snippet and only works for an inline `() => field = null` handler - "
                 + "so the link is prose and the remarks say so"),
 
-            new ExemptControl(300, "@onclick=\"() => changeResult = null\"",
+            new ExemptControl("@onclick=\"() => changeResult = null\"",
                 "dismisses the shared result banner. Gating it would trap the previous operation's "
                 + "message on screen for the whole of the next one, the same reason Migration's "
                 + "dismiss at 442, DhcpAuthorization's at 40 and ConferenceRooms' at 452 are exempt",
@@ -4400,7 +4390,7 @@ public static class ClickGateRegistry
                 + "exemption needs a PostAwaitLiveRead and a PrerequisiteBeforeExemptionHolds before "
                 + "it holds again"),
 
-            new ExemptControl(361, "@onclick=\"() => bulkOutcome = null\"",
+            new ExemptControl("@onclick=\"() => bulkOutcome = null\"",
                 "dismisses the per-row outcome table of the last batch, on the same reasoning as "
                 + "300 and with a cleaner case: no handler on this page reads bulkOutcome at all, "
                 + "every one of them only assigns it",
@@ -4420,14 +4410,14 @@ public static class ClickGateRegistry
         // checked= and are the controls a handler guard would corrupt rather than refuse.
         DomSyncedControls =
         [
-            new DomSyncedControl(91, "@bind=\"filterTerm\"", "input", "disabled=\"@IsBrowseBusy\""),
-            new DomSyncedControl(148, "@bind=\"searchName\"", "input", "disabled=\"@IsBrowseBusy\""),
-            new DomSyncedControl(226, "ObjectKind=\"User\"", "ADIdentityAutocomplete",
+            new DomSyncedControl("@bind=\"filterTerm\"", "input", "disabled=\"@IsBrowseBusy\""),
+            new DomSyncedControl("@bind=\"searchName\"", "input", "disabled=\"@IsBrowseBusy\""),
+            new DomSyncedControl("ObjectKind=\"User\"", "ADIdentityAutocomplete",
                 "Disabled=\"IsManageBusy\""),
-            new DomSyncedControl(256, "@bind=\"pasteText\"", "textarea", "disabled=\"@IsManageBusy\""),
-            new DomSyncedControl(383, "checked=\"@AllSelectableSelected\"", "input",
+            new DomSyncedControl("@bind=\"pasteText\"", "textarea", "disabled=\"@IsManageBusy\""),
+            new DomSyncedControl("checked=\"@AllSelectableSelected\"", "input",
                 "disabled=\"@(IsManageBusy || SelectableMembers().Count == 0)\""),
-            new DomSyncedControl(398, "@onchange=\"e => ToggleSelected(member, e.Value is true)\"",
+            new DomSyncedControl("@onchange=\"e => ToggleSelected(member, e.Value is true)\"",
                 "input", "disabled=\"@(IsManageBusy || !CanRemove(member))\""),
         ],
 
@@ -4498,7 +4488,7 @@ public static class ClickGateRegistry
         // remarks will take that for a mistake.
         AnnotatedControls =
         [
-            new AnnotatedControl(128, "@onclick=\"() => SelectGroup(group)\"",
+            new AnnotatedControl("@onclick=\"() => SelectGroup(group)\"",
                 ["IsManageBusy"],
                 RendersOnlyWhen:
                 "only in the browse view, and gated on IsManageBusy rather than IsBrowseBusy on "
@@ -4524,7 +4514,7 @@ public static class ClickGateRegistry
                 + "title is gone too - the cue is now a browse-view banner, which a disabled "
                 + "control cannot suppress."),
 
-            new AnnotatedControl(151, "@onclick=\"SearchGroup\"",
+            new AnnotatedControl("@onclick=\"SearchGroup\"",
                 ["string.IsNullOrWhiteSpace(searchName)"],
                 RendersOnlyWhen:
                 "always, while the browse view is open. The emptiness clause is re-checked by "
@@ -4532,30 +4522,30 @@ public static class ClickGateRegistry
                 + "but it is a precondition and not a busy condition, and a mechanical rewrite to "
                 + "the bare predicate would delete it."),
 
-            new AnnotatedControl(179, "@onclick=\"() => SelectGroup(searchResult)\"",
+            new AnnotatedControl("@onclick=\"() => SelectGroup(searchResult)\"",
                 ["IsManageBusy"],
                 RendersOnlyWhen:
                 "only while searchResult is non-null, which is why searchResult is a registered "
                 + "ExcludedField. Gated on IsManageBusy, and its clause registered, for the same "
                 + "reasons as 128."),
 
-            new AnnotatedControl(232, "@onclick=\"() => ChangeMember(MembershipOperation.Add)\"",
+            new AnnotatedControl("@onclick=\"() => ChangeMember(MembershipOperation.Add)\"",
                 ["string.IsNullOrWhiteSpace(memberIdentity)"],
                 RendersOnlyWhen:
                 "always, while the manage view is open. Re-checked by ChangeMember's own guard."),
 
-            new AnnotatedControl(237, "@onclick=\"() => ChangeMember(MembershipOperation.Remove)\"",
+            new AnnotatedControl("@onclick=\"() => ChangeMember(MembershipOperation.Remove)\"",
                 ["string.IsNullOrWhiteSpace(memberIdentity)"],
                 RendersOnlyWhen: "as 232, on the remove direction."),
 
-            new AnnotatedControl(259, "@onclick=\"ResolvePasteAsync\"",
+            new AnnotatedControl("@onclick=\"ResolvePasteAsync\"",
                 ["string.IsNullOrWhiteSpace(pasteText)"],
                 RendersOnlyWhen:
                 "only while showBulkAdd is set. THE sole enforcement of its clause: ResolvePasteAsync "
                 + "carries no emptiness guard at all, so deleting this clause makes every click on "
                 + "an empty box a live AD batch query. That is the IntuneDevices 403 shape."),
 
-            new AnnotatedControl(263, "@onclick=\"AddResolvedAsync\"",
+            new AnnotatedControl("@onclick=\"AddResolvedAsync\"",
                 ["ResolvedCount == 0"],
                 RendersOnlyWhen:
                 "only while showBulkAdd is set. The clause is re-checked by AddResolvedAsync's "
@@ -4563,7 +4553,7 @@ public static class ClickGateRegistry
                 + "- which is exactly why AnnotatedControlsKeepTheirNonBusyClauses reads the "
                 + "disabled attribute value rather than the tag."),
 
-            new AnnotatedControl(329, "@onclick=\"() => showRemoveConfirm = true\"",
+            new AnnotatedControl("@onclick=\"() => showRemoveConfirm = true\"",
                 ["SelectedCount == 0"],
                 RendersOnlyWhen:
                 "only while the member list is non-empty. THE sole enforcement of its clause on the "
@@ -4682,14 +4672,14 @@ public static class ClickGateRegistry
         // together. Registered with its twin at 151 so neither half can be narrowed alone.
         KeyboardPaths =
         [
-            new KeyboardPath(148, "@bind=\"searchName\"", "input", "keydown", "OnSearchKeyDown",
+            new KeyboardPath("@bind=\"searchName\"", "input", "keydown", "OnSearchKeyDown",
                 "SearchGroup", KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBrowseBusy\"",
                 "Enter in the search box runs a live directory search under the module credential "
                 + "while the Search button beside it is refusing clicks. Not destructive, but it is "
                 + "the exact reading-as-correct-while-firing shape 2eb8c15 measured on Migration, "
                 + "and OnSearchKeyDown's own !isSearching test would not survive a rename of the "
                 + "flag the way the registered gate does.",
-                GatedTwinButtonLine: 151),
+                GatedTwinButton: "@onclick=\"SearchGroup\""),
         ],
 
         // Empty, and censused by hand rather than inherited: the search box is the page's only
@@ -4755,7 +4745,6 @@ public static class ClickGateRegistry
     private static PageGateEntry DefenderEndpointDevices => new()
     {
         Page = "DefenderEndpointDevices.razor",
-        ExpectedLineCount = 1295,
 
         Predicates =
         [
@@ -4773,38 +4762,38 @@ public static class ClickGateRegistry
             // different order on the page and the entries follow it. Anchors are TAG-START
             // lines, not the line @bind sits on - they differ by two here, and anchoring on the
             // wrong one fails with "no input or select starts at line N".
-            new DomSyncedControl(76, "@bind=\"form.OnboardingStatus\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(89, "@bind=\"form.Platform\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(103, "@bind=\"form.HealthStatus\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(116, "@bind=\"form.RiskScore\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(129, "@bind=\"form.ExposureLevel\"", "select", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(148, "@bind=\"form.DeviceNameStartsWith\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.OnboardingStatus\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.Platform\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.HealthStatus\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.RiskScore\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.ExposureLevel\"", "select", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.DeviceNameStartsWith\"", "input", "disabled=\"@IsBusy\""),
 
             // On `form` with every other control now. It cannot be SENT to Defender - the
             // observer name does not exist until the second lookup - but it is snapshotted at
             // Search beside the rest, so it behaves identically to them. It was briefly a
             // live-typing filter, which gave the page two kinds of control with nothing on
             // screen distinguishing them.
-            new DomSyncedControl(156, "@bind=\"form.SeenBy\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.SeenBy\"", "input", "disabled=\"@IsBusy\""),
 
             // Site is the module's primary location filter: the only one with a value for
             // essentially every device. Same post-fetch shape as SeenBy above - it is derived
             // from the forest's subnet map after the list is in hand, not sent to Defender.
-            new DomSyncedControl(164, "@bind=\"form.Site\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.Site\"", "input", "disabled=\"@IsBusy\""),
 
-            new DomSyncedControl(172, "@bind=\"form.MachineGroup\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(180, "@bind=\"form.MachineTag\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(194, "@bind=\"form.LastSeenFrom\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(202, "@bind=\"form.LastSeenTo\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(210, "@bind=\"form.FirstSeenFrom\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl(218, "@bind=\"form.FirstSeenTo\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.MachineGroup\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.MachineTag\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.LastSeenFrom\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.LastSeenTo\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.FirstSeenFrom\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"form.FirstSeenTo\"", "input", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls = [],
 
         AnnotatedControls =
         [
-            new AnnotatedControl(400, "@onclick=\"DownloadCsvAsync\"",
+            new AnnotatedControl("@onclick=\"DownloadCsvAsync\"",
                 ["ExportableDevices.Count == 0"],
                 RendersOnlyWhen:
                 "only inside the complete branch - a refusal renders no table and offers no export "
@@ -4813,7 +4802,7 @@ public static class ClickGateRegistry
                 + "busy condition: a mechanical rewrite to the bare predicate would offer a "
                 + "header-only file, and a CSV leaves the app without the screen that explained it"),
 
-            new AnnotatedControl(478, "@onclick=\"() => GoToDevicePage(devicePageIndex - 1)\"",
+            new AnnotatedControl("@onclick=\"() => GoToDevicePage(devicePageIndex - 1)\"",
                 ["devicePageIndex == 0"],
                 RendersOnlyWhen:
                 "only inside the complete branch, and only when DevicePageCount > 1 - a result "
@@ -4822,7 +4811,7 @@ public static class ClickGateRegistry
                 + "one. GoToDevicePage clamps as well, so the attribute and the handler agree "
                 + "rather than one trusting the other - the shape the D2(a) findings settled on"),
 
-            new AnnotatedControl(480, "@onclick=\"() => GoToDevicePage(devicePageIndex + 1)\"",
+            new AnnotatedControl("@onclick=\"() => GoToDevicePage(devicePageIndex + 1)\"",
                 ["devicePageIndex >= DevicePageCount - 1"],
                 RendersOnlyWhen:
                 "same branch and same pager as Previous above. The clause is the upper bound and "
@@ -4885,7 +4874,6 @@ public static class ClickGateRegistry
     private static PageGateEntry TrueLastLogon => new()
     {
         Page = "TrueLastLogon.razor",
-        ExpectedLineCount = 576,
 
         Predicates =
         [
@@ -4896,14 +4884,14 @@ public static class ClickGateRegistry
 
         DomSyncedControls =
         [
-            new DomSyncedControl(55, "@bind=\"identity\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind=\"identity\"", "input", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls = [],
 
         AnnotatedControls =
         [
-            new AnnotatedControl(60, "@onclick=\"SearchAsync\"",
+            new AnnotatedControl("@onclick=\"SearchAsync\"",
                 ["string.IsNullOrWhiteSpace(identity)"],
                 RendersOnlyWhen:
                 "always, once authorization has been checked - deliberately including the case "
@@ -4933,34 +4921,26 @@ public static class ClickGateRegistry
 
         KeyboardPaths =
         [
-            new KeyboardPath(55, "id=\"identity\"", "input",
+            new KeyboardPath("id=\"identity\"", "input",
                 "keydown", "OnIdentityKeyDown", "SearchAsync",
                 KeyboardRefusal.DisabledAttribute, "disabled=\"@IsBusy\"",
                 "Enter runs the same lookup the button at 60 refuses while the page is busy. A "
                 + "second sweep started from the keyboard during the first races it over shared "
                 + "result fields, and the later reply wins - so the page can settle showing one "
                 + "account's logon under the other account's name",
-                GatedTwinButtonLine: 60),
+                GatedTwinButton: "@onclick=\"SearchAsync\""),
         ],
 
         HarmlessKeyboardPaths = [],
     };
 }
 
-/// <summary>One page's gating contract. Only Page, ExpectedLineCount and Predicates are required;
+/// <summary>One page's gating contract. Only Page and Predicates are required;
 /// every collection defaults to empty so an entry names only what applies to it.</summary>
 public sealed record PageGateEntry
 {
     /// <summary>File name under Components/Pages, e.g. "Migration.razor".</summary>
     public required string Page { get; init; }
-
-    /// <summary>
-    /// Line count fingerprint. Registered line numbers drift faster than anyone expects - three of
-    /// the eleven reconnaissance reports already carried stale coordinates - so a page that grows
-    /// or shrinks fails loudly and the entry is re-checked rather than silently re-pointing at the
-    /// wrong control.
-    /// </summary>
-    public required int ExpectedLineCount { get; init; }
 
     /// <summary>
     /// The busy predicate(s). A list rather than one name because two approved pages cannot use a
@@ -5144,9 +5124,12 @@ public sealed record ScannerFalsePositive(string Field, string Why);
 /// <param name="RendersAt">Where the control this field stages is rendered.</param>
 public sealed record ExcludedField(string Field, string RendersAt, string Reason);
 
-/// <param name="Snippet">
-/// A distinctive substring of the live tag. The line alone is not a key: two controls on one page
-/// can share a label and a handler across different loops.
+/// <param name="Identity">
+/// The registry key: text of the control's own tag that no other control of its kind on the page
+/// carries - its handler (<c>@onclick="Refresh"</c>), its binding, its id or its label. Where two
+/// controls share all of those, the markup gives one a <c>data-gate="name"</c> attribute and that
+/// is the identity. Every record in this file with an Identity is keyed the same way, and the
+/// suite fails an identity that matches no control or more than one.
 /// </param>
 /// <param name="KeepsItsOwnGuard">
 /// A narrower gate the control keeps instead of the predicate, asserted verbatim.
@@ -5165,12 +5148,11 @@ public sealed record ExcludedField(string Field, string RendersAt, string Reason
 /// <see cref="PostAwaitLiveRead"/> for the field the control writes, and
 /// <see cref="ClickGateTests.EveryExemptionPrerequisiteIsEnforcedAndNotJustDescribed"/> re-runs
 /// that obligation's assertion here, so the exemption and the snapshot that justifies it cannot
-/// drift apart. The tie is the field name, read out of <paramref name="Snippet"/>.
+/// drift apart. The tie is the field name, read out of <paramref name="Identity"/>.
 /// </para>
 /// </param>
 public sealed record ExemptControl(
-    int Line,
-    string Snippet,
+    string Identity,
     string Reason,
     string? KeepsItsOwnGuard = null,
     string? ConditionThatKeepsItTrue = null,
@@ -5228,8 +5210,7 @@ public enum RefusalMechanism
 
 /// <param name="WhyNotHandlerGuard">Required whenever the mechanism is not a handler guard.</param>
 public sealed record NonButtonTarget(
-    int Line,
-    string Snippet,
+    string Identity,
     string Tag,
     RefusalMechanism Mechanism,
     string Handler,
@@ -5238,11 +5219,9 @@ public sealed record NonButtonTarget(
 /// <summary>
 /// A control that renders server state into the DOM and is gated in markup.
 /// </summary>
-/// <param name="Line">Where it starts. The registry key, as everywhere else in this file.</param>
-/// <param name="Snippet">
-/// A distinctive substring of the live tag, on the tag's FIRST line so a multi-line element does
-/// not make the literal depend on indentation. It is the disambiguator, not decoration: the line
-/// alone is not a key, for the same reason <see cref="ExemptControl.Snippet"/> exists.
+/// <param name="Identity">
+/// The registry key, as <see cref="ExemptControl.Identity"/> describes it. Written within one line
+/// of the tag, so a multi-line element does not make the literal depend on indentation.
 /// </param>
 /// <param name="Tag">
 /// The element or component name as written - "input", "select", "textarea", or the PascalCase
@@ -5256,8 +5235,7 @@ public sealed record NonButtonTarget(
 /// of quietly accepting the narrower one.
 /// </param>
 public sealed record DomSyncedControl(
-    int Line,
-    string Snippet,
+    string Identity,
     string Tag,
     string DisabledExpression);
 
@@ -5267,8 +5245,7 @@ public sealed record DomSyncedControl(
 /// pending a decision. Both are fine; silence is not.
 /// </param>
 public sealed record UngatedDomSyncedControl(
-    int Line,
-    string Snippet,
+    string Identity,
     string Tag,
     string WhyUngated);
 
@@ -5318,8 +5295,7 @@ public sealed record ExactlyOneGuardOf(
 /// </param>
 /// <param name="RendersOnlyWhen">Reachability the scanner cannot see, as prose for a reviewer.</param>
 public sealed record AnnotatedControl(
-    int Line,
-    string Snippet,
+    string Identity,
     IReadOnlyList<string> PreserveClauses,
     string? RendersOnlyWhen = null);
 
@@ -5349,13 +5325,12 @@ public enum KeyboardRefusal
 /// <summary>
 /// A keyboard handler bound in markup that reaches an operation, with the refusal that stops it.
 /// </summary>
-/// <param name="Line">
-/// Where the ELEMENT carrying the handler starts - not where the @onkey attribute is written, which
-/// is often a continuation line. The tag's start line is the registry key everywhere else in this
-/// file, and keying on it is what lets a DisabledAttribute path be checked against the
-/// <see cref="DomSyncedControl"/> entry for the same control.
+/// <param name="Identity">
+/// The registry key together with <paramref name="Event"/>: text of the ELEMENT carrying the
+/// handler, as <see cref="ExemptControl.Identity"/> describes it. Keying on the element is what
+/// lets a DisabledAttribute path be checked against the <see cref="DomSyncedControl"/> entry for
+/// the same control.
 /// </param>
-/// <param name="Snippet">A distinctive substring of the live tag, on the tag's first line.</param>
 /// <param name="Tag">The element name as written, asserted so an input becoming a div fails.</param>
 /// <param name="Event">The DOM event without the @on prefix: "keydown", "keyup" or "keypress".</param>
 /// <param name="Handler">The method the attribute binds to.</param>
@@ -5372,17 +5347,16 @@ public enum KeyboardRefusal
 /// narrow the gate and the assertion fails instead of quietly accepting the narrower one.
 /// </param>
 /// <param name="Why">What a key press does if the refusal goes, in operator-visible terms.</param>
-/// <param name="GatedTwinButtonLine">
-/// The button that reaches the same operation and is gated, if there is one. This is the 2eb8c15
-/// defect made checkable: the hole was not that the keyboard path was ungated in the abstract, it
-/// was that the button beside it WAS gated, so the page read as correct while Enter still fired.
+/// <param name="GatedTwinButton">
+/// The identity of the button that reaches the same operation and is gated, if there is one. The
+/// defect this makes checkable is not a keyboard path ungated in the abstract: it is that the
+/// button beside it WAS gated, so the page read as correct while Enter still fired.
 /// Setting this asserts the button is still there, still reaches
 /// <paramref name="ReachesOperation"/>, and still names a busy predicate. Null means no such button
 /// exists, and then <paramref name="Why"/> is the only record of that - the honest escape hatch.
 /// </param>
 public sealed record KeyboardPath(
-    int Line,
-    string Snippet,
+    string Identity,
     string Tag,
     string Event,
     string Handler,
@@ -5390,7 +5364,7 @@ public sealed record KeyboardPath(
     KeyboardRefusal Refusal,
     string Gate,
     string Why,
-    int? GatedTwinButtonLine = null);
+    string? GatedTwinButton = null);
 
 /// <param name="WhyHarmless">
 /// Why this key press reaches no operation. Two honest kinds of answer: it only filters, sorts,
@@ -5398,8 +5372,7 @@ public sealed record KeyboardPath(
 /// fine; silence is not.
 /// </param>
 public sealed record HarmlessKeyboardPath(
-    int Line,
-    string Snippet,
+    string Identity,
     string Tag,
     string Event,
     string Handler,

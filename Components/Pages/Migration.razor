@@ -635,7 +635,7 @@
                                                         @* stopPropagation: ticking a batch must
                                                            not also open it. *@
                                                         <input type="checkbox" class="form-check-input mt-0"
-                                                               title="Select for a bulk action"
+                                                               title="Select for a bulk action" data-gate="batch-tick"
                                                                checked="@IsBatchSelected(batchName)"
                                                                @onclick:stopPropagation="true"
                                                                @onchange="e => ToggleBatchSelected(batchName, e.Value is bool v && v)" />
@@ -1274,7 +1274,7 @@
                index: this table now filters, sorts and pages, so an index would retarget to
                whoever occupies that position after the next keystroke. *@
             <td style="width: 2.5rem;">
-                <input type="checkbox" class="form-check-input" title="Select for a bulk action"
+                <input type="checkbox" class="form-check-input" title="Select for a bulk action" data-gate="mailbox-tick"
                        checked="@IsMailboxSelected(user.EmailAddress)"
                        @onchange="e => ToggleMailboxSelected(user.EmailAddress, e.Value is bool v && v)" />
             </td>
