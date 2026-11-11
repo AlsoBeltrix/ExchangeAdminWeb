@@ -2,7 +2,7 @@
 
 **Severity**: MEDIUM (three findings, F1-F3 of `.agents/review/phase0-review-gemini.result.txt`, triaged in
 `.agents/review/phase0-review-gemini.triage.md`). None is a regression of slice 0.1 except F3b.
-**Status**: Fixed on branch 3fc57eed; awaiting merge
+**Status**: Merged at 2b4cc462 (master)
 **Branch**: `fix/g1b-review` (worktree `D:\source\ExchangeAdminWeb-wt\g1b-review`, from master 35ab104f)
 **Commit**: c7e017b2 (F1), 547e97ae (F2), 898730d6 (F3), a8a7f49a (versions); after the supervisor's rulings on the
 first hand-back: a93a237c (the SID-bound address), 190dce16 (the gate checks a user known only by object id), 3fc57eed

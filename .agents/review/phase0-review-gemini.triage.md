@@ -15,4 +15,4 @@ Behaviour changes the reviewer listed under question 2 and the supervisor accept
 refuses a UPN Entra does not know before the write instead of failing in it; a Conference Rooms bulk row with no ticket
 AND removed access now reports the access refusal first.
 
-Status: F1-F3 queued as one fix slice (`g1b-review`) after plan row 3.1, one agent at a time. Resubmit to Gemini after it merges.
+Status: F1-F3 fixed and merged at 2b4cc462 (finding `g1b-review`), with two further supervisor rulings (a user known only by object id is checked, not refused; no object id in an address field). Correction to the F2 row: only the add-by-object-id path was a gap; a member listed with no UPN or mail was refused as unavailable, not skipped. MEDIUM and LOW close on the guard proof; not resubmitted.

@@ -8,6 +8,18 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-11 - g1b-review merged (2b4cc462): phase 0 Gemini findings F1-F3 fixed; base 2.36.8
+
+On master, not pushed, not deployed. The cloud-user gate now: keeps the checked Entra object id on the cloud-only
+path and refuses when Exchange names another object; compares a cloud-only user by the UPN Graph gives, never by a
+caller's label or an object id; checks a user known only by object id (blank UPN) instead of refusing; treats an
+all-zeros id as none (`Services/EntraIds.cs`). Intune Devices decides "no primary user" on user id and UPN together.
+Side effects for the end dev check: an M365 group member listed with no UPN or mail can be removed again (checked by
+object id); a Risky Users row with no UPN is checked rather than refused. 9102 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester not run (no script changed). Intune Devices 1.6.6, M365 Group Management 1.9.6.
+All four review findings were MEDIUM or LOW and close on the coder-side guard proof (decision 2026-08-31); no
+resubmission. Next: plan row 3.2.
+
 ### 2026-11-11 - plan row 3.1 merged (be63ea1c): one ticket box, one ticket gate; base 2.36.7
 
 On master, not pushed, not deployed. `Components/Shared/TicketBox.razor` on 23 pages (30 boxes);
