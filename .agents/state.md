@@ -8,6 +8,13 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-11 - phase 0 Gemini review back: three MEDIUM confirmed in the cloud-user gate, fix slice queued
+
+Result `.agents/review/phase0-review-gemini.result.txt`, triage `.agents/review/phase0-review-gemini.triage.md`. No
+HIGH or CRITICAL. F1-F3 (cloud-only path drops the Entra object id; M365 Groups passes an object id as the UPN;
+Intune Devices skips the check on a blank UPN with a user id, and refuses on an all-zeros user id) are one fix slice
+`g1b-review`, to run after plan row 3.1 (one agent at a time), then resubmit. F4 was already recorded.
+
 ### 2026-11-11 - phase 2 merged (9b45441e): click-gate registry keyed by control identity; phase 3 starting
 
 On master at 9b45441e, not pushed, not deployed. No version bump (test-only, formatting, comments, three inert
