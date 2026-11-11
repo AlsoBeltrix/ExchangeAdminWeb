@@ -108,9 +108,9 @@
                 </p>
                 <div class="mb-3">
                     <label class="form-label fw-semibold" for="ticketNumber">Ticket Number <span class="text-danger">*</span></label>
-                    <input id="ticketNumber" class="form-control" type="text"
-                           placeholder="INC0001234 or REQ0005678"
-                           @bind="ticketNumber" @bind:event="oninput" />
+                    <TicketBox id="ticketNumber" class="form-control"
+                               placeholder="INC0001234 or REQ0005678"
+                               @bind-Value="ticketNumber" />
                     <div class="form-text">Service request or incident ticket number</div>
                 </div>
                 <div class="mb-3">
@@ -142,8 +142,7 @@
     private string? confirmAddress;
     private string ticketNumber = string.Empty;
 
-    // Sweep item 41: an [Inject] property, not an @inject directive, so no markup line moves.
-    [Inject] private ServiceNowService ServiceNow { get; set; } = default!;
+    [Inject] private TicketGate Tickets { get; set; } = default!;
     private string reason = string.Empty;
 
     protected override async Task OnInitializedAsync()
@@ -319,7 +318,7 @@
         // line after it, so a keystroke in the ticket box, or Cancel, landing in the yield changed the
         // address unblocked and the ticket and reason recorded.
         var address = confirmAddress;
-        var ticket = TicketGate.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
         var unblockReason = reason.Trim();
 
         isLoading = true;
@@ -377,13 +376,10 @@
         {
             activity.Step("checking whether this sender may be unblocked");
 
-            // Sweep item 41. The ticket, checked here behind the button, which was its only gate: presence by the shared rule
-            // (kd-24), then ServiceNow where that integration is enabled - a dormant ServiceNow passes every ticket, a blank one
-            // included (kd-18). Refused before anything is read or written, and recorded as this page's other refusals are.
-            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
-            if (!ticketValidation.IsValid)
+            // The ticket is checked here, behind the button. A refusal comes before anything is read or written, and is
+            // recorded as this page's other refusals are.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                var ticketRefusal = $"Ticket validation failed: {ticketValidation.Message}";
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",

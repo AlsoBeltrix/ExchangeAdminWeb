@@ -212,7 +212,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Ticket Number</label>
-                            <input type="text" class="form-control" @bind="ticketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@isSaving" />
+                            <TicketBox class="form-control" @bind-Value="ticketNumber" placeholder="INC/REQ number" disabled="@isSaving" />
                         </div>
                         <button class="btn btn-primary w-100" @onclick="ConfirmSave"
                                 disabled="@(isSaving || !TicketGate.IsPresent(ticketNumber))">
@@ -270,8 +270,7 @@
     private List<AttributeChange> pendingChanges = new();
     private string ticketNumber = "";
 
-    // Sweep item 41: an [Inject] property, not an @inject directive, so no markup line moves.
-    [Inject] private ServiceNowService ServiceNow { get; set; } = default!;
+    [Inject] private TicketGate Tickets { get; set; } = default!;
     private (bool success, string message)? operationResult;
 
     private int changedCount => editableAttributes.Count(a => HasChanged(a.Name));
@@ -506,7 +505,7 @@
 
         // kd-72. The ticket too: the box binds on input, and it was read after the yield - into both refusal
         // records, SaveAsync's audit row and notice, and the catch's record and email.
-        var ticket = TicketGate.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
 
         // Audit finding A14. The PRINCIPAL too, not just its label. A search running
         // concurrently nulls lookupResult and then replaces it with a different user, and
@@ -556,15 +555,12 @@
 
         try
         {
-            // Sweep item 41. The ticket, checked here behind the button, which was its only gate (SaveAsync has no ticket step):
-            // presence by the shared rule (kd-24), then ServiceNow where that integration is enabled - a dormant ServiceNow
-            // passes every ticket, a blank one included (kd-18). Refused before anything is written, and recorded as this
-            // page's other refusals are (aud-a28g).
-            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
-            if (!ticketValidation.IsValid)
+            // The ticket is checked here, behind the button: SaveAsync has no ticket step. A refusal comes before
+            // anything is written, and is recorded as this page's other refusals are.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                operationResult = (false, $"Ticket validation failed: {ticketValidation.Message}");
-                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, "TicketValidation", operationResult.Value.message);
+                operationResult = (false, ticketRefusal);
+                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, "TicketValidation", ticketRefusal);
                 return;
             }
 

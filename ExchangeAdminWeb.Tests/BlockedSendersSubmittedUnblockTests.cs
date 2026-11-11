@@ -102,7 +102,7 @@ public sealed class BlockedSendersSubmittedUnblockTests : IDisposable
         Assert.Equal("UnblockSender_Denied", Text(row, "action"));
         Assert.Equal("TicketValidation", Text(row, "refusedAt"));
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal("Ticket validation failed: " + TicketGate.RequiredMessage, Text(row, "error"));
+        Assert.Equal(TicketGate.RequiredMessage, Text(row, "error"));
         Assert.Empty(_authorization.ReceivedCalls());
         Assert.False(Field<bool>(page, "isLoading"));
     }
@@ -112,7 +112,7 @@ public sealed class BlockedSendersSubmittedUnblockTests : IDisposable
     {
         var page = PageFor();
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        Set(page, "ServiceNow", serviceNow);
+        Set(page, "Tickets", new TicketGate(serviceNow));
 
         await Call(page, "ConfirmUnblock");
 
@@ -130,7 +130,7 @@ public sealed class BlockedSendersSubmittedUnblockTests : IDisposable
         var page = PageFor();
         SetField(page, "ticketNumber", TicketPresenceTests.WithZeroWidthSpace(TicketA));
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        Set(page, "ServiceNow", serviceNow);
+        Set(page, "Tickets", new TicketGate(serviceNow));
 
         await Call(page, "ConfirmUnblock");
 
@@ -150,7 +150,7 @@ public sealed class BlockedSendersSubmittedUnblockTests : IDisposable
         Set(page, "Audit", _audit);
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", _authorization);
-        Set(page, "ServiceNow", TestServiceNow.Dormant()); // sweep item 41: the page checks its ticket with ServiceNow
+        Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");

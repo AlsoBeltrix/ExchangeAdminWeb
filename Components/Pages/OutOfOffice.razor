@@ -104,7 +104,7 @@
                     </div>
                     <div class="col-md-3">
                         <label class="form-label">Ticket Number</label>
-                        <input type="text" class="form-control" @bind="ticketNumber" @bind:event="oninput" placeholder="INC0000000" disabled="@isSetting" />
+                        <TicketBox class="form-control" @bind-Value="ticketNumber" placeholder="INC0000000" disabled="@isSetting" />
                     </div>
                     <div class="col-md-3">
                         <label class="form-label">Action</label>
@@ -193,8 +193,7 @@
     private string setEmail = "";
     private string ticketNumber = "";
 
-    // Sweep item 41: an [Inject] property, not an @inject directive, so no markup line moves.
-    [Inject] private ServiceNowService ServiceNow { get; set; } = default!;
+    [Inject] private TicketGate Tickets { get; set; } = default!;
     private string oofState = "Enabled";
     private string internalMessage = "";
     private string externalMessage = "";
@@ -442,14 +441,11 @@
         // non-success it is, carrying its reason, instead of being ended silently by the using.
         try
         {
-            // The ticket, checked here behind the button as well as on it: presence by the shared rule,
-            // then ServiceNow where that integration is enabled - a dormant ServiceNow passes every ticket, a blank
-            // one included. Refused before anything is read or written, and recorded as this page's other refusals are,
-            // with the refusal fields saying nothing was attempted. The finally completes the activity with the refusal.
-            var ticketValidation = TicketGate.Refusal(request.Ticket) ?? await ServiceNow.ValidateTicketAsync(request.Ticket);
-            if (!ticketValidation.IsValid)
+            // The ticket is checked here, behind the button as well as on it. A refusal comes before anything is read
+            // or written, and is recorded as this page's other refusals are, with the refusal fields saying nothing
+            // was attempted. The finally completes the activity with the refusal.
+            if ((await Tickets.CheckAsync(request.Ticket)).Refusal is { } ticketRefusal)
             {
-                var ticketRefusal = $"Ticket validation failed: {ticketValidation.Message}";
                 setResult = PermissionResult.Fail(ticketRefusal);
                 try
                 {

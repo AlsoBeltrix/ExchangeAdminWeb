@@ -699,7 +699,7 @@ public sealed class ModuleCatalog
             // by its on-premises SID (ppi S3).
             // 1.1.5: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.1.6: Check Status - a reported time of Kind Local (what the remoting deserializer makes of a time with an offset) is shown as the instant it names; only one that names no zone reads "(time zone not reported)" (sweep-f item 26).
-            Version = "1.1.8",
+            Version = "1.1.9",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -735,7 +735,7 @@ public sealed class ModuleCatalog
             // Exchange Online call claims the send stops that call from sending - each filed Cancelled, nothing changed
             // (kd-76). A cancel after the send still leaves the outcome Undetermined.
             // 1.5.4: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.5.5",
+            Version = "1.5.6",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1743,7 +1743,7 @@ public sealed class ModuleCatalog
             // nothing unless it had committed, and is recorded and shown as the page-moved refusal (kd-58 B3).
             // 1.7.6: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.7.7: a save's re-read, write and read-back are pinned to the DC that answered the domain's RootDSE, and the read-back compares in the schema's syntax (Boolean and integer by value from any CLR type, DN by DN) (sweep-f item 27).
-            Version = "1.7.11",
+            Version = "1.7.12",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -1825,7 +1825,7 @@ public sealed class ModuleCatalog
             // such a row could be found only under All (kd-71).
             // 1.5.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.5.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.5.5",
+            Version = "1.5.6",
             MainPermission = new(
                 "Access",
                 "EventLog",
