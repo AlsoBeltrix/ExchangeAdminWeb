@@ -8,6 +8,18 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-11 - plan rows 3.2 and 3.5 merged (6a758c88): 14 refusal rows on the builder; base 2.36.9
+
+On master, not pushed, not deployed. 3.2: 24 hand-built refusal dictionaries found, 14 that were exactly the
+builder's two fields now call `SelfGrantRefusalRecord.RefusalExtra`; audit rows unchanged. The other 10 differ (key
+order, extra keys in the same dictionary) and wait on OWNER QUESTION 2 (the audit convention): the survey to rule from
+is `.agents/review/refusal-rows-survey.md`. 3.5: nothing moved. The seven permission-mail callers (Mailbox and
+Calendar Permissions, `PermissionChangeNotifier`) would change subject prefix `[Exchange Admin]` -> `[Admin]` and the
+heading "Permission Change Notification" -> the action name. OWNER QUESTION: accept that for permission mails (then
+the old overload is deleted), or keep it. Note Migration and Out of Office already took `[Admin]` in slice 0.7.
+9100 xUnit (-2: a source-scan theory deleted with its subject), 19 warnings, format/diff-check/ASCII clean; Pester
+not run. Ten module patch bumps. Rows 3.3, 3.4 closed in phase 0; 3.6 folds into phase 4. Next: rows 3.7 and 3.8.
+
 ### 2026-11-11 - g1b-review merged (2b4cc462): phase 0 Gemini findings F1-F3 fixed; base 2.36.8
 
 On master, not pushed, not deployed. The cloud-user gate now: keeps the checked Entra object id on the cloud-only
