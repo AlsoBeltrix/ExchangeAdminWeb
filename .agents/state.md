@@ -8,6 +8,21 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-11 - phase 2 merged (9b45441e): click-gate registry keyed by control identity; phase 3 starting
+
+On master at 9b45441e, not pushed, not deployed. No version bump (test-only, formatting, comments, three inert
+`data-gate` attributes on Migration and Named Locations). 216 entries and 7 twin keys re-keyed one for one (map:
+`.agents/review/clickgate-rekey-map.md`); `ExpectedLineCount` and its 12-case theory removed (9052 -> 9040 xUnit).
+140 squashed lines un-squashed in 9 pages; the supervisor re-ran the whitespace-stripped hash of each page before
+and after (identical, bar one removed comment in ConferenceRooms). Re-anchor playbook deleted; a page edit no longer
+moves any entry. Master gates: 9040 xUnit, 19 warnings, format/diff-check/ASCII clean; Pester not run (no script changed).
+
+Not checked in a browser (for the end dev check): the three reformatted markup blocks in Migration (batch-list
+failure, unreadable-mailbox warning, report failure) render as before. Follow-ups for phase 5.2: about 17 page lines
+still over 300 characters because of a trailing finding-ID comment; reason strings in `ClickGateRegistry.cs` still
+cite page line numbers that were never asserted and are now stale. Mentions of re-anchoring further down this file
+and in plans with Status Implemented are history and stay.
+
 ### 2026-11-10 - phase 1 merged (4a2d01d2): 40 unwired items removed; phase 2 (retire the line-number pin) starting
 
 On master at 4a2d01d2, not pushed, not deployed. No version bump (deletions only); base stays 2.36.6. App code and

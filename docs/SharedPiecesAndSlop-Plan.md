@@ -1,6 +1,6 @@
 # One shared piece per shared behaviour; fix what the audit found; stop the slop at its sources
 
-Status: Approved 2026-11-10 (owner: "approved"); all phases 0 to 5 authorised 2026-11-10 (owner: "go for all phases. once all are done, I'll do a dev deployment."). No dev deploy between slices or phases. In progress: phase 0; slices 0.1 (adfb2a89), 0.2 (8b0fbb28), 0.3 (5896bae9), 0.3b, 0.4, 0.5 (4d2bf4cf), 0.6, 0.7 (27f53db7) merged - all phase 0 fixes are on master; phase 0 Gemini review pending the owner. Phase 1 merged at 4a2d01d2 (A40 waits on the owner). Phase 2 in progress.
+Status: Approved 2026-11-10 (owner: "approved"); all phases 0 to 5 authorised 2026-11-10 (owner: "go for all phases. once all are done, I'll do a dev deployment."). No dev deploy between slices or phases. In progress: phase 0; slices 0.1 (adfb2a89), 0.2 (8b0fbb28), 0.3 (5896bae9), 0.3b, 0.4, 0.5 (4d2bf4cf), 0.6, 0.7 (27f53db7) merged - all phase 0 fixes are on master; phase 0 Gemini review pending the owner. Phase 1 merged at 4a2d01d2 (A40 waits on the owner). Phase 2 merged at 9b45441e. Phase 3 in progress.
 Owner: Michael
 Last verified against code: `7aa3dd19` / 2026-11-10
 Evidence: `.agents/review/slop-audit-report-2026-11-10.md` (combined report, two Gemini review rounds),
@@ -283,7 +283,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | S6 | Correctness smells | open |
 | S7 | Hallucination residue | open |
 | S8 | Tests that cannot fail (source scans) | open |
-| S9 | Implementation pins (ClickGate line keys) | done on branch c9057c09 (2.1 re-key 5ed428ed, 2.2 un-squash eac6cad0, 2.3 playbook c9057c09) |
+| S9 | Implementation pins (ClickGate line keys) | done, merged 9b45441e (2.1 re-key 5ed428ed, 2.2 un-squash eac6cad0, 2.3 playbook c9057c09) |
 | S10 | PowerShell | open |
 | S11 | Docs and process | open |
 | S12 | User-facing text | open |
