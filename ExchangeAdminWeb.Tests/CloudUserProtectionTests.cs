@@ -273,6 +273,54 @@ public sealed class CloudUserProtectionTests : IDisposable
         Assert.Equal([$"User:{FarUpn}"], decision.MatchedRules);
     }
 
+    // ----- a SID reported, an account with no mail: the address it is known by is a name, never an object id -----
+
+    [Fact]
+    public async Task AnAccountWithNoMail_LabelledByItsObjectId_IsKnownByTheUpnGraphGives_SoAnExclusionOfThatUpnRefuses()
+    {
+        const string graphUpn = "far.renamed@fabrikam.test";
+        _h.GraphUpns[FarObjectId] = graphUpn;
+        ExcludeLegacy(graphUpn);
+        var protection = Protection(new ProtectedPrincipalConfig());
+
+        var decision = await Decide(protection, upn: FarObjectId);
+
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+        Assert.False(decision.Unresolved);
+        Assert.Equal([$"LegacyExclusion:{graphUpn}"], decision.MatchedRules);
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoMail_LabelledByItsObjectId_WithNoUpnFromGraph_IsKnownByItsOwnUpn_NeverTheObjectId()
+    {
+        var protection = Protection(new ProtectedPrincipalConfig());
+
+        var (principal, status, _) = await protection.ResolveCloudUserAsync(FarObjectId, FarObjectId);
+
+        Assert.Equal(ProtectedPrincipalService.ResolutionStatus.Resolved, status);
+        Assert.Equal(FarUpn, principal!.PrimarySmtpAddress);
+        Assert.Equal(FarUpn, principal.UserPrincipalName);
+        Assert.Equal(_far.Sid, principal.ObjectSid);
+        Assert.Equal(FarObjectId, principal.EntraObjectId);
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoMailAndNoUpn_LabelledByItsObjectId_HasNoAddress_AndItsRulesStillApply()
+    {
+        var bare = _h.Forest.AddUser("bare", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn, domainSid: FabrikamSid);
+        _h.GraphSids[FarObjectId] = bare.Sid;
+        var protection = Protection(new ProtectedPrincipalConfig { Users = ["bare"], UserIds = [$"{bare.Sid}|bare"] });
+
+        var (principal, status, _) = await protection.ResolveCloudUserAsync(FarObjectId, FarObjectId);
+        var decision = await Decide(protection, upn: FarObjectId);
+
+        Assert.Equal(ProtectedPrincipalService.ResolutionStatus.Resolved, status);
+        Assert.Null(principal!.PrimarySmtpAddress);
+        Assert.Equal("", principal.UserPrincipalName);
+        Assert.Equal(bare.Sid, principal.ObjectSid);
+        Assert.Equal(CloudUserRefusal.Protected, decision.Refusal);
+    }
+
     [Fact]
     public async Task TwoObjectsHoldingTheSid_Refuse_AsAmbiguous()
     {

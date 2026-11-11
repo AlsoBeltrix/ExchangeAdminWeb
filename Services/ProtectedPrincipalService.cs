@@ -1080,7 +1080,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
 
         // The name the rules are compared against is the user's own, from Graph: the caller's string may be a label - an
         // object id, a stale name - and stands in only when Graph gave no UPN and it is not an object id.
-        var cloudOnlyName = !string.IsNullOrWhiteSpace(sid.UserPrincipalName) ? sid.UserPrincipalName.Trim()
+        var knownName = !string.IsNullOrWhiteSpace(sid.UserPrincipalName) ? sid.UserPrincipalName.Trim()
             : !string.IsNullOrWhiteSpace(userPrincipalName) && !Guid.TryParse(userPrincipalName.Trim(), out _) ? userPrincipalName
             : null;
 
@@ -1097,13 +1097,25 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                 _logger.LogInformation(
                     "The Entra user {Upn} ({ObjectId}) is not synced and no account in the forest holds its on-premises SID - checking it as cloud-only",
                     userPrincipalName, entraObjectId);
-                return await ResolveCloudOnlyUserAsync(entraObjectId, cloudOnlyName);
+                return await ResolveCloudOnlyUserAsync(entraObjectId, knownName);
             }
 
-            // The account's own mail, so a protected row stored as the address it is known by still names it.
-            var address = found.Count == 1 && !string.IsNullOrWhiteSpace(found[0].Mail) ? found[0].Mail! : userPrincipalName;
+            // The account's own mail, so a protected row stored as the address it is known by still names it. An account
+            // with none is known by the user's own name - Graph's, else the caller's when it is not an object id, else the
+            // account's own UPN - and by no address at all when there is no such name: never by an object id.
+            var only = found.Count == 1 ? found[0] : null;
+            var address = !string.IsNullOrWhiteSpace(only?.Mail) ? only.Mail
+                : knownName ?? (!string.IsNullOrWhiteSpace(only?.UserPrincipalName) ? only.UserPrincipalName : "");
             var (bound, status, refusal) = SelectSidObject(
                 sid.Sid!, new ResolvedRecipient(address, entraObjectId, null, ExistsOnPrem: true), found);
+            if (bound is not null && address.Length == 0)
+            {
+                bound = bound with
+                {
+                    PrimarySmtpAddress = null,
+                    DisplayName = !string.IsNullOrWhiteSpace(bound.DisplayName) ? bound.DisplayName : bound.SamAccountName ?? entraObjectId,
+                };
+            }
             if (status != ResolutionStatus.Resolved || bound is null)
             {
                 _logger.LogWarning("The Entra user {Upn} ({ObjectId}): {Refusal} - failing closed",
@@ -1123,7 +1135,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, ResolutionStatus.Unavailable, false);
         }
 
-        return await ResolveCloudOnlyUserAsync(entraObjectId, cloudOnlyName);
+        return await ResolveCloudOnlyUserAsync(entraObjectId, knownName);
     }
 
     /// <summary>
