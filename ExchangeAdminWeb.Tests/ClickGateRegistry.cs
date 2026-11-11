@@ -565,7 +565,7 @@ public static class ClickGateRegistry
         [
             new DomSyncedControl("@bind=\"newDnsName\"", "input", "disabled=\"@IsBusy\""),
             new DomSyncedControl("@bind=\"newIpAddress\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl("@bind=\"ticketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind-Value=\"ticketNumber\"", "TicketBox", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls = [],
@@ -839,7 +839,7 @@ public static class ClickGateRegistry
             new DomSyncedControl("@bind-Value=\"formCountryCodes\"", "CountryCodePicker",
                 "Disabled=\"@IsBusy\""),
             new DomSyncedControl("@bind=\"formIncludeUnknown\"", "input", "disabled=\"@IsBusy\""),
-            new DomSyncedControl("@bind=\"formTicketNumber\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("@bind-Value=\"formTicketNumber\"", "TicketBox", "disabled=\"@IsBusy\""),
         ],
 
         UngatedDomSyncedControls =

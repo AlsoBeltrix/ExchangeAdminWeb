@@ -1270,7 +1270,7 @@ public sealed class ModuleCatalog
             // 1.6.0: nor a ticket with nothing visible in it, or a zero-width or bidi character anywhere
             // - the shared TicketPresence rule (kd-48).
             // 1.6.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "1.6.3",
+            Version = "1.6.4",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
@@ -1440,7 +1440,7 @@ public sealed class ModuleCatalog
             // it refused and that nothing was attempted, as authorize already did (kd-49).
             // 1.9.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.9.2: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.9.3",
+            Version = "1.9.4",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",

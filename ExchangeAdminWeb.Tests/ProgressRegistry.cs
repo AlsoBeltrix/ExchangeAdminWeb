@@ -2166,10 +2166,10 @@ public static class ProgressRegistry
         Reports =
         [
             new("LoadLocations", "LocationService.GetAllAsync"),
-            new("SaveLocation", ["TicketRefusalAsync(", "LocationService.UpdateIpLocationAsync"],
+            new("SaveLocation", ["Tickets.CheckAsync(", "LocationService.UpdateIpLocationAsync"],
                 "kd-7 added the ticket check above the write, and it is named first: a ServiceNow "
                 + "round trip wherever that integration is enabled, so the Begin must stay above it"),
-            new("DeleteLocation", ["TicketRefusalAsync(", "LocationService.DeleteAsync"],
+            new("DeleteLocation", ["Tickets.CheckAsync(", "LocationService.DeleteAsync"],
                 "as SaveLocation: the kd-7 ticket check, then the delete"),
             new("DownloadCsvAsync",
                 [

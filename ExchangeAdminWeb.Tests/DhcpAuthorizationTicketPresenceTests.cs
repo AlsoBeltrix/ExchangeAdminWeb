@@ -72,7 +72,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
 
         await Authorize(page);
 
-        AssertRefused(page, ticket, "Ticket validation failed: " + TicketGate.RequiredMessage);
+        AssertRefused(page, ticket, TicketGate.RequiredMessage);
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         var row = Assert.Single(AuditRows());
         Assert.Equal("DHCP_Deauthorize", row.GetProperty("action").GetString());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
-        Assert.Equal("Ticket number not provided", row.GetProperty("error").GetString());
+        Assert.Equal(TicketGate.RequiredMessage, row.GetProperty("error").GetString());
         Assert.False(Shown(page).Success);
 
         // kd-49: the row says where it refused and that nothing was attempted, as authorize's does,
@@ -237,7 +237,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"))));
 
         SetProperty(page, "Audit", _audit);
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);

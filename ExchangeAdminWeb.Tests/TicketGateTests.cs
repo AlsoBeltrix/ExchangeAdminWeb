@@ -1,14 +1,11 @@
-using System.Reflection;
-using ExchangeAdminWeb.Components.Shared;
 using ExchangeAdminWeb.Services;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// The check in front of a ticketed write (<see cref="TicketGate.CheckAsync"/>) and the box that feeds it
-/// (<see cref="TicketBox"/>). The presence and sanitizing rules themselves are in <see cref="TicketPresenceTests"/>.
+/// The check in front of a ticketed write (<see cref="TicketGate.CheckAsync"/>). The box that feeds it is run in
+/// <see cref="TicketBoxBindsOnInputTests"/>; the presence and sanitizing rules themselves are in <see cref="TicketPresenceTests"/>.
 /// </summary>
 public class TicketGateTests
 {
@@ -127,40 +124,6 @@ public class TicketGateTests
         Assert.Equal("refused", (await with.GetRequiredService<TicketGate>().CheckAsync(Ticket)).Refusal);
         Assert.Null((await without.GetRequiredService<TicketGate>().CheckAsync(Ticket)).Refusal);
     }
-
-    // ---- the box ------------------------------------------------------------------------------
-    // The test project has no component renderer, so the box is driven as the page tests drive a page: its input
-    // handler is invoked directly. What it renders is not executed here.
-
-    [Theory]
-    [InlineData("INC0042", "INC0042")]
-    [InlineData("  INC0042 ", "INC0042")]
-    [InlineData("INC\u200B0042", "INC0042")]
-    [InlineData("CHG 0042", "CHG 0042")]
-    [InlineData("\u0001", "")]
-    [InlineData("", "")]
-    public async Task TheBox_HandsThePageTheTicketSanitized(string typed, string bound)
-    {
-        string? got = null;
-        var box = new TicketBox();
-        typeof(TicketBox).GetProperty(nameof(TicketBox.ValueChanged))!
-            .SetValue(box, new EventCallback<string>(null, (Action<string>)(value => got = value)));
-
-        await (Task)typeof(TicketBox).GetMethod("OnInput", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(box, [new ChangeEventArgs { Value = typed }])!;
-
-        Assert.Equal(bound, got);
-    }
-
-    [Theory]
-    [InlineData("CHG ", "CHG", "CHG ")] // still typing: the page holds this ticket, so the trailing space stays in the box
-    [InlineData("INC\u200B0042", "INC0042", "INC\u200B0042")]
-    [InlineData("INC0042", "", "")] // the page cleared the ticket after a write
-    [InlineData("INC0042", null, "")]
-    [InlineData("", "INC0099", "INC0099")] // the page set a ticket of its own
-    [InlineData("INC0042", "INC0099", "INC0099")]
-    public void TheBox_ShowsWhatWasTyped_UntilThePageHoldsADifferentTicket(string typed, string? value, string shown) =>
-        Assert.Equal(shown, TicketBox.Shown(typed, value));
 
     private sealed class Lookup(string? refusal) : ITicketLookup
     {

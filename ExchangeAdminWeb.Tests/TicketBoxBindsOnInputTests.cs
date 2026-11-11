@@ -1,5 +1,6 @@
 using System.Reflection;
 using ExchangeAdminWeb.Components.Pages;
+using ExchangeAdminWeb.Components.Shared;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using Microsoft.AspNetCore.Hosting;
@@ -91,6 +92,71 @@ public sealed class TicketBoxBindsOnInputTests
         Assert.False(Button(page.Markup, "Create").Disabled);
     }
 
+    // ---- the ticket box itself ----
+
+    [Fact]
+    public async Task TheTicketBox_DrawsOneInput_BoundOnInput_Required_CarryingWhatThePageGaveIt()
+    {
+        using var renderer = new QuietRenderer();
+        var box = await Drawn(renderer, new()
+        {
+            ["Value"] = "INC0042",
+            ["class"] = "form-control",
+            ["placeholder"] = "INC/REQ number",
+            ["disabled"] = true,
+        });
+
+        var input = Assert.Single(Elements(box.Markup));
+        Assert.Equal("input", input.Name);
+        Assert.Equal("text", input.Attributes["type"]);
+        Assert.Equal("INC0042", input.Attributes["value"]);
+        Assert.Equal("form-control", input.Attributes["class"]);
+        Assert.Equal("INC/REQ number", input.Attributes["placeholder"]);
+        Assert.True(input.Disabled);
+        Assert.Equal(true, input.Attributes["required"]);
+        Assert.True(input.Attributes.ContainsKey("oninput"));
+        Assert.False(input.Attributes.ContainsKey("onchange"));
+    }
+
+    [Fact]
+    public async Task TheTicketBox_MadeOptional_IsNotMarkedRequired()
+    {
+        using var renderer = new QuietRenderer();
+        var box = await Drawn(renderer, new() { ["Required"] = false });
+
+        Assert.False(Assert.Single(Elements(box.Markup)).Attributes.ContainsKey("required"));
+    }
+
+    [Fact]
+    public async Task TheTicketBox_HandsThePageTheTicketSanitizedOnEachKeystroke_AndKeepsShowingWhatWasTyped()
+    {
+        using var renderer = new QuietRenderer();
+        var bound = new List<string>();
+        var parameters = new Dictionary<string, object?>
+        {
+            ["Value"] = "",
+            ["ValueChanged"] = new EventCallback<string>(null, (Action<string>)bound.Add),
+        };
+        var box = await Drawn(renderer, parameters);
+
+        foreach (var typed in new[] { "CHG", "CHG ", "CHG 0042 " })
+        {
+            await FireInput(renderer, Assert.Single(Elements(box.Markup)), typed);
+
+            // The page re-renders with the ticket it was handed; the box still shows the keystrokes.
+            parameters["Value"] = bound[^1];
+            await renderer.Dispatcher.InvokeAsync(() => box.SetParametersAsync(ParameterView.FromDictionary(parameters)));
+            Assert.Equal(typed, Assert.Single(Elements(box.Markup)).Attributes["value"]);
+        }
+
+        Assert.Equal(["CHG", "CHG", "CHG 0042"], bound);
+
+        // The page clears the ticket after a write: the box empties.
+        parameters["Value"] = "";
+        await renderer.Dispatcher.InvokeAsync(() => box.SetParametersAsync(ParameterView.FromDictionary(parameters)));
+        Assert.Equal("", Assert.Single(Elements(box.Markup)).Attributes["value"]);
+    }
+
     // The page draws its form only when the module has a Graph secret configured; nothing here calls Graph.
     private static NamedLocationsService ConfiguredLocationService(string root)
     {
@@ -165,12 +231,14 @@ public sealed class TicketBoxBindsOnInputTests
         for (var i = 0; i < frames.Count; i++)
         {
             var frame = frames.Array[i];
-            if (frame.FrameType != RenderTreeFrameType.Element)
+            if (frame.FrameType is not (RenderTreeFrameType.Element or RenderTreeFrameType.Component))
                 continue;
 
+            var isElement = frame.FrameType == RenderTreeFrameType.Element;
+            var length = isElement ? frame.ElementSubtreeLength : frame.ComponentSubtreeLength;
             var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
             var text = new System.Text.StringBuilder();
-            for (var j = i + 1; j < i + frame.ElementSubtreeLength; j++)
+            for (var j = i + 1; j < i + length; j++)
             {
                 var inner = frames.Array[j];
                 if (inner.FrameType == RenderTreeFrameType.Attribute && j == i + 1 + attributes.Count)
@@ -180,7 +248,7 @@ public sealed class TicketBoxBindsOnInputTests
                 else if (inner.FrameType == RenderTreeFrameType.Markup)
                     text.Append(inner.MarkupContent);
             }
-            elements.Add(new Element(frame.ElementName, attributes, text.ToString().Trim()));
+            elements.Add(new Element(isElement ? frame.ElementName : frame.ComponentType.Name, attributes, text.ToString().Trim()));
         }
         return elements;
     }
@@ -191,14 +259,45 @@ public sealed class TicketBoxBindsOnInputTests
     /// <summary>
     /// Fires the input event of the one box with this placeholder, carrying the text typed so far. A box that
     /// listens only for the change event has no such handler, and the typing reaches nothing until it loses focus.
+    /// A ticket box is given the parameters the page gives it, and the event is fired on the input it draws.
     /// </summary>
     private static async Task Type(QuietRenderer renderer, Action<RenderTreeBuilder> markup, string placeholder, string text)
     {
         var box = Assert.Single(Elements(markup),
-            e => e.Name == "input" && e.Attributes.TryGetValue("placeholder", out var p) && (string?)p == placeholder);
+            e => e.Name is "input" or nameof(TicketBox) && e.Attributes.TryGetValue("placeholder", out var p) && (string?)p == placeholder);
+        if (box.Name == nameof(TicketBox))
+            box = Assert.Single(Elements((await Drawn(renderer, box.Attributes)).Markup), e => e.Name == "input");
+
         Assert.True(box.Attributes.ContainsKey("oninput"), $"the '{placeholder}' box has no input-event handler");
-        var handler = Assert.IsType<EventCallback>(box.Attributes["oninput"]);
-        await renderer.Dispatcher.InvokeAsync(() => handler.InvokeAsync(new ChangeEventArgs { Value = text }));
+        await FireInput(renderer, box, text);
+    }
+
+    /// <summary>The input event of <paramref name="input"/>, as the render tree holds its handler.</summary>
+    private static Task FireInput(QuietRenderer renderer, Element input, string text)
+    {
+        var typed = new ChangeEventArgs { Value = text };
+        Func<Task> fire = input.Attributes["oninput"] switch
+        {
+            EventCallback handler => () => handler.InvokeAsync(typed),
+            Func<ChangeEventArgs, Task> handler => () => handler(typed),
+            var other => throw new InvalidOperationException($"the input handler is a {other?.GetType().Name}"),
+        };
+        return renderer.Dispatcher.InvokeAsync(fire);
+    }
+
+    /// <summary>A ticket box attached to the renderer and given <paramref name="parameters"/>, as a page's render gives them.</summary>
+    private static async Task<QuietTicketBox> Drawn(QuietRenderer renderer, Dictionary<string, object?> parameters)
+    {
+        var box = new QuietTicketBox();
+        renderer.Attach(box);
+        await renderer.Dispatcher.InvokeAsync(() => box.SetParametersAsync(ParameterView.FromDictionary(parameters)));
+        return box;
+    }
+
+    private sealed class QuietTicketBox : TicketBox
+    {
+        protected override void BuildRenderTree(RenderTreeBuilder builder) { }
+        public void Markup(RenderTreeBuilder builder) => base.BuildRenderTree(builder);
     }
 
     private static void Set(object page, string field, object? value)

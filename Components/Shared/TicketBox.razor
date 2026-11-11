@@ -24,6 +24,6 @@
     }
 
     /// <summary>What the box shows: what was typed while the page still holds that ticket, otherwise the page's value.</summary>
-    internal static string Shown(string typed, string? value) =>
+    private static string Shown(string typed, string? value) =>
         string.Equals(TicketGate.Sanitize(typed), value ?? "", StringComparison.Ordinal) ? typed : value ?? "";
 }
