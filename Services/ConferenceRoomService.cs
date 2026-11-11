@@ -1879,7 +1879,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 directory.EnsureImported(ActiveDirectoryModuleImport.Import); // sweep item 28: once per row
 
                 step = "preparing the module's AD credential";
-                var credential = directory.Credential(() => CreateAdCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
+                var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
                 step = "reading the AD object";
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
                 var objectError = ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out var roomDn);
@@ -1984,7 +1984,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 directory.EnsureImported(ActiveDirectoryModuleImport.Import); // sweep item 28: once per row
 
                 step = "preparing the module's AD credential";
-                var credential = directory.Credential(() => CreateAdCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
+                var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
 
                 // aud-a2d's read of the object before writing, unchanged. Not the route: the server is the
                 // one the preflight proved (aud-a2q), and this read's DN is not consulted, so the write
@@ -2185,7 +2185,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 directory.EnsureImported(ActiveDirectoryModuleImport.Import); // sweep item 28: once per row
 
                 step = "preparing the module's AD credential";
-                var credential = directory.Credential(() => CreateAdCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
+                var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
 
                 // The two objects the on-prem add names - the room's proven object and the list's
                 // group - each read here exactly as the add will read them, without writing.
@@ -2300,7 +2300,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 directory.EnsureImported(ActiveDirectoryModuleImport.Import); // sweep item 28: once per row
 
                 step = "preparing the module's AD credential";
-                var credential = directory.Credential(() => CreateAdCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
+                var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
 
                 // BOTH objects by immutable GUID, fail-closed, before any write - so the wrong
                 // member is never added to the wrong group. The room's is the validated one.
@@ -3006,18 +3006,6 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private static string? FirstError(PowerShell ps) =>
         ps.Streams.Error.Select(e => e.Exception?.Message ?? e.ToString())
           .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m));
-
-    private static PSCredential CreateAdCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username
-            : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password)
-            securePassword.AppendChar(c);
-        securePassword.MakeReadOnly();
-        return new PSCredential(fullUsername, securePassword);
-    }
 
     // -------------------------------------------------------------------------
     // Helpers for preview/config

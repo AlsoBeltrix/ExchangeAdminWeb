@@ -910,7 +910,7 @@ public sealed class ModuleCatalog
             // manually identify the affected users". Owner ruling 2026-10-12: an address with no
             // exact match is not a match, so the fix is reporting, NOT widening the lookup keys.
             // 1.4.22: help sweep - the job-delete tip cut from two sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.4.25",
+            Version = "1.4.26",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -1106,7 +1106,7 @@ public sealed class ModuleCatalog
             IsSystemModule = false,
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
             // 1.3.5: rev-j1 - the execute buttons and the service gate judge the ticket sanitized (TicketPresence), so they agree.
-            Version = "1.3.7",
+            Version = "1.3.8",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
@@ -1227,7 +1227,7 @@ public sealed class ModuleCatalog
             // directory runspace for all its AD steps (the two preflights, the City/State/Country write, the on-prem room-list add).
             // 2.20.2: help sweep - its settings' help cut to one sentence each, and the job-removal tip to one (help is
             // behaviour: Constitution, Code Change Discipline).
-            Version = "2.20.7",
+            Version = "2.20.8",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1440,7 +1440,7 @@ public sealed class ModuleCatalog
             // it refused and that nothing was attempted, as authorize already did (kd-49).
             // 1.9.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.9.2: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.9.5",
+            Version = "1.9.6",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -1743,7 +1743,7 @@ public sealed class ModuleCatalog
             // nothing unless it had committed, and is recorded and shown as the page-moved refusal (kd-58 B3).
             // 1.7.6: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.7.7: a save's re-read, write and read-back are pinned to the DC that answered the domain's RootDSE, and the read-back compares in the schema's syntax (Boolean and integer by value from any CLR type, DN by DN) (sweep-f item 27).
-            Version = "1.7.13",
+            Version = "1.7.14",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",

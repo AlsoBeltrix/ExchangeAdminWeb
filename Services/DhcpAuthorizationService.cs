@@ -93,7 +93,7 @@ public class DhcpAuthorizationService
         ps.Invoke();
         ps.Commands.Clear();
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var dc = DiscoverDomainController(ps, credential);
         if (dc == null)
             return new DhcpOperationResult { Success = false, Message = "Could not discover a domain controller." };
@@ -162,7 +162,7 @@ public class DhcpAuthorizationService
         ps.Invoke();
         ps.Commands.Clear();
 
-        var credential = CreateCredential(creds.username, creds.password, creds.domain);
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var dc = DiscoverDomainController(ps, credential);
         if (dc == null)
             return new DhcpOperationResult { Success = false, Message = "Could not discover a domain controller." };
@@ -254,15 +254,6 @@ public class DhcpAuthorizationService
         }
 
         return null;
-    }
-
-    private static PSCredential CreateCredential(string username, string password, string domain)
-    {
-        var fullUsername = username.Contains('\\') || username.Contains('@')
-            ? username : $"{domain}\\{username}";
-        var securePassword = new System.Security.SecureString();
-        foreach (var c in password) securePassword.AppendChar(c);
-        return new PSCredential(fullUsername, securePassword);
     }
 }
 

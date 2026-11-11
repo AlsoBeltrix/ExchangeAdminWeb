@@ -600,7 +600,7 @@ public sealed class AccountLockoutRemediationService
         return await Task.Run(() =>
         {
             using var ps = CreateAdPowerShell();
-            var credential = CreateCredential(credentials);
+            var credential = VaultCredential.ToPSCredential(credentials.username, credentials.password, credentials.domain);
             ps.AddCommand("Get-ADDomain")
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
@@ -619,7 +619,7 @@ public sealed class AccountLockoutRemediationService
     {
         var rows = new List<AccountLockoutEventRow>();
         var failures = new List<string>();
-        var credential = CreateCredential(credentials);
+        var credential = VaultCredential.ToPSCredential(credentials.username, credentials.password, credentials.domain);
         var start = DateTime.UtcNow.AddHours(-Math.Max(1, withinHours));
         var userSet = new HashSet<string>(users, StringComparer.OrdinalIgnoreCase);
 
@@ -695,7 +695,7 @@ foreach ($event in $events) {
               .AddParameter("Filter", "Enabled -eq $true")
               .AddParameter("Properties", new[] { "DNSHostName" })
               .AddParameter("SearchBase", searchBase.Trim())
-              .AddParameter("Credential", CreateCredential(credentials))
+              .AddParameter("Credential", VaultCredential.ToPSCredential(credentials.username, credentials.password, credentials.domain))
               .AddParameter("ErrorAction", "Stop");
 
             foreach (var item in Invoke(ps))
@@ -859,7 +859,7 @@ foreach ($event in $events) {
           .AddParameter("Identity", dn)
           .AddParameter("Properties", new[] { "objectSid", "objectGUID" })
           .AddParameter("Server", server)
-          .AddParameter("Credential", CreateCredential(credentials))
+          .AddParameter("Credential", VaultCredential.ToPSCredential(credentials.username, credentials.password, credentials.domain))
           .AddParameter("ErrorAction", "Stop");
 
         var found = Invoke(ps).FirstOrDefault();
@@ -893,7 +893,7 @@ foreach ($event in $events) {
         using var ps = PowerShell.Create();
         ps.AddCommand("Invoke-Command")
           .AddParameter("ComputerName", machineMap.Keys.ToArray())
-          .AddParameter("Credential", CreateCredential(credentials))
+          .AddParameter("Credential", VaultCredential.ToPSCredential(credentials.username, credentials.password, credentials.domain))
           .AddParameter("ThrottleLimit", throttleLimit)
           .AddParameter("ScriptBlock", ScriptBlock.Create(RemoteSessionScript))
           .AddParameter("ArgumentList", new object[] { machineMap, execute, sidDisplayNames })
@@ -1124,18 +1124,6 @@ if (-not $found) {
         }
 
         return result;
-    }
-
-    private static PSCredential CreateCredential((string username, string password, string domain) credentials)
-    {
-        var fullUsername = credentials.username.Contains('\\') || credentials.username.Contains('@')
-            ? credentials.username
-            : $"{credentials.domain}\\{credentials.username}";
-        var secure = new System.Security.SecureString();
-        foreach (var c in credentials.password)
-            secure.AppendChar(c);
-        secure.MakeReadOnly();
-        return new PSCredential(fullUsername, secure);
     }
 
     private static string[] NormalizeUsers(IEnumerable<string> users)
