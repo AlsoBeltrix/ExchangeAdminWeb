@@ -910,7 +910,7 @@ public sealed class ModuleCatalog
             // manually identify the affected users". Owner ruling 2026-10-12: an address with no
             // exact match is not a match, so the fix is reporting, NOT widening the lookup keys.
             // 1.4.22: help sweep - the job-delete tip cut from two sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.4.24",
+            Version = "1.4.25",
             MainPermission = new(
                 "Access",
                 "Comms10k",

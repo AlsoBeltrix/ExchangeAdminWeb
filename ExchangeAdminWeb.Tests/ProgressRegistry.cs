@@ -950,7 +950,7 @@ public static class ProgressRegistry
                 "One guarded dispatcher owns both job controls and their activity. Scoped CAS/delete results drive feedback; the following list reload is silent."),
             new("ValidateEmails",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "Comms10kService.ResolveEmailsAsync(",
                 ],
                 "the sixth of the survey's nine PARTIALs (docs/ProgressCoverage-Plan.md S3), and "

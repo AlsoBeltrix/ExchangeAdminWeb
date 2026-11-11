@@ -236,7 +236,7 @@ public sealed partial class Comms10kRefusalTests
             ["ServiceNow:Enabled"] = "true",
             ["ServiceNow:InstanceUrl"] = "https://tickets.invalid",
         }).Build();
-        SetPageProperty(page, "ServiceNow", new ServiceNowService(config, NullLogger<ServiceNowService>.Instance, factory));
+        SetPageProperty(page, "Tickets", new TicketGate(new ServiceNowService(config, NullLogger<ServiceNowService>.Instance, factory)));
         var pending = InvokePage(page, "ValidateEmails");
         try
         {

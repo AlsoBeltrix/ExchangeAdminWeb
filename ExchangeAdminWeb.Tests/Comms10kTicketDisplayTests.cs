@@ -76,7 +76,7 @@ public sealed partial class Comms10kRefusalTests
         var gate = new C7Gate();
         var requests = new List<Uri>();
         using var http = new HttpClient(new C7TicketHandler(gate, requests));
-        if (waitAt == "ticket") SetPageProperty(page, "ServiceNow", C6ServiceNow(http));
+        if (waitAt == "ticket") SetPageProperty(page, "Tickets", new TicketGate(C6ServiceNow(http)));
         if (waitAt == "directory") fixture.BeforeCredentialResponse = gate.WaitAsync;
         var context = new C7YieldContext();
         var pending = waitAt == "yield"
@@ -118,7 +118,7 @@ public sealed partial class Comms10kRefusalTests
         var gate = new C7Gate();
         gate.Release();
         using var http = new HttpClient(new C7TicketHandler(gate, [], valid: false));
-        if (failure == "ticket") SetPageProperty(page, "ServiceNow", C6ServiceNow(http));
+        if (failure == "ticket") SetPageProperty(page, "Tickets", new TicketGate(C6ServiceNow(http)));
         else fixture.Service.Candidates = [];
 
         await InvokePage(page, "ValidateEmails");

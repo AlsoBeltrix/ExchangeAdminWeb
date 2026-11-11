@@ -8,7 +8,7 @@
 @inject ExchangeAdminWeb.Services.Jobs.BulkJobService BulkJobs
 @inject IActivityProgress Progress
 @inject AuditService Audit
-@inject ServiceNowService ServiceNow
+@inject TicketGate Tickets
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
 @inject SectionAccessService SectionAccess
@@ -733,17 +733,12 @@
 
         try
         {
-            // Ticket is optional (comms team won't always have one). Only validate a
-            // ticket that was actually entered; an entered ticket is still enforced where
-            // ServiceNow validation is configured. See docs/ProjectConstitution.md:104.
-            if (!string.IsNullOrEmpty(trimmedTicket))
+            // Ticket is optional (comms team won't always have one): an empty one passes, and one
+            // that was entered is checked like any other.
+            if ((await Tickets.CheckAsync(trimmedTicket, required: false)).Refusal is { } ticketRefusal)
             {
-                var ticketValidation = await ServiceNow.ValidateTicketAsync(trimmedTicket);
-                if (!ticketValidation.IsValid)
-                {
-                    result = new Comms10kUpdateResult { Success = false, Message = $"Ticket validation failed: {ticketValidation.Message}" };
-                    return;
-                }
+                result = new Comms10kUpdateResult { Success = false, Message = ticketRefusal };
+                return;
             }
             validatedTicket = trimmedTicket;
 
