@@ -71,3 +71,10 @@ to the row. Line numbers are at 52c8f186.
 Refusals that are filed with no refusal fields at all (for example the authorization refusal on MFA Reset, which
 writes a plain failed row) build no refusal dictionary, so there is nothing to compare. The audit report's pattern B2
 (`.agents/review/shared-and-unwired-audit-2026-11-10.md`) lists those shapes.
+
+## What was moved
+
+Rows 1 to 14 now call the builder (branch `refactor/p3-2-refusal-mail`, commits e08fa2f8, 350880c3, 8b943078,
+8886a34e, c5a1520b). Rows 15 to 24 are as they were. Proof that the rows did not change: with the builder made to
+drop `mutationAttempted`, 257 executed tests that read the recorded row failed, at least one for each of the eleven
+files moved; restored, they pass.
