@@ -321,9 +321,7 @@
    .card-body is. A Bootstrap .card-body is a BLOCK, so the flex properties on the <pre> were
    inert and nothing ever constrained its height; overflow:auto had no overflow to act on.
    A correct rule on the wrong element.
-   Making the wrapper a flex column with min-height:0 reconnects the chain. Done here rather
-   than by deleting the wrapper in the markup so the page's line numbers - which
-   ClickGateRegistry keys on - do not move. */
+   Making the wrapper a flex column with min-height:0 reconnects the chain. */
 .mig-modal .card-body {
     display: flex;
     flex-direction: column;

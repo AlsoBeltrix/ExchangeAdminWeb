@@ -8,6 +8,10 @@ Owner: Michael
 Base app version: shared-layer change (see section 9) - **one base bump at the end**, no
 per-module bumps except where a slice changes that module's own behaviour text.
 
+> Superseding note: `ClickGateRegistry` is now keyed by page and control identity, not by line number, and
+> `.agents/playbooks/clickgate-reanchor.md` no longer exists. Where this plan says to re-anchor or to hold a line
+> count, a page edit needs no registry change unless it adds, removes or renames a registered control.
+
 ## Exec summary
 
 **What it does.** Cuts the writing in the app down to what a person can read at a glance.

@@ -1180,8 +1180,8 @@ public class ClickGateTests
             new[] { Lambda, SingleQuoted, AngleInValue, Apostrophe, Unquoted, Following },
             source.Tags("button").Select(tag => tag.Text).ToArray());
 
-        // Offsets too: every registry entry is keyed by line, so a walker that finds the right
-        // tags at the wrong places would point every assertion message at innocent code.
+        // Offsets too: every assertion message names a line, so a walker that finds the right
+        // tags at the wrong places would point each message at innocent code.
         Assert.Equal(
             new[] { 2, 3, 4, 5, 6, 7 },
             source.Tags("button").Select(tag => tag.Line).ToArray());

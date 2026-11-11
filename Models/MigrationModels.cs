@@ -211,8 +211,7 @@ public sealed record UnreadableMigrationBatch(string? Identity, string Reason)
 /// <see cref="Failure"/>, why the call failed, null when it read.
 /// </summary>
 /// <remarks>
-/// Positional, so the Migration page takes all three where it took the list, on that one line: its line-keyed
-/// ClickGate entries keep every edit to it in place.
+/// Positional, so the Migration page takes all three where it took the list.
 /// <para>
 /// aud-a23g. A failed call came back as an empty list, which the page showed as "No migration batches found"
 /// - a failed read reported as nothing there (Known Failure Class 2). It carries its failure instead, with no

@@ -1561,9 +1561,6 @@
     private int BatchColumnCount => canManage ? 7 : 6;
 
     private int tabIndex = 0;
-    // [Inject] PROPERTY, never an @inject directive. A directive sits above every registered
-    // control on this page and would shift all of ClickGateRegistry's line keys; a property
-    // here is below them, so only ExpectedLineCount moves. See .agents/state.md.
     [Inject] private IActivityProgress Progress { get; set; } = default!;
 
     // Every handler below ends its activity from its finally, so it ends on refusal and exception

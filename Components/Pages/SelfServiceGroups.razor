@@ -22,8 +22,7 @@
        synchronous end to end, so the check finishes faster than a frame and a bar line
        flickering inside a single render is noise, not information.
        The GUARD stays and must stay - it is what stops the page rendering before the check
-       has passed, which is refusal, not progress. Kept at the SAME LINE COUNT as the markup
-       it replaces, so not one ClickGateRegistry line key moves. *@
+       has passed, which is refusal, not progress. *@
     return;
 }
 
@@ -452,9 +451,6 @@
 </div>
 
 @code {
-    // [Inject] rather than an @inject directive: this page is click-gate converted and every
-    // registry entry is keyed by LINE NUMBER. A directive at the top shifts every registered
-    // control down one; a property here sits below all of them and moves nothing.
     [Inject] private IActivityProgress Progress { get; set; } = default!;
 
     // Two view-scoped busy predicates, not one page-wide predicate (click-gating sweep, tier 1

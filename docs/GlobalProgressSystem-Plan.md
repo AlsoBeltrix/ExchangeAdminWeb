@@ -7,6 +7,10 @@ Queue item 24, owner-declared P1 on 2026-10-01.
 Revision 2 folded in the 2026-10-01 approach review, which returned "Acceptable with changes:
 the approach stands" and named five required changes. All five are applied; see section 12.
 
+> Superseding note: `ClickGateRegistry` is now keyed by page and control identity, not by line number, and
+> `.agents/playbooks/clickgate-reanchor.md` no longer exists. Where this plan says to re-anchor or to hold a line
+> count, a page edit needs no registry change unless it adds, removes or renames a registered control.
+
 **Standing constraint from the same ruling: no deployments ship until this work is done**
 (`.agents/decisions.md` 2026-10-01). Whether that covers the dev instance is unresolved and
 becomes a live question at S1's navigation-signal check - raise it then, not before.

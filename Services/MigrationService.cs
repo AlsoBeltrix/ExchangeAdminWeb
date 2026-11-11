@@ -1102,8 +1102,8 @@ https://admin.exchange.microsoft.com/#/migration";
     // Failed, ticket, "<policy> authorization denied" - with mutationAttempted false (the aud-a28 refusal convention), and the
     // text the page shows and ends the activity with. It returned in silence: no banner, no row, an activity that read
     // "Nothing was done.". A failed audit write is logged and swallowed, as the bulk executors' is, so it cannot take the
-    // denial's place. Static, with the page's services passed in, so each page line stays one statement (the page is
-    // line-keyed by ClickGateRegistry). kd-17: a bulk run's denial passes the names it would have acted on as targets, and
+    // denial's place. Static, with the page's services passed in.
+    // kd-17: a bulk run's denial passes the names it would have acted on as targets, and
     // the row carries them - its target being the run's scope ("2 batch(es)"), which names none of them. kd-36: the first
     // DeniedTargetsRecorded of them, with targetCount and targetsTruncated.
     internal static string RecordDenial(AuditService audit, ILogger logger, string actor, string ipAddress,
@@ -1185,7 +1185,7 @@ https://admin.exchange.microsoft.com/#/migration";
 
     // aud-a55. Why a bulk executor stopped before its first row: the list it acts on is not loaded. It returned with nothing
     // shown and an activity that read "Nothing was done.". Not audited - nothing was attempted (the executors' own "nothing to
-    // do" rule). The aud-a23q refusal helpers' shape, so each page line stays one statement.
+    // do" rule). The aud-a23q refusal helpers' shape.
     internal static bool RefusesWithNoListLoaded([NotNullWhen(false)] object? loaded, string list, [NotNullWhen(true)] out string? refusal)
     {
         refusal = loaded is null ? $"No {list} list is loaded; nothing was done." : null;

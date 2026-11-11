@@ -202,9 +202,7 @@ public static class ClickGateRegistry
             // renders no server state into an attribute. Its checkbox does, and that checkbox is
             // registered separately at 580 with @onclick:stopPropagation, so refusing the row
             // click cannot desync the tick box - the two events do not share a handler.
-            // Keyed on the tag's opening line, 590, not on 591 where the @onclick sits: the
-            // locator walks elements, and the snippet has to be findable on the line the registry
-            // names. The class list is what identifies it there.
+            // Keyed on the row's class list: it is what identifies the row among the page's tags.
             // The sheet that closes the Actions menu on an outside click. It reaches no
             // operation - CloseBatchActionsMenu sets one bool and awaits nothing - so there is
             // nothing for a busy state to refuse. Registered rather than left out, because "it
@@ -2348,10 +2346,6 @@ public static class ClickGateRegistry
     private static PageGateEntry GroupManagement => new()
     {
         Page = "GroupManagement.razor",
-        // A25 added the manager-notification helper and four call sites, all inside @code
-        // well below every registered control (the lowest is 315), so no line key moved -
-        // only the count. Verified by running the ClickGate suite after the edit. kd-18 and kd-24
-        // the same.
 
         // One page-wide predicate, tested against this file rather than assumed. This page has a
         // single view: Search replaces searchResults and nulls the selection, SelectGroup replaces
@@ -4757,11 +4751,8 @@ public static class ClickGateRegistry
 
         DomSyncedControls =
         [
-            // Re-ordered as well as re-anchored: the form was regrouped by the question the
-            // operator is asking rather than by API field, so the controls now appear in a
-            // different order on the page and the entries follow it. Anchors are TAG-START
-            // lines, not the line @bind sits on - they differ by two here, and anchoring on the
-            // wrong one fails with "no input or select starts at line N".
+            // In the page's order: the form is grouped by the question the operator is asking
+            // rather than by API field, and the entries follow it.
             new DomSyncedControl("@bind=\"form.OnboardingStatus\"", "select", "disabled=\"@IsBusy\""),
             new DomSyncedControl("@bind=\"form.Platform\"", "select", "disabled=\"@IsBusy\""),
             new DomSyncedControl("@bind=\"form.HealthStatus\"", "select", "disabled=\"@IsBusy\""),

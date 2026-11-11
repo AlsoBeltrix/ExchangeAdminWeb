@@ -9,8 +9,7 @@ namespace ExchangeAdminWeb.Services;
 /// <see cref="FailedChangeRecord"/>), and since aud-a71 the failed single change's (<see cref="FailedSingleChangeRecord"/>).
 /// </summary>
 /// <remarks>
-/// <c>ExecuteOnPrem</c> writes its refusal through this, on one line: the pages are line-keyed by ClickGateRegistry, and the
-/// one free line could not hold <c>SubmitSingle</c>'s try/catch, which says the same in place. The writer does not throw
+/// <c>ExecuteOnPrem</c> writes its refusal through this; <c>SubmitSingle</c>'s try/catch says the same in place. The writer does not throw
 /// (aud-a28q) and hands back what became of the row (aud-a28u); a write that throws all the same is logged here, and its
 /// exception never reaches the banner.
 /// </remarks>

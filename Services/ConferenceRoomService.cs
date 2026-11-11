@@ -2976,8 +2976,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <see cref="ServiceNowService.ValidateTicketAsync"/> passes every ticket - a blank one included - while the integration is
     /// dormant, so the page's ServiceNow check alone admitted a blank ticket on a deployment without it and the buttons'
     /// emptiness clauses were the only enforcement. The message is the one that service gives a blank ticket when it is enabled,
-    /// so the operator reads the same refusal either way. It lives here rather than on the page because the page is line-keyed
-    /// by ClickGateRegistry and the fix had to leave its line count alone. Since kd-24 it is the shared
+    /// so the operator reads the same refusal either way. Since kd-24 it is the shared
     /// <see cref="TicketPresence"/> rule, which also refuses a ticket carrying a control character; the page and the bulk
     /// processor (kd-23) keep calling it by this name.
     /// </remarks>
