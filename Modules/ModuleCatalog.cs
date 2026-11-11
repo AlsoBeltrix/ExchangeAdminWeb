@@ -834,7 +834,7 @@ public sealed class ModuleCatalog
             // 1.9.0: nor a ticket with nothing visible in it, or a zero-width or bidi character anywhere
             // - the shared TicketPresence rule (kd-48).
             // 1.9.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "1.9.6",
+            Version = "1.9.7",
             MainPermission = new(
                 "Access",
                 "M365GroupManagement",
@@ -1270,7 +1270,7 @@ public sealed class ModuleCatalog
             // 1.6.0: nor a ticket with nothing visible in it, or a zero-width or bidi character anywhere
             // - the shared TicketPresence rule (kd-48).
             // 1.6.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "1.6.4",
+            Version = "1.6.5",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
