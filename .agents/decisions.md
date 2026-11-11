@@ -5,6 +5,21 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-11 - ASSUMPTIONS for plan row 3.1 (ticket box and gate), merged be63ea1c
+
+Not owner rulings; the supervisor accepted them under "go for all phases" and the owner may overturn each.
+1. A missing ticket reads "Ticket number is required" on every page, without the old "Ticket validation failed: "
+   prefix (the plan text). A ServiceNow answer keeps the prefix. Each page keeps its own tail ("Nothing was written.").
+2. The audit `error` text for a missing ticket follows the shown wording; on Risky Users, Intune Devices and DHCP
+   deauthorize it was "Ticket number missing" / "Ticket number not provided" and is now "Ticket number is required".
+3. The shared box hands the page the ticket already sanitized; pages no longer sanitize it themselves. The gate and
+   the audit and trace sinks still sanitize what they are given.
+4. Not moved, staying as they are: the Comms-10k box; the service checks that never ask ServiceNow (Account Lockout,
+   Emergency Disable, Message Trace report download, Migration create, Conference Rooms job row); the per-module
+   ticket policy of BitLocker Recovery and Cloud Password Reset. All use the gate's presence rule and wording.
+5. Message Trace's optional ticket box now binds on input, not on change. Required boxes carry the html `required`
+   attribute (no page has a form, so the browser never blocks on it).
+
 ### 2026-11-10 - ASSUMPTION for plan slice 0.6: a refused Account Lockout execute mails only for "not allowed"
 
 Not an owner ruling. Plan owner question 1 (does a refused execute still mail the administrators) was never

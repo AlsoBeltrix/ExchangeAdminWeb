@@ -1,6 +1,6 @@
 # One shared piece per shared behaviour; fix what the audit found; stop the slop at its sources
 
-Status: Approved 2026-11-10 (owner: "approved"); all phases 0 to 5 authorised 2026-11-10 (owner: "go for all phases. once all are done, I'll do a dev deployment."). No dev deploy between slices or phases. In progress: phase 0; slices 0.1 (adfb2a89), 0.2 (8b0fbb28), 0.3 (5896bae9), 0.3b, 0.4, 0.5 (4d2bf4cf), 0.6, 0.7 (27f53db7) merged - all phase 0 fixes are on master; phase 0 Gemini review pending the owner. Phase 1 merged at 4a2d01d2 (A40 waits on the owner). Phase 2 merged at 9b45441e. Phase 3 in progress.
+Status: Approved 2026-11-10 (owner: "approved"); all phases 0 to 5 authorised 2026-11-10 (owner: "go for all phases. once all are done, I'll do a dev deployment."). No dev deploy between slices or phases. In progress: phase 0; slices 0.1 (adfb2a89), 0.2 (8b0fbb28), 0.3 (5896bae9), 0.3b, 0.4, 0.5 (4d2bf4cf), 0.6, 0.7 (27f53db7) merged - all phase 0 fixes are on master; phase 0 Gemini review pending the owner. Phase 1 merged at 4a2d01d2 (A40 waits on the owner). Phase 2 merged at 9b45441e. Phase 3 in progress: 3.1 merged at be63ea1c.
 Owner: Michael
 Last verified against code: `7aa3dd19` / 2026-11-10
 Evidence: `.agents/review/slop-audit-report-2026-11-10.md` (combined report, two Gemini review rounds),
@@ -258,7 +258,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | A44 | `ConfigFieldType.AdUser` | done, merged 4a2d01d2 |
 | A45 | Route `/message-trace` | declined by the agent, accepted by the supervisor, owner may overturn - a route an administrator can still reach by bookmark or typed address; `docs/MessageTracePermissionSplit-Plan.md` (in progress) and `ModuleCatalogTests.cs:799` treat it as the legacy alias |
 | A46 | `tools/test-plan-bulk-csv.md` | done, merged 4a2d01d2 |
-| B1 | Ticket box and its gate | partly done on branch 8cecd337 - not moved: the Comms-10k box; the presence-only service checks (Account Lockout, Emergency Disable, Message Trace report download, Migration create, Conference Rooms job row); the per-module `ValidateTickets` policy (BitLocker Recovery, Cloud Password Reset). Differences in `.agents/review/ticket-copies-survey.md` |
+| B1 | Ticket box and its gate | partly done, merged be63ea1c - not moved: the Comms-10k box; the presence-only service checks (Account Lockout, Emergency Disable, Message Trace report download, Migration create, Conference Rooms job row); the per-module `ValidateTickets` policy (BitLocker Recovery, Cloud Password Reset). Differences in `.agents/review/ticket-copies-survey.md` |
 | B2 | Audit rows: refusal shape and result values | open |
 | B3 | Protected-principal check for a cloud (Graph) user | done, merged adfb2a89 |
 | B4 | Authorization of a queued job when it runs | done, merged 5896bae9 |

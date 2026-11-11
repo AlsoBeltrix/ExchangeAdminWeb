@@ -8,6 +8,17 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-11 - plan row 3.1 merged (be63ea1c): one ticket box, one ticket gate; base 2.36.7
+
+On master, not pushed, not deployed. `Components/Shared/TicketBox.razor` on 23 pages (30 boxes);
+`Services/TicketGate.cs` `CheckAsync` at 29 points on 17 pages; ServiceNow behind the gate's one `ITicketLookup`
+point, switched by `ServiceNow:Enabled` as before. App code +475/-578. 9060 xUnit (+22 new, -2 deleted with their
+subjects), 19 warnings, format/diff-check/ASCII clean; Pester not run (no script changed). 22 module patch bumps.
+Five assumptions and the not-moved groups: `.agents/decisions.md` 2026-11-11; per-copy detail:
+`.agents/review/ticket-copies-survey.md`. For the end dev check: one ticket-required write and one missing-ticket
+refusal per module of the owner's choosing; type a ticket with a space in the middle. Next: review fix slice
+`g1b-review` (phase 0 Gemini F1-F3), then plan row 3.2.
+
 ### 2026-11-11 - phase 0 Gemini review back: three MEDIUM confirmed in the cloud-user gate, fix slice queued
 
 Result `.agents/review/phase0-review-gemini.result.txt`, triage `.agents/review/phase0-review-gemini.triage.md`. No
