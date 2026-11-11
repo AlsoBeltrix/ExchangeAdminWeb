@@ -120,8 +120,7 @@ public class EmergencyDisableService
     private readonly OperationTraceService _operationTrace;
     private readonly AuditService _audit;
     private readonly EmailService _email;
-    private readonly DelineaService _delineaService;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly GraphClientFactory _graphClients;
     private readonly IConfiguration _config;
     private readonly ILogger<EmergencyDisableService> _logger;
 
@@ -138,8 +137,7 @@ public class EmergencyDisableService
         OperationTraceService operationTrace,
         AuditService audit,
         EmailService email,
-        DelineaService delineaService,
-        IHttpClientFactory httpClientFactory,
+        GraphClientFactory graphClients,
         IConfiguration config,
         ILogger<EmergencyDisableService> logger)
     {
@@ -150,8 +148,7 @@ public class EmergencyDisableService
         _operationTrace = operationTrace;
         _audit = audit;
         _email = email;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
+        _graphClients = graphClients;
         _config = config;
         _logger = logger;
     }
@@ -251,7 +248,7 @@ public class EmergencyDisableService
         steps.Add(new DisableStepResult("GetADCredentials", "OK", null));
 
         // 3. Get Graph credentials from Delinea
-        var graphClient = await GetGraphClientAsync();
+        var graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
         if (graphClient == null)
         {
             const string msg = "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId.";
@@ -441,25 +438,6 @@ public class EmergencyDisableService
         // 10. Return result
         opScope.Complete(overallSuccess, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification);
-    }
-
-    private async Task<GraphTokenClient?> GetGraphClientAsync()
-    {
-        var secretIdStr = _moduleConfig.GetValue("EmergencyDisable", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            return null;
-
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        if (fields == null) return null;
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            return null;
-
-        return new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
     }
 
     /// <summary>
