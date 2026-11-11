@@ -2549,7 +2549,7 @@ public static class ClickGateRegistry
         [
             new DomSyncedControl("placeholder=\"Search groups by name or email...\"", "input",
                 "disabled=\"@IsBusy\""),
-            new DomSyncedControl("placeholder=\"Ticket #\"", "input", "disabled=\"@IsBusy\""),
+            new DomSyncedControl("placeholder=\"Ticket #\"", "TicketBox", "disabled=\"@IsBusy\""),
             new DomSyncedControl("ObjectKind=\"Any\"", "ADIdentityAutocomplete",
                 "Disabled=\"@IsBusy\""),
             new DomSyncedControl("@bind=\"pasteText\"", "textarea", "disabled=\"@IsBusy\""),

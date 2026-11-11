@@ -101,7 +101,7 @@ public sealed class GroupManagementTicketPresenceTests : IDisposable
 
         await Run(page, write);
 
-        AssertRefused(page, write, ticket, "Ticket validation failed: " + TicketGate.RequiredMessage);
+        AssertRefused(page, write, ticket, TicketGate.RequiredMessage);
     }
 
     [Theory]
@@ -200,7 +200,7 @@ public sealed class GroupManagementTicketPresenceTests : IDisposable
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"))));
 
         SetProperty(page, "Audit", _audit);
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
