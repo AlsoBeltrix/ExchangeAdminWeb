@@ -1127,7 +1127,23 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     {
         var (principal, resolution) = await ResolveWithExchangeFallbackAsync(userPrincipalName);
         if (resolution != ResolutionStatus.NotFound)
+        {
+            if (resolution != ResolutionStatus.Resolved || principal is null)
+                return (principal, resolution, false);
+
+            // The object checked is the object written. A principal with no Entra object id takes the one that was asked
+            // about, so a row naming that id still applies; one Exchange names under another id is another object.
+            if (string.IsNullOrWhiteSpace(principal.EntraObjectId))
+                return (principal with { EntraObjectId = entraObjectId }, resolution, false);
+            if (!SameObjectId(principal.EntraObjectId, entraObjectId))
+            {
+                _logger.LogWarning(
+                    "The cloud-only Entra user {Upn} ({ObjectId}) resolved to a recipient with another Entra object id ({ResolvedObjectId}) - failing closed",
+                    userPrincipalName, entraObjectId, principal.EntraObjectId);
+                return (null, ResolutionStatus.Unavailable, false);
+            }
             return (principal, resolution, false);
+        }
 
         _logger.LogInformation(
             "No such recipient in Active Directory or Exchange Online for the cloud-only Entra user {Upn}; checking its UPN and object id",
@@ -1142,6 +1158,12 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             ObjectGuid: null,
             EntraObjectId: entraObjectId), ResolutionStatus.Resolved, true);
     }
+
+    /// <summary>Whether two Entra object ids are the same GUID, whatever their case or form; text that is no GUID is compared as text.</summary>
+    private static bool SameObjectId(string left, string right) =>
+        Guid.TryParse(left.Trim(), out var a) && Guid.TryParse(right.Trim(), out var b)
+            ? a == b
+            : string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Asks the SID source for the on-premises SID of the account the Entra object <paramref name="entraObjectId"/> is synced
