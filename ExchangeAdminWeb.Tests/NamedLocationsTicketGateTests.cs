@@ -73,7 +73,7 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
 
         _audit = new AuditService(log, trace);
         _email = Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance);
-        _locations = new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, moduleConfig, delinea, http);
+        _locations = new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, new GraphClientFactory(moduleConfig, delinea, http));
     }
 
     public void Dispose()

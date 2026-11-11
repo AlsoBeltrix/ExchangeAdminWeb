@@ -14,6 +14,20 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
     public void Dispose() => _h.Dispose();
 
     [Fact]
+    public async Task NamedLocations_WithAnIncompleteSecret_RefusesTheRead()
+    {
+        _h.SetGraphSecretId("NamedLocations", "42");
+        _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
+        _h.Network.Secrets[42].Remove("Client Secret");
+        var service = new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, _h.Factory);
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetAllAsync());
+
+        Assert.Equal("Graph API credentials incomplete in Secret Server.", refusal.Message);
+        Assert.Empty(_h.Network.GraphRequests);
+    }
+
+    [Fact]
     public async Task MfaReset_WithASecretTheVaultDoesNotReturn_RefusesTheRead()
     {
         _h.SetGraphSecretId("MfaReset", "42");
@@ -24,4 +38,5 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         Assert.Equal("MFA Reset Graph credentials not available.", refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
     }
+
 }

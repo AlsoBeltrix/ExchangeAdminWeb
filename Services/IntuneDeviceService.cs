@@ -12,16 +12,14 @@ namespace ExchangeAdminWeb.Services;
 public sealed class IntuneDeviceService
 {
     private readonly ModuleConfigService? _moduleConfig;
-    private readonly DelineaService? _delineaService;
-    private readonly IHttpClientFactory? _httpClientFactory;
+    private readonly GraphClientFactory? _graphClients;
     private readonly Func<Task<GraphTokenClient?>> _graphClientFactory;
 
-    public IntuneDeviceService(ModuleConfigService moduleConfig, DelineaService delineaService, IHttpClientFactory httpClientFactory)
+    public IntuneDeviceService(ModuleConfigService moduleConfig, GraphClientFactory graphClients)
     {
         _moduleConfig = moduleConfig;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
-        _graphClientFactory = GetGraphClientAsync;
+        _graphClients = graphClients;
+        _graphClientFactory = async () => (await graphClients.GetClientAsync("IntuneDevices")).Client;
     }
 
     /// <summary>
@@ -37,65 +35,7 @@ public sealed class IntuneDeviceService
         _graphClientFactory = graphClientFactory;
     }
 
-    /// <summary>
-    /// Copied in shape from MfaResetService.cs:20-37: reads this module's own
-    /// GraphDelineaSecretId, never another module's config.
-    /// </summary>
-    private async Task<GraphTokenClient?> GetGraphClientAsync()
-    {
-        if (_moduleConfig == null || _delineaService == null || _httpClientFactory == null)
-            return null;
-
-        var secretIdStr = _moduleConfig.GetValue("IntuneDevices", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            return null;
-
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        var credentials = ExtractGraphCredentials(fields);
-        if (credentials == null)
-            return null;
-
-        return new GraphTokenClient(credentials.Value.TenantId, credentials.Value.ClientId, credentials.Value.ClientSecret,
-            _httpClientFactory.CreateClient("MicrosoftGraph"));
-    }
-
-    /// <summary>
-    /// The three fields this module's own Delinea secret must carry, or null when the secret was
-    /// unreadable or is short of any one of them - a secret missing "Client Secret" yields no client
-    /// at all rather than a GraphTokenClient built over an empty credential (AC14).
-    /// </summary>
-    /// <remarks>
-    /// Extracted from GetGraphClientAsync as an internal seam because the surrounding path is not
-    /// exercisable in a test: DelineaService.GetSecretFieldsAsync returns null before it issues any
-    /// HTTP request when the Secret Server bootstrap credential is absent from Windows Credential
-    /// Manager, so a "secret present but missing Client Secret" test driven through the real service
-    /// would pass for the wrong reason. This is the field-level half of that case, tested directly
-    /// (plan Test plan, GetGraphClientAsync).
-    /// </remarks>
-    internal static (string TenantId, string ClientId, string ClientSecret)? ExtractGraphCredentials(
-        IReadOnlyDictionary<string, string>? fields)
-    {
-        if (fields == null)
-            return null;
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            return null;
-
-        return (tenantId, clientId, clientSecret);
-    }
-
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig?.GetValue("IntuneDevices", "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _graphClients?.IsConfigured("IntuneDevices") ?? false;
 
     private const string DevicesEndpoint = "/deviceManagement/managedDevices";
 

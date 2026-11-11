@@ -1311,45 +1311,6 @@ public class IntuneDeviceServiceTests
 
     // ---- GetGraphClientAsync credential path (plan Test plan) ---------------------------------
 
-    [Fact]
-    public void ExtractGraphCredentials_AllThreeFieldsPresent_ReturnsThem()
-    {
-        var credentials = IntuneDeviceService.ExtractGraphCredentials(new Dictionary<string, string>
-        {
-            ["Tenant ID"] = "t",
-            ["Application ID"] = "a",
-            ["Client Secret"] = "s"
-        });
-
-        Assert.NotNull(credentials);
-        Assert.Equal(("t", "a", "s"), (credentials.Value.TenantId, credentials.Value.ClientId, credentials.Value.ClientSecret));
-    }
-
-    [Fact]
-    public void ExtractGraphCredentials_SecretUnreadable_ReturnsNull()
-    {
-        Assert.Null(IntuneDeviceService.ExtractGraphCredentials(null));
-    }
-
-    [Theory]
-    [InlineData("Client Secret")]
-    [InlineData("Tenant ID")]
-    [InlineData("Application ID")]
-    public void ExtractGraphCredentials_SecretMissingOneField_ReturnsNull(string missingField)
-    {
-        // AC14: a secret carrying two of the three fields yields NO client, rather than a
-        // GraphTokenClient built over an empty credential that then fails at token acquisition.
-        var fields = new Dictionary<string, string>
-        {
-            ["Tenant ID"] = "t",
-            ["Application ID"] = "a",
-            ["Client Secret"] = "s"
-        };
-        fields.Remove(missingField);
-
-        Assert.Null(IntuneDeviceService.ExtractGraphCredentials(fields));
-    }
-
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -1371,11 +1332,10 @@ public class IntuneDeviceServiceTests
 
     /// <summary>
     /// The DI-constructed service over a real ModuleConfigService and DelineaService, following
-    /// MfaResetServiceConfigTests. Only the id-parsing half of GetGraphClientAsync is reachable this
+    /// MfaResetServiceConfigTests. Only the Secret ID half of the client lookup is reached this
     /// way: DelineaService.GetSecretFieldsAsync returns null before issuing any HTTP request when the
-    /// Secret Server bootstrap credential is absent from Windows Credential Manager, so the
-    /// field-level cases are covered directly against ExtractGraphCredentials above instead of
-    /// through a stub that would pass for the wrong reason.
+    /// Secret Server bootstrap credential is absent from Windows Credential Manager. The unreadable and
+    /// incomplete secret cases are in GraphClientFactoryTests, over a stand-in vault.
     /// </summary>
     private static IntuneDeviceService CreateConfiguredService(string contentRoot, string? secretId)
     {
@@ -1409,6 +1369,6 @@ public class IntuneDeviceServiceTests
         var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(),
             extendedLog, operationTrace);
 
-        return new IntuneDeviceService(moduleConfig, delinea, httpClientFactory);
+        return new IntuneDeviceService(moduleConfig, new GraphClientFactory(moduleConfig, delinea, httpClientFactory));
     }
 }

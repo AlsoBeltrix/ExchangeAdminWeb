@@ -5,46 +5,18 @@ namespace ExchangeAdminWeb.Services;
 public class NamedLocationsService
 {
     private readonly ILogger<NamedLocationsService> _logger;
-    private readonly ModuleConfigService _moduleConfig;
-    private readonly DelineaService _delineaService;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly GraphClientFactory _graphClients;
 
-    public NamedLocationsService(ILogger<NamedLocationsService> logger, ModuleConfigService moduleConfig, DelineaService delineaService, IHttpClientFactory httpClientFactory)
+    public NamedLocationsService(ILogger<NamedLocationsService> logger, GraphClientFactory graphClients)
     {
         _logger = logger;
-        _moduleConfig = moduleConfig;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
+        _graphClients = graphClients;
     }
 
-    private async Task<GraphTokenClient> GetGraphClientAsync()
-    {
-        var secretIdStr = _moduleConfig.GetValue("NamedLocations", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            throw new InvalidOperationException("Named Locations module is not configured. Set Graph App Delinea Secret ID in Module Config.");
+    private async Task<GraphTokenClient> GetGraphClientAsync() =>
+        (await _graphClients.GetClientAsync("NamedLocations")).ClientOrThrow("Named Locations");
 
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        if (fields == null)
-            throw new InvalidOperationException($"Cannot retrieve Named Locations Graph app secret {secretId} from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.");
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            throw new InvalidOperationException("Graph API credentials incomplete in Secret Server.");
-
-        return new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
-    }
-
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig.GetValue("NamedLocations", "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _graphClients.IsConfigured("NamedLocations");
 
     public async Task<List<NamedLocation>> GetAllAsync()
     {
