@@ -1,3 +1,6 @@
+using System.Management.Automation;
+using System.Security;
+
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>Why <see cref="ModuleCredentialService.LookupCredentialsAsync"/> returned no credential (aud-a2x).</summary>
@@ -77,5 +80,27 @@ public class ModuleCredentialService
         var credentials = await _delineaService.GetCredentialsBySecretIdAsync(secretId, cancellationToken); // kd-37: a cancelled token throws there
         return new ModuleCredentialLookup(
             credentials, credentials is null ? ModuleCredentialFailure.NotReturned : ModuleCredentialFailure.None);
+    }
+}
+
+/// <summary>The PowerShell credential for the account a vault secret names.</summary>
+public static class VaultCredential
+{
+    /// <summary>
+    /// The account in the form PowerShell takes: the name as given when it is already qualified (it holds a backslash
+    /// or an at sign) or when the secret carries no domain, otherwise domain\name. The password is read-only.
+    /// </summary>
+    public static PSCredential ToPSCredential(string username, string password, string domain)
+    {
+        var qualifiedName = string.IsNullOrWhiteSpace(domain) || username.Contains('\\') || username.Contains('@')
+            ? username
+            : $"{domain}\\{username}";
+
+        var securePassword = new SecureString();
+        foreach (var c in password)
+            securePassword.AppendChar(c);
+        securePassword.MakeReadOnly();
+
+        return new PSCredential(qualifiedName, securePassword);
     }
 }

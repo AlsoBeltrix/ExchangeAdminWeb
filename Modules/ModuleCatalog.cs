@@ -1475,7 +1475,7 @@ public sealed class ModuleCatalog
             // 1.3.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each, and the export-date tip to one
             // (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.3.5",
+            Version = "1.3.6",
             // Fail-closed: a recovery key decrypts an entire disk.
             MainPermission = new(
                 "Access",

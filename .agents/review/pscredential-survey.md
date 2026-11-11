@@ -41,3 +41,10 @@ The user-name rule of the twelve: the name as given when it contains `\` or `@`,
    builder. The other copies build from whatever the vault returned.
 
 No test names any of these methods or pins their text.
+
+## Which blank domains a copy can receive
+
+`DelineaService.GetCredentialsBySecretIdAsync` returns no credential when the secret's user name, password or domain
+is null or empty, so every copy fed from the vault never sees an empty domain or an empty name. A domain of white
+space only does pass that check: it is the one blank domain a copy can receive in production, and for a bare name the
+twelve built `   \svc` from it where BitLocker built `svc`.

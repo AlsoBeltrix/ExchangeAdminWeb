@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
-using System.Security;
 using System.Text.RegularExpressions;
 
 namespace ExchangeAdminWeb.Services;
@@ -235,15 +234,7 @@ public sealed class PowerShellBitLockerLiveDirectorySearch : IBitLockerLiveDirec
             return null;
         }
 
-        var credentialUser = BuildCredentialUserName(username, domain);
-        var securePassword = new SecureString();
-        foreach (var c in password)
-        {
-            securePassword.AppendChar(c);
-        }
-
-        securePassword.MakeReadOnly();
-        return new PSCredential(credentialUser, securePassword);
+        return VaultCredential.ToPSCredential(username, password, domain);
     }
 
     private static Runspace CreateRunspace()
@@ -404,18 +395,6 @@ public sealed class PowerShellBitLockerLiveDirectorySearch : IBitLockerLiveDirec
         return match.Success
             ? Regex.Replace(match.Groups[1].Value, @"\\(.)", "$1")
             : null;
-    }
-
-    private static string BuildCredentialUserName(string username, string domain)
-    {
-        if (string.IsNullOrWhiteSpace(domain) ||
-            username.Contains("\\", StringComparison.Ordinal) ||
-            username.Contains("@", StringComparison.Ordinal))
-        {
-            return username;
-        }
-
-        return $@"{domain}\{username}";
     }
 
     private static string EscapeLdapFilterValue(string value)
