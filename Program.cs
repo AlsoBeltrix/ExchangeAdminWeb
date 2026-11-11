@@ -222,6 +222,7 @@ try
 
     builder.Services.AddSingleton<ModuleConfigService>();
     builder.Services.AddSingleton<ModuleCredentialService>();
+    builder.Services.AddSingleton<GraphClientFactory>();
     builder.Services.AddSingleton<ModuleAdminService>();
     builder.Services.AddSingleton<MfaResetService>();
     builder.Services.AddSingleton<PasswordGenerator>();

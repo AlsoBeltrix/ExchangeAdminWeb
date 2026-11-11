@@ -6,9 +6,7 @@ namespace ExchangeAdminWeb.Services;
 public class M365GroupManagementService
 {
     private readonly ILogger<M365GroupManagementService> _logger;
-    private readonly ModuleConfigService _moduleConfig;
-    private readonly DelineaService _delineaService;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly GraphClientFactory _graphClients;
     private readonly ProtectedPrincipalService _protectedPrincipals;
     private readonly ProtectedPrincipalServicerService _servicers;
 
@@ -16,16 +14,12 @@ public class M365GroupManagementService
     private const string ServicerModuleId = "M365GroupManagement";
 
     public M365GroupManagementService(
-        ModuleConfigService moduleConfig,
-        DelineaService delineaService,
-        IHttpClientFactory httpClientFactory,
+        GraphClientFactory graphClients,
         ProtectedPrincipalService protectedPrincipals,
         ProtectedPrincipalServicerService servicers,
         ILogger<M365GroupManagementService> logger)
     {
-        _moduleConfig = moduleConfig;
-        _delineaService = delineaService;
-        _httpClientFactory = httpClientFactory;
+        _graphClients = graphClients;
         _protectedPrincipals = protectedPrincipals;
         _servicers = servicers;
         _logger = logger;
@@ -39,32 +33,10 @@ public class M365GroupManagementService
         if (GraphClientForTests is { } forTests)
             return forTests();
 
-        var secretIdStr = _moduleConfig.GetValue("M365GroupManagement", "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
-            throw new InvalidOperationException("M365 Group Management module is not configured. Set Graph App Delinea Secret ID in Module Config.");
-
-        var fields = await _delineaService.GetSecretFieldsAsync(secretId);
-        if (fields == null)
-            throw new InvalidOperationException($"Cannot retrieve M365 Group Management Graph app secret {secretId} from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.");
-
-        var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
-        var clientId = fields.GetValueOrDefault("Application ID") ?? "";
-        var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
-
-        if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            throw new InvalidOperationException("Graph API credentials incomplete in Secret Server.");
-
-        return new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
+        return (await _graphClients.GetClientAsync("M365GroupManagement")).ClientOrThrow("M365 Group Management");
     }
 
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig.GetValue("M365GroupManagement", "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _graphClients.IsConfigured("M365GroupManagement");
 
     public virtual async Task<List<M365Group>> SearchGroupsAsync(string searchTerm)
     {
