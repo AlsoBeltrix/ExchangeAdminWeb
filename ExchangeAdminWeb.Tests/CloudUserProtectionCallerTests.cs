@@ -249,6 +249,24 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
     }
 
     [Fact]
+    public async Task M365_AddingACloudOnlyUserByObjectId_ChecksItByTheUpnGraphGives_AndRefusesTheOneExcludedByUpn()
+    {
+        const string cloud = "cloud@contoso.test";
+        _h.GraphSids[FarObjectId] = null;
+        _h.GraphSyncFlags[FarObjectId] = false;
+        _h.GraphUpns[FarObjectId] = cloud;
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["ExcludedUsers"] = cloud });
+        var graph = new StandInGraph { [$"/users/{FarObjectId}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{FarObjectId}}"}""") };
+        var service = M365(graph);
+
+        var result = await service.AddMemberAsync("group-1", FarObjectId, _h.Operator);
+
+        Assert.False(result.Success);
+        Assert.Equal("This member is a protected principal. Operation not permitted.", result.Message);
+        Assert.DoesNotContain(graph.Requests, r => r.StartsWith("POST", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task M365_ABlankIdentity_Refuses_WithNoGraphCall()
     {
         var graph = new StandInGraph();

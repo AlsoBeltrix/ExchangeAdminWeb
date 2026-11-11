@@ -29,9 +29,10 @@ public enum OnPremisesSidOutcome
 /// </param>
 /// <param name="ObjectId">For a read by user principal name that Graph answered, the user's Entra object id.</param>
 /// <param name="UserNotFound">For a read by user principal name, true when Graph holds no such user (a 404).</param>
+/// <param name="UserPrincipalName">For a read by object id that Graph answered, the user's own UPN when Graph gave one.</param>
 public sealed record OnPremisesSidAnswer(
     OnPremisesSidOutcome Outcome, string? Sid = null, string? Reason = null, bool? Synced = null, string? ObjectId = null,
-    bool UserNotFound = false)
+    bool UserNotFound = false, string? UserPrincipalName = null)
 {
     public static OnPremisesSidAnswer NotAnswered(string reason) => new(OnPremisesSidOutcome.NotAnswered, Reason: reason);
 }
@@ -48,7 +49,8 @@ public interface IOnPremisesSidSource
 
     /// <summary>
     /// The on-premises SID of the directory object <paramref name="externalDirectoryObjectId"/> (Exchange's
-    /// ExternalDirectoryObjectId, the Entra object id). Never throws: a read that could not be made is
+    /// ExternalDirectoryObjectId, the Entra object id), with the user's own UPN
+    /// (<see cref="OnPremisesSidAnswer.UserPrincipalName"/>). Never throws: a read that could not be made is
     /// <see cref="OnPremisesSidOutcome.NotAnswered"/>.
     /// </summary>
     Task<OnPremisesSidAnswer> ReadAsync(string externalDirectoryObjectId);
@@ -119,7 +121,8 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
         if (!Guid.TryParse(externalDirectoryObjectId?.Trim(), out var objectId) || objectId == Guid.Empty)
             return Task.FromResult(NotAnswered("Exchange reported no usable ExternalDirectoryObjectId for the recipient"));
 
-        return ReadUserAsync($"/users/{objectId:D}?$select=onPremisesSecurityIdentifier,onPremisesSyncEnabled", byName: false);
+        return ReadUserAsync(
+            $"/users/{objectId:D}?$select=onPremisesSecurityIdentifier,onPremisesSyncEnabled,userPrincipalName", byName: false);
     }
 
     public Task<OnPremisesSidAnswer> ReadByUserPrincipalNameAsync(string userPrincipalName)
@@ -167,10 +170,15 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
                         return NotAnswered("Graph's answer for the user carries no object id");
                 }
 
+                var upn = doc.RootElement.TryGetProperty("userPrincipalName", out var upnValue)
+                    && upnValue.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(upnValue.GetString())
+                        ? upnValue.GetString()!.Trim()
+                        : null;
+
                 if (!doc.RootElement.TryGetProperty("onPremisesSecurityIdentifier", out var value)
                     || value.ValueKind == JsonValueKind.Null)
                 {
-                    return NoneReported(doc.RootElement) with { ObjectId = id };
+                    return NoneReported(doc.RootElement) with { ObjectId = id, UserPrincipalName = upn };
                 }
 
                 if (value.ValueKind != JsonValueKind.String)
@@ -178,14 +186,15 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
 
                 var text = value.GetString();
                 if (string.IsNullOrWhiteSpace(text))
-                    return NoneReported(doc.RootElement) with { ObjectId = id };
+                    return NoneReported(doc.RootElement) with { ObjectId = id, UserPrincipalName = upn };
 
                 var sid = ProtectedPrincipalIdEntry.CanonicalSid(text);
                 if (sid is null)
                     return NotAnswered("Graph's onPremisesSecurityIdentifier for the recipient is not a SID");
 
                 LogFirstRead(sid);
-                return new OnPremisesSidAnswer(OnPremisesSidOutcome.Reported, sid, ObjectId: id, Synced: SyncFlag(doc.RootElement));
+                return new OnPremisesSidAnswer(
+                    OnPremisesSidOutcome.Reported, sid, ObjectId: id, Synced: SyncFlag(doc.RootElement), UserPrincipalName: upn);
             }
         }
         catch (Exception ex)

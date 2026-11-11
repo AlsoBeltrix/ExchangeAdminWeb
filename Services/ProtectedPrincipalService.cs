@@ -1042,9 +1042,10 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
 
     /// <summary>
     /// Resolves the Entra user a write will touch, named by its object id, to the principal its protection is checked
-    /// against. <paramref name="userPrincipalName"/> names it in the log, and is the string a cloud-only user is resolved by;
-    /// with no object id - a write that names its user by UPN - Graph is asked for the user by that UPN, and a UPN Graph
-    /// holds no user for is <c>NotFound</c>.
+    /// against. <paramref name="userPrincipalName"/> names it in the log; a cloud-only user is resolved by the UPN Graph
+    /// gives for the object, and by this string only when Graph gave none and it is not an object id. With no object id -
+    /// a write that names its user by UPN - Graph is asked for the user by that UPN, and a UPN Graph holds no user for is
+    /// <c>NotFound</c>.
     /// </summary>
     /// <remarks>
     /// Graph is asked for the object's on-premises SID, under this service's own Graph credential:
@@ -1052,8 +1053,9 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     ///   user, group, OU and pattern rules all apply to it. Several, or a read that cannot run, refuse; none refuses unless
     ///   Graph says the object is not synced, when it has no on-premises account left and is checked as cloud-only.
     /// - no SID, and Graph says the object is not synced: a cloud-only user, resolved by its UPN through Active Directory
-    ///   and Exchange as every cloud-identity module resolved it before; when neither knows it, a principal of its UPN and
-    ///   object id, <c>unresolved</c>, so the protected rows that compare an address or an Entra object id still apply.
+    ///   and Exchange as every cloud-identity module resolved it before; when neither knows it, or no UPN is known for
+    ///   it, a principal of its UPN and object id, <c>unresolved</c>, so the protected rows that compare an address or an
+    ///   Entra object id still apply.
     /// - no SID for an object Graph says is synced, a sync flag Graph did not answer, or Graph not asked at all (no
     ///   credential, throttled, failed): <c>Unavailable</c>. An unreadable answer is never "not protected".
     /// Its directory reads share the operation's one directory-read credential fetch.
@@ -1076,6 +1078,12 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, sid.UserNotFound ? ResolutionStatus.NotFound : ResolutionStatus.Unavailable, false);
         }
 
+        // The name the rules are compared against is the user's own, from Graph: the caller's string may be a label - an
+        // object id, a stale name - and stands in only when Graph gave no UPN and it is not an object id.
+        var cloudOnlyName = !string.IsNullOrWhiteSpace(sid.UserPrincipalName) ? sid.UserPrincipalName.Trim()
+            : !string.IsNullOrWhiteSpace(userPrincipalName) && !Guid.TryParse(userPrincipalName.Trim(), out _) ? userPrincipalName
+            : null;
+
         if (sid.Outcome == OnPremisesSidOutcome.Reported)
         {
             var (answered, found) = await FindObjectsBySidAsync(sid.Sid!);
@@ -1089,7 +1097,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                 _logger.LogInformation(
                     "The Entra user {Upn} ({ObjectId}) is not synced and no account in the forest holds its on-premises SID - checking it as cloud-only",
                     userPrincipalName, entraObjectId);
-                return await ResolveCloudOnlyUserAsync(entraObjectId, userPrincipalName);
+                return await ResolveCloudOnlyUserAsync(entraObjectId, cloudOnlyName);
             }
 
             // The account's own mail, so a protected row stored as the address it is known by still names it.
@@ -1115,16 +1123,32 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, ResolutionStatus.Unavailable, false);
         }
 
-        return await ResolveCloudOnlyUserAsync(entraObjectId, userPrincipalName);
+        return await ResolveCloudOnlyUserAsync(entraObjectId, cloudOnlyName);
     }
 
     /// <summary>
     /// A cloud-only Entra user, resolved by its UPN through Active Directory and Exchange; when neither knows it, a principal
     /// of its UPN and object id, <c>unresolved</c>, so the rows that compare an address or an Entra object id still apply.
+    /// With no UPN known for it, neither directory can be asked: the principal carries the object id alone.
     /// </summary>
     private async Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status, bool unresolved)> ResolveCloudOnlyUserAsync(
-        string entraObjectId, string userPrincipalName)
+        string entraObjectId, string? userPrincipalName)
     {
+        if (userPrincipalName is null)
+        {
+            _logger.LogInformation(
+                "No user principal name is known for the cloud-only Entra user {ObjectId}; checking its object id alone", entraObjectId);
+            return (new ResolvedDirectoryPrincipal(
+                Source: "ProtectedPrincipalService-Unresolved",
+                DisplayName: entraObjectId,
+                UserPrincipalName: "",
+                SamAccountName: null,
+                PrimarySmtpAddress: null,
+                DistinguishedName: null,
+                ObjectGuid: null,
+                EntraObjectId: entraObjectId), ResolutionStatus.Resolved, true);
+        }
+
         var (principal, resolution) = await ResolveWithExchangeFallbackAsync(userPrincipalName);
         if (resolution != ResolutionStatus.NotFound)
         {
