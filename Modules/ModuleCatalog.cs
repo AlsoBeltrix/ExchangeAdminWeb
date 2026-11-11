@@ -202,7 +202,7 @@ public sealed class ModuleCatalog
             // and the mailbox-GUID refusals no longer appear; until the Graph Directory Read Credential is set it is refused.
             // 1.6.10: a grant to a group the operator is in is still refused, but the refusal (and its audit row) names the
             // group and how they are in it - directly, through nested groups, or through their primary group (sweep-c item 18).
-            Version = "1.6.12",
+            Version = "1.6.13",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -278,7 +278,7 @@ public sealed class ModuleCatalog
             // folder read from the mailbox, then Set, then Add only on "no entry"; a language-mode refusal is not a dead
             // session (sweep-f item 23).
             // 1.4.13: the cloud Set falls back to Add on the no-entry error class (type, identifier, wordings), and any other refusal is said as the Set's or the Add's (sweep-f item 25).
-            Version = "1.4.14",
+            Version = "1.4.15",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",

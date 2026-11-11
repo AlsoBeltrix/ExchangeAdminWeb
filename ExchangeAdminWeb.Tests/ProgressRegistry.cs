@@ -809,7 +809,7 @@ public static class ProgressRegistry
         [
             new("SubmitSingle",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "Validator.ValidateTargetMailboxAsync(",
                     "Validator.ValidateSelfGrantAsync(",
                     "CalendarService.GetMailboxLocationAsync(",
@@ -1615,7 +1615,7 @@ public static class ProgressRegistry
         [
             new("SubmitSingle",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "Validator.ValidateTargetMailboxAsync(",
                     "Validator.ValidateSelfGrantAsync(",
                     "MailboxService.GetMailboxLocationAsync(",

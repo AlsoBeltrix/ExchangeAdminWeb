@@ -12,7 +12,7 @@
 @inject ClientInfoService ClientInfo
 @inject IJSRuntime JS
 @inject IConfiguration Config
-@inject ServiceNowService ServiceNow
+@inject TicketGate Tickets
 @inject ILogger<ExchangeAdminWeb.Components.Pages.CalendarPermissions> Logger
 
 <PageTitle>Calendar Permissions</PageTitle>
@@ -59,9 +59,9 @@
 
                         <div class="mb-3">
                             <label class="form-label fw-semibold" for="ticketNumber">Ticket Number <span class="text-danger">*</span></label>
-                            <input id="ticketNumber" class="form-control" type="text"
-                                   placeholder="INC0001234 or REQ0005678"
-                                   @bind="ticketNumber" @bind:event="oninput" disabled="@IsBusy" />
+                            <TicketBox id="ticketNumber" class="form-control"
+                                       placeholder="INC0001234 or REQ0005678"
+                                       @bind-Value="ticketNumber" disabled="@IsBusy" />
                             <div class="form-text">Service request or incident ticket number</div>
                         </div>
 
@@ -123,9 +123,9 @@
 
                         <div class="mb-3">
                             <label class="form-label fw-semibold" for="bulkTicket">Ticket Number (applies to all rows) <span class="text-danger">*</span></label>
-                            <input id="bulkTicket" class="form-control" type="text"
-                                   placeholder="INC0001234 or REQ0005678"
-                                   @bind="bulkTicketNumber" @bind:event="oninput" disabled="@IsBusy" />
+                            <TicketBox id="bulkTicket" class="form-control"
+                                       placeholder="INC0001234 or REQ0005678"
+                                       @bind-Value="bulkTicketNumber" disabled="@IsBusy" />
                         </div>
 
                         <div class="mb-3">
@@ -350,7 +350,7 @@
         var isSet = tabIndex == 0;
         var target = targetMailbox.Trim();
         var user = affectedUser.Trim();
-        var ticket = TicketGate.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
         var access = accessRight;
         string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
             () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
@@ -376,10 +376,9 @@
             if (await ReauthorizeAsync() is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
 
-            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket); // kd-18: presence first, on the app's one rule (kd-24) - a dormant ServiceNow passes every ticket, a blank one included
-            if (!ticketValidation.IsValid)
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                result = PermissionResult.Fail(RefusedAt(SelfGrantRefusalRecord.TicketRefused(ticketValidation.Message), SelfGrantRefusalRecord.TicketRefusalStep)); // kd-40: recorded
+                result = PermissionResult.Fail(RefusedAt(SelfGrantRefusalRecord.TicketRefused(ticketRefusal), SelfGrantRefusalRecord.TicketRefusalStep));
                 return;
             }
 
@@ -620,7 +619,7 @@
         if (file is null) return;
 
         var isSet = bulkIsSet;
-        var ticket = TicketGate.Sanitize(bulkTicketNumber);
+        var ticket = bulkTicketNumber;
         var ipAddress = clientIpAddress;
         string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
             () => Audit.LogCalendarPermission(currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
@@ -643,10 +642,9 @@
             if (await ReauthorizeAsync() is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
 
-            var ticketValidation = TicketGate.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket); // kd-18: presence first, as SubmitSingle's
-            if (!ticketValidation.IsValid)
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                result = PermissionResult.Fail(RefusedAt(SelfGrantRefusalRecord.TicketRefused(ticketValidation.Message), SelfGrantRefusalRecord.TicketRefusalStep)); // kd-40: recorded
+                result = PermissionResult.Fail(RefusedAt(SelfGrantRefusalRecord.TicketRefused(ticketRefusal), SelfGrantRefusalRecord.TicketRefusalStep));
                 return;
             }
 

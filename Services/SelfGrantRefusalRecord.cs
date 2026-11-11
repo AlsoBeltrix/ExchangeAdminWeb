@@ -71,9 +71,9 @@ internal static class SelfGrantRefusalRecord
     internal static Dictionary<string, object?> RefusalExtra(string step) =>
         new() { ["refusedAt"] = step, ["mutationAttempted"] = false };
 
-    /// <summary>kd-40. A ticket refusal as its banner and its row say it: the check's own words, and that nothing was written.</summary>
-    internal static string TicketRefused(string? message) =>
-        $"Ticket validation failed: {(message ?? "").Trim().TrimEnd('.')}. Nothing was written.";
+    /// <summary>A ticket refusal as its banner and its row say it: the gate's own words, and that nothing was written.</summary>
+    internal static string TicketRefused(string refusal) =>
+        $"{refusal.Trim().TrimEnd('.')}. Nothing was written.";
 
     /// <summary>
     /// kd-38. What a CSV run says when its administrator notification could not be sent: the run as it stands, and that the
