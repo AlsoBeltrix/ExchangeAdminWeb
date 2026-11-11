@@ -183,7 +183,7 @@
 
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Ticket Number</label>
-                            <input type="text" class="form-control" @bind="formTicketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@IsBusy" />
+                            <TicketBox class="form-control" @bind-Value="formTicketNumber" placeholder="INC/REQ number" disabled="@IsBusy" />
                         </div>
 
                         <div class="d-flex justify-content-between align-items-center">
@@ -192,7 +192,7 @@
                                 {
                                     @if (confirmDelete == editingLocation.Id)
                                     {
-                                        <button class="btn btn-danger btn-sm me-1" @onclick="() => DeleteLocation(editingLocation)" disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(formTicketNumber))">Confirm Delete</button>
+                                        <button class="btn btn-danger btn-sm me-1" @onclick="() => DeleteLocation(editingLocation)" disabled="@(IsBusy || !TicketGate.IsPresent(formTicketNumber))">Confirm Delete</button>
                                         <button class="btn btn-outline-secondary btn-sm" @onclick="() => confirmDelete = null" disabled="@isOperating">Cancel</button>
                                     }
                                     else
@@ -202,7 +202,7 @@
                                 }
                             </div>
                             <button class="btn btn-primary" @onclick="SaveLocation"
-                                    disabled="@(IsBusy || string.IsNullOrWhiteSpace(formDisplayName) || !TicketPresence.IsPresentAsTyped(formTicketNumber))">
+                                    disabled="@(IsBusy || string.IsNullOrWhiteSpace(formDisplayName) || !TicketGate.IsPresent(formTicketNumber))">
                                 @* No spinner: the save reports to the status bar. *@
                                 @(editingLocation != null ? "Update" : "Create")
                             </button>
@@ -216,7 +216,7 @@
 
 @code {
     [Inject] private IActivityProgress Progress { get; set; } = default!;
-    [Inject] private ServiceNowService ServiceNow { get; set; } = default!;
+    [Inject] private TicketGate Tickets { get; set; } = default!;
 
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
@@ -358,7 +358,7 @@
         var values = ParseLines(isIp ? formIpRanges : formCountryCodes);
         var trusted = formIsTrusted;
         var includeUnknown = formIncludeUnknown;
-        var ticket = TicketPresence.Sanitize(formTicketNumber);
+        var ticket = formTicketNumber;
         var action = existing != null ? "NamedLocations_Update" : "NamedLocations_Create";
         var auditTarget = existing != null ? $"{name} ({existing.Id})" : name;
 
@@ -395,9 +395,8 @@
                 return;
             }
 
-            // kd-7. The ticket is checked here, below the authorization re-check and above the
-            // write, rather than left to the Save button's emptiness clause - see TicketRefusalAsync.
-            if (await TicketRefusalAsync(ticket) is { } ticketRefusal)
+            // The ticket is checked here, below the authorization re-check and above the write.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new NamedLocationResult { Success = false, Message = ticketRefusal };
                 AuditTicketRefusal(action, auditTarget, ticket, ticketRefusal);
@@ -480,7 +479,7 @@
         // several awaits later, including from its catch. The result goes into a local for the
         // same reason SaveLocation's does: the banner dismiss can null operationResult while this
         // handler is suspended at the notification await.
-        var ticket = TicketPresence.Sanitize(formTicketNumber);
+        var ticket = formTicketNumber;
         var target = $"{loc.DisplayName} ({loc.Id})";
 
         await Task.Yield();
@@ -511,8 +510,8 @@
                 return;
             }
 
-            // kd-7. As SaveLocation: the Confirm Delete clause is not what requires the ticket.
-            if (await TicketRefusalAsync(ticket) is { } ticketRefusal)
+            // As SaveLocation: the Confirm Delete clause is not what requires the ticket.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new NamedLocationResult { Success = false, Message = ticketRefusal };
                 AuditTicketRefusal("NamedLocations_Delete", target, ticket, ticketRefusal);
@@ -662,27 +661,6 @@
         }
     }
 
-    /// <summary>
-    /// kd-7. The ticket check both writes on this page pass before Graph is called: the refusal the
-    /// operator is shown, or null when the ticket passes.
-    /// </summary>
-    /// <remarks>
-    /// The Save and Confirm Delete emptiness clauses used to be the only enforcement, and a disabled
-    /// attribute is one round trip stale and is bypassed by a second dispatch or a programmatic
-    /// click. Presence is tested on its own, by the shared TicketPresence rule (kd-24: blank, or any
-    /// control character, is no ticket), because ServiceNowService passes every ticket while it is
-    /// dormant, so validation alone would admit a missing one on a deployment without it. A present
-    /// ticket is then validated, which refuses a malformed or unknown one wherever the integration
-    /// is enabled.
-    /// </remarks>
-    private async Task<string?> TicketRefusalAsync(string ticket)
-    {
-        if (TicketPresence.Describe(ticket, "A ticket number is required.") is { } missing) // 2026-11-09: judged sanitized; only a missing ticket is refused
-            return missing;
-
-        var validation = await ServiceNow.ValidateTicketAsync(ticket);
-        return validation.IsValid ? null : $"Ticket validation failed: {validation.Message}";
-    }
 
     /// <summary>
     /// kd-7. A ticket refusal's audit row, in the aud-a28 refusal convention: Failed, the reason the

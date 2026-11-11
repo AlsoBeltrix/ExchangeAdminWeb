@@ -106,7 +106,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(AttributeEditorHarness.Operator()));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
-        SetProperty(page, "ServiceNow", TestServiceNow.Dormant()); // sweep item 41: the page checks its ticket with ServiceNow
+        SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = Ip });
         SetProperty(page, "Progress", progress ?? _progress);
         SetProperty(page, "Logger", logger ?? NullLogger<Page>.Instance);
@@ -169,7 +169,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         await ExecuteUndo(page);
 
         var shown = Field<string?>(page, "undoError");
-        Assert.Equal("Ticket validation failed: " + TicketPresence.RequiredMessage, shown);
+        Assert.Equal(TicketGate.RequiredMessage, shown);
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("ADAttributeEditor_Undo", Text(record, "action"));
         Assert.Equal("TicketValidation", Text(record, "refusedAt"));
@@ -185,7 +185,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
 
         await ExecuteUndo(page);
 
@@ -204,7 +204,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
         SetField(page, "undoTicket", TicketPresenceTests.WithZeroWidthSpace(Ticket));
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
 
         await ExecuteUndo(page);
 

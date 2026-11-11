@@ -952,9 +952,10 @@ public class ClickGateTests
         //   - "change nothing" passes, correctly.
         // Honest limitation: a child component could legitimately honour a Disabled parameter on its
         // own inner elements, and this refuses that shape outright rather than trying to judge it.
-        // No converted page has one - a keyboard handler written on a component tag is a parameter,
-        // not a DOM event - and forcing a human to look is the right failure direction if one
-        // appears.
+        // Forcing a human to look is the right failure direction when one appears. One has been
+        // looked at and admitted: TicketBox, which draws a single input and puts every attribute it
+        // is given - disabled and the key handler included - on that input
+        // (TicketBoxBindsOnInputTests runs it).
         var entry = Entry(page);
         var source = ClickGateSource.Load(page);
         var found = KeyboardHandlerSites(source.Text);
@@ -2475,7 +2476,7 @@ public class ClickGateTests
     /// attribute and carries on dispatching key events.
     /// </summary>
     private static readonly HashSet<string> HonoursDisabled =
-        new(FormElementTags.Append("button"), StringComparer.OrdinalIgnoreCase);
+        new(FormElementTags.Append("button").Append("TicketBox"), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Every element in <paramref name="text"/>, walked quote-aware.

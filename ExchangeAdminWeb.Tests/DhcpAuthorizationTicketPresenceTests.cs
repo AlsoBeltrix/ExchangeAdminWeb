@@ -72,7 +72,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
 
         await Authorize(page);
 
-        AssertRefused(page, ticket, "Ticket validation failed: " + TicketPresence.RequiredMessage);
+        AssertRefused(page, ticket, TicketGate.RequiredMessage);
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         var row = Assert.Single(AuditRows());
         Assert.Equal("DHCP_Deauthorize", row.GetProperty("action").GetString());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
-        Assert.Equal("Ticket number not provided", row.GetProperty("error").GetString());
+        Assert.Equal(TicketGate.RequiredMessage, row.GetProperty("error").GetString());
         Assert.False(Shown(page).Success);
 
         // kd-49: the row says where it refused and that nothing was attempted, as authorize's does,
@@ -157,10 +157,10 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         // say what was sent. A blank ticket is still recorded as none, the writer dropping a null field.
         Assert.Equal("TicketValidation", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
-        if (TicketPresence.Sanitize(ticket).Length == 0) // decision 2026-11-09: recorded sanitized; nothing left is recorded as none
+        if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none
             Assert.False(row.TryGetProperty("ticket", out var recorded) && recorded.ValueKind != JsonValueKind.Null);
         else
-            Assert.Equal(TicketPresence.Sanitize(ticket), row.GetProperty("ticket").GetString());
+            Assert.Equal(TicketGate.Sanitize(ticket), row.GetProperty("ticket").GetString());
     }
 
     [Fact]
@@ -213,10 +213,10 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
 
         // A blank ticket is recorded as none: the writer leaves a null field out of the row.
-        if (TicketPresence.Sanitize(ticket).Length == 0) // decision 2026-11-09: recorded sanitized; nothing left is recorded as none
+        if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none
             Assert.False(row.TryGetProperty("ticket", out var recorded) && recorded.ValueKind != JsonValueKind.Null);
         else
-            Assert.Equal(TicketPresence.Sanitize(ticket), row.GetProperty("ticket").GetString());
+            Assert.Equal(TicketGate.Sanitize(ticket), row.GetProperty("ticket").GetString());
 
         Assert.Empty(_authorization.ReceivedCalls());
         var shown = Shown(page);
@@ -237,7 +237,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"))));
 
         SetProperty(page, "Audit", _audit);
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);

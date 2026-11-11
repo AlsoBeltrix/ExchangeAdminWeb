@@ -11,7 +11,7 @@
 @inject ClientInfoService ClientInfo
 @inject ILogger<RiskyUsers> Logger
 @inject EmailService Email
-@inject ServiceNowService ServiceNow
+@inject TicketGate Tickets
 @inject ProtectedPrincipalService ProtectedPrincipalService
 @inject ProtectedPrincipalServicerService Servicers
 
@@ -333,13 +333,13 @@
                                             <div class="row g-2 align-items-end">
                                                 <div class="col-md-4">
                                                     <label class="form-label mb-1" for="riskyUsersTicket">Ticket number (required)</label>
-                                                    <input id="riskyUsersTicket" class="form-control form-control-sm" @bind="actionTicket"
-                                                           @bind:event="oninput" placeholder="INC0000000" disabled="@(actingUserId != null)" />
+                                                    <TicketBox id="riskyUsersTicket" class="form-control form-control-sm" @bind-Value="actionTicket"
+                                                           placeholder="INC0000000" disabled="@(actingUserId != null)" />
                                                 </div>
                                                 <div class="col-md-8">
                                                     <button class="btn btn-danger btn-sm me-2"
                                                             @onclick="() => ExecuteActionAsync(user, confirmAction)"
-                                                            disabled="@(actingUserId != null || !TicketPresence.IsPresentAsTyped(actionTicket))">
+                                                            disabled="@(actingUserId != null || !TicketGate.IsPresent(actionTicket))">
                                                         @ActionLabel(confirmAction.Value)
                                                     </button>
                                                     <button class="btn btn-secondary btn-sm" @onclick="CancelAction"
@@ -832,7 +832,7 @@
         // started from, not to whichever row the operator opened while it was in flight.
         var userId = user.Id;
         var upn = user.UserPrincipalName;
-        var ticket = TicketPresence.Sanitize(actionTicket);
+        var ticket = actionTicket;
         var auditAction = AuditActionFor(action);
 
         void Refuse(string message, string auditDetail)
@@ -877,21 +877,10 @@
                 return;
             }
 
-            // 2. Ticket, mandatory. Presence is checked separately from validation because the
-            //    ServiceNow client passes every ticket while the integration is dormant, so
-            //    validation alone would admit a blank ticket on a deployment without it (AC14).
-            // 2026-11-09: the ticket is judged sanitized (TicketPresence.Sanitize); only a missing one is refused.
-            if (TicketPresence.Describe(ticket, "A ticket number is required.") is { } missing)
+            // 2. Ticket, mandatory.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                Refuse(missing, "Ticket number missing");
-                return;
-            }
-
-            var ticketValidation = await ServiceNow.ValidateTicketAsync(ticket);
-            if (!ticketValidation.IsValid)
-            {
-                Refuse($"Ticket validation failed: {ticketValidation.Message}",
-                    $"Ticket validation failed: {ticketValidation.Message}");
+                Refuse(ticketRefusal, ticketRefusal);
                 return;
             }
 

@@ -502,7 +502,7 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
 
         Set(component, "AuthStateProvider", auth);
         Set(component, "AuthorizationService", authorization);
-        Set(component, "ServiceNow", new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>()));
+        Set(component, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
         Set(component, "Validator", _h.NothingProtectedValidator(ExchangeKnowsTheTargetAndTheOperator()));
         Set(component, "Audit", _h.Audit);
         Set(component, "Email", _email);

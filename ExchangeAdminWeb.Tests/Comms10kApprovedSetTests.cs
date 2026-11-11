@@ -373,8 +373,8 @@ public sealed partial class Comms10kRefusalTests
         var page = fixture.Page();
         SetPageProperty(page, "Progress", progress);
         SetPageProperty(page, "Comms10kService", fixture.Service);
-        SetPageProperty(page, "ServiceNow", new ServiceNowService(fixture.Config, NullLogger<ServiceNowService>.Instance,
-            Substitute.For<IHttpClientFactory>()));
+        SetPageProperty(page, "Tickets", new TicketGate(new ServiceNowService(fixture.Config, NullLogger<ServiceNowService>.Instance,
+            Substitute.For<IHttpClientFactory>())));
         return page;
     }
 

@@ -74,12 +74,12 @@ public sealed class TicketValidationService : ITicketValidator
                 "Ask an administrator to check this module's config.");
         }
 
-        // Presence is never waived, in either mode - judged by the one rule every presence gate
-        // shares (kd-24), on the ticket as it is recorded: sanitized (decision 2026-11-09).
-        var ticket = TicketPresence.Sanitize(ticketNumber);
-        if (!TicketPresence.IsPresent(ticket))
+        // Presence is never waived, in either mode - judged by the one rule every ticket check shares, on the
+        // ticket as it is recorded: sanitized.
+        var ticket = TicketGate.Sanitize(ticketNumber);
+        if (TicketGate.Problem(ticket) is { } missing)
         {
-            return new(TicketGateOutcome.Rejected, "A ticket number is required.");
+            return new(TicketGateOutcome.Rejected, missing);
         }
 
         var configured = _moduleConfig.GetValue(moduleId, ValidateTicketsKey);

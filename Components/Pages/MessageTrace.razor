@@ -298,7 +298,7 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label">Ticket Number</label>
-                    <input type="text" class="form-control" @bind="ticketNumber" placeholder="optional" disabled="@isLoading" />
+                    <TicketBox class="form-control" @bind-Value="ticketNumber" Required="false" placeholder="optional" disabled="@isLoading" />
                 </div>
             </div>
             <div class="row g-3 mb-3">
@@ -854,7 +854,7 @@
         // the search's own arguments, before its await. They were read after it, and Fill Trace Form stays
         // clickable during a trace and rewrites them, so a row could name a search that was never run.
         var target = TraceTarget();
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
 
         try
         {
@@ -915,7 +915,7 @@
     {
         // kd-72. The ticket the analysis is recorded under, read before the analysis's await: it was read after it,
         // and the trace form's ticket box is not disabled while an analysis runs.
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
         isAnalyzing = true;
         headerAnalysisError = null;
         headerAnalysis = null;
@@ -1099,7 +1099,7 @@
         var target = string.IsNullOrWhiteSpace(msg.MessageId) ? msg.MessageTraceId : msg.MessageId;
         // kd-72. The ticket the read is recorded under, read before its await: the box is not disabled while a
         // detail loads, and it was read after.
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
 
         using var detailActivity = Progress.Begin(
             "Message Trace", $"Loading delivery detail for {target}", ActivitySize.Unknown.TakingTheCancel()); // kd-58 3.8a: the detail read takes the cancel (kd-59, kd-58 A10)
@@ -1217,7 +1217,7 @@
         var target = string.Join(",", messages.Select(m => string.IsNullOrWhiteSpace(m.MessageId) ? m.MessageTraceId : m.MessageId));
         // kd-72. The ticket the download is recorded under, read before its first await: the box is not disabled
         // while a download runs, and it was read after every read.
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
 
         // Items, and a REAL one: the selection count is known, so the frame shows a true
         // "x of y" rather than a spinner over an unknown number of cloud round trips.
@@ -1346,7 +1346,7 @@
                 SubmittedBy = currentUser,
                 SubmittedByDisplay = currentUser,
                 SubmittedIp = clientIpAddress,
-                Ticket = TicketPresence.Sanitize(ticketNumber),
+                Ticket = ticketNumber,
                 AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
                     operatorPrincipal, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace")).ToJson(),
                 PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
@@ -1357,12 +1357,12 @@
             exportActivity.Complete(true, $"Queued as job {job.Id}.");
             submittedRecipientsDisplay = string.Join(", ", recipients);
             var notified = recipients.Count == 0 ? "no notification" : string.Join(", ", recipients);
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {job.Id}; notify: {notified}", TicketPresence.Sanitize(ticketNumber));
+            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {job.Id}; notify: {notified}", ticketNumber);
         }
         catch (Exception ex)
         {
             detailActionError = ex.Message;
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, ex.Message, TicketPresence.Sanitize(ticketNumber));
+            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, ex.Message, ticketNumber);
         }
         finally
         {

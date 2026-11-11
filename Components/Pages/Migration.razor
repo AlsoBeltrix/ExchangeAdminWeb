@@ -60,11 +60,11 @@
                     </div>
                     <div class="col-md-3">
                         <label class="form-label">Ticket Number</label>
-                        <input type="text" class="form-control" @bind="singleTicketNumber" @bind:event="oninput" placeholder="INC0000000" disabled="@isLoading" required />
+                        <TicketBox class="form-control" @bind-Value="singleTicketNumber" placeholder="INC0000000" disabled="@isLoading" required />
                     </div>
                 </div>
 
-                <button class="btn btn-primary" @onclick="CheckSingleEligibility" disabled="@(IsBusy || string.IsNullOrWhiteSpace(singleEmail) || !TicketPresence.IsPresentAsTyped(singleTicketNumber))">
+                <button class="btn btn-primary" @onclick="CheckSingleEligibility" disabled="@(IsBusy || string.IsNullOrWhiteSpace(singleEmail) || !TicketGate.IsPresent(singleTicketNumber))">
                     @if (isLoading)
                     {
                         @* spinner removed: reported to the status bar *@
@@ -234,11 +234,11 @@
                     </div>
                     <div class="col-md-4">
                         <label class="form-label">Ticket Number</label>
-                        <input type="text" class="form-control" @bind="bulkTicketNumber" @bind:event="oninput" placeholder="INC0000000" disabled="@isLoading" required />
+                        <TicketBox class="form-control" @bind-Value="bulkTicketNumber" placeholder="INC0000000" disabled="@isLoading" required />
                     </div>
                 </div>
 
-                <button class="btn btn-primary" @onclick="CheckBulkEligibility" disabled="@(IsBusy || csvFile == null || !TicketPresence.IsPresentAsTyped(bulkTicketNumber))">
+                <button class="btn btn-primary" @onclick="CheckBulkEligibility" disabled="@(IsBusy || csvFile == null || !TicketGate.IsPresent(bulkTicketNumber))">
                     @if (isLoading)
                     {
                         @* spinner removed: reported to the status bar *@
@@ -1501,9 +1501,9 @@
     @<div class="d-flex align-items-center gap-2 flex-wrap">
         <strong>@pendingActionLabel</strong> <span class="text-muted">@pendingActionTarget</span>
         <div class="input-group input-group-sm" style="width: 220px;">
-            <input type="text" class="form-control" placeholder="Ticket # (required)"
-                   @bind="pendingActionTicket" @bind:event="oninput"
-                   @onkeydown="HandleConfirmKeyDown" disabled="@IsBusy" />
+            <TicketBox class="form-control" placeholder="Ticket # (required)"
+                       @bind-Value="pendingActionTicket"
+                       @onkeydown="HandleConfirmKeyDown" disabled="@IsBusy" />
         </div>
         @if (ScheduleTimeIsRequired)
         {
@@ -1525,7 +1525,7 @@
             <span class="text-muted small">@ScheduleTimePreview</span>
         }
         <button class="btn btn-sm btn-primary" @onclick="ConfirmPendingAction"
-                disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(pendingActionTicket)
+                disabled="@(IsBusy || !TicketGate.IsPresent(pendingActionTicket)
                             || (ScheduleTimeIsRequired && PendingScheduleUtc == null))">
             @if (actionInProgress != null)
             {
@@ -1718,8 +1718,7 @@
     // Per-action ticket confirmation
     private string pendingActionTicket = "";
 
-    // Sweep item 41: an [Inject] property, not an @inject directive (see the note on the other [Inject] property).
-    [Inject] private ServiceNowService ServiceNow { get; set; } = default!;
+    [Inject] private TicketGate Tickets { get; set; } = default!;
 
     // WHICH batch Actions menu is open - "left", "right", or none. A bool served one
     // placement; the menu now renders in both panes and a bool would open both at once.
@@ -1990,7 +1989,7 @@
         // controls reach the browser's disabled state a round trip late.
         var email = singleEmail;
         var direction = singleMigrationDirection;
-        var ticket = TicketPresence.Sanitize(singleTicketNumber);
+        var ticket = singleTicketNumber;
 
         isLoading = true;
         singleResult = null;
@@ -2064,7 +2063,7 @@
         // yield - into the batch, its audit rows and the notice - and the direction select and the ticket box are
         // not disabled while a create runs, so a change landing there created a batch nobody submitted.
         var direction = singleMigrationDirection;
-        var ticket = TicketPresence.Sanitize(singleTicketNumber);
+        var ticket = singleTicketNumber;
         var batchName = singleBatchName;
         var autoStart = singleAutoStart;
         var autoComplete = singleAutoComplete;
@@ -2175,7 +2174,7 @@
         // and the ticket were read after it, into the check, its audit rows and the notice.
         var file = csvFile;
         var direction = migrationDirection;
-        var ticket = TicketPresence.Sanitize(bulkTicketNumber);
+        var ticket = bulkTicketNumber;
 
         isLoading = true;
         bulkResult = null;
@@ -2241,7 +2240,7 @@
         // What this create writes and records, read once, above the first await, as in
         // CreateSingleMigrationBatch: the direction select and the ticket box are not disabled while a create runs.
         var direction = migrationDirection;
-        var ticket = TicketPresence.Sanitize(bulkTicketNumber);
+        var ticket = bulkTicketNumber;
         var batchName = bulkBatchName;
         var autoStart = bulkAutoStart;
         var autoComplete = bulkAutoComplete;
@@ -3368,7 +3367,7 @@
     // several rows away once a skipped row is annotated between them.
     private async Task HandleConfirmKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" && TicketPresence.IsPresentAsTyped(pendingActionTicket)) // sweep item 40: the Confirm button's own rule
+        if (e.Key == "Enter" && TicketGate.IsPresent(pendingActionTicket)) // the Confirm button's own rule
             await ConfirmPendingAction();
     }
 
@@ -3389,9 +3388,9 @@
 
     private async Task ConfirmPendingAction()
     {
-        // Sweep item 41: the ticket is not judged here, where a refusal returned unrecorded - the action it confirms refuses a
-        // missing or rejected ticket itself, recorded (TicketRefusalAsync). Confirm and Enter are enabled only for a ticket
-        // that is present (TicketPresence.IsPresentAsTyped), so this is reached with one only through a raced click.
+        // The ticket is not judged here: the action it confirms refuses a missing or rejected ticket itself, and
+        // records the refusal (TicketRefusalAsync). Confirm and Enter are enabled only for a ticket that is present
+        // (TicketGate.IsPresent), so this is reached without one only through a raced click.
         if (pendingActionCallback == null) return;
 
         // R13. Confirm is disabled without a valid time, but Enter arrives here through
@@ -3405,24 +3404,19 @@
         confirmedScheduleUtc = PendingScheduleUtc;
 
         var callback = pendingActionCallback;
-        var ticket = TicketPresence.Sanitize(pendingActionTicket);
+        var ticket = pendingActionTicket;
         CancelPendingAction();
         await callback(ticket);
     }
 
     /// <summary>
-    /// Sweep item 41. The ticket a staged batch or mailbox action was confirmed with, checked by each executor before anything
-    /// else: presence by the shared rule (kd-24), then ServiceNow where that integration is enabled - a dormant ServiceNow
-    /// passes every ticket, a blank one included (kd-18). The confirm bar was the only gate, and its refusal was not recorded.
+    /// The ticket a staged batch or mailbox action was confirmed with, checked by each executor before anything else.
     /// Null when the ticket is accepted; otherwise the refusal, recorded as this page's denials are (the "_Denied" row).
     /// </summary>
-    private async Task<string?> TicketRefusalAsync(string auditAction, string target, string ticket, IReadOnlyList<string>? targets = null)
-    {
-        var validation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
-        return validation.IsValid
-            ? null
-            : MigrationService.RecordTicketRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, validation.Message, targets);
-    }
+    private async Task<string?> TicketRefusalAsync(string auditAction, string target, string ticket, IReadOnlyList<string>? targets = null) =>
+        (await Tickets.CheckAsync(ticket)).Refusal is { } refusal
+            ? MigrationService.RecordTicketRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, refusal, targets)
+            : null;
 
     private async Task ExecuteBatchAction(Func<Task<PermissionResult>> action, string auditAction, string target, string ticket)
     {

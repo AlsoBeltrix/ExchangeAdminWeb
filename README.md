@@ -1390,16 +1390,18 @@ removed - control characters, Unicode format characters (a zero-width space, byt
 mark and the rest) and unpaired surrogates, usually carried in by a paste - then trimmed; spaces inside it are kept.
 The box keeps what was typed; the check, the ServiceNow query and the audit row all use the cleaned value. "Ticket
 number is required" is the only refusal of a ticket while ServiceNow is dormant, given when nothing visible is
-left. Each page's buttons are enabled by the same rule as the check behind them (`TicketPresence`; decision
-2026-11-09).
+left, and it reads the same on every page. Every page uses one ticket box (`TicketBox`) and each page's buttons
+are enabled by the same rule as the check behind them (`TicketGate`; decision 2026-11-09).
 
-Each ticket-gated action checks the ticket again behind its button, before anything is written: presence by this
-rule, then ServiceNow where that integration is enabled (BitLocker Recovery and Cloud Password Reset: where their
-`ValidateTickets` switch is on), and a refusal is recorded in the audit log. AD Attribute
-Editor saves, Blocked Senders unblocks, Licensing Updates applies, Out of Office changes, Event Log undos and
-Migration's batch and mailbox actions record theirs with `refusedAt` `TicketValidation` and `mutationAttempted`
-`false`. Account Lockout Remediation is the exception: its service still checks presence alone, with
-`string.IsNullOrWhiteSpace`.
+Each ticket-gated action checks the ticket again behind its button, before anything is written, in one place
+(`TicketGate.CheckAsync`): presence by this rule, then the one registered ticket lookup - ServiceNow, which passes
+every ticket unless `ServiceNow:Enabled` is on; its answer is shown as "Ticket validation failed: ...". A refusal is
+recorded in the audit log. AD Attribute Editor saves, Blocked Senders unblocks, Licensing Updates applies, Out of
+Office changes, Event Log undos and Migration's batch and mailbox actions record theirs with `refusedAt`
+`TicketValidation` and `mutationAttempted` `false`. Comms-10k's ticket is optional: an empty one passes, an entered
+one is checked the same way. Some checks are presence alone and never ask ServiceNow: Account Lockout Remediation,
+Emergency Disable, a Message Trace report download, creating a migration batch, and a Conference Rooms bulk job's
+row. BitLocker Recovery and Cloud Password Reset ask ServiceNow only where their own `ValidateTickets` switch is on.
 
 ### Audit Logging
 

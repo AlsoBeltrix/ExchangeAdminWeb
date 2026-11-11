@@ -71,7 +71,7 @@ public sealed class MfaResetTicketPresenceTests : IDisposable
 
         await Reset(page);
 
-        AssertRefused(page, ticket, "Ticket validation failed: " + TicketPresence.RequiredMessage);
+        AssertRefused(page, ticket, TicketGate.RequiredMessage);
     }
 
     [Fact]
@@ -195,10 +195,10 @@ public sealed class MfaResetTicketPresenceTests : IDisposable
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
 
         // A blank ticket is recorded as none: the writer leaves a null field out of the row.
-        if (TicketPresence.Sanitize(ticket).Length == 0) // decision 2026-11-09: recorded sanitized; nothing left is recorded as none
+        if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none
             Assert.False(row.TryGetProperty("ticket", out var recorded) && recorded.ValueKind != JsonValueKind.Null);
         else
-            Assert.Equal(TicketPresence.Sanitize(ticket), row.GetProperty("ticket").GetString());
+            Assert.Equal(TicketGate.Sanitize(ticket), row.GetProperty("ticket").GetString());
 
         Assert.Empty(_authorization.ReceivedCalls());
         var shown = Shown(page);
@@ -220,7 +220,7 @@ public sealed class MfaResetTicketPresenceTests : IDisposable
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"))));
 
         SetProperty(page, "Audit", _audit);
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);

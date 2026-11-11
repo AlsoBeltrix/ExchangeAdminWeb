@@ -4,7 +4,7 @@
 @rendermode InteractiveServer
 @inject DhcpAuthorizationService DhcpService
 @inject AuditService Audit
-@inject ServiceNowService ServiceNow
+@inject TicketGate Tickets
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
 @inject NavigationManager Navigation
@@ -78,7 +78,7 @@
                                             <td>
                                                 @if (confirmRemove == server)
                                                 {
-                                                    <button class="btn btn-danger btn-sm me-1" @onclick="() => RemoveServer(server)" disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(ticketNumber))">Yes</button>
+                                                    <button class="btn btn-danger btn-sm me-1" @onclick="() => RemoveServer(server)" disabled="@(IsBusy || !TicketGate.IsPresent(ticketNumber))">Yes</button>
                                                     <button class="btn btn-secondary btn-sm" @onclick="() => confirmRemove = null">No</button>
                                                 }
                                                 else
@@ -114,11 +114,11 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Ticket Number</label>
-                        <input type="text" class="form-control" @bind="ticketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@IsBusy" />
+                        <TicketBox class="form-control" @bind-Value="ticketNumber" placeholder="INC/REQ number" disabled="@IsBusy" />
                         <small class="text-muted">Required for both authorize and deauthorize operations.</small>
                     </div>
                     <button class="btn btn-primary" @onclick="AuthorizeServer"
-                            disabled="@(IsBusy || string.IsNullOrWhiteSpace(newDnsName) || string.IsNullOrWhiteSpace(newIpAddress) || !TicketPresence.IsPresentAsTyped(ticketNumber))">
+                            disabled="@(IsBusy || string.IsNullOrWhiteSpace(newDnsName) || string.IsNullOrWhiteSpace(newIpAddress) || !TicketGate.IsPresent(ticketNumber))">
                         @* No spinner here either - the authorize and deauthorize writes both report to the frame now. The disabled state stays; that is refusal, not reporting. *@
                         Authorize
                     </button>
@@ -290,7 +290,7 @@
         // browser's copy of a disabled attribute is one round trip stale. Only the capture closes
         // it - and the catch below audits these same three values, which it could not do while they
         // were locals inside the try.
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
         var dns = newDnsName.Trim();
         var ip = newIpAddress.Trim();
 
@@ -300,16 +300,13 @@
 
         try
         {
-            // kd-18, kd-24: ServiceNow passes every ticket while it is dormant, so presence is the
-            // shared rule's to answer first.
-            var ticketValidation = TicketPresence.Refusal(ticket) ?? await ServiceNow.ValidateTicketAsync(ticket);
-            if (!ticketValidation.IsValid)
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                operationResult = new DhcpOperationResult { Success = false, Message = $"Ticket validation failed: {ticketValidation.Message}" };
+                operationResult = new DhcpOperationResult { Success = false, Message = ticketRefusal };
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
-                        ticket, $"Ticket validation failed: {ticketValidation.Message}",
+                        ticket, ticketRefusal,
                         new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
                 }
                 catch (Exception auditEx)
@@ -413,7 +410,7 @@
         // gated but the browser's copy of that attribute is a round trip stale, and the catch below
         // audits this value after several awaits. The server being deauthorized is already a
         // snapshot - it arrives as a parameter captured when the row was clicked.
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
 
         isOperating = true;
         operationResult = null;
@@ -422,38 +419,20 @@
 
         try
         {
-            // 2026-11-09: the ticket is judged sanitized (TicketPresence.Sanitize); only a missing one is refused.
-            if (TicketPresence.Describe(ticket, "A ticket number is required for deauthorization. Enter one in the Authorize form.") is { } missing)
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
-                operationResult = new DhcpOperationResult { Success = false, Message = missing };
-                // kd-49: the ticket as submitted, not an empty string - a row that drops it cannot say what
-                // was sent - and the aud-a28 refusal fields, so this is told apart from a write that failed.
+                operationResult = new DhcpOperationResult { Success = false, Message = ticketRefusal };
+                // The row carries the ticket as submitted and the refusal fields, so it is told apart from a
+                // write that failed.
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
-                        $"{server.DnsName} ({server.IpAddress})", false, ticket, "Ticket number not provided",
+                        $"{server.DnsName} ({server.IpAddress})", false, ticket, ticketRefusal,
                         new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
                 }
                 catch (Exception auditEx)
                 {
-                    Logger.LogError(auditEx, "Audit failed for DHCP deauthorize missing ticket");
-                }
-                return;
-            }
-
-            var ticketValidation = await ServiceNow.ValidateTicketAsync(ticket);
-            if (!ticketValidation.IsValid)
-            {
-                operationResult = new DhcpOperationResult { Success = false, Message = $"Ticket validation failed: {ticketValidation.Message}" };
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
-                        $"{server.DnsName} ({server.IpAddress})", false, ticket, $"Ticket validation failed: {ticketValidation.Message}",
-                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
-                }
-                catch (Exception auditEx)
-                {
-                    Logger.LogError(auditEx, "Audit failed for DHCP deauthorize ticket validation");
+                    Logger.LogError(auditEx, "Audit failed for DHCP deauthorize ticket refusal");
                 }
                 return;
             }

@@ -229,14 +229,14 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             ? (payload.FinderRows![rowIndex].Email, "ConferenceRooms_SetMetadata_Bulk")
             : (payload.TypeRows![rowIndex].Email, "ConferenceRooms_SetType_Bulk");
 
-    // A job with no ticket is refused row by row, with the page's own check, and its audit row says
+    // A job with no ticket is refused row by row, by the presence rule alone, and its audit row says
     // nothing was attempted. Null when the job carries a ticket.
     private BulkJobRowOutcome? RefuseWithoutTicket(BulkJob job, string actionAudit, string target)
     {
-        if (ConferenceRoomService.RequireTicket(job.Ticket) is not { } missingTicket)
+        if (TicketGate.Problem(job.Ticket) is not { } missingTicket)
             return null;
 
-        var refusal = $"Ticket validation failed: {missingTicket.Message}. Nothing was written.";
+        var refusal = $"{missingTicket}. Nothing was written.";
         try
         {
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, actionAudit, target, false, job.Ticket ?? "",

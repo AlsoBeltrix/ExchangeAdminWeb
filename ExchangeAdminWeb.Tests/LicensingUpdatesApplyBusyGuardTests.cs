@@ -93,7 +93,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
 
         await Call(page, "RunApply");
 
-        var expected = "Ticket validation failed: " + TicketPresence.RequiredMessage;
+        var expected = TicketGate.RequiredMessage;
         Assert.Equal((false, expected), Field<(bool, string)?>(page, "operationResult"));
         var row = Assert.Single(AuditRows(_temp.Path));
         Assert.Equal("LicensingUpdates_Update", Text(row, "action"));
@@ -112,7 +112,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
     {
         var (page, authorization) = PageWithAudit();
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        Set(page, "ServiceNow", serviceNow);
+        Set(page, "Tickets", new TicketGate(serviceNow));
 
         await Call(page, "RunApply");
 
@@ -130,7 +130,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
         var (page, _) = PageWithAudit();
         SetField(page, "ticketNumber", TicketPresenceTests.WithZeroWidthSpace("INC0001"));
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        Set(page, "ServiceNow", serviceNow);
+        Set(page, "Tickets", new TicketGate(serviceNow));
 
         await Call(page, "RunApply");
 
@@ -162,7 +162,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
         Set(page, "Email", _email);
         Set(page, "AuthStateProvider", Authentication());
         Set(page, "AuthorizationService", Authorization());
-        Set(page, "ServiceNow", TestServiceNow.Dormant()); // sweep item 41: the page checks its ticket with ServiceNow
+        Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");

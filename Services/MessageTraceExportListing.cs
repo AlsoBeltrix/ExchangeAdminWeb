@@ -107,9 +107,6 @@ public class MessageTraceExportListing
     /// </summary>
     public const string RefusedMarker = "export refused";
 
-    /// <summary>Refusal text for an empty ticket (openreview F2). Recorded, never validated (D2).</summary>
-    public const string TicketRequiredMessage =
-        "Enter a ticket number before downloading. It is recorded with the download for audit.";
 
     private readonly BulkJobService _jobs;
     private readonly MessageTraceExportStore _store;
@@ -179,7 +176,7 @@ public class MessageTraceExportListing
     /// </summary>
     public async Task<MessageTraceExportDownloadResult> TryDownloadAsync(string jobId, string? ticket)
     {
-        if (TicketPresence.Describe(ticket, TicketRequiredMessage) is { } missing) // judged sanitized (decision 2026-11-09)
+        if (TicketGate.Problem(ticket) is { } missing) // presence only: the ticket is recorded, never looked up
             return new MessageTraceExportDownloadResult { Error = missing };
 
         var item = Resolve(jobId);

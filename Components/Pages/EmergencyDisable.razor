@@ -148,7 +148,7 @@
                         <p class="text-danger mb-3"><strong>This is not easily reversible.</strong></p>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Ticket Number</label>
-                            <input type="text" class="form-control" @bind="ticketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@isDisabling" />
+                            <TicketBox class="form-control" @bind-Value="ticketNumber" placeholder="INC/REQ number" disabled="@isDisabling" />
                         </div>
                         <div class="mb-3 form-check">
                             <input type="checkbox" class="form-check-input" id="chkConfirm" @bind="confirmed" disabled="@isDisabling" />
@@ -176,7 +176,7 @@
                             }
                         </div>
                         <button class="btn btn-danger w-100" @onclick="ExecuteDisable"
-                                disabled="@(isDisabling || !confirmed || !TicketPresence.IsPresentAsTyped(ticketNumber))">
+                                disabled="@(isDisabling || !confirmed || !TicketGate.IsPresent(ticketNumber))">
                             Disable Account Now
                         </button>
                     </div>
@@ -446,7 +446,7 @@
         // them too, so a keystroke or a tick landing there - or a lookup, which clears all three - changed
         // the account disabled and the ticket and lockdown choice the write and its record carried.
         var principal = resolvedPrincipal;
-        var ticket = TicketPresence.Sanitize(ticketNumber);
+        var ticket = ticketNumber;
         var moveToLockdown = moveToLockdownOu;
 
         isDisabling = true;

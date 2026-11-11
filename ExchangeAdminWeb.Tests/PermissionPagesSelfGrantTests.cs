@@ -90,7 +90,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", authorization);
-        Set(page, "ServiceNow", new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, http));
+        Set(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, http)));
         Set(page, "Validator", validator ?? _h.NothingProtectedValidator(resolver));
         Set(page, "Audit", audit);
         Set(page, "Email", email ?? Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>()));
@@ -1792,7 +1792,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     }
 
     /// <summary>The banner of a ticket refused at its presence check.</summary>
-    private static string NoTicket(string? ticket) => $"Ticket validation failed: {TicketPresence.RequiredMessage}. Nothing was written."; // one refusal for every missing ticket (decision 2026-11-09)
+    private static string NoTicket(string? ticket) => $"{TicketGate.RequiredMessage}. Nothing was written."; // one refusal for every missing ticket
 
     /// <summary>
     /// <paramref name="page"/>'s <c>ProcessBulk</c> over a one-row grant file to someone else - the ticket a test gives, its mail,

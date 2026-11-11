@@ -541,7 +541,7 @@ public sealed class ConferenceRoomCancellationTests : IDisposable
         SetProperty(page, "Audit", _h.Audit);
         _pageEmail = Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance);
         SetProperty(page, "Email", _pageEmail);
-        SetProperty(page, "ServiceNow", new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients()));
+        SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization());
         SetProperty(page, "OpTrace", _h.Trace);

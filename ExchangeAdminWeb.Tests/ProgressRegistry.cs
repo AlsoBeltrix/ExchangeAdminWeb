@@ -809,7 +809,7 @@ public static class ProgressRegistry
         [
             new("SubmitSingle",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "Validator.ValidateTargetMailboxAsync(",
                     "Validator.ValidateSelfGrantAsync(",
                     "CalendarService.GetMailboxLocationAsync(",
@@ -950,7 +950,7 @@ public static class ProgressRegistry
                 "One guarded dispatcher owns both job controls and their activity. Scoped CAS/delete results drive feedback; the following list reload is silent."),
             new("ValidateEmails",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "Comms10kService.ResolveEmailsAsync(",
                 ],
                 "the sixth of the survey's nine PARTIALs (docs/ProgressCoverage-Plan.md S3), and "
@@ -1070,7 +1070,7 @@ public static class ProgressRegistry
             new("ApplyTypeCsv", "EnqueueConferenceRoomJob"),
             new("SetSingleRoomType",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "RoomBinder.BindThenRunAsync(",
                     "RoomService.SetRoomTypeAsync(",
                     "NotifyRoomAdminAsync(",
@@ -1103,7 +1103,7 @@ public static class ProgressRegistry
                 + "suspended at an email await"),
             new("SetupSingleRoom",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "RoomBinder.BindThenRunAsync(",
                     "RoomService.GetRoomInfoAsync(",
                     "RoomService.SetRoomMetadataAndListAsync(",
@@ -1487,7 +1487,7 @@ public static class ProgressRegistry
             new("ToggleDetailAsync", "IntuneDeviceService.GetDeviceAsync"),
             new("ExecuteActionAsync",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "ProtectedPrincipalServicing.ForCloudUserAsync(",
                     "PerformActionAsync(",
                     "RemoveEntraObjectAsync(",
@@ -1584,12 +1584,12 @@ public static class ProgressRegistry
         [
             new("SearchGroups", "GroupService.SearchGroupsAsync"),
             new("SelectGroup", "GroupService.GetGroupDetailsAsync"),
-            new("SaveGroup", ["TicketRefusalAsync(", "GroupService.UpdateGroupAsync"],
+            new("SaveGroup", ["Tickets.CheckAsync(", "GroupService.UpdateGroupAsync"],
                 "kd-7 added the ticket check above the write, and it is named first: a ServiceNow "
                 + "round trip wherever that integration is enabled, so the Begin must stay above it"),
-            new("DeleteGroup", ["TicketRefusalAsync(", "GroupService.DeleteGroupAsync"],
+            new("DeleteGroup", ["Tickets.CheckAsync(", "GroupService.DeleteGroupAsync"],
                 "as SaveGroup: the kd-7 ticket check, then the delete"),
-            new("RunMemberOpAsync", ["TicketRefusalAsync(", "op("],
+            new("RunMemberOpAsync", ["Tickets.CheckAsync(", "op("],
                 "the shared member/owner pipeline. Its activity spans the delegate the four "
                 + "membership handlers hand it, which is where the Graph write actually happens, "
                 + "and the kd-7 ticket check above it, named first as on SaveGroup"),
@@ -1615,7 +1615,7 @@ public static class ProgressRegistry
         [
             new("SubmitSingle",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "Validator.ValidateTargetMailboxAsync(",
                     "Validator.ValidateSelfGrantAsync(",
                     "MailboxService.GetMailboxLocationAsync(",
@@ -1834,7 +1834,7 @@ public static class ProgressRegistry
         [
             new("ExecuteReset",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "ProtectedPrincipalServicing.ForCloudUserAsync(",
                     "MfaService.ResetAllMethodsAsync(",
                     "Email.SendAdminNotificationAsync(",
@@ -2166,10 +2166,10 @@ public static class ProgressRegistry
         Reports =
         [
             new("LoadLocations", "LocationService.GetAllAsync"),
-            new("SaveLocation", ["TicketRefusalAsync(", "LocationService.UpdateIpLocationAsync"],
+            new("SaveLocation", ["Tickets.CheckAsync(", "LocationService.UpdateIpLocationAsync"],
                 "kd-7 added the ticket check above the write, and it is named first: a ServiceNow "
                 + "round trip wherever that integration is enabled, so the Begin must stay above it"),
-            new("DeleteLocation", ["TicketRefusalAsync(", "LocationService.DeleteAsync"],
+            new("DeleteLocation", ["Tickets.CheckAsync(", "LocationService.DeleteAsync"],
                 "as SaveLocation: the kd-7 ticket check, then the delete"),
             new("DownloadCsvAsync",
                 [
@@ -2269,7 +2269,7 @@ public static class ProgressRegistry
             new("ToggleHistoryAsync", "RiskyUsersService.GetHistoryAsync"),
             new("ExecuteActionAsync",
                 [
-                    "ServiceNow.ValidateTicketAsync(",
+                    "Tickets.CheckAsync(",
                     "ProtectedPrincipalServicing.ForCloudUserAsync(",
                     "RiskyUsersService.ApplyActionAsync(",
                     "Email.SendAdminNotificationAsync(",

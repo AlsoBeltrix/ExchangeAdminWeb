@@ -84,7 +84,7 @@ public sealed class IntuneDevicesWipeNameRecheckTests : IDisposable
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", authorization);
         // ServiceNow:Enabled is unset, so the integration is dormant and every ticket validates.
-        SetProperty(page, "ServiceNow", new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http));
+        SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http)));
         SetProperty(page, "Logger", NullLogger<IntuneDevices>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);

@@ -148,13 +148,13 @@ public class EmergencyDisableServiceTests : IDisposable
         // 1.5.0: the notice goes to the configured NotifySecurityTeam address rather than the
         // global admin list, and the page states the outcome instead of claiming one (aud-a27).
         // 1.6.0: a record the bound-object re-read leaves no longer fails the step after it (psl-10).
-        // 1.7.0: the mandatory ticket is judged by the shared TicketPresence rule, so one with nothing
+        // 1.7.0: the mandatory ticket is judged by the shared TicketGate rule, so one with nothing
         // visible in it is refused as a blank one is (kd-45).
         // 1.7.1: the account, ticket and lockdown choice are read above the disable's yield (kd-72).
         // 1.7.2: administrators sent their own copy of the notice (sweep-d item 32).
         // 1.7.3: a ticket carrying an invisible character is said as that, and the button agrees (sweep-e item 40).
         // 1.7.5: the ticket is sanitized, not refused, for an invisible character (decision 2026-11-09).
-        Assert.Equal("1.7.5", module.Version);
+        Assert.Equal("1.7.6", module.Version);
         Assert.Contains(module.ConfigFields, f => f.Key == "DelineaSecretId");
         Assert.Contains(module.ConfigFields, f => f.Key == "GraphDelineaSecretId");
         Assert.Contains(module.ConfigFields, f => f.Key == "NotifySecurityTeam");

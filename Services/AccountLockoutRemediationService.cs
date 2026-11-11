@@ -138,7 +138,7 @@ public sealed class AccountLockoutRemediationService
     {
         // The ticket is sanitized once, here, so the gate, the trace, the audit rows and the notification all
         // judge and record the same string.
-        request = request with { TicketNumber = TicketPresence.Sanitize(request.TicketNumber) };
+        request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
         var result = await LogoffLockoutSourcesCoreAsync(request, context);
         await NotifyLogoffAdminAsync("AccountLockout_LogoffSources", request, null, result, context);
         return result;
@@ -197,7 +197,7 @@ public sealed class AccountLockoutRemediationService
         AccountLockoutOperatorContext context)
     {
         // Sanitized once, before the trace scope opens; see LogoffLockoutSourcesAsync.
-        request = request with { TicketNumber = TicketPresence.Sanitize(request.TicketNumber) };
+        request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
         var result = await SweepScopedComputersCoreAsync(request, context);
         await NotifyLogoffAdminAsync("AccountLockout_SweepScoped", null, request, result, context);
         return result;
@@ -309,8 +309,8 @@ public sealed class AccountLockoutRemediationService
         if (!execute)
             return null;
 
-        if (!TicketPresence.IsPresent(ticketNumber))
-            return TicketRequiredMessage;
+        if (!TicketGate.IsPresent(ticketNumber))
+            return TicketGate.RequiredMessage;
 
         var logoff = await _authorization.AuthorizeAsync(context.Principal, LogoffPolicy);
         if (logoff.Succeeded)
@@ -324,7 +324,7 @@ public sealed class AccountLockoutRemediationService
 
     /// <remarks>
     /// Internal rather than private as a TEST SEAM: a test reaches the guard and the SID step here without a live
-    /// credential. The ticket gate judges with TicketPresence.IsPresent, which sanitizes, so a caller that skipped
+    /// credential. The ticket gate judges with TicketGate.IsPresent, which sanitizes, so a caller that skipped
     /// the public boundary's Sanitize is still judged by the same rule.
     /// </remarks>
     internal async Task<AccountLogoffResult> RunLogoffAsync(
@@ -362,10 +362,10 @@ public sealed class AccountLockoutRemediationService
                 return new AccountLogoffResult(true, message, false, 0, 0, 0, []);
             }
 
-            if (execute && !TicketPresence.IsPresent(ticketNumber))
+            if (execute && !TicketGate.IsPresent(ticketNumber))
             {
-                scope.Complete(false, TicketRequiredMessage);
-                return EmptyLogoffResult(TicketRequiredMessage);
+                scope.Complete(false, TicketGate.RequiredMessage);
+                return EmptyLogoffResult(TicketGate.RequiredMessage);
             }
 
             if (execute)
@@ -1190,7 +1190,6 @@ if (-not $found) {
     private static ComputerSessionActionRow BlankSourceRow(AccountLockoutEventRow blank)
         => new("(unknown)", blank.UserRaw, "", "", "blank-source", false, blank.Detail);
 
-    private const string TicketRequiredMessage = "Ticket Number is required for logoff execution.";
     private const string LogoffDeniedMessage = "You are not authorized to log users off.";
 
     // A request that stopped before any logoff was attempted.
@@ -1209,7 +1208,7 @@ if (-not $found) {
         AccountLockoutOperatorContext context)
     {
         var executeRequested = sourceRequest?.Execute ?? scopedRequest?.Execute ?? false;
-        if (!executeRequested || result.Message == TicketRequiredMessage)
+        if (!executeRequested || result.Message == TicketGate.RequiredMessage)
             return;
 
         var users = sourceRequest?.Users ?? scopedRequest?.Users ?? [];

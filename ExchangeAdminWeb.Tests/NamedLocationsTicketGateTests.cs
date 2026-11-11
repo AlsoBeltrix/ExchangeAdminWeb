@@ -107,7 +107,7 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
 
         await Run(page, write);
 
-        AssertRefused(page, write, ticket, "A ticket number is required.");
+        AssertRefused(page, write, ticket, TicketGate.RequiredMessage);
     }
 
     [Theory]
@@ -188,10 +188,10 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
         AssertTarget(write, row);
 
         // A blank ticket is recorded as none: the writer leaves a null field out of the row.
-        if (TicketPresence.Sanitize(ticket).Length == 0) // decision 2026-11-09: recorded sanitized; nothing left is recorded as none
+        if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none
             Assert.False(row.TryGetProperty("ticket", out var recorded) && recorded.ValueKind != JsonValueKind.Null);
         else
-            Assert.Equal(TicketPresence.Sanitize(ticket), row.GetProperty("ticket").GetString());
+            Assert.Equal(TicketGate.Sanitize(ticket), row.GetProperty("ticket").GetString());
 
         Assert.Equal(0, AdminEmails());
 
@@ -234,7 +234,7 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
         SetProperty(page, "AuthorizationService", authorization);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "formTicketNumber", ticket);

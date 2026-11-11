@@ -65,7 +65,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(AttributeEditorHarness.Operator()));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
-        SetProperty(page, "ServiceNow", TestServiceNow.Dormant()); // sweep item 41: the page checks its ticket with ServiceNow
+        SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Email", _h.Email);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", Operator);
@@ -130,7 +130,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
 
         var shown = Shown(page);
         Assert.False(shown.Success);
-        Assert.Equal("Ticket validation failed: " + TicketPresence.RequiredMessage, shown.Message);
+        Assert.Equal(TicketGate.RequiredMessage, shown.Message);
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
         Assert.Equal("TicketValidation", Text(record, "refusedAt"));
@@ -147,7 +147,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         var alex = _h.Ad.AddAlex();
         var page = PageShowing(alex, Title());
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
 
         await ConfirmSave(page);
 
@@ -168,7 +168,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         var page = PageShowing(alex, Title());
         SetField(page, "ticketNumber", TicketPresenceTests.WithZeroWidthSpace(Ticket));
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
 
         await ConfirmSave(page);
 

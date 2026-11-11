@@ -126,7 +126,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         SetProperty(page, "Validator", Validator(config, env, moduleConfig, trace));
         SetProperty(page, "AuthStateProvider", Authentication(holdFirstCall: holdAt == "auth"));
         SetProperty(page, "AuthorizationService", Authorization(authorized));
-        SetProperty(page, "ServiceNow", TestServiceNow.Dormant()); // sweep item 41: the page checks its ticket with ServiceNow
+        SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         // aud-a7e: what the first interactive render does - ask the browser for its zone. The schedule
         // fields are set after it, because the read re-bases them to the browser's clock.
@@ -526,7 +526,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
         Assert.Equal("TicketValidation", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal("Ticket validation failed: " + TicketPresence.RequiredMessage, row.GetProperty("error").GetString());
+        Assert.Equal(TicketGate.RequiredMessage, row.GetProperty("error").GetString());
         Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
     }
 
@@ -535,7 +535,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
     {
         var (page, _) = BuildPage("write");
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
 
         await SetOof(page);
 
@@ -552,7 +552,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         var (page, _) = BuildPage("write");
         SetField(page, "ticketNumber", TicketPresenceTests.WithZeroWidthSpace(Ticket));
         var (serviceNow, requests) = TestServiceNow.Enabled("""{"result":[]}""");
-        SetProperty(page, "ServiceNow", serviceNow);
+        SetProperty(page, "Tickets", new TicketGate(serviceNow));
 
         await SetOof(page);
 

@@ -119,14 +119,14 @@
                         <div class="border-top p-3">
                             <div class="mb-3">
                                 <label class="form-label fw-semibold mb-1"><small>Ticket Number (required for member/owner changes)</small></label>
-                                <input type="text" class="form-control form-control-sm" @bind="memberTicketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@IsBusy" />
+                                <TicketBox class="form-control form-control-sm" @bind-Value="memberTicketNumber" placeholder="INC/REQ number" disabled="@IsBusy" />
                             </div>
 
                             <h6>Members (@members.Count)</h6>
                             <div class="input-group input-group-sm mb-2">
                                 <input type="text" class="form-control" placeholder="UPN, email or alias address to add..." @bind="addMemberIdentity" @bind:event="oninput" disabled="@IsBusy" />
                                 <button class="btn btn-outline-primary" @onclick="AddMember"
-                                        disabled="@(IsBusy || string.IsNullOrWhiteSpace(addMemberIdentity) || !TicketPresence.IsPresentAsTyped(memberTicketNumber))">
+                                        disabled="@(IsBusy || string.IsNullOrWhiteSpace(addMemberIdentity) || !TicketGate.IsPresent(memberTicketNumber))">
                                     @* No spinner: the member write reports to the bar. *@
                                     Add
                                 </button>
@@ -145,7 +145,7 @@
                                                     <td>
                                                         @if (confirmRemoveMember == m.Id)
                                                         {
-                                                            <button class="btn btn-danger btn-sm me-1" @onclick="() => RemoveMember(m)" disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(memberTicketNumber))">Confirm</button>
+                                                            <button class="btn btn-danger btn-sm me-1" @onclick="() => RemoveMember(m)" disabled="@(IsBusy || !TicketGate.IsPresent(memberTicketNumber))">Confirm</button>
                                                             <button class="btn btn-outline-secondary btn-sm" @onclick="() => confirmRemoveMember = null" disabled="@isMemberOp">×</button>
                                                         }
                                                         else
@@ -168,7 +168,7 @@
                             <div class="input-group input-group-sm mb-2">
                                 <input type="text" class="form-control" placeholder="UPN, email or alias address to add..." @bind="addOwnerIdentity" @bind:event="oninput" disabled="@IsBusy" />
                                 <button class="btn btn-outline-primary" @onclick="AddOwner"
-                                        disabled="@(IsBusy || string.IsNullOrWhiteSpace(addOwnerIdentity) || !TicketPresence.IsPresentAsTyped(memberTicketNumber))">
+                                        disabled="@(IsBusy || string.IsNullOrWhiteSpace(addOwnerIdentity) || !TicketGate.IsPresent(memberTicketNumber))">
                                     @* No spinner: the member write reports to the bar. *@
                                     Add
                                 </button>
@@ -187,7 +187,7 @@
                                                     <td>
                                                         @if (confirmRemoveOwner == o.Id)
                                                         {
-                                                            <button class="btn btn-danger btn-sm me-1" @onclick="() => RemoveOwner(o)" disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(memberTicketNumber))">Confirm</button>
+                                                            <button class="btn btn-danger btn-sm me-1" @onclick="() => RemoveOwner(o)" disabled="@(IsBusy || !TicketGate.IsPresent(memberTicketNumber))">Confirm</button>
                                                             <button class="btn btn-outline-secondary btn-sm" @onclick="() => confirmRemoveOwner = null" disabled="@isMemberOp">×</button>
                                                         }
                                                         else
@@ -278,7 +278,7 @@
 
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Ticket Number</label>
-                            <input type="text" class="form-control" @bind="formTicketNumber" @bind:event="oninput" placeholder="INC/REQ number" disabled="@IsBusy" />
+                            <TicketBox class="form-control" @bind-Value="formTicketNumber" placeholder="INC/REQ number" disabled="@IsBusy" />
                         </div>
 
                         <div class="d-flex justify-content-between align-items-center">
@@ -287,7 +287,7 @@
                                 {
                                     @if (confirmDelete == editingGroup.Id)
                                     {
-                                        <button class="btn btn-danger btn-sm me-1" @onclick="() => DeleteGroup(editingGroup)" disabled="@(IsBusy || !TicketPresence.IsPresentAsTyped(formTicketNumber))">Confirm Delete</button>
+                                        <button class="btn btn-danger btn-sm me-1" @onclick="() => DeleteGroup(editingGroup)" disabled="@(IsBusy || !TicketGate.IsPresent(formTicketNumber))">Confirm Delete</button>
                                         <button class="btn btn-outline-secondary btn-sm" @onclick="() => confirmDelete = null" disabled="@isOperating">Cancel</button>
                                     }
                                     else
@@ -297,7 +297,7 @@
                                 }
                             </div>
                             <button class="btn btn-primary" @onclick="SaveGroup"
-                                    disabled="@(IsBusy || string.IsNullOrWhiteSpace(formDisplayName) || !TicketPresence.IsPresentAsTyped(formTicketNumber) || (editingGroup == null && string.IsNullOrWhiteSpace(formMailNickname)))">
+                                    disabled="@(IsBusy || string.IsNullOrWhiteSpace(formDisplayName) || !TicketGate.IsPresent(formTicketNumber) || (editingGroup == null && string.IsNullOrWhiteSpace(formMailNickname)))">
                                 @* No spinner: the group write reports to the bar. *@
                                 @(editingGroup != null ? "Update" : "Create")
                             </button>
@@ -311,7 +311,7 @@
 
 @code {
     [Inject] private IActivityProgress Progress { get; set; } = default!;
-    [Inject] private ServiceNowService ServiceNow { get; set; } = default!;
+    [Inject] private TicketGate Tickets { get; set; } = default!;
 
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
@@ -556,7 +556,7 @@
         var nickname = formMailNickname.Trim();
         var description = formDescription.Trim();
         var visibility = formVisibility;
-        var ticket = TicketPresence.Sanitize(formTicketNumber);
+        var ticket = formTicketNumber;
 
         var action = existing != null ? "M365GroupManagement_Update" : "M365GroupManagement_Create";
         var target = existing != null ? $"{name} ({existing.Id})" : name;
@@ -590,9 +590,8 @@
                 return;
             }
 
-            // kd-7. The ticket is checked here, below the authorization re-check and above the
-            // write, rather than left to the Save button's emptiness clause - see TicketRefusalAsync.
-            if (await TicketRefusalAsync(ticket) is { } ticketRefusal)
+            // The ticket is checked here, below the authorization re-check and above the write.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
                 AuditTicketRefusal(action, target, ticket, ticketRefusal);
@@ -663,7 +662,7 @@
         // is not: the box binds on oninput, the disabled attribute reaches the browser one round
         // trip late, and this handler audits and emails the ticket from the catch as well as the
         // success path. It used to read the field at all three sites.
-        var ticket = TicketPresence.Sanitize(formTicketNumber);
+        var ticket = formTicketNumber;
         var target = $"{group.DisplayName} ({group.Id})";
 
         isOperating = true;
@@ -694,8 +693,8 @@
                 return;
             }
 
-            // kd-7. As SaveGroup: the Confirm Delete clause is not what requires the ticket.
-            if (await TicketRefusalAsync(ticket) is { } ticketRefusal)
+            // As SaveGroup: the Confirm Delete clause is not what requires the ticket.
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
                 AuditTicketRefusal("M365GroupManagement_Delete", target, ticket, ticketRefusal);
@@ -813,7 +812,7 @@
 
         // Below the early return by construction: isMemberOp is a member of IsBusy, and a raise
         // above a guard that has no finally behind it would deaden the whole page permanently.
-        var ticket = TicketPresence.Sanitize(memberTicketNumber);
+        var ticket = memberTicketNumber;
         var target = $"{targetLabel} → {group.DisplayName} ({group.Id})";
 
         isMemberOp = true;
@@ -836,9 +835,9 @@
                 return;
             }
 
-            // kd-7. As SaveGroup, for all four membership writes. The service takes no ticket, so
+            // As SaveGroup, for all four membership writes. The service takes no ticket, so
             // this is the only place one is required.
-            if (await TicketRefusalAsync(ticket) is { } ticketRefusal)
+            if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
                 AuditTicketRefusal(action, target, ticket, ticketRefusal);
@@ -922,26 +921,6 @@
         }
     }
 
-    /// <summary>
-    /// kd-7. The ticket check every write on this page passes before Graph is called: the refusal
-    /// the operator is shown, or null when the ticket passes.
-    /// </summary>
-    /// <remarks>
-    /// The buttons' emptiness clauses used to be the only enforcement, and a disabled attribute is
-    /// one round trip stale and is bypassed by a second dispatch or a programmatic click. Presence
-    /// is tested on its own, by the shared TicketPresence rule (kd-24: blank, or any control
-    /// character, is no ticket), because ServiceNowService passes every ticket while it is dormant,
-    /// so validation alone would admit a missing one on a deployment without it. A present ticket is
-    /// then validated, which refuses a malformed or unknown one wherever the integration is enabled.
-    /// </remarks>
-    private async Task<string?> TicketRefusalAsync(string ticket)
-    {
-        if (TicketPresence.Describe(ticket, "A ticket number is required.") is { } missing) // 2026-11-09: judged sanitized; only a missing ticket is refused
-            return missing;
-
-        var validation = await ServiceNow.ValidateTicketAsync(ticket);
-        return validation.IsValid ? null : $"Ticket validation failed: {validation.Message}";
-    }
 
     /// <summary>
     /// kd-7. A ticket refusal's audit row, in the aud-a28 refusal convention: Failed, the reason the

@@ -373,7 +373,7 @@ public class CloudPasswordResetFillPageRunTests
     {
         using var run = new CloudPasswordResetPageRun(Forest(out _));
         run.Backend.Tickets.ValidateAsync(Arg.Any<string>(), Arg.Any<string?>())
-            .Returns(Task.FromResult(new TicketGateResult(TicketGateOutcome.Rejected, "A ticket number is required.")));
+            .Returns(Task.FromResult(new TicketGateResult(TicketGateOutcome.Rejected, TicketGate.RequiredMessage)));
 
         run.Preflight();
         Assert.Equal(EmployeeIdFillOutcome.Planned, run.Destination!.Fill!.Outcome);
@@ -415,7 +415,7 @@ public class CloudPasswordResetFillPageRunTests
         rows.AddRange(RowsOf(ownerExists: false, run => run.CanSeePasswords = true));
         rows.AddRange(RowsOf(ownerExists: true, run => run.AccountEmployeeId = Number));
         rows.AddRange(RowsOf(ownerExists: true, run => run.Backend.Tickets.ValidateAsync(Arg.Any<string>(), Arg.Any<string?>())
-            .Returns(Task.FromResult(new TicketGateResult(TicketGateOutcome.Rejected, "A ticket number is required.")))));
+            .Returns(Task.FromResult(new TicketGateResult(TicketGateOutcome.Rejected, TicketGate.RequiredMessage)))));
 
         // A save success and the reset, a save failure and the reset, a refusal and a reveal after a failed lookup, an
         // account with a number, a refusal before the lookup.
@@ -657,7 +657,7 @@ public class CloudPasswordResetFillCatalogTests
     [Fact]
     public void The_module_is_at_1_2_0()
     {
-        Assert.Equal("1.2.5", Module.Version);
+        Assert.Equal("1.2.6", Module.Version);
     }
 
     [Fact]
