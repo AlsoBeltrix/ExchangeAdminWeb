@@ -482,7 +482,11 @@
                         </button>
                     </div>
                 }
-                else if (batchListFailure != null) { @* aud-a23g. A failed load is neither "no batches" nor a list: it returned none, so nothing is listed and Export, which needs a list, is not offered. *@ <div class="alert alert-danger" role="alert">The migration batches could not be read: @batchListFailure<div class="mt-1">No batch is listed until a load succeeds. Refresh to try again.</div></div> }
+                else if (batchListFailure != null)
+                {
+                    @* aud-a23g. A failed load is neither "no batches" nor a list: it returned none, so nothing is listed and Export, which needs a list, is not offered. *@
+                    <div class="alert alert-danger" role="alert">The migration batches could not be read: @batchListFailure<div class="mt-1">No batch is listed until a load succeeds. Refresh to try again.</div></div>
+                }
                 else if ((migrationBatches == null || !migrationBatches.Any()) && batchActionResult == null)
                 {
                     @* R28. Three distinct empty states, and this is the first: no batches AT ALL. The others are "no batch
@@ -1023,7 +1027,10 @@
                                         }
                                     </div>
                                 }
-                                @if (batchUsers != null && unreadableMailboxes.Count > 0) { <div class="alert alert-warning" role="alert">@UnreadableMigrationMailbox.Warning(unreadableMailboxes)</div> } @* aud-a23i. Rows the load could not read as mailboxes, named here - never left out, and never a row an action can reach. *@
+                                @if (batchUsers != null && unreadableMailboxes.Count > 0)
+                                {
+                                    <div class="alert alert-warning" role="alert">@UnreadableMigrationMailbox.Warning(unreadableMailboxes)</div>
+                                } @* aud-a23i. Rows the load could not read as mailboxes, named here - never left out, and never a row an action can reach. *@
                                 <div class="mig-pane-scroll">
                                     @if (loadingBatchUsers == expandedBatch && batchUsers == null)
                                     {
@@ -1253,7 +1260,14 @@
                 </div>
             </div>
             <div class="card-body p-0">
-                @if (reportFailure != null) { <div class="alert alert-danger m-3" role="alert">The report could not be retrieved: @reportFailure</div> } else { <pre class="mig-report-text mb-0">@userReport</pre> } @* aud-a23k: a failed fetch is a failure, outside the report body - its text was shown, stored and exported as the report *@
+                @if (reportFailure != null)
+                {
+                    <div class="alert alert-danger m-3" role="alert">The report could not be retrieved: @reportFailure</div>
+                }
+                else
+                {
+                    <pre class="mig-report-text mb-0">@userReport</pre>
+                } @* aud-a23k: a failed fetch is a failure, outside the report body - its text was shown, stored and exported as the report *@
             </div>
         </div>
     </div>
@@ -1848,7 +1862,9 @@
             return;
 
         expandedBatch = open;
-        batchUsersGeneration++; selectedMailboxes.Clear(); WithdrawStagedMailboxAction(); // kd-2: a different batch is a different list - a new generation and no tick carried over, as the filter and the page below are not; kept, batch A's tick drew "Actions (1)" over batch B with no row ticked. kd-13: nor what was staged on A's mailboxes
+        batchUsersGeneration++;
+        selectedMailboxes.Clear();
+        WithdrawStagedMailboxAction(); // kd-2: a different batch is a different list - a new generation and no tick carried over, as the filter and the page below are not; kept, batch A's tick drew "Actions (1)" over batch B with no row ticked. kd-13: nor what was staged on A's mailboxes
         batchUsers = null;
         InvalidateStoredReports(open);
 
@@ -1888,7 +1904,8 @@
         {
             ReplaceBatchUsers(generation, new MigrationMailboxList([], []));
             mailboxLoadFailed |= generation == batchUsersGeneration;
-            loadFailure = $"Unable to load mailboxes in {batchName}: {ExchangeServiceBase.ResolveFailure(ex).primary}"; if (generation == batchUsersGeneration) mailboxLoadFailure = loadFailure; // aud-a23l: the cmdlet's own words, without PowerShell's "The running command stopped ..." prefix; aud-a23p: and the pane's, while this load still owns it
+            loadFailure = $"Unable to load mailboxes in {batchName}: {ExchangeServiceBase.ResolveFailure(ex).primary}";
+            if (generation == batchUsersGeneration) mailboxLoadFailure = loadFailure; // aud-a23l: the cmdlet's own words, without PowerShell's "The running command stopped ..." prefix; aud-a23p: and the pane's, while this load still owns it
         }
         finally
         {
@@ -1951,7 +1968,8 @@
         {
             ReplaceBatchUsers(generation, new MigrationMailboxList([], []));
             mailboxLoadFailed |= generation == batchUsersGeneration;
-            loadFailure = $"Unable to load mailboxes in {requested}: {ExchangeServiceBase.ResolveFailure(ex).primary}"; if (generation == batchUsersGeneration) mailboxLoadFailure = loadFailure; // aud-a23l: the same; aud-a23p: and the pane's
+            loadFailure = $"Unable to load mailboxes in {requested}: {ExchangeServiceBase.ResolveFailure(ex).primary}";
+            if (generation == batchUsersGeneration) mailboxLoadFailure = loadFailure; // aud-a23l: the same; aud-a23p: and the pane's
         }
         finally
         {
@@ -2008,7 +2026,10 @@
                 currentUser, ipAddress, $"CheckMigrationEligibility_{direction}",
                 singleResult.Status == MigrationStatus.Eligible, ticket,
                 new Dictionary<string, string> { ["Mailbox"] = email, ["Eligibility"] = singleResult.Status.ToString() }, checkDetail); }
-            catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "Failed to send admin notification for the Migration eligibility check of {Email}", email); } // so is the notification (Constitution: its failure must not change or mask the result)
+            catch (Exception notifyEx)
+            {
+                Logger.LogWarning(notifyEx, "Failed to send admin notification for the Migration eligibility check of {Email}", email);
+            } // so is the notification (Constitution: its failure must not change or mask the result)
         }
         catch (Exception ex)
         {
@@ -2020,7 +2041,12 @@
             singleResult.IneligibilityReasons.Add($"Could not be determined: {ExchangeServiceBase.ResolveFailure(ex).primary}"); // the error's own words - a sign-in that fails under Stop arrives as PowerShell's Stop exception, "The running command stopped because ..." in front
             checkFailure = $"Could not be determined: {ExchangeServiceBase.ResolveFailure(ex).primary}";
             try { Audit.LogMigrationCheck(currentUser, clientIpAddress, email.Trim(),
-                "Error", ticket, ExchangeServiceBase.ResolveFailure(ex).primary); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the Migration eligibility check of {Email}", email); } // the catch's own audit guarded too, so nothing escapes the handler
+                "Error", ticket, ExchangeServiceBase.ResolveFailure(ex).primary);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for the Migration eligibility check of {Email}", email);
+            } // the catch's own audit guarded too, so nothing escapes the handler
         }
         finally
         {
@@ -2061,7 +2087,12 @@
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationCreate")).Succeeded)
-                { singleCreateResult = PermissionResult.Fail(createFailure = MigrationService.RecordDenial(Audit, Logger, currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch", singleResult?.EmailAddress ?? "(no eligibility check)", ticket, "MigrationCreate")); return; } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                {
+                    singleCreateResult = PermissionResult.Fail(createFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
+                        singleResult?.EmailAddress ?? "(no eligibility check)", ticket, "MigrationCreate"));
+                    return;
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
 
             if (MigrationService.RefusesSingleCreate(singleResult, ticket, out var singleRefusal)) // a guard return says why nothing was created
                 { singleCreateResult = PermissionResult.Fail(createFailure = singleRefusal); return; }
@@ -2092,7 +2123,10 @@
                 {
                     Audit.LogMigrationAction(currentUser, ipAddress,
                         $"CreateMigrationBatch_{direction}_ProtectedExclusion", excluded,
-                        false, ticket, singleCreateResult.UnverifiedTargets?.Contains(excluded) == true ? "Excluded - could not be verified as unprotected, not migrated" : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
+                        false, ticket,
+                        singleCreateResult.UnverifiedTargets?.Contains(excluded) == true
+                            ? "Excluded - could not be verified as unprotected, not migrated"
+                            : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
                 }
             }
             catch (Exception ex)
@@ -2107,7 +2141,11 @@
                 currentUser, ipAddress, $"CreateMigrationBatch_{direction}", singleCreateResult.Success, ticket,
                 new Dictionary<string, string> { ["Batch"] = finalBatchName, ["Mailbox"] = singleResult.EmailAddress, ["Options"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{singleExclusionNote}" },
                 singleCreateResult.Success ? null : singleCreateResult.Message); }
-            catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "Failed to send admin notification for CreateMigrationBatch_{Direction} on {Batch}", direction, finalBatchName); } // a notification that throws must not reach the catch below and replace the created batch's result
+            catch (Exception notifyEx)
+            {
+                Logger.LogWarning(notifyEx, "Failed to send admin notification for CreateMigrationBatch_{Direction} on {Batch}", direction,
+                    finalBatchName);
+            } // a notification that throws must not reach the catch below and replace the created batch's result
         }
         catch (Exception ex)
         {
@@ -2223,7 +2261,12 @@
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationCreate")).Succeeded)
-                { createResult = PermissionResult.Fail(createFailure = MigrationService.RecordDenial(Audit, Logger, currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch", string.IsNullOrWhiteSpace(batchName) ? "(bulk batch)" : batchName.Trim(), ticket, "MigrationCreate")); return; } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                {
+                    createResult = PermissionResult.Fail(createFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
+                        string.IsNullOrWhiteSpace(batchName) ? "(bulk batch)" : batchName.Trim(), ticket, "MigrationCreate"));
+                    return;
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
 
             if (MigrationService.RefusesBulkCreate(bulkResult, ticket, out var bulkRefusal)) // a guard return says why nothing was created
                 { createResult = PermissionResult.Fail(createFailure = bulkRefusal); return; }
@@ -2259,7 +2302,10 @@
                 {
                     Audit.LogMigrationAction(currentUser, ipAddress,
                         $"CreateMigrationBatch_{direction}_ProtectedExclusion", excluded,
-                        false, ticket, createResult.UnverifiedTargets?.Contains(excluded) == true ? "Excluded - could not be verified as unprotected, not migrated" : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
+                        false, ticket,
+                        createResult.UnverifiedTargets?.Contains(excluded) == true
+                            ? "Excluded - could not be verified as unprotected, not migrated"
+                            : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
                 }
             }
             catch (Exception ex)
@@ -2274,7 +2320,11 @@
                 currentUser, ipAddress, $"CreateMigrationBatch_{direction}", createResult.Success, ticket,
                 new Dictionary<string, string> { ["Batch"] = finalBatchName, ["Mailboxes"] = $"{createdCount} users", ["Options"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{bulkExclusionNote}" },
                 createResult.Success ? null : createResult.Message); }
-            catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "Failed to send admin notification for CreateMigrationBatch_{Direction} on {Batch}", direction, finalBatchName); } // the same for the bulk create
+            catch (Exception notifyEx)
+            {
+                Logger.LogWarning(notifyEx, "Failed to send admin notification for CreateMigrationBatch_{Direction} on {Batch}", direction,
+                    finalBatchName);
+            } // the same for the bulk create
         }
         catch (Exception ex)
         {
@@ -3392,7 +3442,11 @@
 
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
-                { batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordDenial(Audit, Logger, currentUser, clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage")); return; } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                {
+                    batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
+                    return;
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
 
             var result = await AuditedIfItThrows(() => action(), auditAction, target, ticket); // a throw is audited too
             batchActionResult = result;
@@ -3458,7 +3512,11 @@
 
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
-                { batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordDenial(Audit, Logger, currentUser, clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage")); return; } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                {
+                    batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
+                    return;
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
 
             var result = await AuditedIfItThrows(() => action(), auditAction, target, ticket); // a throw is audited too
             batchActionResult = result;
@@ -3653,13 +3711,25 @@
 
         try
         {
-            if (await TicketRefusalAsync(auditAction, $"{batchNames.Count} batch(es)", ticket, batchNames) is { } ticketRefused) { batchActionResult = PermissionResult.Fail(bulkFailure = ticketRefused); return; }
+            if (await TicketRefusalAsync(auditAction, $"{batchNames.Count} batch(es)", ticket, batchNames) is { } ticketRefused)
+            {
+                batchActionResult = PermissionResult.Fail(bulkFailure = ticketRefused);
+                return;
+            }
 
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
-                { batchActionResult = PermissionResult.Fail(bulkFailure = MigrationService.RecordDenial(Audit, Logger, currentUser, clientIpAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames)); return; } // through RecordDenial, as the single actions' and the creates' denials are - the same "_Denied" row, with mutationAttempted false - and the run named in the banner and the activity, which said "Authorization denied." Its target is what the run would have acted on, the confirm bar's "N batch(es)" with the names in targets, where it was the notification action
+                {
+                    batchActionResult = PermissionResult.Fail(bulkFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        clientIpAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames));
+                    return;
+                } // through RecordDenial, as the single actions' and the creates' denials are - the same "_Denied" row, with mutationAttempted false - and the run named in the banner and the activity, which said "Authorization denied." Its target is what the run would have acted on, the confirm bar's "N batch(es)" with the names in targets, where it was the notification action
 
-            if (MigrationService.RefusesWithNoListLoaded(migrationBatches, "migration batch", out var noBatchList)) { batchActionResult = PermissionResult.Fail(bulkFailure = noBatchList); return; } // the guard says why nothing was done, in the banner and the activity. Not audited: nothing was attempted
+            if (MigrationService.RefusesWithNoListLoaded(migrationBatches, "migration batch", out var noBatchList))
+            {
+                batchActionResult = PermissionResult.Fail(bulkFailure = noBatchList);
+                return;
+            } // the guard says why nothing was done, in the banner and the activity. Not audited: nothing was attempted
 
             // The skipped rows are annotated before the early return, so "nothing to do" still
             // explains itself on the rows rather than in the banner.
@@ -3810,13 +3880,26 @@
 
         try
         {
-            if (await TicketRefusalAsync(auditAction, $"{plan.Eligible.Count} mailbox(es)", ticket, plan.Eligible) is { } ticketRefused) { batchActionResult = PermissionResult.Fail(bulkFailure = ticketRefused); return; }
+            if (await TicketRefusalAsync(auditAction, $"{plan.Eligible.Count} mailbox(es)", ticket, plan.Eligible) is { } ticketRefused)
+            {
+                batchActionResult = PermissionResult.Fail(bulkFailure = ticketRefused);
+                return;
+            }
 
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
-                { batchActionResult = PermissionResult.Fail(bulkFailure = MigrationService.RecordDenial(Audit, Logger, currentUser, clientIpAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)", $"{plan.Eligible.Count} mailbox(es)", ticket, "MigrationManage", plan.Eligible)); return; } // the same, for the mailbox run; and the same target, "N mailbox(es)" with the addresses in targets
+                {
+                    batchActionResult = PermissionResult.Fail(bulkFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        clientIpAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)",
+                        $"{plan.Eligible.Count} mailbox(es)", ticket, "MigrationManage", plan.Eligible));
+                    return;
+                } // the same, for the mailbox run; and the same target, "N mailbox(es)" with the addresses in targets
 
-            if (MigrationService.RefusesWithNoListLoaded(batchUsers, "mailbox", out var noMailboxList)) { batchActionResult = PermissionResult.Fail(bulkFailure = noMailboxList); return; } // the guard says why nothing was done, in the banner and the activity. Not audited: nothing was attempted
+            if (MigrationService.RefusesWithNoListLoaded(batchUsers, "mailbox", out var noMailboxList))
+            {
+                batchActionResult = PermissionResult.Fail(bulkFailure = noMailboxList);
+                return;
+            } // the guard says why nothing was done, in the banner and the activity. Not audited: nothing was attempted
 
             foreach (var earlySkip in plan.Skipped)
                 actionOutcomes[earlySkip.EmailAddress] = $"Skipped ({earlySkip.Status})";
@@ -3958,7 +4041,8 @@
                 // R9 and R26. Finding takes the operator TO the batch, and arriving at a batch is
                 // selecting it - there is no third state where the pane shows one thing and the
                 // tick boxes another. Adopt navigates and loads, so nothing is fetched here.
-                selectedBatches.Clear(); WithdrawStagedMailboxAction(); // kd-35: before the list is cleared below - kd-13's withdrawal finds a row's action among the loaded mailboxes, so read after the clear it found none, and Confirm ran the last batch's row action over this one
+                selectedBatches.Clear();
+                WithdrawStagedMailboxAction(); // kd-35: before the list is cleared below - kd-13's withdrawal finds a row's action among the loaded mailboxes, so read after the clear it found none, and Confirm ran the last batch's row action over this one
                 selectedBatches.Add(matchedBatch.BatchName);
                 batchUsers = null;
                 InvalidateStoredReports(matchedBatch.BatchName);

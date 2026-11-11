@@ -749,7 +749,16 @@
             var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "SelfServiceGroups");
             if (!authCheck.Succeeded)
             {
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", "Authorization denied", new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "",
+                        "Authorization denied",
+                        new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
+                }
                 return new BulkRowOutcome(member.DisplayName, false, "Authorization denied.");
             }
 
@@ -765,12 +774,29 @@
                 changeExtra[ProtectedPrincipalServicing.AuditKey] = outcome.Result.ServicedNote;
 
             // Audit-first, best-effort notify (owner decision B, 2026-07-27), as on the typed path.
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "", outcome.Result.Success ? null : outcome.Result.Message, changeExtra); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
+                    outcome.Result.Success ? null : outcome.Result.Message, changeExtra);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for {Action}", action);
+            }
 
             var memberDetail = string.IsNullOrWhiteSpace(outcome.AffectedMemberDisplayName) ? memberLabel : $"{outcome.AffectedMemberDisplayName} ({memberLabel})";
             if (sendAdminEmail)
             {
-                try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "", new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = memberDetail }, outcome.Result.Success ? null : outcome.Result.Message); } catch (Exception emailEx) { Logger.LogError(emailEx, "Admin notification failed for {Action}", action); }
+                try
+                {
+                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
+                        new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = memberDetail },
+                        outcome.Result.Success ? null : outcome.Result.Message);
+                }
+                catch (Exception emailEx)
+                {
+                    Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+                }
             }
 
             // Affected-member notification rides the SAME predicate as a user's (D6): for a group
@@ -778,7 +804,14 @@
             // a batch too - each row has its own recipient.
             if (outcome.NotifyAffectedUser)
             {
-                try { await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser, false); } catch (Exception emailEx) { Logger.LogError(emailEx, "Affected-user notification failed for {Action}", action); }
+                try
+                {
+                    await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser, false);
+                }
+                catch (Exception emailEx)
+                {
+                    Logger.LogError(emailEx, "Affected-user notification failed for {Action}", action);
+                }
             }
 
             return new BulkRowOutcome(member.DisplayName, outcome.Result.Success, outcome.Result.Message);
@@ -786,7 +819,15 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Self-service list removal failed for {User} on {Group}", callerSid, group.Name);
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message, new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message,
+                    new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid });
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for {Action}", action);
+            }
             return new BulkRowOutcome(member.DisplayName, false, "The change could not be completed right now. Please try again; if the problem persists, contact the IT Support Desk.");
         }
     }
@@ -843,7 +884,16 @@
 
     private void AuditBatch(string action, ManageableGroup group, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines)
     {
-        try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail, new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone, ["members"] = memberLines }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail,
+                new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone,
+                    ["members"] = memberLines });
+        }
+        catch (Exception auditEx)
+        {
+            Logger.LogError(auditEx, "Audit failed for {Action}", action);
+        }
     }
 
     /// <summary>
@@ -901,7 +951,18 @@
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             AuditBatch(action, group, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "", new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(), ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(), ["Members"] = string.Join("; ", summary.MemberLines) }, summary.ErrorDetail); } catch (Exception emailEx) { Logger.LogError(emailEx, "Admin notification failed for {Action}", action); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
+                    new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Members"] = string.Join("; ", summary.MemberLines) },
+                    summary.ErrorDetail);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+            }
 
             selectedGuids.Clear();
             completed = ShowFor(group,
@@ -992,7 +1053,15 @@
             var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "SelfServiceGroups");
             if (!authCheck.Succeeded)
             {
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", "Authorization denied", new Dictionary<string, object?> { ["member"] = member }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "",
+                        "Authorization denied", new Dictionary<string, object?> { ["member"] = member });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
+                }
                 return new BulkRowOutcome(member, false, "Authorization denied.");
             }
 
@@ -1008,12 +1077,30 @@
             // written FIRST and its own failure is logged, never allowed to mask the operation; the
             // notifications are best-effort and never change the result the user sees (Constitution
             // "Notifications"). No background worker / outbox.
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "", outcome.Result.Success ? null : outcome.Result.Message, changeExtra); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
+                    outcome.Result.Success ? null : outcome.Result.Message, changeExtra);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for {Action}", action);
+            }
 
             var memberDetail = string.IsNullOrWhiteSpace(outcome.AffectedMemberDisplayName) ? member : $"{outcome.AffectedMemberDisplayName} ({member})";
             if (sendAdminEmail)
             {
-                try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "", new Dictionary<string, string> { ["Group"] = group.Name, [operation == MembershipOperation.Add ? "Member Added" : "Member Removed"] = memberDetail }, outcome.Result.Success ? null : outcome.Result.Message); } catch (Exception emailEx) { Logger.LogError(emailEx, "Admin notification failed for {Action}", action); }
+                try
+                {
+                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
+                        new Dictionary<string, string> { ["Group"] = group.Name,
+                            [operation == MembershipOperation.Add ? "Member Added" : "Member Removed"] = memberDetail },
+                        outcome.Result.Success ? null : outcome.Result.Message);
+                }
+                catch (Exception emailEx)
+                {
+                    Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+                }
             }
 
             // Affected-user notification only when the service confirms a real security-group change
@@ -1021,7 +1108,15 @@
             // member in a batch too - each row has its own recipient.
             if (outcome.NotifyAffectedUser)
             {
-                try { await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser, operation == MembershipOperation.Add); } catch (Exception emailEx) { Logger.LogError(emailEx, "Affected-user notification failed for {Action}", action); }
+                try
+                {
+                    await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser,
+                        operation == MembershipOperation.Add);
+                }
+                catch (Exception emailEx)
+                {
+                    Logger.LogError(emailEx, "Affected-user notification failed for {Action}", action);
+                }
             }
 
             return new BulkRowOutcome(member, outcome.Result.Success, outcome.Result.Message);
@@ -1029,7 +1124,15 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Self-service membership change failed for {User} on {Group}", callerSid, group.Name);
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message, new Dictionary<string, object?> { ["member"] = member }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message,
+                    new Dictionary<string, object?> { ["member"] = member });
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for {Action}", action);
+            }
             return new BulkRowOutcome(member, false, "The change could not be completed right now. Please try again; if the problem persists, contact the IT Support Desk.");
         }
     }
@@ -1152,7 +1255,18 @@
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             AuditBatch(action, group, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "", new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(), ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(), ["Members"] = string.Join("; ", summary.MemberLines) }, summary.ErrorDetail); } catch (Exception emailEx) { Logger.LogError(emailEx, "Admin notification failed for {Action}", action); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
+                    new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Members"] = string.Join("; ", summary.MemberLines) },
+                    summary.ErrorDetail);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+            }
 
             completed = ShowFor(group,
                 summary.Success

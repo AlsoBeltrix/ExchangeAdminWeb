@@ -608,7 +608,17 @@
             if (!ticketValidation.IsValid)
             {
                 opResult = completed = PermissionResult.Fail($"Ticket validation failed: {ticketValidation.Message}");
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false, ticket, $"Ticket validation failed: {ticketValidation.Message}", new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = selection?.DistinguishedName, ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember ticket denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false,
+                        ticket, $"Ticket validation failed: {ticketValidation.Message}",
+                        new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = selection?.DistinguishedName,
+                            ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember ticket denial");
+                }
                 return;
             }
 
@@ -663,7 +673,16 @@
             var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "GroupManagementOnPrem");
             if (!authCheck.Succeeded)
             {
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false, ticket, "Authorization denied", new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = memberDn }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember auth denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false,
+                        ticket, "Authorization denied",
+                        new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = memberDn });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember auth denial");
+                }
                 return new BulkRowOutcome(memberLabel, false, "Authorization denied.");
             }
 
@@ -684,10 +703,26 @@
             if (!string.IsNullOrWhiteSpace(result.ServicedNote))
                 addExtra[ProtectedPrincipalServicing.AuditKey] = result.ServicedNote;
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, result.Success, ticket, result.Success ? null : result.Message, addExtra); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember"); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name,
+                    result.Success, ticket, result.Success ? null : result.Message, addExtra);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember");
+            }
             if (sendAdminEmail)
             {
-                try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_AddMember", result.Success, ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member Added"] = memberLabel }, result.Success ? null : result.Message); } catch { }
+                try
+                {
+                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_AddMember", result.Success,
+                        ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member Added"] = memberLabel },
+                        result.Success ? null : result.Message);
+                }
+                catch
+                {
+                }
             }
 
             // A25: the group's manager gets a summary of what changed. Only on success -
@@ -704,10 +739,25 @@
         }
         catch (Exception ex)
         {
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false, ticket, ex.Message, new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = memberDn }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember"); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false,
+                    ticket, ex.Message, new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = memberDn });
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for GroupManagement_AddMember");
+            }
             if (sendAdminEmail)
             {
-                try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_AddMember", false, ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member"] = memberLabel }, ex.Message); } catch { }
+                try
+                {
+                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_AddMember", false, ticket,
+                        new Dictionary<string, string> { ["Group"] = group.Name, ["Member"] = memberLabel }, ex.Message);
+                }
+                catch
+                {
+                }
             }
             return new BulkRowOutcome(memberLabel, false, ex.Message);
         }
@@ -748,7 +798,17 @@
             if (!ticketValidation.IsValid)
             {
                 opResult = completed = PermissionResult.Fail($"Ticket validation failed: {ticketValidation.Message}");
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name, false, ticket, $"Ticket validation failed: {ticketValidation.Message}", new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid, ["memberDn"] = listed.DistinguishedName, ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember ticket denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name,
+                        false, ticket, $"Ticket validation failed: {ticketValidation.Message}",
+                        new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid,
+                            ["memberDn"] = listed.DistinguishedName, ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember ticket denial");
+                }
                 return;
             }
 
@@ -799,7 +859,17 @@
             var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "GroupManagementOnPrem");
             if (!authCheck.Succeeded)
             {
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name, false, ticket, "Authorization denied", new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid, ["memberDn"] = listed.DistinguishedName }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember auth denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name,
+                        false, ticket, "Authorization denied",
+                        new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid,
+                            ["memberDn"] = listed.DistinguishedName });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember auth denial");
+                }
                 return new BulkRowOutcome(listed.DisplayName, false, "Authorization denied.");
             }
 
@@ -814,10 +884,26 @@
             if (!string.IsNullOrWhiteSpace(result.ServicedNote))
                 removeExtra[ProtectedPrincipalServicing.AuditKey] = result.ServicedNote;
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name, result.Success, ticket, result.Success ? null : result.Message, removeExtra); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember"); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name,
+                    result.Success, ticket, result.Success ? null : result.Message, removeExtra);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember");
+            }
             if (sendAdminEmail)
             {
-                try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_RemoveMember", result.Success, ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = member }, result.Success ? null : result.Message); } catch { }
+                try
+                {
+                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_RemoveMember", result.Success,
+                        ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = member },
+                        result.Success ? null : result.Message);
+                }
+                catch
+                {
+                }
             }
 
             // A25: see AddOneAsync.
@@ -829,10 +915,27 @@
         }
         catch (Exception ex)
         {
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name, false, ticket, ex.Message, new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid, ["memberDn"] = listed.DistinguishedName }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember"); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name, false,
+                    ticket, ex.Message,
+                    new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid,
+                        ["memberDn"] = listed.DistinguishedName });
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for GroupManagement_RemoveMember");
+            }
             if (sendAdminEmail)
             {
-                try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_RemoveMember", false, ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member"] = member }, ex.Message); } catch { }
+                try
+                {
+                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_RemoveMember", false, ticket,
+                        new Dictionary<string, string> { ["Group"] = group.Name, ["Member"] = member }, ex.Message);
+                }
+                catch
+                {
+                }
             }
             return new BulkRowOutcome(listed.DisplayName, false, ex.Message);
         }
@@ -914,12 +1017,25 @@
         if (manager is null)
         {
             // kd-92: a group that names no manager is not a failure - one Information line, no audit row.
-            if (lookupError is null && string.IsNullOrWhiteSpace(group.ManagedBy)) { Logger.LogInformation("Group {Group} names no manager (managedBy is empty); no change summary was sent for {Action}.", group.Name, action); return; }
+            if (lookupError is null && string.IsNullOrWhiteSpace(group.ManagedBy))
+            {
+                Logger.LogInformation("Group {Group} names no manager (managedBy is empty); no change summary was sent for {Action}.",
+                    group.Name, action);
+                return;
+            }
             var why = lookupError is not null
                 ? $"Could not resolve the group's manager: {lookupError}"
                 : "The group's managedBy does not resolve to an object with a mailbox, so there is no recipient for the change summary.";
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, $"{action}_ManagerNotNotified", "GroupManagement", group.Name, false, ticket, why, new Dictionary<string, object?> { ["managedBy"] = group.ManagedBy, ["change"] = summary }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the manager-notification gap on {Group}", group.Name); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, $"{action}_ManagerNotNotified", "GroupManagement", group.Name, false,
+                    ticket, why, new Dictionary<string, object?> { ["managedBy"] = group.ManagedBy, ["change"] = summary });
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for the manager-notification gap on {Group}", group.Name);
+            }
             return;
         }
 
@@ -930,7 +1046,17 @@
 
             if (!dispatch.AnyDelivered)
             {
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, $"{action}_ManagerNotNotified", "GroupManagement", group.Name, false, ticket, $"Sending the change summary to {manager.Email} failed: {dispatch.FirstError ?? "no recipient accepted it"}.", new Dictionary<string, object?> { ["managedBy"] = group.ManagedBy, ["change"] = summary }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the manager-notification gap on {Group}", group.Name); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, $"{action}_ManagerNotNotified", "GroupManagement", group.Name,
+                        false, ticket,
+                        $"Sending the change summary to {manager.Email} failed: {dispatch.FirstError ?? "no recipient accepted it"}.",
+                        new Dictionary<string, object?> { ["managedBy"] = group.ManagedBy, ["change"] = summary });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for the manager-notification gap on {Group}", group.Name);
+                }
             }
         }
         catch (Exception ex)
@@ -951,7 +1077,14 @@
             extra["mutationAttempted"] = false;
         }
 
-        try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "GroupManagement", group.Name, success, ticket, errorDetail, extra); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "GroupManagement", group.Name, success, ticket, errorDetail, extra);
+        }
+        catch (Exception auditEx)
+        {
+            Logger.LogError(auditEx, "Audit failed for {Action}", action);
+        }
     }
 
     /// <summary>
@@ -1023,7 +1156,18 @@
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             AuditBatch(action, group, ticket, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(), ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(), ["Members"] = string.Join("; ", summary.MemberLines) }, summary.ErrorDetail); } catch (Exception emailEx) { Logger.LogError(emailEx, "Admin notification failed for {Action}", action); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, ticket,
+                    new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Members"] = string.Join("; ", summary.MemberLines) },
+                    summary.ErrorDetail);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+            }
 
             // A25: ONE message for the whole batch, listing what changed - not one per
             // member. The owner ruling is explicit that members are not emailed and the
@@ -1177,7 +1321,18 @@
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             AuditBatch(action, group, ticket, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(), ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(), ["Members"] = string.Join("; ", summary.MemberLines) }, summary.ErrorDetail); } catch (Exception emailEx) { Logger.LogError(emailEx, "Admin notification failed for {Action}", action); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, ticket,
+                    new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Members"] = string.Join("; ", summary.MemberLines) },
+                    summary.ErrorDetail);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+            }
 
             // A25: ONE message for the whole batch, listing what changed - not one per
             // member. The owner ruling is explicit that members are not emailed and the

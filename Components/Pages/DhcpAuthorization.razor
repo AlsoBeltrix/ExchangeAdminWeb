@@ -310,7 +310,16 @@
             if (!ticketValidation.IsValid)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = $"Ticket validation failed: {ticketValidation.Message}" };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false, ticket, $"Ticket validation failed: {ticketValidation.Message}", new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP authorize ticket validation"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
+                        ticket, $"Ticket validation failed: {ticketValidation.Message}",
+                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for DHCP authorize ticket validation");
+                }
                 return;
             }
 
@@ -319,7 +328,15 @@
             if (!authCheck.Succeeded)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false, ticket, "Authorization denied"); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP authorize auth denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
+                        ticket, "Authorization denied");
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for DHCP authorize auth denial");
+                }
                 return;
             }
 
@@ -365,8 +382,23 @@
         catch (Exception ex)
         {
             operationResult = new DhcpOperationResult { Success = false, Message = ex.Message };
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false, ticket, ex.Message); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP authorize"); }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Authorize", false, ticket, new Dictionary<string, string> { ["DNS Name"] = dns, ["IP Address"] = ip }, ex.Message); } catch { }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false, ticket,
+                    ex.Message);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for DHCP authorize");
+            }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Authorize", false, ticket,
+                    new Dictionary<string, string> { ["DNS Name"] = dns, ["IP Address"] = ip }, ex.Message);
+            }
+            catch
+            {
+            }
         }
         finally
         {
@@ -400,7 +432,16 @@
                 operationResult = new DhcpOperationResult { Success = false, Message = missing };
                 // kd-49: the ticket as submitted, not an empty string - a row that drops it cannot say what
                 // was sent - and the aud-a28 refusal fields, so this is told apart from a write that failed.
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization", $"{server.DnsName} ({server.IpAddress})", false, ticket, "Ticket number not provided", new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP deauthorize missing ticket"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                        $"{server.DnsName} ({server.IpAddress})", false, ticket, "Ticket number not provided",
+                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for DHCP deauthorize missing ticket");
+                }
                 return;
             }
 
@@ -408,7 +449,16 @@
             if (!ticketValidation.IsValid)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = $"Ticket validation failed: {ticketValidation.Message}" };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization", $"{server.DnsName} ({server.IpAddress})", false, ticket, $"Ticket validation failed: {ticketValidation.Message}", new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false }); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP deauthorize ticket validation"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                        $"{server.DnsName} ({server.IpAddress})", false, ticket, $"Ticket validation failed: {ticketValidation.Message}",
+                        new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for DHCP deauthorize ticket validation");
+                }
                 return;
             }
 
@@ -417,7 +467,15 @@
             if (!authCheck.Succeeded)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization", $"{server.DnsName} ({server.IpAddress})", false, ticket, "Authorization denied"); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP deauthorize auth denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                        $"{server.DnsName} ({server.IpAddress})", false, ticket, "Authorization denied");
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for DHCP deauthorize auth denial");
+                }
                 return;
             }
 
@@ -456,8 +514,23 @@
         catch (Exception ex)
         {
             operationResult = new DhcpOperationResult { Success = false, Message = ex.Message };
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization", $"{server.DnsName} ({server.IpAddress})", false, ticket, ex.Message); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP deauthorize"); }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Deauthorize", false, ticket, new Dictionary<string, string> { ["DNS Name"] = server.DnsName, ["IP Address"] = server.IpAddress }, ex.Message); } catch { }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                    $"{server.DnsName} ({server.IpAddress})", false, ticket, ex.Message);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for DHCP deauthorize");
+            }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Deauthorize", false, ticket,
+                    new Dictionary<string, string> { ["DNS Name"] = server.DnsName, ["IP Address"] = server.IpAddress }, ex.Message);
+            }
+            catch
+            {
+            }
         }
         finally
         {

@@ -370,7 +370,12 @@
         var fullAccess = grantFullAccess;
         var sendAs = grantSendAs;
         var autoMap = autoMapping;
-        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal, () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>())}", target, user, string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>()), false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)), Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the target is checked - the re-authorization, the ticket - is the change's own Failed row, nothing attempted
+        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogMailboxPermission(currentUser, clientIpAddress,
+                $"{(isAdd ? "Add" : "Remove")}{string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>())}",
+                target, user, string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>()),
+                false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
+            Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the target is checked - the re-authorization, the ticket - is the change's own Failed row, nothing attempted
         isLoading = true;
         result = null;
         await Task.Yield();
@@ -407,7 +412,8 @@
             // Office, so a shared or borrowed id would let a grant in one module authorise the others.
             // Read here: this check runs before the authorization re-check that creates `authState`,
             // and the servicer decision must be made against the current token wherever it is asked.
-            using var directoryRead = DirectoryReadOperation.Begin(); var validationAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the target check and the self-grant check share one directory-read credential fetch
+            using var directoryRead = DirectoryReadOperation.Begin();
+            var validationAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the target check and the self-grant check share one directory-read credential fetch
             var validation = await Validator.ValidateTargetMailboxAsync(target, validationAuthState.User, ServicerModuleId);
             servicedNote = validation.ServicedNote;
             var validationError = validation.Error;
@@ -425,7 +431,8 @@
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogWarning(ex, "Failed to write audit for protected-target denial on {Target}", target); result = PermissionResult.Fail(validationError + " " + SelfGrantRefusalRecord.AuditRowNotWritten);
+                    Logger.LogWarning(ex, "Failed to write audit for protected-target denial on {Target}", target);
+                    result = PermissionResult.Fail(validationError + " " + SelfGrantRefusalRecord.AuditRowNotWritten);
                 }
                 return;
             }
@@ -460,10 +467,27 @@
                     return;
                 }
             }
-            var step = PermissionChangeFailure.BeforeTheWrite; var changePermType = string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>()); string Refused(string refusal) => SelfGrantRefusalRecord.Banner(refusal, () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{changePermType}", target, user, changePermType, false, ticket, errorDetail: refusal, extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox)), Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // aud-a53: the stage a throw in the try below came from; aud-a70 (5): a refusal before the write is recorded, as a throw before it is
+            var step = PermissionChangeFailure.BeforeTheWrite;
+            var changePermType = string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>());
+            string Refused(string refusal) => SelfGrantRefusalRecord.Banner(refusal,
+                () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{changePermType}", target,
+                    user, changePermType, false, ticket, errorDetail: refusal,
+                    extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote),
+                        validation.Mailbox)),
+                Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // aud-a53: the stage a throw in the try below came from; aud-a70 (5): a refusal before the write is recorded, as a throw before it is
             try
             {
-                string location; try { location = await MailboxService.GetMailboxLocationAsync(validation.Mailbox, activity.CancellationToken); } catch (Exception locationEx) when (!PermissionChangeFailure.CancelledBeforeItWasSent(locationEx, step, activity.CancellationToken)) { result = PermissionResult.Fail(Refused(ExchangeServiceBase.LocationReadFailure(target, locationEx))); return; } // aud-a23o: a failed location read is refused as such, before any write; it reached the catch below, "Operation may have succeeded but audit logging failed"; aud-a70 (5): and recorded; kd-81: the activity's token reaches its on-premises credential fetch (kd-37's seam), and the operator's cancel there goes to the cancel catch below
+                string location;
+                try
+                {
+                    location = await MailboxService.GetMailboxLocationAsync(validation.Mailbox, activity.CancellationToken);
+                }
+                catch (Exception locationEx) when (!PermissionChangeFailure.CancelledBeforeItWasSent(locationEx, step,
+                    activity.CancellationToken))
+                {
+                    result = PermissionResult.Fail(Refused(ExchangeServiceBase.LocationReadFailure(target, locationEx)));
+                    return;
+                } // aud-a23o: a failed location read is refused as such, before any write; it reached the catch below, "Operation may have succeeded but audit logging failed"; aud-a70 (5): and recorded; kd-81: the activity's token reaches its on-premises credential fetch (kd-37's seam), and the operator's cancel there goes to the cancel catch below
                 if (location == "Unknown")
                 {
                     result = PermissionResult.Fail(Refused($"Could not determine mailbox location for {target}. No cloud mailbox, on-prem mailbox, or on-prem remote mailbox was found. Nothing was written."));
@@ -508,12 +532,18 @@
                     opResult.Success, ticket,
                     autoMapping: isAdd && fullAccess ? autoMap : null,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), validation.Mailbox)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
+                    extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
 
                 // Send admin notification
                 try { await Email.SendAdminNotificationAsync(
                     currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user, permType,
-                    opResult.Success, ticket, opResult.Success ? null : opResult.Message); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target); }
+                    opResult.Success, ticket, opResult.Success ? null : opResult.Message);
+                }
+                catch (Exception notifyEx)
+                {
+                    Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target);
+                }
 
                 // A23: notify on what ACTUALLY applied, not on overall success - a partial
                 // grant (FullAccess applied, SendAs failed) told the affected user nothing.
@@ -521,8 +551,24 @@
                 if (applied.Count > 0)
                 {
                     var notifyPerm = string.Join("+", applied);
-                    try { await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isAdd); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The notification to {User} of the change on {Target} could not be sent; the change stands", user, target); }
-                    try { await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isAdd); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The notification to the owner of {Target} could not be sent; the change stands", target); }
+                    try
+                    {
+                        await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isAdd);
+                    }
+                    catch (Exception notifyEx)
+                    {
+                        Logger.LogWarning(notifyEx,
+                            "The notification to {User} of the change on {Target} could not be sent; the change stands", user, target);
+                    }
+                    try
+                    {
+                        await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isAdd);
+                    }
+                    catch (Exception notifyEx)
+                    {
+                        Logger.LogWarning(notifyEx, "The notification to the owner of {Target} could not be sent; the change stands",
+                            target);
+                    }
                 }
 
                 result = SelfGrantRefusalRecord.Said(opResult, rowWritten);
@@ -535,14 +581,50 @@
                 // call) - so it is filed as kd-59 files ExecuteOnPrem's: Cancelled, in the app's phrase for a cancel (kd-57), nothing
                 // written, and no notification, as for any write never sent. Every other throw, a cancellation the operator did not
                 // ask for included, is the catch below.
-                var cancelled = SelfGrantRefusalRecord.Banner(PermissionChangeFailure.CancelledBeforeTheWrite, () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{changePermType}", target, user, changePermType, false, ticket, errorDetail: PermissionChangeFailure.CancelledBeforeTheWrite, extra: AuditService.FiledCancelled(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox))), Logger, target, PermissionChangeFailure.CancelledSingleChangeRecord);
+                var cancelled = SelfGrantRefusalRecord.Banner(PermissionChangeFailure.CancelledBeforeTheWrite,
+                    () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{changePermType}", target,
+                        user, changePermType, false, ticket, errorDetail: PermissionChangeFailure.CancelledBeforeTheWrite,
+                        extra: AuditService.FiledCancelled(ValidatedMailbox.WithWrittenIdentity(
+                            ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox))),
+                    Logger, target, PermissionChangeFailure.CancelledSingleChangeRecord);
                 result = PermissionResult.Fail(cancelled);
-                try { activity.Complete(false, cancelled); } catch (Exception completeEx) { Logger.LogWarning(completeEx, "The progress of the change on {Target} could not be completed; the result stands", target); }
+                try
+                {
+                    activity.Complete(false, cancelled);
+                }
+                catch (Exception completeEx)
+                {
+                    Logger.LogWarning(completeEx, "The progress of the change on {Target} could not be completed; the result stands",
+                        target);
+                }
             }
             catch (Exception ex)
             {
-                step = PermissionChangeFailure.StageOf(step, ex); var failure = PermissionChangeFailure.Banner(step, ex); Logger.LogWarning(ex, "The permission change on {Target} failed at {Step}", target, step); var failedPermType = string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>()); // aud-a71: recorded as ExecuteOnPrem's catch records - a write that threw may have applied, so its row is filed Undetermined, a throw before or after it Failed (aud-a73), and a write the service says was never sent Failed, nothing written (aud-a76)
-                var failed = SelfGrantRefusalRecord.Banner(failure, () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{failedPermType}", target, user, failedPermType, false, ticket, errorDetail: failure, extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox), filedAs: PermissionChangeFailure.AuditResultOf(step)), Logger, target, SelfGrantRefusalRecord.FailedSingleChangeRecord); result = PermissionResult.Fail(failed); await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(PermissionChangeFailure.AuditResultOf(step), Email, currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{failedPermType}", target, user, failedPermType, ticket, failure, Logger); /* aud-a70 (15): administrators only - kd-44 reversed, owner 2026-10-27 */ try { activity.Complete(false, failed); } catch (Exception completeEx) { Logger.LogWarning(completeEx, "The progress of the change on {Target} could not be completed; the result stands", target); } // aud-a70 (9): a completion that throws no longer leaves the handler
+                step = PermissionChangeFailure.StageOf(step, ex);
+                var failure = PermissionChangeFailure.Banner(step, ex);
+                Logger.LogWarning(ex, "The permission change on {Target} failed at {Step}", target, step);
+                var failedPermType = string.Join("+",
+                    new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>()); // aud-a71: recorded as ExecuteOnPrem's catch records - a write that threw may have applied, so its row is filed Undetermined, a throw before or after it Failed (aud-a73), and a write the service says was never sent Failed, nothing written (aud-a76)
+                var failed = SelfGrantRefusalRecord.Banner(failure,
+                    () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{failedPermType}", target,
+                        user, failedPermType, false, ticket, errorDetail: failure,
+                        extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote),
+                            validation.Mailbox),
+                        filedAs: PermissionChangeFailure.AuditResultOf(step)),
+                    Logger, target, SelfGrantRefusalRecord.FailedSingleChangeRecord);
+                result = PermissionResult.Fail(failed);
+                await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(PermissionChangeFailure.AuditResultOf(step), Email,
+                    currentUser, clientIpAddress, $"{(isAdd ? "Add" : "Remove")}{failedPermType}", target, user, failedPermType, ticket,
+                    failure, Logger); /* aud-a70 (15): administrators only - kd-44 reversed, owner 2026-10-27 */
+                try
+                {
+                    activity.Complete(false, failed);
+                }
+                catch (Exception completeEx)
+                {
+                    Logger.LogWarning(completeEx, "The progress of the change on {Target} could not be completed; the result stands",
+                        target);
+                } // aud-a70 (9): a completion that throws no longer leaves the handler
             }
         }
         finally
@@ -582,7 +664,10 @@
         var isAdd = bulkIsAdd;
         var ticket = TicketPresence.Sanitize(bulkTicketNumber);
         var ipAddress = clientIpAddress;
-        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal, () => Audit.LogMailboxPermission(currentUser, ipAddress, isAdd ? "BulkAdd" : "BulkRemove", "Bulk", file.Name, "Multiple", false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)), Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the file is read is the run's own Failed row, nothing attempted
+        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogMailboxPermission(currentUser, ipAddress, isAdd ? "BulkAdd" : "BulkRemove", "Bulk", file.Name, "Multiple", false,
+                ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
+            Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the file is read is the run's own Failed row, nothing attempted
         isLoading = true;
         bulkResult = null;
         await Task.Yield();
@@ -641,7 +726,14 @@
             try { await Email.SendAdminNotificationAsync(
                 currentUser, ipAddress, action, "Bulk Operation", file.Name,
                 $"{bulk.TotalRows} rows", bulk.FailedCount == 0, ticket,
-                bulk.FailedCount > 0 ? $"{bulk.FailedCount} failures" : null); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The administrator notification for the CSV run on {File} could not be sent; the run stands", file.Name); result = PermissionResult.Fail(SelfGrantRefusalRecord.BulkNotificationNotSent(bulk.Summary)); }
+                bulk.FailedCount > 0 ? $"{bulk.FailedCount} failures" : null);
+            }
+            catch (Exception notifyEx)
+            {
+                Logger.LogWarning(notifyEx, "The administrator notification for the CSV run on {File} could not be sent; the run stands",
+                    file.Name);
+                result = PermissionResult.Fail(SelfGrantRefusalRecord.BulkNotificationNotSent(bulk.Summary));
+            }
         }
         catch (Exception ex)
         {
@@ -650,7 +742,14 @@
         finally
         {
             isLoading = false;
-            try { bulkActivity.Complete(completedBulk != null, completedBulk == null ? "The CSV run did not complete." : null); } catch (Exception completeEx) { Logger.LogWarning(completeEx, "The progress of the CSV run on {File} could not be completed; the run stands", file.Name); } // kd-39: the aud-a70 (9) guard on the bulk path - a completion that throws after every row was written no longer leaves the handler
+            try
+            {
+                bulkActivity.Complete(completedBulk != null, completedBulk == null ? "The CSV run did not complete." : null);
+            }
+            catch (Exception completeEx)
+            {
+                Logger.LogWarning(completeEx, "The progress of the CSV run on {File} could not be completed; the run stands", file.Name);
+            } // kd-39: the aud-a70 (9) guard on the bulk path - a completion that throws after every row was written no longer leaves the handler
         }
     }
 
@@ -702,7 +801,10 @@
                 (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem");
             if (!authCheck.Succeeded)
             {
-                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.OnPremNotAuthorized, () => Audit.LogMailboxPermission(currentUser, clientIpAddress, action, target, user, permType, false, ticket, errorDetail: SelfGrantRefusalRecord.OnPremNotAuthorized), Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
+                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.OnPremNotAuthorized,
+                    () => Audit.LogMailboxPermission(currentUser, clientIpAddress, action, target, user, permType, false, ticket,
+                        errorDetail: SelfGrantRefusalRecord.OnPremNotAuthorized),
+                    Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
 
@@ -711,7 +813,8 @@
             // pause: the earlier verdict may be arbitrarily stale, and the Constitution requires
             // the protection check immediately before the write regardless (pps-1). It also
             // produces the serviced note this path had no way to audit.
-            using var directoryRead = DirectoryReadOperation.Begin(); var onPremAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the re-checks share one directory-read credential fetch
+            using var directoryRead = DirectoryReadOperation.Begin();
+            var onPremAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the re-checks share one directory-read credential fetch
             var onPremValidation = await Validator.ValidateTargetMailboxAsync(
                 target, onPremAuthState.User, ServicerModuleId);
             if (onPremValidation.Error is not null)
@@ -722,7 +825,14 @@
                     false, ticket, errorDetail: denial), Logger, target, SelfGrantRefusalRecord.DenialRecord));
                 return;
             }
-            if (isAdd && await Validator.ValidateSelfGrantAsync(onPremAuthState.User, user) is { } selfGrantError) { result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.AtWrite(selfGrantError), () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"Add{permType}_SelfGrantAttemptAtWrite", target, user, permType, false, ticket, errorDetail: selfGrantError), Logger, target)); return; }
+            if (isAdd && await Validator.ValidateSelfGrantAsync(onPremAuthState.User, user) is { } selfGrantError)
+            {
+                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.AtWrite(selfGrantError),
+                    () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"Add{permType}_SelfGrantAttemptAtWrite", target, user,
+                        permType, false, ticket, errorDetail: selfGrantError),
+                    Logger, target));
+                return;
+            }
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote), onPremValidation.Mailbox);
             step = PermissionChangeFailure.TheWrite;
             var opResult = isAdd // kd-59, kd-58 A6: the activity's token, the one the navigation guard cancels, to every step before the write's first command - its credential fetch, the server's queue, the session's open and the connect
@@ -736,7 +846,9 @@
             {
                 var faSuccess = opResult.Success || applied.Contains("FullAccess");
                 rowsWritten &= SelfGrantRefusalRecord.Recorded(() => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"OnPrem_{actionVerb}FullAccess", target, user, "FullAccess",
-                    faSuccess, ticket, errorDetail: faSuccess ? null : opResult.Message, extra: onPremExtra, filedAs: PermissionChangeFailure.FiledAs(opResult, "FullAccess")), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged and the change's result stands; (14): an unconfirmed right's row is Undetermined
+                    faSuccess, ticket, errorDetail: faSuccess ? null : opResult.Message, extra: onPremExtra,
+                    filedAs: PermissionChangeFailure.FiledAs(opResult, "FullAccess")), Logger, target,
+                    SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged and the change's result stands; (14): an unconfirmed right's row is Undetermined
             }
             if (sendAs)
             {
@@ -748,14 +860,34 @@
             var isPartial = !opResult.Success && applied.Count > 0;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action, target, user, permType,
-                opResult.Success, ticket, opResult.Success ? null : opResult.Message); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target); }
+                opResult.Success, ticket, opResult.Success ? null : opResult.Message);
+            }
+            catch (Exception notifyEx)
+            {
+                Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target);
+            }
 
             if (opResult.Success || applied.Count > 0)
             {
                 var isGrant = isAdd;
                 var notifyPerm = string.Join("+", applied.Count > 0 ? applied : new[] { permType });
-                try { await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isGrant); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The notification to {User} of the change on {Target} could not be sent; the change stands", user, target); }
-                try { await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isGrant); } catch (Exception notifyEx) { Logger.LogWarning(notifyEx, "The notification to the owner of {Target} could not be sent; the change stands", target); }
+                try
+                {
+                    await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isGrant);
+                }
+                catch (Exception notifyEx)
+                {
+                    Logger.LogWarning(notifyEx, "The notification to {User} of the change on {Target} could not be sent; the change stands",
+                        user, target);
+                }
+                try
+                {
+                    await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isGrant);
+                }
+                catch (Exception notifyEx)
+                {
+                    Logger.LogWarning(notifyEx, "The notification to the owner of {Target} could not be sent; the change stands", target);
+                }
             }
 
             result = outcome = SelfGrantRefusalRecord.Said(opResult, rowsWritten);
@@ -771,15 +903,27 @@
         }
         catch (Exception ex)
         {
-            step = PermissionChangeFailure.StageOf(step, ex); var failure = PermissionChangeFailure.Banner(step, ex); Logger.LogWarning(ex, "The on-premises permission change on {Target} failed at {Step}", target, step); // aud-a76: a write the service says was never sent is the connection's failure - Failed, nothing written
+            step = PermissionChangeFailure.StageOf(step, ex);
+            var failure = PermissionChangeFailure.Banner(step, ex);
+            Logger.LogWarning(ex, "The on-premises permission change on {Target} failed at {Step}", target, step); // aud-a76: a write the service says was never sent is the connection's failure - Failed, nothing written
             result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(failure, () => Audit.LogMailboxPermission(
                 currentUser, clientIpAddress, action, target, user, permType,
-                false, ticket, errorDetail: failure, extra: onPremExtra, filedAs: PermissionChangeFailure.AuditResultOf(step)), Logger, target, SelfGrantRefusalRecord.FailedChangeRecord)); await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(PermissionChangeFailure.AuditResultOf(step), Email, currentUser, clientIpAddress, action, target, user, permType, ticket, failure, Logger); // aud-a70 (15): an Undetermined change tells the administrators, and only them (kd-44 reversed, owner 2026-10-27); aud-a75: a write that threw is filed Undetermined, a throw before or after it Failed (aud-a73); aud-a70 (4): with the identity written and the servicer note
+                false, ticket, errorDetail: failure, extra: onPremExtra, filedAs: PermissionChangeFailure.AuditResultOf(step)), Logger, target, SelfGrantRefusalRecord.FailedChangeRecord));
+                await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(PermissionChangeFailure.AuditResultOf(step), Email,
+                    currentUser, clientIpAddress, action, target, user, permType, ticket, failure, Logger); // aud-a70 (15): an Undetermined change tells the administrators, and only them (kd-44 reversed, owner 2026-10-27); aud-a75: a write that threw is filed Undetermined, a throw before or after it Failed (aud-a73); aud-a70 (4): with the identity written and the servicer note
         }
         finally
         {
             isLoading = false;
-            try { onPremActivity.Complete(outcome?.Success ?? false, outcome?.Message); } catch (Exception completeEx) { Logger.LogWarning(completeEx, "The progress of the on-premises change on {Target} could not be completed; the result stands", target); } // aud-a70 (9): nor here, ahead of the staged target's reset
+            try
+            {
+                onPremActivity.Complete(outcome?.Success ?? false, outcome?.Message);
+            }
+            catch (Exception completeEx)
+            {
+                Logger.LogWarning(completeEx,
+                    "The progress of the on-premises change on {Target} could not be completed; the result stands", target);
+            } // aud-a70 (9): nor here, ahead of the staged target's reset
             onPremTarget = null;
         }
     }

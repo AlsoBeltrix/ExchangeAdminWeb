@@ -387,7 +387,15 @@
             if (!authCheck.Succeeded)
             {
                 operationResult = new NamedLocationResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket, "Authorization denied"); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket,
+                        "Authorization denied");
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
+                }
                 return;
             }
 
@@ -429,7 +437,11 @@
             try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, result.Success, ticket, result.Success ? null : result.Message); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket, new Dictionary<string, string> { ["Location"] = auditTarget }, result.Success ? null : result.Message); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
+                    new Dictionary<string, string> { ["Location"] = auditTarget }, result.Success ? null : result.Message);
+            }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
 
             if (result.Success)
@@ -444,7 +456,14 @@
         {
             operationResult = new NamedLocationResult { Success = false, Message = ex.Message };
             Logger.LogError(ex, "Failed to save named location");
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket, ex.Message); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket, ex.Message);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for {Action}", action);
+            }
             try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket, new Dictionary<string, string> { ["Location"] = auditTarget }, ex.Message); } catch { }
         }
         finally
@@ -484,7 +503,15 @@
             if (!authCheck.Succeeded)
             {
                 operationResult = new NamedLocationResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket, "Authorization denied"); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for NamedLocations_Delete auth denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
+                        "Authorization denied");
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for NamedLocations_Delete auth denial");
+                }
                 return;
             }
 
@@ -503,7 +530,11 @@
             try { Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, result.Success, ticket, result.Success ? null : result.Message); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for NamedLocations delete"); }
 
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", result.Success, ticket, new Dictionary<string, string> { ["Location"] = target }, result.Success ? null : result.Message); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", result.Success, ticket,
+                    new Dictionary<string, string> { ["Location"] = target }, result.Success ? null : result.Message);
+            }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for NamedLocations delete"); }
 
             if (result.Success)
@@ -518,8 +549,23 @@
         {
             operationResult = new NamedLocationResult { Success = false, Message = ex.Message };
             Logger.LogError(ex, "Failed to delete named location {Id}", loc.Id);
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket, ex.Message); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for NamedLocations delete"); }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", false, ticket, new Dictionary<string, string> { ["Location"] = target }, ex.Message); } catch { }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
+                    ex.Message);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for NamedLocations delete");
+            }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", false, ticket,
+                    new Dictionary<string, string> { ["Location"] = target }, ex.Message);
+            }
+            catch
+            {
+            }
         }
         finally
         {
@@ -651,7 +697,11 @@
     /// </summary>
     private void AuditTicketRefusal(string action, string target, string ticket, string refusal)
     {
-        try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", target, false, ticket, refusal, new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false }); }
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", target, false, ticket, refusal,
+                new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+        }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} ticket refusal", action); }
     }
 

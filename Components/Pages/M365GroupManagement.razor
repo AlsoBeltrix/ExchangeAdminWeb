@@ -582,7 +582,15 @@
             if (!authCheck.Succeeded)
             {
                 operationResult = new M365GroupResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, "Authorization denied"); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket,
+                        "Authorization denied");
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
+                }
                 return;
             }
 
@@ -608,7 +616,11 @@
             try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket, result.Success ? null : result.Message); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket, new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
+                    new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message);
+            }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
 
             if (result.Success)
@@ -624,8 +636,23 @@
         {
             operationResult = new M365GroupResult { Success = false, Message = ex.Message };
             Logger.LogError(ex, "Failed to save M365 group");
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, ex.Message); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket, new Dictionary<string, string> { ["Group"] = target }, ex.Message); } catch (Exception emailEx) { Logger.LogError(emailEx, "Email failed for {Action}", action); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, ex.Message);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for {Action}", action);
+            }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket,
+                    new Dictionary<string, string> { ["Group"] = target }, ex.Message);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Email failed for {Action}", action);
+            }
         }
         finally
         {
@@ -659,7 +686,15 @@
             if (!authCheck.Succeeded)
             {
                 operationResult = new M365GroupResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false, ticket, "Authorization denied"); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365GroupManagement_Delete auth denial"); }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false,
+                        ticket, "Authorization denied");
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for M365GroupManagement_Delete auth denial");
+                }
                 return;
             }
 
@@ -681,7 +716,11 @@
             try { Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, result.Success, ticket, result.Success ? null : result.Message); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365 group delete"); }
 
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", result.Success, ticket, new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", result.Success, ticket,
+                    new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message);
+            }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for M365 group delete"); }
 
             if (result.Success)
@@ -702,8 +741,24 @@
         {
             operationResult = new M365GroupResult { Success = false, Message = ex.Message };
             Logger.LogError(ex, "Failed to delete M365 group {Id}", group.Id);
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false, ticket, ex.Message); } catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365 group delete"); }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", false, ticket, new Dictionary<string, string> { ["Group"] = target }, ex.Message); } catch (Exception emailEx) { Logger.LogError(emailEx, "Email failed for M365 group delete"); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false,
+                    ticket, ex.Message);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for M365 group delete");
+            }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", false, ticket,
+                    new Dictionary<string, string> { ["Group"] = target }, ex.Message);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Email failed for M365 group delete");
+            }
         }
         finally
         {
@@ -805,7 +860,12 @@
             try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket, result.Success ? null : result.Message, extra); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket, new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel }, result.Success ? null : result.Message); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
+                    new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel },
+                    result.Success ? null : result.Message);
+            }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
 
             if (result.Success)
@@ -851,7 +911,12 @@
             Logger.LogError(ex, "Failed {Action} for {Target}", action, target);
             try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, ex.Message); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket, new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel }, ex.Message); }
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket,
+                    new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel },
+                    ex.Message);
+            }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email failed for {Action}", action); }
         }
         finally
@@ -891,7 +956,11 @@
     /// </summary>
     private void AuditTicketRefusal(string action, string target, string ticket, string refusal)
     {
-        try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, refusal, new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false }); }
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, refusal,
+                new Dictionary<string, object?> { ["refusedAt"] = "TicketValidation", ["mutationAttempted"] = false });
+        }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} ticket refusal", action); }
     }
 

@@ -834,9 +834,35 @@
             Logger.LogWarning(ex, "Failed to refresh bulk job view on job change");
         }
     }
-    // kd-5: Cancel audited as Remove is, from the RENDERED row; kd-27: both re-check access first, the denial audited. One line each, so no line-keyed entry moves.
-    private async Task CancelJob(ExchangeAdminWeb.Services.Jobs.BulkJob job) { if (!await JobControlAllowedAsync("ConferenceRooms_CancelBulkJob", job)) return; var cancelled = false; string? error = "The job was not cancelled: it had already finished, or it no longer exists."; string? refusedAt = null; try { cancelled = BulkJobs.CancelJob(job.Id); if (cancelled) error = null; else refusedAt = "JobState"; } catch (Exception ex) { error = ex.Message; throw; } finally { AuditJobControl("ConferenceRooms_CancelBulkJob", job, cancelled, error, refusedAt); } }
-    private async Task<bool> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job) { if (await ReauthorizeAsync()) return true; AuditJobControl(action, job, success: false, "Authorization denied.", refusedAt: "Authorization"); return false; }
+    // kd-5: Cancel audited as Remove is, from the RENDERED row; kd-27: both re-check access first, the denial audited.
+    private async Task CancelJob(ExchangeAdminWeb.Services.Jobs.BulkJob job)
+    {
+        if (!await JobControlAllowedAsync("ConferenceRooms_CancelBulkJob", job)) return;
+        var cancelled = false;
+        string? error = "The job was not cancelled: it had already finished, or it no longer exists.";
+        string? refusedAt = null;
+        try
+        {
+            cancelled = BulkJobs.CancelJob(job.Id);
+            if (cancelled) error = null;
+            else refusedAt = "JobState";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            throw;
+        }
+        finally
+        {
+            AuditJobControl("ConferenceRooms_CancelBulkJob", job, cancelled, error, refusedAt);
+        }
+    }
+    private async Task<bool> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
+    {
+        if (await ReauthorizeAsync()) return true;
+        AuditJobControl(action, job, success: false, "Authorization denied.", refusedAt: "Authorization");
+        return false;
+    }
     // One expanded row at a time; clicking the open one closes it.
     private string? detailsJobId;
     private IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow> detailsRows =
@@ -980,7 +1006,23 @@
             };
         }
     }
-    private void AuditJobControl(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job, bool success, string? error, string? refusedAt = null) { try { Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target: job.Id, success: success, ticketNumber: job.Ticket ?? "", errorDetail: error, oldValues: new Dictionary<string, object?> { ["JobType"] = job.JobType, ["Status"] = job.Status.ToString(), ["SubmittedBy"] = job.SubmittedBy, ["SubmittedAtUtc"] = job.SubmittedAtUtc, ["TotalRows"] = job.TotalRows }, extra: refusedAt is null ? null : new Dictionary<string, object?> { ["refusedAt"] = refusedAt, ["mutationAttempted"] = false }); } catch (Exception ex) { Logger.LogError(ex, "Audit failed"); } }
+    private void AuditJobControl(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job, bool success, string? error,
+        string? refusedAt = null)
+    {
+        try
+        {
+            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target: job.Id, success: success,
+                ticketNumber: job.Ticket ?? "", errorDetail: error,
+                oldValues: new Dictionary<string, object?> { ["JobType"] = job.JobType, ["Status"] = job.Status.ToString(),
+                    ["SubmittedBy"] = job.SubmittedBy, ["SubmittedAtUtc"] = job.SubmittedAtUtc, ["TotalRows"] = job.TotalRows },
+                extra: refusedAt is null ? null : new Dictionary<string, object?> { ["refusedAt"] = refusedAt,
+                    ["mutationAttempted"] = false });
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Audit failed");
+        }
+    }
     private string JobDisplayStatus(ExchangeAdminWeb.Services.Jobs.BulkJob job)
         => BulkJobs.DisplayStatus(job, DateTime.UtcNow);
 
@@ -1804,12 +1846,34 @@
         }
         return true;
     }
-    private void AuditRefusal(string action, string target, string ticket, string refusal, string refusedAt) { try { Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal, extra: new Dictionary<string, object?> { ["refusedAt"] = refusedAt, ["mutationAttempted"] = false }); } catch (Exception ex) { Logger.LogError(ex, "Audit failed"); } } // kd-52/kd-29: a refusal before any write, the aud-a28 fields
+    private void AuditRefusal(string action, string target, string ticket, string refusal, string refusedAt)
+    {
+        try
+        {
+            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal,
+                extra: new Dictionary<string, object?> { ["refusedAt"] = refusedAt, ["mutationAttempted"] = false });
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Audit failed");
+        }
+    } // kd-52/kd-29: a refusal before any write, the aud-a28 fields
     private void AuditFinderAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false)
     {
-        try { var extra = ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed), attributesConfirmed), refusedAt); Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket, errorDetail: error, oldValues: oldValues, newValues: newValues, extra: cancelled ? AuditService.FiledCancelled(extra) : extra); } // kd-59: an operator's cancel is filed Cancelled (kd-57)
+        try
+        {
+            var extra = ConferenceRoomService.WithRefusal(
+                ConferenceRoomService.WithAttributesConfirmed(
+                    ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
+                        membershipConfirmed),
+                    attributesConfirmed),
+                refusedAt);
+            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
+                errorDetail: error, oldValues: oldValues, newValues: newValues,
+                extra: cancelled ? AuditService.FiledCancelled(extra) : extra);
+        } // kd-59: an operator's cancel is filed Cancelled (kd-57)
         catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
     }
 
@@ -1817,7 +1881,12 @@
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? refusedAt = null)
     {
-        try { Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetType", target, success, ticket, errorDetail: error, oldValues: oldValues, newValues: newValues, extra: ConferenceRoomService.WithRefusal(ValidatedMailbox.WithWrittenIdentity(null, room), refusedAt)); }
+        try
+        {
+            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetType", target, success, ticket,
+                errorDetail: error, oldValues: oldValues, newValues: newValues,
+                extra: ConferenceRoomService.WithRefusal(ValidatedMailbox.WithWrittenIdentity(null, room), refusedAt));
+        }
         catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
     }
 

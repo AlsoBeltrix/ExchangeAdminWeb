@@ -340,7 +340,7 @@ public sealed class ExchangeServiceBaseOnPremReadTests : IDisposable
             "Could not determine mailbox location for shared@contoso.test: Exchange Online could not be asked: the directory is busy. Nothing was written.",
             ExchangeServiceBase.LocationReadFailure("shared@contoso.test", new InvalidOperationException("Exchange Online could not be asked: the directory is busy.")));
 
-    // Pinned on the line, as ValidatedWriteCallSiteTests pins the same call: a failed location read is refused there, before
+    // Pinned on the statements, as ValidatedWriteCallSiteTests pins the same call: a failed location read is refused there, before
     // any write, through LocationReadFailure. It reached each page's catch, "Operation may have succeeded but audit logging
     // failed: ...". aud-a70 (5): the refusal goes through the page's Refused, which records it -
     // PermissionPagesSelfGrantTests.ARefusalBeforeTheWrite_IsRecordedAsFailed_NothingWasWritten drives it end to end. kd-81: the
@@ -351,7 +351,9 @@ public sealed class ExchangeServiceBaseOnPremReadTests : IDisposable
     [InlineData("MailboxPermissions.razor", "MailboxService")]
     public void APermissionsPage_RefusesALocationReadThatFailed_BeforeAnyWrite(string page, string service)
     {
-        var source = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", page));
+        // Read with every run of whitespace as one space, so the statements match however the page breaks its lines.
+        var source = Regex.Replace(
+            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", page)), @"\s+", " ");
 
         Assert.Matches(new Regex(
             $@"string location; try \{{ location = await {service}\.GetMailboxLocationAsync\(validation\.Mailbox, activity\.CancellationToken\); \}} "
