@@ -8,6 +8,26 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-11 - plan rows 3.7 and 3.8 merged (8acbc251): Graph client factory, credential builder; base 2.36.10
+
+On master, not pushed, not deployed. 3.8: all 13 `PSCredential` builders on `VaultCredential.ToPSCredential`; a
+white-space domain now gives the bare account name instead of a leading-backslash name (the only reachable change).
+3.7: `Services/GraphClientFactory.cs` serves 7 of 11 copies; each caller keeps its own refusal words. Not moved, with
+reasons in `.agents/review/graph-setup-survey.md`: Cloud Password Reset (five-minute client cache), True Last Logon
+cloud half and Defender for Endpoint Devices (Defender client, other audiences), `GraphOnPremisesSidSource` (shared
+setting, process-lifetime client). One wording change, ASSUMPTION accepted by the supervisor: Service Health, when its
+Secret ID is cleared after the page rendered, says "Service Health module is not configured..." (was "Service Health
+is not configured..."). OWNER QUESTION (not blocking): should the four modules that say "<Module> Graph credentials
+not available." for every cause name the cause as the other three do. 9125 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester not run.
+
+INCIDENT, for the owner: during the agent's guard-proof run (factory deliberately broken), a new Emergency Disable
+test went past the Graph step to the directory pre-state read with a made-up credential `CONTOSO\svc-disable` and a
+made-up target GUID. From the code that step is a read and nothing was written; what it returned was not captured. If
+this host is domain-joined, up to two failed logons for that non-existent account may show in the security log
+(2026-11-11, early morning). The test now uses a subclass whose runspace creation throws, so it cannot reach a
+directory again. Next: rows 3.9 and 3.10.
+
 ### 2026-11-11 - plan rows 3.2 and 3.5 merged (6a758c88): 14 refusal rows on the builder; base 2.36.9
 
 On master, not pushed, not deployed. 3.2: 24 hand-built refusal dictionaries found, 14 that were exactly the
