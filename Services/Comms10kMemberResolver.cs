@@ -1,5 +1,4 @@
 using System.Text;
-using ExchangeAdminWeb.Services.SelfServiceGroups;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -53,7 +52,7 @@ public static class Comms10kMemberResolver
     /// </summary>
     /// <remarks>
     /// A DN routinely contains commas, and can contain parentheses and backslashes. Every value
-    /// goes through <see cref="AdOwnershipFilter.EscapeLdapFilterValue"/>, which is what keeps a
+    /// goes through <see cref="ProtectedPrincipalService.EscapeLdapFilter"/>, which is what keeps a
     /// CN like <c>CN=Smith (Contractor),OU=...</c> from closing the clause early and silently
     /// corrupting the whole batch's filter.
     /// </remarks>
@@ -69,7 +68,7 @@ public static class Comms10kMemberResolver
             if (string.IsNullOrWhiteSpace(dn))
                 throw new ArgumentException("A batch must not contain a blank distinguished name.", nameof(batch));
 
-            sb.Append("(distinguishedName=").Append(AdOwnershipFilter.EscapeLdapFilterValue(dn)).Append(')');
+            sb.Append("(distinguishedName=").Append(ProtectedPrincipalService.EscapeLdapFilter(dn)).Append(')');
         }
         sb.Append(')');
         return sb.ToString();

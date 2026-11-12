@@ -1917,7 +1917,7 @@ public class ADAttributeEditorService
 
         try
         {
-            var filter = "(|" + string.Concat(wanted.Select(n => $"(lDAPDisplayName={EscapeLdapFilterValue(n)})")) + ")";
+            var filter = "(|" + string.Concat(wanted.Select(n => $"(lDAPDisplayName={ProtectedPrincipalService.EscapeLdapFilter(n)})")) + ")";
             ps.AddCommand("Get-ADObject")
               .AddParameter("SearchBase", schemaContext)
               .AddParameter("LDAPFilter", filter)
@@ -1957,10 +1957,6 @@ public class ADAttributeEditorService
 
         return syntaxes;
     }
-
-    // RFC 4515: the characters a filter value must escape.
-    private static string EscapeLdapFilterValue(string value) =>
-        value.Replace("\\", "\\5c").Replace("*", "\\2a").Replace("(", "\\28").Replace(")", "\\29").Replace("\0", "\\00");
 
     private static string? TextOf(object? value) =>
         (value is PSObject wrapped ? wrapped.BaseObject : value)?.ToString() is { Length: > 0 } text ? text : null;

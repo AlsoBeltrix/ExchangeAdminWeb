@@ -190,7 +190,7 @@ $dcs | ForEach-Object -ThrottleLimit $Throttle -Parallel {
     /// </remarks>
     internal static string BuildIdentityFilter(string samOrUpn)
     {
-        var escaped = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(samOrUpn.Trim());
+        var escaped = ProtectedPrincipalService.EscapeLdapFilter(samOrUpn.Trim());
 
         return $"(&(objectCategory=person)(objectClass=user)"
              + $"(|(userPrincipalName={escaped})(sAMAccountName={escaped})))";

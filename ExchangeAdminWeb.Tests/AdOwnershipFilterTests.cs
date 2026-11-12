@@ -10,23 +10,6 @@ namespace ExchangeAdminWeb.Tests;
 /// </summary>
 public class AdOwnershipFilterTests
 {
-    [Theory]
-    [InlineData("plain", "plain")]
-    [InlineData("a*b", "a\\2ab")]
-    [InlineData("a(b)c", "a\\28b\\29c")]
-    [InlineData("a\\b", "a\\5cb")]
-    [InlineData("CN=Foo (Bar)*,OU=x", "CN=Foo \\28Bar\\29\\2a,OU=x")]
-    public void EscapeLdapFilterValue_escapes_all_metacharacters(string input, string expected)
-    {
-        Assert.Equal(expected, AdOwnershipFilter.EscapeLdapFilterValue(input));
-    }
-
-    [Fact]
-    public void EscapeLdapFilterValue_escapes_null_char()
-    {
-        Assert.Equal("a\\00b", AdOwnershipFilter.EscapeLdapFilterValue("a\0b"));
-    }
-
     [Fact]
     public void BuildOwnedGroupsFilter_covers_both_owner_attributes()
     {

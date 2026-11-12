@@ -122,7 +122,7 @@ public class GroupManagementService
             var credential = VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain);
             // The term is a value in an LDAP filter, escaped: it is matched as typed, and a * in it is
             // a character, not a wildcard.
-            var escaped = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(searchTerm);
+            var escaped = ProtectedPrincipalService.EscapeLdapFilter(searchTerm);
 
             // Search the whole forest via the global catalog, never just the credential's home
             // domain: without -Server the same filter silently returns one domain's groups and
@@ -1031,8 +1031,8 @@ public class GroupManagementService
     /// </summary>
     internal static string BuildCycleProbeFilter(string targetGroupDn, string candidateDn)
     {
-        var targetEsc = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(targetGroupDn);
-        var candidateEsc = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(candidateDn);
+        var targetEsc = ProtectedPrincipalService.EscapeLdapFilter(targetGroupDn);
+        var candidateEsc = ProtectedPrincipalService.EscapeLdapFilter(candidateDn);
         return $"(&(distinguishedName={targetEsc})(memberOf:1.2.840.113556.1.4.1941:={candidateEsc}))";
     }
 
@@ -1050,8 +1050,8 @@ public class GroupManagementService
     /// </summary>
     internal static string BuildDirectMembershipFilter(string groupDn, string memberDn)
     {
-        var groupEsc = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(groupDn);
-        var memberEsc = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(memberDn);
+        var groupEsc = ProtectedPrincipalService.EscapeLdapFilter(groupDn);
+        var memberEsc = ProtectedPrincipalService.EscapeLdapFilter(memberDn);
         return $"(&(distinguishedName={groupEsc})(member={memberEsc}))";
     }
 
@@ -1204,7 +1204,7 @@ public class GroupManagementService
         }
         else
         {
-            var m = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(memberIdentity.Trim());
+            var m = ProtectedPrincipalService.EscapeLdapFilter(memberIdentity.Trim());
             var filter = "(|" +
                 $"(&(objectCategory=person)(objectClass=user)(|(userPrincipalName={m})(mail={m})(sAMAccountName={m})))" +
                 $"(&(objectCategory=group)(|(name={m})(sAMAccountName={m})(mail={m})))" +
@@ -1452,7 +1452,7 @@ public class GroupManagementService
 
         foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var esc = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(candidate);
+            var esc = ProtectedPrincipalService.EscapeLdapFilter(candidate);
             // Clear first, so HadErrors below reports THIS read and not, say, a failed forest
             // lookup left in the shared stream - which would otherwise skip every candidate and
             // fail a resolution the local domain could have answered (the lst-3 lesson).
@@ -1544,7 +1544,7 @@ public class GroupManagementService
 
         foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var escaped = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(candidate);
+            var escaped = ProtectedPrincipalService.EscapeLdapFilter(candidate);
             ps.AddCommand("Get-ADGroup")
               .AddParameter("LDAPFilter", $"(|(sAMAccountName={escaped})(name={escaped})(mail={escaped}))")
               .AddParameter("Credential", credential)

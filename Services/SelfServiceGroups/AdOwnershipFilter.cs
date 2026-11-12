@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace ExchangeAdminWeb.Services.SelfServiceGroups;
 
 /// <summary>
@@ -16,30 +14,6 @@ namespace ExchangeAdminWeb.Services.SelfServiceGroups;
 public static class AdOwnershipFilter
 {
     /// <summary>
-    /// Escapes a value for use inside an RFC 4515 LDAP search filter. Escapes the five special
-    /// characters ( ) * \ NUL as \XX hex, per the spec, so a DN carrying parentheses or other
-    /// metacharacters cannot alter the filter's structure.
-    /// </summary>
-    public static string EscapeLdapFilterValue(string value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        var sb = new StringBuilder(value.Length);
-        foreach (var c in value)
-        {
-            switch (c)
-            {
-                case '\\': sb.Append("\\5c"); break;
-                case '*': sb.Append("\\2a"); break;
-                case '(': sb.Append("\\28"); break;
-                case ')': sb.Append("\\29"); break;
-                case '\0': sb.Append("\\00"); break;
-                default: sb.Append(c); break;
-            }
-        }
-        return sb.ToString();
-    }
-
-    /// <summary>
     /// Builds the LDAP filter selecting groups where the given caller DN is the managedBy owner OR a
     /// listed co-manager. The DN is LDAP-escaped; the result is a complete, structurally-fixed
     /// filter safe to pass to Get-ADGroup -LDAPFilter.
@@ -50,7 +24,7 @@ public static class AdOwnershipFilter
         if (string.IsNullOrWhiteSpace(callerDistinguishedName))
             throw new ArgumentException("Caller distinguished name is required.", nameof(callerDistinguishedName));
 
-        var dn = EscapeLdapFilterValue(callerDistinguishedName);
+        var dn = ProtectedPrincipalService.EscapeLdapFilter(callerDistinguishedName);
         // objectCategory=group bounds the result to groups; the OR covers single-owner (managedBy)
         // and Exchange multi-owner (msExchCoManagedByLink) linkage.
         return $"(&(objectCategory=group)(|(managedBy={dn})(msExchCoManagedByLink={dn})))";
@@ -69,7 +43,7 @@ public static class AdOwnershipFilter
         if (string.IsNullOrWhiteSpace(groupName))
             throw new ArgumentException("Group name is required.", nameof(groupName));
 
-        var n = EscapeLdapFilterValue(groupName);
+        var n = ProtectedPrincipalService.EscapeLdapFilter(groupName);
         // Exact match on either identifier the user is likely to type; no wildcards are emitted, so a
         // metacharacter in the input cannot broaden the search (codex F11).
         return $"(&(objectCategory=group)(|(name={n})(sAMAccountName={n})))";
@@ -91,7 +65,7 @@ public static class AdOwnershipFilter
         if (string.IsNullOrWhiteSpace(memberIdentity))
             throw new ArgumentException("Member identity is required.", nameof(memberIdentity));
 
-        var m = EscapeLdapFilterValue(memberIdentity);
+        var m = ProtectedPrincipalService.EscapeLdapFilter(memberIdentity);
         // objectCategory=person restricts to users (USER-ONLY members, codex F7); exact match on the
         // three identifiers a user is likely to type, no wildcards emitted.
         return $"(&(objectCategory=person)(objectClass=user)(|(userPrincipalName={m})(mail={m})(sAMAccountName={m})))";
@@ -109,7 +83,7 @@ public static class AdOwnershipFilter
         if (string.IsNullOrWhiteSpace(memberIdentity))
             throw new ArgumentException("Member identity is required.", nameof(memberIdentity));
 
-        var m = EscapeLdapFilterValue(memberIdentity);
+        var m = ProtectedPrincipalService.EscapeLdapFilter(memberIdentity);
         return $"(&(objectCategory=group)(|(name={m})(sAMAccountName={m})(mail={m})))";
     }
 }

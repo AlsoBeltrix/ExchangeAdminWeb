@@ -126,7 +126,7 @@ public static class BulkIdentityList
 
     /// <summary>
     /// The OR filter for one chunk. Every value is RFC 4515-escaped through
-    /// <see cref="AdOwnershipFilter.EscapeLdapFilterValue"/>, so a metacharacter in a pasted
+    /// <see cref="ProtectedPrincipalService.EscapeLdapFilter"/>, so a metacharacter in a pasted
     /// line cannot alter the filter. The user clause mirrors
     /// <see cref="AdOwnershipFilter.BuildUserByIdentityFilter"/>; the group clause (name,
     /// sAMAccountName, mail) is emitted only when <paramref name="allowGroups"/> is true and
@@ -140,7 +140,7 @@ public static class BulkIdentityList
         var sb = new System.Text.StringBuilder("(|");
         foreach (var line in chunk)
         {
-            var v = AdOwnershipFilter.EscapeLdapFilterValue(line.Text);
+            var v = ProtectedPrincipalService.EscapeLdapFilter(line.Text);
             sb.Append("(&(objectCategory=person)(objectClass=user)(|(userPrincipalName=").Append(v)
               .Append(")(mail=").Append(v)
               .Append(")(sAMAccountName=").Append(v).Append(")))");

@@ -495,7 +495,7 @@
                                         <span class="badge @(status == "Running" ? "bg-info" : status == "Stalled" ? "bg-warning text-dark" : "bg-secondary")">@status</span>
                                         @if (status == "Queued") { <span class="text-muted"><small> (position @(activeJobs.Where(j => j.Status == ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued).ToList().IndexOf(job) + 1))</small></span> }
                                     </td>
-                                    <td class="text-nowrap"><small>@LocalTime(job.SubmittedAtUtc)</small></td>
+                                    <td class="text-nowrap"><small>@ServerLocalTime.ToMinute(job.SubmittedAtUtc)</small></td>
                                     @* An active job has no finish time; its heartbeat age is the useful signal
                                        there, and it is what the Stalled classification is derived from. *@
                                     <td class="text-nowrap"><small class="text-muted">@HeartbeatAge(job)</small></td>
@@ -524,7 +524,7 @@
                                             }
                                             <div class="mb-2">
                                                 <small class="text-muted">
-                                                    Submitted @LocalTime(job.SubmittedAtUtc)
+                                                    Submitted @ServerLocalTime.ToMinute(job.SubmittedAtUtc)
                                                     by @(job.SubmittedByDisplay ?? job.SubmittedBy)
                                                     from @job.SubmittedIp
                                                     @if (!string.IsNullOrWhiteSpace(job.Ticket)) { <text>&mdash; ticket @job.Ticket</text> }
@@ -561,8 +561,8 @@
                                     <td><small>@(job.SubmittedByDisplay ?? job.SubmittedBy)</small></td>
                                     <td><small>@job.Ticket</small></td>
                                     <td><span class="badge @(job.Status == ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0 ? "bg-success" : job.Status == ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Completed ? "bg-warning text-dark" : "bg-secondary")">@job.Status</span></td>
-                                    <td class="text-nowrap"><small>@LocalTime(job.SubmittedAtUtc)</small></td>
-                                    <td class="text-nowrap"><small>@LocalTime(job.FinishedAtUtc)</small></td>
+                                    <td class="text-nowrap"><small>@ServerLocalTime.ToMinute(job.SubmittedAtUtc)</small></td>
+                                    <td class="text-nowrap"><small>@ServerLocalTime.ToMinute(job.FinishedAtUtc)</small></td>
                                     <td><small>@job.ProcessedRows / @job.TotalRows</small></td>
                                     <td><small class="text-success">@job.SuccessCount</small></td>
                                     <td><small class="text-warning">@job.PartialCount</small></td>
@@ -589,7 +589,7 @@
                                             }
                                             <div class="mb-2">
                                                 <small class="text-muted">
-                                                    Submitted @LocalTime(job.SubmittedAtUtc)
+                                                    Submitted @ServerLocalTime.ToMinute(job.SubmittedAtUtc)
                                                     by @(job.SubmittedByDisplay ?? job.SubmittedBy)
                                                     from @job.SubmittedIp
                                                     @if (!string.IsNullOrWhiteSpace(job.Ticket)) { <text>&mdash; ticket @job.Ticket</text> }
@@ -909,11 +909,6 @@
         detailsRows = BulkJobs.GetRows(jobId);
         activity.Complete(true, "The job's rows are loaded.");
     }
-
-    // Server-local, matching MessageTraceReports.razor. Times are rendered in the SERVER's zone
-    // everywhere in this app; that is pre-existing and not this change's scope.
-    private static string LocalTime(DateTime? utc)
-        => utc is null ? "" : utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
     // An active job has no finish time. Heartbeat age is the signal the Stalled classification is
     // derived from, so it is more useful in that column than an empty cell.

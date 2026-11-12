@@ -2655,7 +2655,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return ($"The forest's global catalog could not be resolved ({catalogError}), so the on-prem group for room list '{roomListName}' cannot be looked up across the forest. Refusing rather than searching one domain.", null, null);
 
         step = "searching the forest's global catalog for the list's group";
-        var escaped = SelfServiceGroups.AdOwnershipFilter.EscapeLdapFilterValue(address);
+        var escaped = ProtectedPrincipalService.EscapeLdapFilter(address);
         ps.AddCommand("Get-ADGroup")
           .AddParameter("LDAPFilter", $"(mail={escaped})")
           .AddParameter("Server", catalog)
