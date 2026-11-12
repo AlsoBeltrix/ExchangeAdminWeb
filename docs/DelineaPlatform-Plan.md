@@ -33,8 +33,10 @@ and new vaults number secrets differently, so dev and prod cannot point at diffe
 the same time. The plan handles this with an optional second ID per secret setting, used only when the instance is on
 the Platform (see decision 1).
 
-**What it costs.** One small slice: one class, the settings, the installer, the test tool, the README. No module
-changes its behaviour.
+**What it costs.** Two slices. First, one shared place that answers "which secret ID does this module use on this
+instance" - today five places read a module secret ID on their own. Second, the new login in the one class that
+talks to the vault, plus the settings, both set-up scripts, the test tool and the README. No module changes what it
+does.
 
 **Biggest risk.** A wrong setting leaves an instance unable to read any secret, so every module that needs one
 refuses. Nothing is written anywhere when that happens, and removing the three lines puts it back.
@@ -71,14 +73,16 @@ that have not moved, and no address or tenant name in source.
   `GET {Delinea:SecretServerUrl}/api/v2/secrets/{id}` with the bearer token.
 - A3. The token is cached and renewed five minutes before expiry as today; a failed login reloads the stored
   credential and retries once as today.
-- A4. A secret is read by field name as today; if the response carries no usable field names the read fails with a
-  plain message, never a partial credential.
+- A4. A secret field is found by its display name as today; when a Platform response carries no display name for an
+  item, by its `slug` compared ignoring case, spaces and hyphens ("Tenant ID" matches `tenant-id`). A field that
+  cannot be found fails the read with a plain message, never a partial credential.
 - A5. `Delinea:PlatformTokenUrl` set without `Delinea:SecretServerUrl`, or not an absolute https address, stops
   start-up with a message naming the setting.
 - A6. No secret, token or response body appears in any log, trace or exception message (Constitution).
 - A7. If decision 1 is taken as recommended: on a Platform instance a module with no Platform secret ID is treated
   as not configured (its usual refusal), never read with the old ID.
-- A8. The installer and `tools/test-delinea.ps1` support both logins and `-PlanOnly` where they act.
+- A8. `tools/Install-ExchangeAdminWeb.ps1`, `deploy.ps1`, `appsettings.json.sample` and `tools/test-delinea.ps1` know the new settings; `-PlanOnly` where they act; PSScriptAnalyzer and Pester pass.
+- A9. Every reader of a module secret ID goes through the one resolver (today: `ModuleCredentialService`, `GraphClientFactory`, `CloudPasswordResetService` twice, `CloudSignInService`, `DefenderEndpointDeviceService`, `Comms10kService`, `DhcpAuthorizationService`; the slice re-greps for more). Behaviour on the old vault is unchanged.
 
 ## 4. Failure behaviour
 
@@ -96,17 +100,22 @@ until the old vault is switched off.
   private request builders; everything else (cache, retry, parsing, trace steps) shared. No interface, no new class.
 - Settings: `Delinea:PlatformTokenUrl` (new), `Delinea:SecretServerUrl` and `Delinea:CredentialTarget` (existing;
   the vault team's guide stores the credential as `Delinea_Platform_Client`).
-- Decision 1: a second optional integer beside each secret-ID field in the module configuration, resolved in the
-  one place modules ask for their secret ID.
+- Decision 1: a second optional integer beside each `DelineaSecretId` and `GraphDelineaSecretId` field in the module
+  configuration. One shared resolver returns the ID that applies to this instance (the Platform one when
+  `Delinea:PlatformTokenUrl` is set, else the existing one); every direct reader is moved onto it first, as its own
+  slice with no behaviour change.
 
 ## 7. Slice
 
-One slice, one agent: service, configuration reader, installer parameter, test tool, README, tests. Base app minor
-bump. Dev check by the owner afterwards (below).
+Slice 1: the shared secret-ID resolver and every reader moved onto it; no behaviour change. Slice 2: the Platform
+login, v2 read and parser in `DelineaService`, the second ID field, both set-up scripts, the sample settings, the
+test tool, README, tests. Base app version bump from current master in each. One agent at a time. Dev check by the
+owner afterwards (below).
 
 ## 8. Test plan and what tests cannot prove
 
-Executed tests with a fake HTTP handler for A1 to A7; each proven to bite. No test contacts a real vault.
+Executed tests with a fake HTTP handler for A1 to A7 and A9; each proven to bite. No test contacts a real vault.
+Script changes: `Invoke-ScriptAnalyzer` and `Invoke-Pester tests/ps`.
 
 Owner dev check: on dev, store the credential, add the settings, run the test tool against one secret and confirm
 it lists the expected field names; open one module that uses a Graph secret and one that uses an on-premises secret
@@ -120,3 +129,9 @@ Filled when the work ends.
 ## 10. Review log
 
 - 2026-11-12: drafted. Not reviewed.
+- 2026-11-12: openreview codex (Portkey `@azure-openai-eus2-global/gpt-5.5-dzs` as configured @ xhigh; codex-cli
+  0.167.0; resolved model not shown by the wrapper) over b579b5a5..0a9e47c0: **Acceptable with changes**. Capability
+  proof passed. Material changes, all checked against the code and adopted in this revision: a shared secret-ID
+  resolver (there is no single place today); slug support in the parser; both config writers and the sample
+  settings; PowerShell verification; version bump wording. Result: `.agents/review/delinea-plan-openreview.result.txt`
+  (untracked).
