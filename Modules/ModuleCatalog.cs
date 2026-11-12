@@ -202,7 +202,7 @@ public sealed class ModuleCatalog
             // and the mailbox-GUID refusals no longer appear; until the Graph Directory Read Credential is set it is refused.
             // 1.6.10: a grant to a group the operator is in is still refused, but the refusal (and its audit row) names the
             // group and how they are in it - directly, through nested groups, or through their primary group (sweep-c item 18).
-            Version = "1.6.14",
+            Version = "1.7.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -505,7 +505,7 @@ public sealed class ModuleCatalog
             // 1.27.3: a reported time of Kind Local (what the remoting deserializer makes of a time with an offset) is shown as the instant it names; only one that names no zone reads "(time zone not reported)" (sweep-f item 26).
             // 1.27.4: help sweep - its settings' and permissions' help cut to one sentence each, and four two-sentence button tips
             // to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.27.9",
+            Version = "1.27.10",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
