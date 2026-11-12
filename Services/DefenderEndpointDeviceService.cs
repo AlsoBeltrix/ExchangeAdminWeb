@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -249,14 +250,6 @@ public sealed class DefenderEndpointDeviceService
     internal const int MaxTop = 10000;
 
     /// <summary>
-    /// The MaxDevices default the descriptor declares. Raised from 20000 to 100000 in Revision 3:
-    /// the old default was below the size of a real tenant, so the very first load refused on the
-    /// ceiling. The ceiling is a runaway stop on how much this process will hold in memory for one
-    /// operator, not a statement about how many devices are allowed to exist.
-    /// </summary>
-    internal const int DefaultMaxDevices = 100000;
-
-    /// <summary>
     /// Hard stop on requests per run.
     /// </summary>
     /// <remarks>
@@ -407,7 +400,7 @@ public sealed class DefenderEndpointDeviceService
                 ?? _moduleConfig?.GetValue(ModuleId, IncludeDiscoverySourcesConfigKey);
 
             if (string.IsNullOrWhiteSpace(configured))
-                return true;
+                return ModuleCatalog.DefaultBool(ModuleId, IncludeDiscoverySourcesConfigKey);
 
             return bool.TryParse(configured, out var enabled) && enabled;
         }
@@ -1748,7 +1741,7 @@ public sealed class DefenderEndpointDeviceService
     internal static int ClampMaxDevices(string? configured)
     {
         if (!int.TryParse(configured, out var value) || value <= 0)
-            return DefaultMaxDevices;
+            return ModuleCatalog.DefaultInt(ModuleId, MaxDevicesConfigKey);
 
         // One below int.MaxValue so that ceiling + 1 (the decisive $top) cannot overflow.
         return Math.Min(value, int.MaxValue - 1);

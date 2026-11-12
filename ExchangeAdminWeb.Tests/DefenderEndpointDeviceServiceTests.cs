@@ -5,6 +5,7 @@ using System.Text.Json;
 using CsvHelper;
 using ExchangeAdminWeb.Components.Pages;
 using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 
 namespace ExchangeAdminWeb.Tests;
@@ -971,6 +972,9 @@ public class DefenderEndpointDeviceServiceTests
     /// <summary>The root part of an unfiltered run: no lastSeen clause at all.</summary>
     private static readonly DefenderLastSeenRange WholeAxis = DefenderLastSeenRange.Between(null, null);
 
+    private static readonly int DefaultMaxDevices =
+        ModuleCatalog.DefaultInt(DefenderEndpointDeviceService.ModuleId, DefenderEndpointDeviceService.MaxDevicesConfigKey);
+
     [Fact]
     public void FilterValueWithASingleQuote_HasItDoubledInsideTheLiteral()
     {
@@ -1132,11 +1136,11 @@ public class DefenderEndpointDeviceServiceTests
     }
 
     [Theory]
-    [InlineData(null, DefenderEndpointDeviceService.DefaultMaxDevices)]
-    [InlineData("", DefenderEndpointDeviceService.DefaultMaxDevices)]
-    [InlineData("0", DefenderEndpointDeviceService.DefaultMaxDevices)]
-    [InlineData("-5", DefenderEndpointDeviceService.DefaultMaxDevices)]
-    [InlineData("not a number", DefenderEndpointDeviceService.DefaultMaxDevices)]
+    [InlineData(null, 100000)]
+    [InlineData("", 100000)]
+    [InlineData("0", 100000)]
+    [InlineData("-5", 100000)]
+    [InlineData("not a number", 100000)]
     [InlineData("50", 50)]
     public void ClampMaxDevices_FallsBackToTheDescriptorDefault(string? configured, int expected)
     {
@@ -1150,8 +1154,8 @@ public class DefenderEndpointDeviceServiceTests
         // read as "a big number" and was in fact below the size of a real tenant: the first live
         // load refused on the ceiling. Cheapest broken implementation that still passes every other
         // test here: leaving it at 20000, which is what this exists to stop.
-        Assert.True(DefenderEndpointDeviceService.DefaultMaxDevices >= 100000);
-        Assert.True(DefenderEndpointDeviceService.DefaultMaxDevices > DefenderEndpointDeviceService.MaxTop);
+        Assert.True(DefaultMaxDevices >= 100000);
+        Assert.True(DefaultMaxDevices > DefenderEndpointDeviceService.MaxTop);
     }
 
     [Fact]
@@ -1163,12 +1167,12 @@ public class DefenderEndpointDeviceServiceTests
         //
         // Floor: a balanced division of a ceiling-sized tenant costs 2 * leaves - 1 requests, plus
         // one for the no-lastSeen part. Ten times that leaves room for a badly unbalanced one.
-        var leaves = DefenderEndpointDeviceService.DefaultMaxDevices / DefenderEndpointDeviceService.MaxTop;
+        var leaves = DefaultMaxDevices / DefenderEndpointDeviceService.MaxTop;
         var balanced = (2 * leaves) - 1 + 1;
         Assert.True(DefenderEndpointDeviceService.MaxRequestsPerRun >= 10 * balanced,
             $"a budget of {DefenderEndpointDeviceService.MaxRequestsPerRun} leaves no room above the "
             + $"{balanced} requests a balanced division of "
-            + $"{DefenderEndpointDeviceService.DefaultMaxDevices} devices costs");
+            + $"{DefaultMaxDevices} devices costs");
 
         // Ceiling: one run must not eat the tenant's hour. The endpoint documents 1,500 calls an
         // hour, so a fifth of it leaves four more operators able to run in the same hour.

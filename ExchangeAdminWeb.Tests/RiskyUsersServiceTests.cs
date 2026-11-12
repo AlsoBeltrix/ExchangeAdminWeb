@@ -178,10 +178,10 @@ public class RiskyUsersServiceTests
     // back to the default rather than meaning "unbounded" - an unbounded loop against a paged API
     // is how a read module becomes an outage.
     [Theory]
-    [InlineData("0", RiskyUsersService.DefaultCeiling)]
-    [InlineData("-1", RiskyUsersService.DefaultCeiling)]
-    [InlineData("not-a-number", RiskyUsersService.DefaultCeiling)]
-    [InlineData(null, RiskyUsersService.DefaultCeiling)]
+    [InlineData("0", 10000)]
+    [InlineData("-1", 10000)]
+    [InlineData("not-a-number", 10000)]
+    [InlineData(null, 10000)]
     [InlineData("50", 50)]
     [InlineData("1", 1)]
     [InlineData("25000", 25000)]

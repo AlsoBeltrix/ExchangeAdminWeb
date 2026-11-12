@@ -1,3 +1,5 @@
+using ExchangeAdminWeb.Modules;
+
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>
@@ -7,7 +9,7 @@ namespace ExchangeAdminWeb.Services;
 /// <remarks>
 /// <para>A stored value is used as it is - an empty one included, which does not fall back. A key with no row takes its
 /// appsettings value (<c>ExchangeOnline:AppId</c>, <c>:Organization</c>, <c>:CertificateSubject</c>) when there is one, a blank
-/// one included; the certificate with no appsettings entry takes the built-in <c>CN=EXO-Automation</c>; anything else is
+/// one included; the certificate with no appsettings entry takes the default the catalog declares; anything else is
 /// empty. That is the rule ExoConnectionPool applies: it calls this for each key it read.</para>
 /// <para>The Exchange Online Config page used to restate it by hand to caption the fields a fallback supplies, and nothing
 /// kept the two in step. The page calls this now, and ExoConfigFallbackTests holds it to what the pool connects under for
@@ -20,7 +22,6 @@ public static class ExoConfigFallback
     public const string AppIdSetting = "ExchangeOnline:AppId";
     public const string OrganizationSetting = "ExchangeOnline:Organization";
     public const string CertificateSubjectSetting = "ExchangeOnline:CertificateSubject";
-    public const string BuiltInCertificateSubject = "CN=EXO-Automation";
 
     /// <summary>
     /// The value <paramref name="key"/> takes, given what the store holds for it (<paramref name="stored"/>: null when it has
@@ -39,7 +40,7 @@ public static class ExoConfigFallback
             return new ExoConfigValue(configured, ExoConfigSource.AppSettings, setting);
 
         return key == ExoConnectionPool.ConfigCertSubjectKey
-            ? new ExoConfigValue(BuiltInCertificateSubject, ExoConfigSource.BuiltInDefault, setting)
+            ? new ExoConfigValue(ModuleCatalog.DefaultValue(ExoConnectionPool.ConfigModuleKey, key), ExoConfigSource.BuiltInDefault, setting)
             : new ExoConfigValue("", ExoConfigSource.None, setting);
     }
 

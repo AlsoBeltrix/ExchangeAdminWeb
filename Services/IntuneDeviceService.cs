@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Net;
 using System.Text.Json;
 using ExchangeAdminWeb.Models;
@@ -559,7 +560,7 @@ public sealed class IntuneDeviceService
     internal static int ClampSearchResultLimit(string? rawLimit)
     {
         if (!int.TryParse(rawLimit, out var parsed) || parsed <= 0)
-            parsed = 50;
+            parsed = ModuleCatalog.DefaultInt("IntuneDevices", "SearchResultLimit");
 
         return Math.Clamp(parsed, 1, 500);
     }

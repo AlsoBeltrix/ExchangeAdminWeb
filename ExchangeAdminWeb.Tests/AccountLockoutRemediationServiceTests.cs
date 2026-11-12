@@ -49,6 +49,17 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
         Assert.Equal(expected, service.GetDefaultThrottleLimit());
     }
 
+    [Fact]
+    public void MaxSweepTargets_Unset_IsTheDefaultTheCatalogDeclares()
+    {
+        // Read directly: the sweep reaches this limit only after it has resolved computers from a live directory.
+        var service = CreateService(out _);
+        var read = typeof(AccountLockoutRemediationService).GetMethod(
+            "GetMaxSweepTargets", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        Assert.Equal(10000, read.Invoke(service, null));
+    }
+
     // ---- Sweep input validation (runs before any host call) ---------------------------------
 
     [Fact]

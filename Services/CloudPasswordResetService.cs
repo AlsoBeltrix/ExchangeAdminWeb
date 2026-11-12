@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Text.Json;
 
 namespace ExchangeAdminWeb.Services;
@@ -699,7 +700,7 @@ public class CloudPasswordResetService
     /// Fail closed, and never silently. An unreadable config, or a switch that is not true or false,
     /// is <see cref="FillSwitch.Unreadable"/>: off, and logged at Error by the caller. A mistyped
     /// switch must not mean on, and must not pass for one that was never set. Absent or blank is the
-    /// default, off, because unset is not a mistype. The endings have no default.
+    /// default the catalog declares, because unset is not a mistype. The endings have no default.
     /// </remarks>
     internal static EmployeeIdFillSetting ParseFillSetting(bool configReadable, string? rawSwitch, string? rawEndings)
     {
@@ -707,7 +708,10 @@ public class CloudPasswordResetService
             return new EmployeeIdFillSetting(FillSwitch.Unreadable, [], null);
 
         if (string.IsNullOrWhiteSpace(rawSwitch))
-            return new EmployeeIdFillSetting(FillSwitch.Off, ParseOwnerNameEndings(rawEndings), null);
+            return new EmployeeIdFillSetting(
+                ModuleCatalog.DefaultBool(ModuleId, FillMissingEmployeeIdKey) ? FillSwitch.On : FillSwitch.Off,
+                ParseOwnerNameEndings(rawEndings),
+                null);
 
         if (!bool.TryParse(rawSwitch, out var on))
             return new EmployeeIdFillSetting(FillSwitch.Unreadable, [], rawSwitch.Trim());

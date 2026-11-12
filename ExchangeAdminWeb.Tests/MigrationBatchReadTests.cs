@@ -50,6 +50,17 @@ public sealed class MigrationBatchReadTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch (IOException) { }
     }
 
+    [Fact]
+    public void AnUnsetEndpointAndQuota_ReadAsTheDefaultsTheCatalogDeclares()
+    {
+        // Read directly: the service uses both only inside a batch it creates or a mailbox it sizes in Exchange.
+        var service = CreateService();
+        const BindingFlags settings = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        Assert.Equal("hybrid1", typeof(MigrationService).GetProperty("_hybridEndpoint", settings)!.GetValue(service));
+        Assert.Equal(99L, typeof(MigrationService).GetProperty("_cloudQuotaGB", settings)!.GetValue(service));
+    }
+
     // ---- the harness ------------------------------------------------------------------------
 
     /// <summary>A row as the module hands one back: a property bag. No Identity property when it is null.</summary>

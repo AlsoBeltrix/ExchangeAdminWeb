@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Globalization;
 using System.Management.Automation;
 using System.Security.Claims;
@@ -79,7 +80,7 @@ public class LicensingUpdatesService
     public string[] GetAllowedLicenseTypes()
     {
         var configured = _moduleConfig.GetValue("LicensingUpdates", "AllowedLicenseTypes");
-        var raw = string.IsNullOrWhiteSpace(configured) ? "E5,EOP2+SOP2,F3,F3+EOP1" : configured;
+        var raw = string.IsNullOrWhiteSpace(configured) ? ModuleCatalog.DefaultValue("LicensingUpdates", "AllowedLicenseTypes") : configured;
         return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
