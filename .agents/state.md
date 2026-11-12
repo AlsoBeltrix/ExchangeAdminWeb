@@ -8,6 +8,17 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - P0 from the owner: hybrid completeness; plan drafted, awaiting approval
+
+Owner report: Send As granted through Mailbox Permissions on a cloud mailbox fails for on-premises senders; the app
+writes Exchange Online only and says Success. Owner order: "we are in a hybrid environment, so anything done needs
+to work in that environment. fix this and find any other gaps that would leave things half-done. plan to fix them
+all. P0." Survey: `.agents/review/hybrid-gaps-survey.md` (13 gaps: 1 critical, 2 high, 6 medium, 4 low). Plan:
+`docs/HybridCompleteness-Plan.md`, Status Draft. NO code until the owner approves it. Three owner decisions are in
+its exec summary (who may trigger the on-premises half; on-premises Exchange is staying, superseding the decommission
+records at `docs/ProdReadiness-Plan.md:28-40` and the 2026-06-18 decisions entry; Out of Office on-premises). Once
+approved, slice 1 goes ahead of the remaining shared-pieces rows.
+
 ### 2026-11-11 - plan rows 3.7 and 3.8 merged (8acbc251): Graph client factory, credential builder; base 2.36.10
 
 On master, not pushed, not deployed. 3.8: all 13 `PSCredential` builders on `VaultCredential.ToPSCredential`; a
