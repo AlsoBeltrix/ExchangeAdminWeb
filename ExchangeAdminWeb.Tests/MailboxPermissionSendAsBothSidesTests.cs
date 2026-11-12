@@ -640,6 +640,71 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(service.Pauses);
     }
 
+    // ---- a removal that leaves an inherited entry says so, and is not failed for it ------------------------------------
+
+    [Fact]
+    public async Task ARemoval_ThatLeavesAnInheritedEntryOnEachSide_SaysSoForEachSide_AndIsStillASuccess()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = true;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"SendAs rights removed for {Trustee} on {Typed}. Send As - "
+            + "Exchange Online: removed and confirmed, but an inherited entry still grants Send As; "
+            + "on-premises: removed and confirmed, but an inherited entry still grants Send As.", result.Message);
+        Assert.Equal(MailboxPermissionService.InheritedEntryStillGrants, Side(result, SendAsSide.ExchangeOnline).Note);
+        Assert.Equal(MailboxPermissionService.InheritedEntryStillGrants, Side(result, SendAsSide.OnPremises).Note);
+
+        var rows = Record(result, Synced());
+        Assert.All(rows, row => Assert.Equal(MailboxPermissionService.InheritedEntryStillGrants,
+            row.GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString()));
+    }
+
+    [Fact]
+    public async Task ARemoval_WhereTheOnPremisesEntryWasNotThere_ButAnInheritedOneIs_SaysSo()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = true;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(_h.CallsTo("Remove-ADPermission"));
+        Assert.Contains("on-premises: was not there, nothing changed, but an inherited entry still grants Send As.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Exchange Online: removed and confirmed, but", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARemovalOnACloudOnlyMailbox_ThatLeavesAnInheritedEntry_SaysSoInItsMessage()
+    {
+        _h.SendAsEntries[ExoTypedEntry] = true;
+        _h.SendAsInherited[ExoTypedEntry] = true;
+
+        var result = await Change(new Service(_h), grant: false, CloudOnly(), onPrem: null);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"SendAs rights removed for {Trustee} on {Typed}. Note: an inherited entry still grants Send As in Exchange Online, so {Trustee} can still send as this mailbox.",
+            result.Message);
+    }
+
+    [Fact]
+    public async Task ARemoval_ThatLeavesNoInheritedEntry_SaysNothingOfOne_AndAnInheritedEntryUnderADenyIsNotOne()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = true;
+        _h.SendAsDenies[OnPremEntry] = true;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.DoesNotContain("inherited", result.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AReading_GrantsOnlyWithAnAllowAndNoDeny()
     {

@@ -203,7 +203,9 @@ per mailbox, at the time of the change.
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
   attempted.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
-  failure, so a mailbox that was put right by hand can be cleaned up.
+  failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
+  away: when one still grants Send As on a side after the removal, the message says so for that side, and the
+  removal is not failed for it.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
   from the cloud, so only Exchange Online is written and the right is not failed for it.
 - **Refused before anything is written, on either side**: everything the on-premises half needs that can be known

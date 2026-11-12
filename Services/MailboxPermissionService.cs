@@ -67,6 +67,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 return PermissionResult.Fail(denied);
         }
         List<RightOutcome>? written = null;
+        var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
 
         // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
         // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
@@ -129,7 +130,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, granted: true, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, notes, granted: true, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Add-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -146,7 +147,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         return bothSides && written is not null
-            ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!)
+            ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
             : cloud;
     }
 
@@ -174,6 +175,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 return PermissionResult.Fail(denied);
         }
         List<RightOutcome>? written = null;
+        var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
 
         // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
         // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
@@ -222,7 +224,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, granted: false, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, notes, granted: false, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Remove-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -238,8 +240,12 @@ public class MailboxPermissionService : ExchangeServiceBase
             }, cancellationToken: cancellationToken); // kd-58 A6 (E4): the wait for a connection takes the token, the call does not
         });
 
-        return bothSides && written is not null
-            ? await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!)
+        if (bothSides && written is not null)
+            return await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault());
+
+        // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
+        return cloud.Success && notes.Count > 0
+            ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
             : cloud;
     }
 
@@ -399,7 +405,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// fails leaves the right not confirmed, which is a failed right - said as such, with what Exchange accepted.
     /// </remarks>
     internal static RightOutcome ConfirmSendAsInExchangeOnline(PowerShell ps, ConnectionErrorTracker operation, ValidatedMailbox mailbox,
-        string user, Action<TimeSpan> pause, bool granted, RightOutcome written)
+        string user, Action<TimeSpan> pause, List<string> notes, bool granted, RightOutcome written)
     {
         if (!written.Succeeded)
             return written;
@@ -422,7 +428,12 @@ public class MailboxPermissionService : ExchangeServiceBase
 
             // A Deny entry does not go away by waiting: it ends the read-back at once.
             if (ReadBackShows(granted, Shown, pause, hopeless: () => granted && last.Denies))
+            {
+                // The read that settled a removal also shows what the removal cannot take away.
+                if (!granted && last.Grants)
+                    notes.Add(InheritedEntryStillGrants);
                 return written;
+            }
 
             return RightOutcome.Failed("SendAs", !granted
                 ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online"
@@ -467,6 +478,12 @@ public class MailboxPermissionService : ExchangeServiceBase
             return new SendAsReading(allows, inherited, denies);
         }
     }
+
+    /// <summary>
+    /// What a side says when a removal is settled - removed, or was not there - and an inherited allowing entry is left:
+    /// the grantee can still send as the mailbox from that side. It does not fail the change; it is said.
+    /// </summary>
+    internal const string InheritedEntryStillGrants = "an inherited entry still grants Send As";
 
     private static bool IsDeny(PSObject row) =>
         string.Equals(Unwrap(row.Properties["AccessControlType"]?.Value)?.ToString(), "Deny", StringComparison.OrdinalIgnoreCase)
@@ -519,6 +536,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         extra[SendAsSideStateAuditKey] = side.State.ToString();
         if (side.Grantee is not null)
             extra[GranteeAuditKey] = side.Grantee;
+        if (side.Note is not null)
+            extra[SendAsSideNoteAuditKey] = side.Note;
         return extra;
     }
 
@@ -547,8 +566,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             ?? new Dictionary<string, object?>();
         extra[SendAsSideAuditKey] = side.Side;
         extra[SendAsSideStateAuditKey] = side.State.ToString();
-        if (side.Settled && side.Reason is not null)
-            extra[SendAsSideNoteAuditKey] = side.Reason;
+        if (side.Settled && (side.Reason ?? side.Note) is { } said)
+            extra[SendAsSideNoteAuditKey] = said;
         if (side.Attempted && side.Grantee is not null)
             extra[GranteeDirectoryAuditKey] = side.Grantee;
         if (!side.Attempted)
@@ -577,12 +596,12 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// write was sent runs on.
     /// </remarks>
     private async Task<PermissionResult> WithOnPremSendAsAsync(bool grant, string targetMailbox, string user,
-        List<RightOutcome> outcomes, SendAsOnPrem onPrem, OnPremHalf half)
+        List<RightOutcome> outcomes, SendAsOnPrem onPrem, OnPremHalf half, string? cloudNote)
     {
         var index = outcomes.FindIndex(o => o.Right == "SendAs");
         var cloud = outcomes[index];
         var cloudSide = cloud.Succeeded
-            ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed)
+            ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed) { Note = cloudNote }
             : new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unconfirmed ? SendAsSideState.Unknown : SendAsSideState.Failed, cloud.Error);
 
         SendAsSide onPremSide;
@@ -740,8 +759,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         // by hand on one side can still be cleaned up.
         try
         {
-            if (!ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid).Allows)
-                return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged);
+            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
+            if (!before.Allows)
+                return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged) { Note = before.Grants ? InheritedEntryStillGrants : null };
         }
         catch (Exception ex)
         {
@@ -754,8 +774,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            return ReadBackShows(false, () => ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid).Allows, pause)
-                ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
+            var last = default(SendAsReading);
+            return ReadBackShows(false, () => (last = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid)).Allows, pause)
+                ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed) { Note = last.Grants ? InheritedEntryStillGrants : null }
                 : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
                     "on-premises Exchange accepted the removal, but reading the account's Send As entries back still shows it");
         }
