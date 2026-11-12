@@ -94,8 +94,8 @@ public class MessageTraceExportListing
     /// Written by <c>MessageTraceDetailJobProcessor.MarkSaveFailed</c> through the additive
     /// <c>BulkJobService.AppendJobMessage</c>, NOT through the terminal transition: the runner
     /// persists the terminal state by a compare-and-swap from a NON-terminal status
-    /// (BulkJobService.cs:401, BulkJobRepository.TryFinish) BEFORE OnJobCompletedAsync runs
-    /// (BulkJobService.cs:441), so by the time the processor knows the save failed the job is
+    /// (BulkJobRepository.TryFinish, called by BulkJobService.FinishAndNotify) BEFORE OnJobCompletedAsync
+    /// runs (later in the same method), so by the time the processor knows the save failed the job is
     /// already Completed and a TryFinish from there would match no row.
     /// </summary>
     public const string SaveFailedMarker = "log save failed";
