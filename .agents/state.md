@@ -8,6 +8,15 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: first Platform login test from this server refused (not an app problem)
+
+Run as the app pool account `svc_scriptadm` (both pools, dev and prod, run as it; credential
+`Delinea_Platform_Client` is now stored for it with client id `svc_delinea_pfapi`). Token request answered
+HTTP 400 `access_denied` / "invalid client creds or client not allowed". The request reached the Platform and was
+understood; the cause is on the vault side (wrong name or secret, the service user not enabled for client
+credentials / scope `xpmheadless`, or the pending IP allow-list). With the vault team. The test scripts are outside
+the repo (`C:\ProgramData\dp`, to be deleted after the test passes).
+
 ### 2026-11-12 - vault move: secret ID mapping from the owner (old on-premises ID -> new Platform ID)
 
 31 -> 370; 652 -> 295; 446 -> 294; 645 -> 293; 664 -> 292; 646 -> 291; 657 -> 290. Seven secrets, covering all 29 stored secret-ID settings (read from a copy of the shared config database 2026-11-12; five key names: DelineaSecretId, GraphDelineaSecretId, ConferenceRooms.OnPremDelineaSecretId, ProtectedPrincipals.DirectoryReadSecretId and GraphDirectoryReadSecretId). Which modules use which is
