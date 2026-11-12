@@ -1,6 +1,6 @@
 # Hybrid completeness: a change is done on both sides, or the page says which side is missing
 
-Status: In progress - slice 1 authorised 2026-11-12 (owner: "fix this", P0); slices 2 to 8 await the owner. Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
+Status: In progress - slice 1 merged 390da741 2026-11-12 (owner: "fix this", P0), not deployed; slices 2 to 8 await the owner. Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
 Owner: Michael
 Last verified against code: `e359aa12` / 2026-11-12
 Evidence: `.agents/review/hybrid-gaps-survey.md` (13 gaps, each with file and line; what is proven from code and what

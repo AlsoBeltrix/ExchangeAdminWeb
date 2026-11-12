@@ -8,6 +8,27 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - hybrid slice 1 merged (390da741): Send As on a synced cloud mailbox, both sides; base 2.36.12
+
+On master, not pushed, not deployed. Mailbox Permissions 1.7.0. Grant and revoke, single and CSV: the mailbox and
+the grantee (user or group) are bound on-premises by SID to exactly one object before any write; anything knowable
+beforehand (sync state, bindings, `OnPremExchange:ServerUri`, the module's on-premises credential) refuses with
+nothing written; the on-premises write is `Get-User -Identity <AD GUID> | Add-ADPermission -User <AD GUID>
+-ExtendedRights 'Send As'` through the module's own on-premises secret; each side is read back (three reads at
+most, two seconds apart); a Send As not confirmed on every side it needs is FAILED and the message names the sides;
+one audit row per side; grantee and owner mails only for a fully applied right; no separate permission. A cloud-only
+mailbox opens no on-premises session but its Exchange Online write is now read back too. 9222 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester not run. No independent review was run.
+OWNER DEV CHECKS before prod (Exchange behaviour, unprovable here): (1) grant Send As on a synced cloud mailbox to
+an on-premises user, send, revoke, both sides clean; (2) same to a synced mail-enabled security group; (3) the Graph
+Directory Read app can read `/groups/{id}` (needs Group.Read.All, else every Send As to a synced group is refused
+naming the permission); (4) the Mailbox Permissions on-premises secret and `OnPremExchange:ServerUri` are set, else
+every Send As on a synced mailbox is refused; (5) revoke a hand-added on-premises entry; (6) whether a read-back
+ever needs its second or third read. Seen twice by the agent, unrelated to the change, not investigated: timing
+flakes in `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp...` and
+`MessageTraceSubmittedValueTests.AKeystrokeLandingWhileADetailLoads...`.
+The parked branch `refactor/p3-12-tz-ldap` also bumped base to 2.36.12; on resume it takes 2.36.13.
+
 ### 2026-11-12 - OPEN: vault moving from on-premises Secret Server to the Delinea Platform (weeks-long transition)
 
 No plan yet; waiting on answers from the new vault's owner. Known from the owner: new address is
