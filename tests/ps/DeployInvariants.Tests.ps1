@@ -2359,7 +2359,7 @@ Describe 'deploy.ps1' {
     It 'runs each branch''s real mirror-and-restart region: a failed mirror leaves the pool stopped, and the first error wins (cdt-16)' {
         # The region - the flags, the try/finally and the check after it - is lifted from deploy.ps1
         # by AST and run with only robocopy, the pool start and the manifest writer stubbed.
-        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile') {
+        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
             . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
         }
         function robocopy { $script:cdt16Calls.Add('robocopy'); $global:LASTEXITCODE = $script:cdt16Exit }
@@ -2490,7 +2490,7 @@ Describe 'deploy.ps1' {
     }
 
     It 'runs each branch''s real region: a failed manifest write never hides a failed restart (cdt-31)' {
-        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile') {
+        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
             . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
         }
         function robocopy { $script:cdt31Calls.Add('robocopy'); $global:LASTEXITCODE = 1 }
@@ -2774,7 +2774,7 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
 
     Context 'a run of the plan block, with every writer and read stubbed' {
         BeforeAll {
-            foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success') {
+            foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning') {
                 . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
             }
             $script:PlanBody = [scriptblock]::Create($planIf[0].Clauses[0].Item2.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))

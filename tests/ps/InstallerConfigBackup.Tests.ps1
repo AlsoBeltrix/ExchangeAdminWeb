@@ -197,7 +197,7 @@ Describe 'cdt-11: ConfigStore:Path survives -RegenerateAppSettings, and the back
         $errors = $null
         $script:InstallerAst = [System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path $script:InstallerPath).Path, [ref]$tokens, [ref]$errors)
-        foreach ($name in 'Write-Ok', 'Write-Plan', 'Write-Fail', 'Invoke-PlanOrAction', 'Write-AppSettings', 'New-AppSettingsObject', 'Resolve-ConfigStorePlan') {
+        foreach ($name in 'Write-Ok', 'Write-Plan', 'Write-Fail', 'Invoke-PlanOrAction', 'Write-AppSettings', 'Get-PlatformTokenUrlNotAppliedWarning', 'New-AppSettingsObject', 'Resolve-ConfigStorePlan') {
             $fn = $script:InstallerAst.Find({
                     param($n)
                     $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
