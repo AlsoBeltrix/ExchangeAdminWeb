@@ -855,7 +855,7 @@ public sealed class DefenderEndpointDeviceService
     /// <remarks>
     /// <para>
     /// <b>This goes through the module-local client's PostWithStatusAsync, never
-    /// GraphTokenClient.PostAsync.</b> That method is GraphTokenClient.cs:109-126 and line 122 is
+    /// GraphTokenClient.PostAsync.</b> That method answers every failed response with
     /// <c>if (!response.IsSuccessStatusCode) return null;</c> - it discards the status code and the
     /// body, so a 403 for an un-consented permission, a 429 for an exhausted quota and a 500 are all
     /// the same value. Over it, the distinct reasons below would be unimplementable and the 403 and
