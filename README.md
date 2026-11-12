@@ -837,7 +837,8 @@ sign-in logs, and the answer says how far it can be trusted.
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
     Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app
-    registration holding the application permission `User.Read.All`. The protection check reads the mailbox's
+    registration holding the application permissions `User.Read.All` and `Group.Read.All` (the second is read only to
+    bind a synced group named as a Send As grantee). The protection check reads the mailbox's
     on-premises SID (`onPremisesSecurityIdentifier`) from Microsoft Graph with it and checks the one Active Directory
     account holding that SID, read at a global catalog, so a mailbox in another domain resolves and an account that
     only carries the mailbox's address is never the one checked. Empty until an admin fills it, with no fallback:

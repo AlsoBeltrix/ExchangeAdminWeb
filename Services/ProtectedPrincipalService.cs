@@ -377,7 +377,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
 
     /// <summary>
     /// The Admin Settings field "Graph Directory Read Credential (Delinea Secret ID)": the secret of the app registration
-    /// (<c>User.Read.All</c>, application) through which <see cref="GraphOnPremisesSidSource"/> reads a synced recipient's
+    /// (<c>User.Read.All</c> and <c>Group.Read.All</c>, application) through which <see cref="GraphOnPremisesSidSource"/> reads a synced recipient's
     /// on-premises SID. Its own field, empty until an admin fills it, with no appsettings fallback (owner ruling 2026-11-03).
     /// </summary>
     public const string GraphDirectoryReadSecretConfigKey = "GraphDirectoryReadSecretId";
