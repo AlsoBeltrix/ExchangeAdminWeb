@@ -9,7 +9,7 @@ namespace ExchangeAdminWeb.Tests;
 /// </summary>
 public sealed class ODataLiteralTests
 {
-    private const string Typed = "O'Brien #1+a b%cé";
+    private const string Typed = "O'Brien #1+a b%c00e9";
     private const string Escaped = "O%27%27Brien%20%231%2Ba%20b%25c%C3%A9";
 
     [Theory]
