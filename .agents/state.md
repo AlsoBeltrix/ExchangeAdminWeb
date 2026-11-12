@@ -8,6 +8,15 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: Platform login and secret read PROVEN from this server as the app pool account
+
+Run as `svc_scriptadm` with client ID `svc_iam_automation@analog` (stored as `Delinea_Platform_Client`, serves both
+app pools): token received (3620 s, Bearer); secret 370 read through v2 and through v1; v2 items carry BOTH
+`fieldName` and `slug` (Domain, Username, Password, Notes, Account Owner, Dependencies). So the network path, the
+login the app now implements and the display-name parser are confirmed against the real vault. Not yet checked: a
+Graph secret's field names (Tenant ID, Application ID, Client Secret) - `C:\ProgramData\dp\test-graph.cmd` reads
+294. Pending owner: run `C:\ProgramData\dp\fill.ps1` elevated (28 Platform IDs); codex needs a new sign-in.
+
 ### 2026-11-12 - Delinea Platform slices 1 and 2 merged (1969ade0); base 2.37.0
 
 On master, not pushed, not deployed. Slice 1: `ModuleConfigService.GetSecretId` is the one reader of a vault
