@@ -10,10 +10,10 @@ the latest sweep is Archived 2026-10-23).
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
 ### 2026-11-12 - vault move: secret ID mapping from the owner (old on-premises ID -> new Platform ID)
 
-652 -> 295; 446 -> 294; 645 -> 293; 664 -> 292; 646 -> 291; 657 -> 290. Six secrets; which modules use which is
+31 -> 370; 652 -> 295; 446 -> 294; 645 -> 293; 664 -> 292; 646 -> 291; 657 -> 290. Seven secrets, covering all 29 stored secret-ID settings (read from a copy of the shared config database 2026-11-12; five key names: DelineaSecretId, GraphDelineaSecretId, ConferenceRooms.OnPremDelineaSecretId, ProtectedPrincipals.DirectoryReadSecretId and GraphDirectoryReadSecretId). Which modules use which is
 runtime configuration (Module Config), not in the repo. These go into each module's Platform secret ID field once
-slice 2 of `docs/DelineaPlatform-Plan.md` is deployed to the instance being switched. Not yet confirmed that these
-six are every secret the app reads.
+slice 2 of `docs/DelineaPlatform-Plan.md` is merged; the supervisor prepares a one-line fill for the owner. (Superseded: "not yet confirmed that these
+six are every secret" - the mapping is now complete.)
 
 ### 2026-11-12 - codex is back as reviewer; Send As review repairs merged (8b1aa6f0); base 2.36.14; Delinea build started
 
