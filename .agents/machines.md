@@ -302,3 +302,9 @@ file keeps only the pointer. The dev manual pass in `docs/ProgressCoverage-Plan.
 - **2026-11-12:** plain `codex` (Portkey) verified working again by the owner and by two dispatches (codex-cli
   `0.167.0`; same incantation as the 2026-11-09 entry; the `Failed to refresh token` lines are still noise). It is
   the code-review harness again (owner: "if that works, use it for codereviews").
+- **2026-11-12, later:** after codex updated itself to `0.167.2`, headless `codex exec` fails every time with
+  `ERROR: Your access token could not be refreshed. Please log out and sign in again.` (three review dispatches and a
+  one-line probe; exit 1, no result file). At `0.167.0` the same line was only log noise and two dispatches
+  succeeded. The owner reports the interactive window works. Transport recorded unsupported until the owner fixes
+  the sign-in or names another reviewer; no workaround attempted. The Delinea Platform change (1969ade0) is
+  unreviewed.
