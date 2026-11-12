@@ -26,7 +26,7 @@ the whole-word count of hits in `ExchangeAdminWeb.Tests`.
 
 | # | Item | Added | Evidence nothing uses it | Why it was left | Recommendation |
 |---|---|---|---|---|---|
-| 1 | `Components/Shared/TicketNumberInput.razor` | 7fa4dc96 2026-05-04 | `git grep "<TicketNumberInput"` finds nothing, in code or in history (`git log -S"<TicketNumberInput" -- '*.razor'` is empty). Tests: 0 | Written in the 2026-05-04 bulk commit. Every page then wrote its own box. Recorded as "never-referenced" in decisions 2026-08-31 (`.agents/decisions.md:2100`). Left alone by ticket-sanitize (`.agents/review/findings/ticket-sanitize.md:49`) and noted in `.agents/state.md:35` and `:789` | REMOVE, and replace it with a new shared ticket component (Part B1). It is not worth wiring. It calls `ServiceNow.ValidateTicketAsync` directly (:88). It judges a blank ticket with `IsNullOrWhiteSpace` (:76), not `TicketPresence`. `@bind="TicketNumber"` (:8) binds the parameter itself, so `OnTicketNumberChanged` (:98) is never called and `TicketNumberChanged` never fires. It defines `Dispose()` (:115) without `@implements IDisposable` |
+| 1 | `Components/Shared/TicketNumberInput.razor` | 7fa4dc96 2026-05-04 | `git grep "<TicketNumberInput"` finds nothing, in code or in history (`git log -S"<TicketNumberInput" -- '*.razor'` is empty). Tests: 0 | Written in the 2026-05-04 bulk commit. Every page then wrote its own box. Recorded as "never-referenced" in decisions 2026-08-31 (`.agents/decisions.md:2100`). Left alone by ticket-sanitize (`.agents/review/archive/findings/ticket-sanitize.md:49`) and noted in `.agents/state.md:35` and `:789` | REMOVE, and replace it with a new shared ticket component (Part B1). It is not worth wiring. It calls `ServiceNow.ValidateTicketAsync` directly (:88). It judges a blank ticket with `IsNullOrWhiteSpace` (:76), not `TicketPresence`. `@bind="TicketNumber"` (:8) binds the parameter itself, so `OnTicketNumberChanged` (:98) is never called and `TicketNumberChanged` never fires. It defines `Dispose()` (:115) without `@implements IDisposable` |
 | 2 | `Components/AuthorizationCheck.razor` | 7fa4dc96 2026-05-04 | No `<AuthorizationCheck` anywhere. Tests: 0 | Superseded by `@attribute [Authorize(Policy = ...)]` on every page and `AuthorizeRouteView` (`Components/Routes.razor:6`). It checks the legacy `"GroupPolicy"` (:25) | REMOVE |
 | 3 | The `"GroupPolicy"` authorization policy (`Modules/ModuleCatalog.cs:63-67`) | 7fa4dc96 2026-05-04 (moved into the catalog by 475799d6) | Its only consumer is #2 (`git grep '"GroupPolicy"'`: AuthorizationCheck.razor:25, ModuleCatalog.cs:67, ModuleCatalogTests.cs:532) | The catalog's own comment (:72-74) calls it "the legacy app-wide AllowedGroups gate the Constitution removed" | REMOVE with #2, and drop it from `ModuleCatalogTests.cs:532` |
 | 4 | `PermissionType`, `PermissionAction` enums (`Models/Enums.cs:3`, `:5`) | abae350e 2026-04-30 (initial commit) | Each name appears only at its declaration. `git log -S"PermissionType."` finds no use, ever | Dead since the initial commit | REMOVE |
@@ -74,7 +74,7 @@ the whole-word count of hits in `ExchangeAdminWeb.Tests`.
 | 46 | `tools/test-plan-bulk-csv.md` | 7d38e9c7 2026-05-26 | Referenced by no file | A manual performance test plan for a pre-pool design | REMOVE, or move it to `docs/history` |
 
 Dormant rather than unwired, so not counted. `ModuleConfigField.IsSecret` is read (ModuleConfig.razor:479, :2239), but no catalog field
-sets it (`grep -c IsSecret Modules/ModuleCatalog.cs` = 0; `.agents/review/findings/aud-a26n.md:63`). `ServiceNowService` is
+sets it (`grep -c IsSecret Modules/ModuleCatalog.cs` = 0; `.agents/review/archive/findings/aud-a26n.md:63`). `ServiceNowService` is
 wired but dormant by deployment setting (`ServiceNow:Enabled`). The favicon scripts in `tools/` are run by hand by design.
 
 DI: every registration in `Program.cs:47-386` has a consumer (constructor, `@inject`, `GetRequiredService`, or
@@ -229,7 +229,7 @@ used everywhere, which is good. Everything around it is copied:
   plus the page at :642 on an exception) and both job processors.
 - **Is a refusal notified?** It differs. IntuneDevices' gates "send no administrator notification" (comment at :1055-1057).
   M365 and NamedLocations say "No administrator email" for a ticket refusal (M365GroupManagement.razor:887-889). Account
-  Lockout sends one for a refusal at its ticket gate (`.agents/review/findings/rev-j1.md`, "Pre-existing").
+  Lockout sends one for a refusal at its ticket gate (`.agents/review/archive/findings/rev-j1.md`, "Pre-existing").
 - **User and owner mail for a permission change.** Bulk runs go through `PermissionChangeNotifier` (:104, :120). Single changes
   call `SendUserNotificationAsync` and `SendOwnerNotificationAsync` inline (MailboxPermissions:524-525 and :757-758,
   CalendarPermissions:500-502 and :700-701). The shared piece is half adopted.

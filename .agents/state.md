@@ -430,7 +430,7 @@ calls the shared `BindSyncedAsync` for any synced recipient AD does not find by 
 Base 2.36.4. Master gates: 8955 xUnit, 19 warnings, format/diff-check/ASCII clean. Two side effects, both still
 refusals or the plan's wording: a SID two accounts hold now reads "ambiguous" not "unavailable" for the primary
 address too; any synced recipient AD misses by primary address (not only another domain) now resolves. Dev check in
-`.agents/review/findings/g1a.md`. Next: slice 0.3 (job runner enablement and authorisation snapshot).
+`.agents/review/archive/findings/g1a.md`. Next: slice 0.3 (job runner enablement and authorisation snapshot).
 
 ### 2026-11-10 - plan slice 0.1 merged (adfb2a89): one protection check for Entra users; slice 0.2 next
 
@@ -441,7 +441,7 @@ account holding the Entra user's on-premises SID at the global catalog. Base 2.3
 warnings, format/diff-check/ASCII clean. Owner ruling in the slice (decisions 2026-11-10): a not-synced user whose
 SID no account holds proceeds as cloud-only. Deploy prerequisite: all five modules now need the Graph Directory Read
 Credential filled in; when empty every such write is refused "Protection check unavailable". Dev check list is in
-`.agents/review/findings/g1b.md`. Open housekeeping for the owner: `stash@{0}` ("WIP on
+`.agents/review/archive/findings/g1b.md`. Open housekeeping for the owner: `stash@{0}` ("WIP on
 fix/p0-1-cloud-user-protection: 5725b83b") is an obsolete leftover of the slice agent; dropping it needs a go.
 Next: slice 0.2 (bind by SID for the primary-address branch) on a Fable 5.2 agent.
 
@@ -492,7 +492,7 @@ trims; `Problem`/`IsPresent` judge the sanitized value and the only refusal left
 invisible-character message, `HasInvisibleCharacterAsTyped` and every per-box hint are gone; AuditService,
 OperationTraceService and TicketValidationService sanitize too (defence in depth). 78 call sites in 24 files; 22 module
 patch bumps. Merged at 1a0e42db on guard proof; master gates green (8898 xUnit). Record
-`.agents/review/findings/ticket-sanitize.md`; kd-24/kd-48/sweep-e-40 marked superseded in part. Checklist E7 is now
+`.agents/review/archive/findings/ticket-sanitize.md`; kd-24/kd-48/sweep-e-40 marked superseded in part. Checklist E7 is now
 wrong as written (expects the refusal) and must be re-stated: paste a zero-width-space ticket, write goes ahead, audit
 row shows the clean ticket. Agent noted two things left alone: `Components/Shared/TicketNumberInput.razor` (unreferenced)
 and mail bodies of jobs queued before this deploy may still carry a raw ticket. Next: owner redeploys dev, then E7.

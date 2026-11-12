@@ -39,7 +39,7 @@ age.
 > fallback now also requires that Exchange reported the list as synchronized from on-premises
 > (`IsDirSynced`), and what it needs is checked before the row's first write, not at the add.
 >
-> Amended by aud-a2i (2026-10-21; `.agents/review/findings/aud-a2i.md` owns the detail): the
+> Amended by aud-a2i (2026-10-21; `.agents/review/archive/findings/aud-a2i.md` owns the detail): the
 > idempotency check in step 3 reads the on-prem group's `member` attribute, not
 > `Get-ADGroupMember`, and is made in that pre-write check as well as at the add.
 

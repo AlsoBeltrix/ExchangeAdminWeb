@@ -256,7 +256,7 @@ point of the item.
 **(9) was superseded on 2026-10-26 by cons-4**, which is on this branch: a load whose module the route has moved past
 now applies nothing, so this item's case asserts that outcome instead of the load completing, and its two mutants are
 re-run against the source guard cons-4 added. The mechanism below - one read of the parameter, before the first await -
-is unchanged and is what cons-4's comparison is made against. See `.agents/review/findings/cons-4.md`.
+is unchanged and is what cons-4's comparison is made against. See `.agents/review/archive/findings/cons-4.md`.
 
 (9). `OnParametersSetAsync` read the `ModuleId` parameter after its awaits, twice: the descriptor
 (`Catalog.GetById(ModuleId)`) after the authentication state, and the delegated-admin grant
