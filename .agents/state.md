@@ -8,6 +8,18 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - OPEN, owner decision: no cross-family reviewer is left
+
+Owner: Portkey access is ended (no codex, no new API key possible); Gemini through agy is his personal account
+and will be blocked soon; assume Bedrock is not available. So the review arrangement in `.agents/repo-guidance.md`
+("codex reviews at full strength, Gemini is an owner-dispatched third harness") cannot be met. Proposed by the
+supervisor, NOT yet approved: (1) blind review by a fresh Claude agent on a different Claude model from the
+author's, given only the commit range and the repo; (2) a narrow second pass on write paths; (3) Stryker.NET
+mutation testing scoped to the services that write; (4) a scripted read-only dev check per risky slice. AGENTS.md
+forbids self-review unless the owner asks for it, so (1) and (2) need his explicit go. Until then: the Delinea
+Platform change (1969ade0) and the Send As repairs (8b1aa6f0) have no independent review; an agy run on the
+Delinea change was started 2026-11-12 while agy still works.
+
 ### 2026-11-12 - vault move: 28 Platform secret IDs filled in the shared config database (owner ran it)
 
 `C:\ProgramData\dp\fill.ps1`, elevated: backup `exchangeadmin.before-platform-ids.20261112-141511.db` beside the
