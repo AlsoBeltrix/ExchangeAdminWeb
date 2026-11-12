@@ -38,6 +38,18 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     /// <summary>The objectGUID of the on-premises account this side was written to, when a write was sent to one.</summary>
     public string? DirectoryObject { get; init; }
 
+    /// <summary>
+    /// Who this side's commands named as the grantee: Exchange's own GUID for the recipient on the Exchange Online side,
+    /// the objectGUID of the recipient's on-premises account on the on-premises side when a write was sent. Never typed.
+    /// </summary>
+    public string? Grantee { get; init; }
+
+    /// <summary>
+    /// What a settled side still has to say: a removal that is done, or had nothing to do, and leaves an inherited entry
+    /// that still grants the right. Said after the side's state; it does not change it.
+    /// </summary>
+    public string? Note { get; init; }
+
     public const string ExchangeOnline = "Exchange Online";
     public const string OnPremises = "on-premises";
 
@@ -52,10 +64,11 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     public string Describe(bool grant)
     {
         var reason = string.IsNullOrWhiteSpace(Reason) ? "" : $" ({Reason.Trim().TrimEnd('.')})";
+        var note = string.IsNullOrWhiteSpace(Note) ? "" : $", but {Note}";
         return State switch
         {
-            SendAsSideState.Confirmed => $"{Side}: {(grant ? "granted" : "removed")} and confirmed",
-            SendAsSideState.Unchanged => $"{Side}: {(grant ? "already in place" : "was not there")}, nothing changed",
+            SendAsSideState.Confirmed => $"{Side}: {(grant ? "granted" : "removed")} and confirmed{note}",
+            SendAsSideState.Unchanged => $"{Side}: {(grant ? "already in place" : "was not there")}, nothing changed{note}",
             SendAsSideState.NotNeeded => $"{Side}: not needed{reason}",
             SendAsSideState.NotAttempted => $"{Side}: NOT attempted{reason}",
             SendAsSideState.Failed => $"{Side}: FAILED{reason}",

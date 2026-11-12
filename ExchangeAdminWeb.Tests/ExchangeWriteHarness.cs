@@ -112,6 +112,23 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable SendAsEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Command name (<c>Add-</c>/<c>Remove-RecipientPermission</c>) to an error message: that write changes what a read
+    /// sees and then throws the message - a write that was committed and whose call still failed, as a timeout does.
+    /// </summary>
+    public Hashtable FailsAfterApplying { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Keys of <see cref="SendAsEntries"/>' form whose read also answers a Deny entry for the grantee. No write changes it.
+    /// </summary>
+    public Hashtable SendAsDenies { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Keys of <see cref="SendAsEntries"/>' form whose read also answers an inherited allowing entry for the grantee -
+    /// one no removal takes away.
+    /// </summary>
+    public Hashtable SendAsInherited { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Command name to anything: that permission write records its call and answers without error, and changes nothing a
     /// read-back can see - a write Exchange accepted that did not take.
     /// </summary>
@@ -945,6 +962,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
+        rs.SessionStateProxy.SetVariable("SendAsDenies", SendAsDenies);
+        rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
+        rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
         rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
         rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
@@ -1033,7 +1053,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-Recipient' $PSBoundParameters
             $entry = $global:Mailboxes["$Identity"]
-            if ($null -ne $entry) { New-Object psobject -Property $entry } else { [pscustomobject]@{ PrimarySmtpAddress = "$Identity" } }
+            if ($null -ne $entry) { New-Object psobject -Property $entry; return }
+            # A GUID names one object or none: one the stand-in does not hold is not found, as Exchange answers it. Any
+            # other string is a recipient the test did not describe, answered under the address asked.
+            $asGuid = [guid]::Empty
+            if ([guid]::TryParse("$Identity", [ref] $asGuid)) {
+                Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."
+                return
+            }
+            [pscustomobject]@{ PrimarySmtpAddress = "$Identity" }
         }
         function global:Add-MailboxPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights, $AutoMapping, $Confirm)
@@ -1053,17 +1081,25 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights, $Confirm)
             Write-StandInCall 'Add-RecipientPermission' $PSBoundParameters
             if (-not $global:LostWrites['Add-RecipientPermission']) { $global:SendAsEntries["EXO|$Identity|$Trustee"] = $true }
+            if ($global:FailsAfterApplying['Add-RecipientPermission']) { throw $global:FailsAfterApplying['Add-RecipientPermission'] }
         }
         function global:Remove-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights, $Confirm)
             Write-StandInCall 'Remove-RecipientPermission' $PSBoundParameters
             if (-not $global:LostWrites['Remove-RecipientPermission']) { $global:SendAsEntries.Remove("EXO|$Identity|$Trustee") }
+            if ($global:FailsAfterApplying['Remove-RecipientPermission']) { throw $global:FailsAfterApplying['Remove-RecipientPermission'] }
         }
         function global:Get-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights)
             Write-StandInCall 'Get-RecipientPermission' $PSBoundParameters
             if (Test-StandInSendAsShown 'Get-RecipientPermission' "EXO|$Identity|$Trustee") {
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $false }
+            }
+            if ($global:SendAsDenies["EXO|$Identity|$Trustee"]) {
+                [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Deny'; AccessRights = @('SendAs'); IsInherited = $false }
+            }
+            if ($global:SendAsInherited["EXO|$Identity|$Trustee"]) {
+                [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $true }
             }
         }
         function global:Get-MailboxFolderStatistics {
@@ -1295,6 +1331,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 Write-StandInCall 'Get-ADPermission' $PSBoundParameters
                 if (Test-StandInSendAsShown 'Get-ADPermission' "AD|$Identity|$User") {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As') }
+                }
+                if ($global:SendAsDenies["AD|$Identity|$User"]) {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = $false; ExtendedRights = @('Send-As') }
+                }
+                if ($global:SendAsInherited["AD|$Identity|$User"]) {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }
                 }
             }
         }

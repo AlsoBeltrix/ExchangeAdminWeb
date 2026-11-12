@@ -193,7 +193,8 @@ per mailbox, at the time of the change.
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
-  Send As entries on-premises). A read that does not yet show the write is repeated, up to three reads about two
+  Send As entries on-premises). A Deny entry for the grantee overrides a grant, so a grant with one is not
+  confirmed and the message names it. A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
@@ -202,7 +203,9 @@ per mailbox, at the time of the change.
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
   attempted.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
-  failure, so a mailbox that was put right by hand can be cleaned up.
+  failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
+  away: when one still grants Send As on a side after the removal, the message says so for that side, and the
+  removal is not failed for it.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
   from the cloud, so only Exchange Online is written and the right is not failed for it.
 - **Refused before anything is written, on either side**: everything the on-premises half needs that can be known
@@ -218,7 +221,17 @@ per mailbox, at the time of the change.
 - **Records**: the change's audit row carries the Exchange Online side (`sendAsSide`, `sendAsSideState`), and the
   on-premises side has its own row (`OnPrem_AddSendAs` / `OnPrem_RemoveSendAs`; `BulkAdd_OnPrem_SendAs` /
   `BulkRemove_OnPrem_SendAs` for a CSV row) with its own result and `mutationAttempted: false` when nothing was sent.
-  The administrator email states both sides. The grantee and the owner are emailed only for a right that is applied.
+  The rows also record who was written, beside the name typed: `writtenGrantee` (Exchange's GUID for the grantee) on
+  the change's row and `writtenGranteeDirectoryObject` (the grantee's on-premises account) on the on-premises row.
+  The administrator email states both sides. The grantee and the owner get the ordinary email only for a right that
+  is applied.
+- **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
+  also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
+  owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
+  not work until IT completes it (for a removal: that an on-premises entry may still allow it until IT completes the
+  removal). A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
+  Exchange Online half was already in place, only the administrators' follow-up goes. Nothing is sent when the
+  Exchange Online half is not confirmed.
 
 Full Access lives in the mailbox and is written in Exchange Online only.
 
