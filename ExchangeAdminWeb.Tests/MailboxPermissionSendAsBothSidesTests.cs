@@ -36,6 +36,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         _h.AddMailbox("shared@contoso.test", Mailbox);
         _mailboxOnPrem = _h.AddOnPremAccount(MailboxAccount);
+        _h.AddRecipient(Trustee, TrusteeGuid, aliases: TypedTrustee);
     }
 
     public void Dispose() => _h.Dispose();
@@ -77,8 +78,28 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
     private static ValidatedMailbox CloudOnly() => ExchangeWriteHarness.Validated(Mailbox, synced: false);
 
+    /// <summary>Exchange Online's own GUID for the grantee: what its binding carries, and what Exchange Online is told.</summary>
+    private static readonly Guid TrusteeGuid = Guid.Parse("7c7c7c7c-1111-4222-8333-444444444444");
+    private static readonly Guid SomeoneElse = Guid.Parse("8d8d8d8d-1111-4222-8333-444444444444");
+
+    /// <summary>An alias the operator could have typed for the grantee - never what a synced mailbox's write is bound to.</summary>
+    private const string TypedTrustee = "jdoe";
+
+    private static OnPremGrantee BoundGrantee => OnPremGrantee.Bound(GranteeAccount) with { ExchangeRecipient = TrusteeGuid };
+
+    private static OnPremGrantee CloudOnlyGrantee => OnPremGrantee.NoOnPremAccount with { ExchangeRecipient = TrusteeGuid };
+
     private static SendAsOnPrem Bound(Func<Task<string?>>? reauthorize = null) =>
-        new(OnPremGrantee.Bound(GranteeAccount), reauthorize ?? (() => Task.FromResult<string?>(null)));
+        new(BoundGrantee, reauthorize ?? (() => Task.FromResult<string?>(null)));
+
+    /// <summary>A recipient as the resolver answers it, with a GUID of its own; a grantee is also known to the stand-in Exchange by it.</summary>
+    private ResolvedRecipient Named(ResolvedRecipient recipient, bool grantee = true)
+    {
+        var guid = Guid.NewGuid();
+        if (grantee)
+            _h.AddRecipient(recipient.PrimarySmtpAddress, guid);
+        return recipient with { RecipientGuid = guid };
+    }
 
     private static Task<PermissionResult> Change(Service service, bool grant, ValidatedMailbox? mailbox, SendAsOnPrem? onPrem, bool fullAccess = false) => grant
         ? service.AddMailboxPermissionsAsync(Typed, mailbox, Trustee, fullAccess, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, onPrem)
@@ -86,7 +107,10 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
     private static SendAsSide Side(PermissionResult result, string side) => Assert.Single(result.SendAsSides!, s => s.Side == side);
 
-    private string ExoEntry => $"EXO|{Mailbox:D}|{Trustee}";
+    private string ExoEntry => $"EXO|{Mailbox:D}|{TrusteeGuid:D}";
+
+    /// <summary>A cloud-only mailbox has one side, and names the grantee as typed.</summary>
+    private string ExoTypedEntry => $"EXO|{Mailbox:D}|{Trustee}";
     private string OnPremEntry => $"AD|{_mailboxOnPrem}|{GranteeAccount}";
 
     // ---- the mailbox's sync state decides, and is never guessed -------------------------------------------------
@@ -97,7 +121,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task ACloudOnlyMailbox_IsWrittenInExchangeOnlineAlone_AndOpensNoOnPremisesSession(bool grant)
     {
         if (!grant)
-            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[ExoTypedEntry] = true;
         var service = new Service(_h);
 
         var result = await Change(service, grant, CloudOnly(), onPrem: null);
@@ -107,7 +131,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(0, service.CredentialRequests);
         Assert.Equal(0, service.Connects);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
-        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(ExoTypedEntry));
         Assert.DoesNotContain("on-premises", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -344,7 +368,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var service = new Service(_h, serverUri) { SecretUnset = !secretSet };
 
-        var result = await Change(service, grant: true, Synced(), new SendAsOnPrem(OnPremGrantee.NoOnPremAccount, () => Task.FromResult<string?>(null)));
+        var result = await Change(service, grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(0, service.CredentialRequests);
@@ -435,7 +459,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task AnExchangeOnlineReadThatLagsTheWrite_IsReadAgain_AndTheRightIsConfirmedOnTheSecondRead(bool grant)
     {
         if (!grant)
-            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[ExoTypedEntry] = true;
         _h.StaleReads["Get-RecipientPermission"] = 1;
         _h.StaleReadsShow["Get-RecipientPermission"] = !grant;
         var service = new Service(_h);
@@ -578,6 +602,129 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(expected, MailboxPermissionService.ShowsSendAs(row, ownEntriesOnly));
     }
 
+    // ---- one grantee on both sides: Exchange Online is told the bound recipient, never the typed string ------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnASyncedMailbox_ExchangeOnlineIsToldTheBoundRecipient_OnTheWriteAndEveryRead_NeverWhatWasTyped(bool grant)
+    {
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        var bound = TrusteeGuid.ToString("D");
+
+        var result = grant
+            ? await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, Bound())
+            : await new Service(_h).RemoveMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true, TestContext.Current.CancellationToken, Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
+        Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(grant ? "Add-RecipientPermission" : "Remove-RecipientPermission")), "Trustee")?.ToString());
+        Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-RecipientPermission")), "Trustee")?.ToString());
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => Equals(ExchangeWriteHarness.Bound(call, "Trustee")?.ToString(), TypedTrustee)
+            || Equals(ExchangeWriteHarness.Bound(call, "Identity")?.ToString(), TypedTrustee));
+    }
+
+    [Fact]
+    public async Task ATypedNameThatNowResolvesToSomeoneElse_CannotMoveTheGrant_BothSidesAreForTheBoundGrantee()
+    {
+        // Between the binding and the write, the typed alias comes to name another recipient in Exchange Online.
+        _h.AddRecipient("other@contoso.test", SomeoneElse, aliases: TypedTrustee);
+
+        var result = await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true,
+            autoMapping: false, TestContext.Current.CancellationToken, Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(TrusteeGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-RecipientPermission")), "Trustee")?.ToString());
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-ADPermission")), "User")?.ToString());
+        Assert.False(_h.SendAsEntries.ContainsKey($"EXO|{Mailbox:D}|{SomeoneElse:D}"));
+        Assert.False(_h.SendAsEntries.ContainsKey($"EXO|{Mailbox:D}|{TypedTrustee}"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABoundGranteeExchangeOnlineNoLongerHolds_IsRefused_BeforeAnythingIsWritten(bool grant)
+    {
+        _h.Mailboxes.Remove(TrusteeGuid.ToString("D"));
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Contains("nothing was written", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, service.Connects);
+    }
+
+    [Fact]
+    public async Task ABoundGuidThatNowAnswersAsADifferentRecipient_IsRefused_BeforeAnythingIsWritten()
+    {
+        _h.Mailboxes[TrusteeGuid.ToString("D")] = new Hashtable { ["PrimarySmtpAddress"] = "other@contoso.test", ["Guid"] = SomeoneElse };
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal($"Exchange Online resolved the grantee that was bound ({TrusteeGuid:D}) to a different recipient - nothing was written.", result.Message);
+        Assert.Empty(_h.Writes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGranteeBindingThatCarriesNoExchangeIdentity_IsRefused_BeforeAnythingIsWritten(bool cloudOnlyGrantee)
+    {
+        var grantee = cloudOnlyGrantee ? OnPremGrantee.NoOnPremAccount : OnPremGrantee.Bound(GranteeAccount);
+
+        var result = await Change(new Service(_h), grant: true, Synced(), new SendAsOnPrem(grantee, () => Task.FromResult<string?>(null)));
+
+        Assert.False(result.Success);
+        Assert.Equal(MailboxPermissionService.SendAsGranteeNotBound(Typed, $"Exchange Online gave no object GUID for '{Trustee}' to write the right for"), result.Message);
+        Assert.Empty(_h.Calls);
+    }
+
+    [Fact]
+    public async Task TheValidator_CarriesExchangesOwnGuidForTheGrantee_AndBindsNoneWithoutIt()
+    {
+        var validator = HybridValidator();
+        var resolver = ExchangeWriteHarness.ExchangeKnows("nameless@contoso.test", "nameless@contoso.test", Guid.NewGuid());
+        var nameless = _h.NothingProtectedValidator(resolver);
+
+        var synced = await validator.BindGranteeOnPremAsync(SyncedGrantee);
+        var cloud = await validator.BindGranteeOnPremAsync(CloudGrantee);
+        var without = await nameless.BindGranteeOnPremAsync("nameless@contoso.test");
+
+        Assert.NotNull(synced.DirectoryObjectGuid);
+        Assert.NotNull(synced.ExchangeRecipient);
+        Assert.True(cloud.CloudOnly);
+        Assert.NotNull(cloud.ExchangeRecipient);
+        Assert.NotEqual(synced.ExchangeRecipient, cloud.ExchangeRecipient);
+        Assert.False(without.CloudOnly);
+        Assert.Null(without.DirectoryObjectGuid);
+        Assert.Equal("Exchange Online gave no object GUID for 'nameless@contoso.test' to write the right for", without.Problem);
+    }
+
+    [Fact]
+    public void TheResolver_ReadsTheRecipientsOwnGuid_AndAllZerosIsNone()
+    {
+        static System.Collections.ObjectModel.Collection<PSObject> Answer(object? guid)
+        {
+            var row = new PSObject();
+            row.Properties.Add(new PSNoteProperty("PrimarySmtpAddress", "jdoe@contoso.test"));
+            row.Properties.Add(new PSNoteProperty("IsDirSynced", true));
+            row.Properties.Add(new PSNoteProperty("Guid", guid));
+            return [row];
+        }
+
+        Assert.Equal(TrusteeGuid, ExchangeIdentityResolver.MapRecipient(Answer(TrusteeGuid), "jdoe")!.RecipientGuid);
+        Assert.Equal(TrusteeGuid, ExchangeIdentityResolver.MapRecipient(Answer(TrusteeGuid.ToString()), "jdoe")!.RecipientGuid);
+        Assert.Null(ExchangeIdentityResolver.MapRecipient(Answer(Guid.Empty), "jdoe")!.RecipientGuid);
+        Assert.Null(ExchangeIdentityResolver.MapRecipient(Answer(null), "jdoe")!.RecipientGuid);
+    }
+
     // ---- authorization, re-checked before each side ---------------------------------------------------------------
 
     [Fact]
@@ -633,7 +780,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             _h.SendAsEntries[ExoEntry] = true;
         var service = new Service(_h);
 
-        var result = await Change(service, grant, Synced(), new SendAsOnPrem(OnPremGrantee.NoOnPremAccount, () => Task.FromResult<string?>(null)));
+        var result = await Change(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(["SendAs"], result.AppliedRights);
@@ -672,7 +819,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var unbound = ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true);
 
         var result = await Change(new Service(_h), grant: true, unbound,
-            new SendAsOnPrem(OnPremGrantee.Bound(GranteeAccount), () => Task.FromResult<string?>(null), OnPremGrantee.Bound(MailboxAccount)));
+            new SendAsOnPrem(BoundGrantee, () => Task.FromResult<string?>(null), OnPremGrantee.Bound(MailboxAccount)));
 
         Assert.True(result.Success, result.Message);
         Assert.All(_h.CallsTo("Invoke-Command"), call => Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0)));
@@ -690,7 +837,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         const string problem = "the on-premises account of 'shared' could not be identified: no on-premises object holds the SID Microsoft Graph reports for it";
 
         var result = await Change(service, grant, ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true),
-            new SendAsOnPrem(OnPremGrantee.Bound(GranteeAccount), () => Task.FromResult<string?>(null), OnPremGrantee.Unbound(problem)));
+            new SendAsOnPrem(BoundGrantee, () => Task.FromResult<string?>(null), OnPremGrantee.Unbound(problem)));
 
         Assert.False(result.Success);
         Assert.Equal(MailboxPermissionService.SendAsNoDirectoryObject(Typed, problem), result.Message);
@@ -807,7 +954,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             var account = _h.Forest.AddUser(sam, upn: address, mail: address, proxies: [$"SMTP:{address}"]);
             _h.GraphSids["ext-" + address] = account.Sid;
             resolver.ResolveRecipientAsync(address).Returns(
-                new ResolvedRecipient(address, "ext-" + address, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: mailbox));
+                Named(new ResolvedRecipient(address, "ext-" + address, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: mailbox), grantee: mailbox is null));
         }
 
         _h.AddMailbox(CloudBox, CloudBoxGuid);
@@ -818,7 +965,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Synced(SyncedGrantee, "grantee", null);
         Synced(OtherGrantee, "second", null);
         resolver.ResolveRecipientAsync(CloudGrantee).Returns(
-            new ResolvedRecipient(CloudGrantee, "ext-" + CloudGrantee, "UserMailbox", ExistsOnPrem: false));
+            Named(new ResolvedRecipient(CloudGrantee, "ext-" + CloudGrantee, "UserMailbox", ExistsOnPrem: false)));
 
         var vip = _h.Forest.AddUser("vip", upn: "vip@contoso.test", mail: "vip@contoso.test", proxies: ["SMTP:vip@contoso.test"]);
         return _h.ProtectedValidator(resolver, new ProtectedPrincipalConfig { Groups = [_h.Forest.AddGroup("VIP Staff", members: [vip]).Sid!] });
@@ -874,8 +1021,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     private (PermissionValidator Validator, SelfGrantDirectoryStandIn.Entry Group) HybridValidatorWithAGroup()
     {
         var resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudBoxGuid);
-        resolver.ResolveRecipientAsync(SyncedGroup).Returns(new ResolvedRecipient(SyncedGroup, "ext-" + SyncedGroup,
-            "MailUniversalSecurityGroup", ExistsOnPrem: true, RecipientTypeDetails: "MailUniversalSecurityGroup"));
+        resolver.ResolveRecipientAsync(SyncedGroup).Returns(Named(new ResolvedRecipient(SyncedGroup, "ext-" + SyncedGroup,
+            "MailUniversalSecurityGroup", ExistsOnPrem: true, RecipientTypeDetails: "MailUniversalSecurityGroup")));
         var member = _h.Forest.AddUser("member", upn: "member@contoso.test", mail: "member@contoso.test", proxies: ["SMTP:member@contoso.test"]);
         var group = _h.Forest.AddGroup("SendAs Team", mail: SyncedGroup, members: [member]);
         _h.GraphGroupSids["ext-" + SyncedGroup] = group.Sid;
@@ -951,7 +1098,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var resolver = ExchangeWriteHarness.ExchangeKnows(SyncedBox, SyncedBox, SyncedBoxGuid);
         resolver.ResolveRecipientAsync(SyncedBox).Returns(
             new ResolvedRecipient(SyncedBox, "ext-" + SyncedBox, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: SyncedBoxGuid));
-        resolver.ResolveRecipientAsync(CloudGrantee).Returns(new ResolvedRecipient(CloudGrantee, "ext-" + CloudGrantee, "UserMailbox", ExistsOnPrem: false));
+        resolver.ResolveRecipientAsync(CloudGrantee).Returns(Named(new ResolvedRecipient(CloudGrantee, "ext-" + CloudGrantee, "UserMailbox", ExistsOnPrem: false)));
         _h.AddMailbox(SyncedBox, SyncedBoxGuid);
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
 

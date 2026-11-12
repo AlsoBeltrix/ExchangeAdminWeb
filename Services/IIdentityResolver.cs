@@ -26,6 +26,11 @@ namespace ExchangeAdminWeb.Services;
 /// Exchange's finer kind of the recipient, or null when it reported none (aud-a60). A Microsoft 365 group's
 /// RecipientType names no group; this does (<c>GroupMailbox</c>).
 /// </param>
+/// <param name="RecipientGuid">
+/// Exchange's own GUID for the recipient itself (its <c>Guid</c>), or null when it reported none. Every kind of recipient
+/// has one - a group and a mail user as well as a mailbox - so it names a grantee to an Exchange write as the mailbox
+/// GUID names a mailbox, where a typed string would be resolved again.
+/// </param>
 /// <param name="OnPremisesSid">
 /// The objectSid of the on-premises account a synced recipient is synced from, canonical, when one was read; null
 /// otherwise. Exchange Online does not report it - its <c>Get-User</c> <c>Sid</c> is a cloud-generated SID
@@ -40,7 +45,8 @@ public sealed record ResolvedRecipient(
     bool ExistsOnPrem,
     Guid? ExchangeGuid = null,
     string? RecipientTypeDetails = null,
-    string? OnPremisesSid = null)
+    string? OnPremisesSid = null,
+    Guid? RecipientGuid = null)
 {
     /// <summary>Whether Exchange reports a group, by either kind it gave (<see cref="ExchangeRecipientKinds.NamesAGroup"/>).</summary>
     public bool IsGroup => ExchangeRecipientKinds.NamesAGroup(RecipientType, RecipientTypeDetails);

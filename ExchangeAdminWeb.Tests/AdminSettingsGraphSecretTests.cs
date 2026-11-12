@@ -127,6 +127,10 @@ public sealed class AdminSettingsGraphSecretTests : IDisposable
         var help = (string)typeof(AdminSettingsPage).GetField("GraphSecretHelpText", BindingFlags.NonPublic | BindingFlags.Static)!
             .GetRawConstantValue()!;
         Assert.Contains("User.Read.All", help, StringComparison.Ordinal);
+        Assert.Contains("Group.Read.All", help, StringComparison.Ordinal);
+        Assert.DoesNotContain(". ", help, StringComparison.Ordinal); // field help is one sentence
+        Assert.EndsWith("refused.", help, StringComparison.Ordinal);
+        Assert.True(help.Length < 350, $"the field help is {help.Length} characters");
         Assert.Contains("while it is empty", help, StringComparison.Ordinal);
         Assert.Contains("refused", help, StringComparison.Ordinal);
     }

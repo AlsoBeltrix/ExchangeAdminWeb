@@ -187,6 +187,9 @@ per mailbox, at the time of the change.
   Active Directory objectGUID the protection check bound - never by the address typed. Where that check binds no
   account (no protected-principal configuration), the account is bound for the change: the one object holding the
   on-premises SID Microsoft Graph reports for the mailbox. The grantee - a person or a group - is bound the same way.
+  Exchange Online is told the grantee by the GUID of that same recipient, read back by it immediately before the
+  write and refused if it no longer answers as that recipient - never by the name typed, so both sides are always
+  for one grantee.
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
@@ -834,7 +837,8 @@ sign-in logs, and the answer says how far it can be trusted.
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
     Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app
-    registration holding the application permission `User.Read.All`. The protection check reads the mailbox's
+    registration holding the application permissions `User.Read.All` and `Group.Read.All` (the second is read only to
+    bind a synced group named as a Send As grantee). The protection check reads the mailbox's
     on-premises SID (`onPremisesSecurityIdentifier`) from Microsoft Graph with it and checks the one Active Directory
     account holding that SID, read at a global catalog, so a mailbox in another domain resolves and an account that
     only carries the mailbox's address is never the one checked. Empty until an admin fills it, with no fallback:
