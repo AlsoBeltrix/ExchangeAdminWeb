@@ -54,11 +54,11 @@ public sealed class GraphClientFactory
     }
 
     /// <summary>True when the module has a Graph Secret ID configured. Not a claim that the secret works.</summary>
-    public bool IsConfigured(string moduleId) => TryGetSecretId(moduleId, out _);
+    public bool IsConfigured(string moduleId) => _moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not null;
 
     public async Task<GraphClientLookup> GetClientAsync(string moduleId)
     {
-        if (!TryGetSecretId(moduleId, out var secretId))
+        if (_moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not { } secretId)
             return new GraphClientLookup(null, GraphClientFailure.SecretIdNotSet, 0);
 
         var fields = await _delineaService.GetSecretFieldsAsync(secretId);
@@ -75,7 +75,4 @@ public sealed class GraphClientFactory
         var client = new GraphTokenClient(tenantId, clientId, clientSecret, _httpClientFactory.CreateClient("MicrosoftGraph"));
         return new GraphClientLookup(client, GraphClientFailure.None, secretId);
     }
-
-    private bool TryGetSecretId(string moduleId, out int secretId) =>
-        int.TryParse(_moduleConfig.GetValue(moduleId, SecretIdConfigKey), out secretId) && secretId > 0;
 }

@@ -20,6 +20,12 @@ param(
     [string]$OnPremServerUri,
     [string]$OnPremTargetDomain,
     [string]$DelineaUrl,
+    # PlatformCutover: the full https address of the Delinea Platform token endpoint, and the name
+    # of the Windows Credential Manager entry the app logs in to the vault with. Given, a fresh
+    # install's appsettings.json logs in through the Platform; omitted, through Secret Server. An
+    # upgrade never rewrites appsettings.json.
+    [string]$DelineaPlatformTokenUrl,
+    [string]$DelineaTargetName = "Delinea_Client",
     [string]$SmtpHost,
     [string]$AdminEmail,
     [string[]]$AllowedGroups,
@@ -671,6 +677,9 @@ if (-not $isUpgrade) {
     if (-not $OnPremServerUri -or -not [uri]::IsWellFormedUriString($OnPremServerUri, [System.UriKind]::Absolute)) { $errors += "OnPremServerUri must be a valid URI" }
     if (-not $OnPremTargetDomain -or $OnPremTargetDomain -notlike '*.*')        { $errors += "OnPremTargetDomain must contain a dot (e.g. yourcompany.com)" }
     if (-not $DelineaUrl -or -not [uri]::IsWellFormedUriString($DelineaUrl, [System.UriKind]::Absolute) -or $DelineaUrl -notlike 'https://*') { $errors += "DelineaUrl must be a valid HTTPS URI" }
+    # PlatformCutover: the rule the app applies at start-up, so the generated file is one it starts on.
+    $platformTokenUri = $null
+    if ($DelineaPlatformTokenUrl -and (-not [uri]::TryCreate($DelineaPlatformTokenUrl.Trim(), [System.UriKind]::Absolute, [ref]$platformTokenUri) -or $platformTokenUri.Scheme -ne 'https')) { $errors += "DelineaPlatformTokenUrl must be an absolute https address" }
     if (-not $SmtpHost)                                                         { $errors += "SmtpHost is required" }
     if (-not $AdminEmail -or ($AdminEmail -split ',' | Where-Object { $_.Trim() -notlike '*@*' })) { $errors += "AdminEmail must contain valid email(s)" }
     if (-not $AllowedGroups -or $AllowedGroups.Count -eq 0)                     { $errors += "AllowedGroups must have at least one entry" }
@@ -1433,7 +1442,7 @@ try {
                 }
                 Delinea = [ordered]@{
                     SecretServerUrl = $DelineaUrl
-                    CredentialTarget = "Delinea_Client"
+                    CredentialTarget = $DelineaTargetName
                 }
                 Audit = [ordered]@{
                     LogRoot = $LogRoot
@@ -1468,6 +1477,9 @@ try {
                 }
                 AllowedHosts = "*"
             }
+
+            # PlatformCutover: only when given; without it the file is what it was.
+            if ($DelineaPlatformTokenUrl) { $config.Delinea.PlatformTokenUrl = $DelineaPlatformTokenUrl.Trim() }
 
             Write-AppSettingsFile -Settings $config -Path $configPath -ConfigStorePath $configStorePathSetting
             if ($configStorePathSetting) {

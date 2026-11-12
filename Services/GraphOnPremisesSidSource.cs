@@ -73,7 +73,7 @@ public interface IOnPremisesSidSource
 /// Reads <c>onPremisesSecurityIdentifier</c> from Microsoft Graph (<c>GET /users/{id}</c>) through the protection
 /// service's own app-wide credential: the Admin Settings field "Graph Directory Read Credential (Delinea Secret ID)"
 /// (<see cref="ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey"/>), whose secret holds an app registration with
-/// the application permission <c>User.Read.All</c>. Owner ruling 2026-11-03 (<c>.agents/decisions.md</c>): the field is its
+/// the application permissions <c>User.Read.All</c> and, to read a group, <c>Group.Read.All</c>. Owner ruling 2026-11-03 (<c>.agents/decisions.md</c>): the field is its
 /// own and empty until an admin fills it - nothing is read from any module's Graph setting.
 /// </summary>
 /// <remarks>
@@ -275,8 +275,7 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
             return (null, 0, "the Graph Directory Read Credential setting could not be read");
         }
 
-        var stored = values.GetValueOrDefault(ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey);
-        if (!int.TryParse(stored, out var secretId) || secretId <= 0)
+        if (_moduleConfig.GetSecretId(values, ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey) is not { } secretId)
         {
             _logger.LogWarning(
                 "The Graph Directory Read Credential (Delinea Secret ID) is not set on Admin Settings (Protected Principals): "

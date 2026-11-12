@@ -12,7 +12,7 @@ public sealed class ModuleCatalog
 
     public ModuleCatalog()
     {
-        var modules = RegisterAll();
+        var modules = RegisterAll().Select(WithPlatformSecretIds).ToList(); // PlatformCutover
         Validate(modules);
 
         _modules = modules;
@@ -27,6 +27,39 @@ public sealed class ModuleCatalog
                 _byPolicyAlias.TryAdd(gp.PolicyAlias, m);
         }
     }
+
+    /// <summary>
+    /// PlatformCutover: the key a secret-ID setting's Delinea Platform counterpart is stored under - the setting's own key
+    /// with "Platform" in front (DelineaSecretId -> PlatformDelineaSecretId). One rule for every secret-ID setting.
+    /// </summary>
+    public static string PlatformSecretIdKey(string key) => "Platform" + key;
+
+    // PlatformCutover: beside each module secret-ID field, its optional Delinea Platform counterpart. Added here, once,
+    // for every module, so that removing it after the cutover is removing this method and its one call.
+    private static AdminModuleDescriptor WithPlatformSecretIds(AdminModuleDescriptor module)
+    {
+        if (!module.ConfigFields.Any(IsSecretIdField))
+            return module;
+
+        var fields = new List<ModuleConfigField>();
+        foreach (var field in module.ConfigFields)
+        {
+            fields.Add(field);
+            if (IsSecretIdField(field))
+            {
+                fields.Add(new ModuleConfigField(
+                    PlatformSecretIdKey(field.Key),
+                    field.Label + " (Delinea Platform)",
+                    "Used in place of the ID above only while this instance is on the Delinea Platform; this field will be removed after the cutover.",
+                    Required: false));
+            }
+        }
+
+        return module with { ConfigFields = fields };
+    }
+
+    private static bool IsSecretIdField(ModuleConfigField field) => // PlatformCutover
+        field.Key is "DelineaSecretId" or "GraphDelineaSecretId";
 
     public IReadOnlyList<AdminModuleDescriptor> GetAll() => _modules;
     // Display order is alphabetical by display name, case-insensitive and culture-independent.
@@ -202,7 +235,7 @@ public sealed class ModuleCatalog
             // and the mailbox-GUID refusals no longer appear; until the Graph Directory Read Credential is set it is refused.
             // 1.6.10: a grant to a group the operator is in is still refused, but the refusal (and its audit row) names the
             // group and how they are in it - directly, through nested groups, or through their primary group (sweep-c item 18).
-            Version = "1.7.0",
+            Version = "1.7.1",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -910,7 +943,7 @@ public sealed class ModuleCatalog
             // manually identify the affected users". Owner ruling 2026-10-12: an address with no
             // exact match is not a match, so the fix is reporting, NOT widening the lookup keys.
             // 1.4.22: help sweep - the job-delete tip cut from two sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.4.28",
+            Version = "1.4.29",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -1073,7 +1106,7 @@ public sealed class ModuleCatalog
             // 1.2.1: the module card and the Access permission say one thing each again; the employee-ID detail
             // lives in the settings' own hints and the README (owner, 2026-10-30).
             // 1.2.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.2.6",
+            Version = "1.2.7",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -1353,7 +1386,7 @@ public sealed class ModuleCatalog
             // run. Now an RFC 4515 filter matching either attribute, escaped in C# so the
             // escaping is testable; no match and more than one match both fail closed.
             // 1.0.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.0.4",
+            Version = "1.0.5",
             // One permission, no granular tier: the module reads and mutates nothing anywhere.
             // Classified NON-ALERTING under the Constitution's notification rule - it exposes
             // logon timestamps already visible in AD and Entra, and it is an account-hygiene
@@ -1440,7 +1473,7 @@ public sealed class ModuleCatalog
             // it refused and that nothing was attempted, as authorize already did (kd-49).
             // 1.9.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.9.2: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.9.7",
+            Version = "1.9.8",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -1576,7 +1609,7 @@ public sealed class ModuleCatalog
             // 1.2.0: device table paged at 50 rows. Rendering all of them killed the circuit.
             //        Paging bounds the DOM only - the CSV still carries the whole matching set.
             // 1.6.20: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.20",
+            Version = "1.6.21",
             // One permission, no granular tier: the module reads and exports and mutates nothing.
             MainPermission = new(
                 "Access",
@@ -1798,7 +1831,7 @@ public sealed class ModuleCatalog
             // Settings"; the pane note and the Ignore and missing tips say so (docs/DirectoryObjectVerify-Plan.md B.4, slice V2).
             // 1.3.3: help sweep - the Protected principals note, the Verify note, and the Verify button, badge and action tips cut to
             // what an operator acts on; the two credential fields' help to one sentence each.
-            Version = "1.3.3",
+            Version = "1.3.4",
             MainPermission = new(
                 "Access",
                 "AdminSettings",

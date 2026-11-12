@@ -8,6 +8,64 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - Delinea Platform slices 1 and 2 merged (1969ade0); base 2.37.0
+
+On master, not pushed, not deployed. Slice 1: `ModuleConfigService.GetSecretId` is the one reader of a vault
+secret ID; nine readers moved, each keeping its own "not configured" behaviour. Slice 2: with
+`Delinea:PlatformTokenUrl` set, the token is asked of that address (`client_credentials`, `xpmheadless`,
+client ID as stored) and secrets read at `<SecretServerUrl>/api/v2/secrets/<id>`, fields found by display name or
+slug; unset, requests are byte-identical to before. Platform IDs are stored under the original key with
+`Platform` in front (`PlatformDelineaSecretId`, `PlatformGraphDelineaSecretId`,
+`ProtectedPrincipals.PlatformDirectoryReadSecretId` / `PlatformGraphDirectoryReadSecretId`); a Platform
+instance reads only those. `ConferenceRooms.OnPremDelineaSecretId` in the live database is a dead row (no
+reader). 37 `PlatformCutover` tags mark what slice 3 removes. 9349 xUnit, Pester 700, 19 warnings,
+format/diff-check/ASCII clean. Accepted by the supervisor: the two directory-read IDs have no second input on
+Admin Settings (the page edits the Platform ones when the instance is on the Platform; they will be pre-filled);
+`-RegenerateAppSettings` drops the Platform setting unless the parameter is passed again (README says so); a
+non-JSON vault reply is no longer quoted into the log. Not done: `docs/AdminModuleSpec.md` / developer guide not
+updated for the Platform field; codex review of the range pending. NEXT for the owner: Platform login test still
+refused - re-run with client ID `svc_iam_automation@analog`; then a one-line fill of the Platform IDs.
+
+### 2026-11-12 - vault move: the vault admin's definitive answer - Platform service user (the plan's route)
+
+Vault admin: use the Platform login, nothing from the SDK onboarding rule. Client ID `svc_iam_automation@analog`
+(note the `@analog` suffix); client secret is the password held in the secret for that account in the "API Service
+Users" folder of the new vault. The earlier refused test used the SDK onboarding rule name and key by mistake. The
+SDK-client route is dropped; `docs/DelineaPlatform-Plan.md` stands as approved. Pending: owner stores this
+credential for `svc_scriptadm` and re-runs the test (`C:\ProgramData\dp\go.cmd`).
+
+### 2026-11-12 - vault move: first Platform login test from this server refused (not an app problem)
+
+Run as the app pool account `svc_scriptadm` (both pools, dev and prod, run as it; credential
+`Delinea_Platform_Client` is now stored for it with client id `svc_delinea_pfapi`). Token request answered
+HTTP 400 `access_denied` / "invalid client creds or client not allowed". The request reached the Platform and was
+understood; the cause is on the vault side (wrong name or secret, the service user not enabled for client
+credentials / scope `xpmheadless`, or the pending IP allow-list). With the vault team. The test scripts are outside
+the repo (`C:\ProgramData\dp`, to be deleted after the test passes).
+
+### 2026-11-12 - vault move: secret ID mapping from the owner (old on-premises ID -> new Platform ID)
+
+31 -> 370; 652 -> 295; 446 -> 294; 645 -> 293; 664 -> 292; 646 -> 291; 657 -> 290. Seven secrets, covering all 29 stored secret-ID settings (read from a copy of the shared config database 2026-11-12; five key names: DelineaSecretId, GraphDelineaSecretId, ConferenceRooms.OnPremDelineaSecretId, ProtectedPrincipals.DirectoryReadSecretId and GraphDirectoryReadSecretId). Which modules use which is
+runtime configuration (Module Config), not in the repo. These go into each module's Platform secret ID field once
+slice 2 of `docs/DelineaPlatform-Plan.md` is merged; the supervisor prepares a one-line fill for the owner. (Superseded: "not yet confirmed that these
+six are every secret" - the mapping is now complete.)
+
+### 2026-11-12 - codex is back as reviewer; Send As review repairs merged (8b1aa6f0); base 2.36.14; Delinea build started
+
+codex (Portkey, codex-cli 0.167.0, config model at xhigh, `exec --sandbox read-only`) works again (owner verified;
+two dispatches succeeded) and is the code-review harness. codereview over f362844b..390da741 (hybrid slice 1): two
+candidate findings, both accepted and repaired, one commit each: HIGH - Exchange Online was told the typed grantee
+while on-premises was told the bound object; now the bound recipient GUID is the Trustee on write, removal and
+read-back for a synced mailbox, re-read before the first write. MEDIUM - Admin Settings help now names
+Group.Read.All. Mailbox Permissions 1.7.1. 9245 xUnit, 19 warnings, format/diff-check/ASCII clean. Result file
+`.agents/review/h1-sendas-codereview.result.txt` (untracked). The repairs themselves were not re-reviewed
+(CRITICAL-only rule). OPEN, not changed: Full Access granted together with Send As still names the grantee as typed
+(pre-existing). EXTRA DEV CHECK: Exchange Online accepts a recipient GUID as `Get-Recipient -Identity` and
+`-Trustee`; if not, every synced Send As is refused with nothing written.
+`docs/DelineaPlatform-Plan.md` approved for slices 1 and 2 (owner: "send an agent, fable 5.2, to build it");
+agent in worktree `ExchangeAdminWeb-wt/dp`, branch `feat/delinea-platform`. PAUSED: branch
+`refactor/p3-11-defaults-graph` at cd8c3aeb (two partial surveys only; worktree `ExchangeAdminWeb-wt/p3-11`).
+
 ### 2026-11-12 - plan rows 3.12 and 3.14 merged (e664c1a0): one LDAP escaper, one to-the-minute time helper; base 2.36.13
 
 On master, not pushed, not deployed. 3.14: the three private LDAP filter escapers are deleted; every caller is on

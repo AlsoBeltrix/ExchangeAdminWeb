@@ -187,6 +187,9 @@ per mailbox, at the time of the change.
   Active Directory objectGUID the protection check bound - never by the address typed. Where that check binds no
   account (no protected-principal configuration), the account is bound for the change: the one object holding the
   on-premises SID Microsoft Graph reports for the mailbox. The grantee - a person or a group - is bound the same way.
+  Exchange Online is told the grantee by the GUID of that same recipient, read back by it immediately before the
+  write and refused if it no longer answers as that recipient - never by the name typed, so both sides are always
+  for one grantee.
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
@@ -834,7 +837,8 @@ sign-in logs, and the answer says how far it can be trusted.
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
     Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app
-    registration holding the application permission `User.Read.All`. The protection check reads the mailbox's
+    registration holding the application permissions `User.Read.All` and `Group.Read.All` (the second is read only to
+    bind a synced group named as a Send As grantee). The protection check reads the mailbox's
     on-premises SID (`onPremisesSecurityIdentifier`) from Microsoft Graph with it and checks the one Active Directory
     account holding that SID, read at a global catalog, so a mailbox in another domain resolves and an account that
     only carries the mailbox's address is never the one checked. Empty until an admin fills it, with no fallback:
@@ -1569,6 +1573,46 @@ The app uses one shared Delinea API bootstrap credential, then each module retri
 Modules that need privileged on-prem or AD access expose their own `DelineaSecretId` field on that module's config page. Those secrets must contain fields named `Username`, `Password`, and `Domain`. Graph-backed modules use their own Delinea secret containing `Tenant ID`, `Application ID`, and `Client Secret`.
 
 Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or another interactive Secret Server workflow. The web app cannot complete a checkout prompt during background API calls.
+
+#### Delinea Platform login (temporary, during the vault cutover)
+
+An instance logs in through the Delinea Platform when its own `appsettings.json` carries `Delinea:PlatformTokenUrl`; without that line it uses the Secret Server login above, unchanged. The choice is made once at start-up and there is no fallback either way. Everything this section describes is marked `PlatformCutover` in the source and is removed once every instance has moved (`docs/DelineaPlatform-Plan.md`, slice 3).
+
+```json
+"Delinea": {
+  "PlatformTokenUrl": "https://<platform host>/<token path>",
+  "SecretServerUrl": "https://<platform vault host>",
+  "CredentialTarget": "Delinea_Platform_Client"
+}
+```
+
+| Key | On the Platform |
+|-----|-----------------|
+| `PlatformTokenUrl` | The full https address the token is asked for at (client credentials, scope `xpmheadless`). Must be absolute https, or the app refuses to start and names the setting. |
+| `SecretServerUrl` | The address secrets are read from (`/api/v2/secrets/<id>`). Required. |
+| `CredentialTarget` | The Windows Credential Manager entry holding the Platform client ID (user name, sent exactly as stored) and client secret (password). |
+
+**Secret IDs.** The two vaults number secrets differently and the config database is shared between instances, so every secret-ID setting has a Platform counterpart, stored under the same key with `Platform` in front. An instance on the Platform reads only the counterpart; an instance on the old vault reads only the original. A missing counterpart means "not configured" for that module on that instance - the old ID is never sent to the new vault.
+
+| Setting | Where it is edited | Platform counterpart |
+|---------|--------------------|----------------------|
+| `DelineaSecretId` (each module) | Module Config, the field marked "(Delinea Platform)" beside it | `PlatformDelineaSecretId` |
+| `GraphDelineaSecretId` (each module) | Module Config, the field marked "(Delinea Platform)" beside it | `PlatformGraphDelineaSecretId` |
+| Directory Read Credential (`ProtectedPrincipals` / `DirectoryReadSecretId`) | Admin Settings, Protected principals, opened on the Platform instance: the field there shows and saves the counterpart | `PlatformDirectoryReadSecretId` |
+| Graph Directory Read Credential (`ProtectedPrincipals` / `GraphDirectoryReadSecretId`) | The same | `PlatformGraphDirectoryReadSecretId` |
+
+The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` holds an old-vault ID and is ignored on the Platform. On the Platform a secret's field is found by its display name or, where the response carries none, by its slug compared ignoring case, spaces, hyphens and underscores (`tenant-id` is `Tenant ID`).
+
+**To switch an instance:**
+
+1. On that server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name you will give `CredentialTarget`.
+2. Enter each secret's new ID: the "(Delinea Platform)" fields on Module Config (from any instance), and - after step 3 - the two Directory Read Credential fields on the Platform instance's Admin Settings.
+3. Edit that instance's `appsettings.json`: add `PlatformTokenUrl`, change `SecretServerUrl` and `CredentialTarget`. Recycle its app pool.
+4. Run `tools\test-delinea.ps1 -ServerUrl <vault> -PlatformTokenUrl <token address> -SecretId <id>` and check it lists the field names you expect. It prints names and slugs only, never a value; `-PlanOnly` prints the two requests and sends nothing.
+
+**To go back:** remove `PlatformTokenUrl`, restore the old `SecretServerUrl` and `CredentialTarget`, recycle the app pool. The old IDs and the old stored credential were never touched.
+
+`tools\Install-ExchangeAdminWeb.ps1` and `deploy.ps1` take `-DelineaPlatformTokenUrl` (with `-DelineaCredentialTarget` on the installer, `-DelineaTargetName` on `deploy.ps1`) when they generate a new `appsettings.json`; neither rewrites an existing one, so an instance already installed is switched by hand as above. The installer's `-RegenerateAppSettings` rebuilds the file from its parameters: pass `-DelineaPlatformTokenUrl` again or the instance returns to the Secret Server login.
 
 ### Application Settings
 

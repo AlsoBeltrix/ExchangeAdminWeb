@@ -146,7 +146,7 @@ public class ModuleCatalogTests
     public void Catalog_ServiceHealth_DeclaresGraphSecretConfigField()
     {
         var module = _catalog.GetById("ServiceHealth")!;
-        var field = Assert.Single(module.ConfigFields);
+        var field = Assert.Single(module.ConfigFields, f => !f.Key.StartsWith("Platform", StringComparison.Ordinal)); // PlatformCutover: the filter goes after the cutover
         Assert.Equal("GraphDelineaSecretId", field.Key);
     }
 
@@ -161,7 +161,7 @@ public class ModuleCatalogTests
         // not reachable, which is what makes landing it before the live reconnaissance safe.
         Assert.False(module.EnabledByDefault);
         Assert.False(module.IsSystemModule);
-        Assert.Equal("1.6.20", module.Version);
+        Assert.Equal("1.6.21", module.Version);
     }
 
     [Fact]
@@ -192,7 +192,7 @@ public class ModuleCatalogTests
         // time by DefenderEndpointDeviceService.ClampMaxDevices, so renaming it here silently
         // reverts every deployment to the built-in ceiling.
         var module = _catalog.GetById("DefenderEndpointDevices")!;
-        Assert.Equal(3, module.ConfigFields.Count);
+        Assert.Equal(3, module.ConfigFields.Count(f => !f.Key.StartsWith("Platform", StringComparison.Ordinal))); // PlatformCutover: the filter goes after the cutover
 
         var secret = module.ConfigFields.Single(f => f.Key == "GraphDelineaSecretId");
         Assert.True(secret.Required);
@@ -221,7 +221,7 @@ public class ModuleCatalogTests
         // ships configurable but not reachable, so landing it before the live check is safe.
         Assert.False(module.EnabledByDefault);
         Assert.False(module.IsSystemModule);
-        Assert.Equal("1.0.4", module.Version);
+        Assert.Equal("1.0.5", module.Version);
     }
 
     [Fact]
@@ -252,7 +252,7 @@ public class ModuleCatalogTests
         // is pinned against the constant the service reads at run time, so renaming one and not
         // the other would leave the page permanently reporting the cloud half as not checked.
         var module = _catalog.GetById("TrueLastLogon")!;
-        var secret = Assert.Single(module.ConfigFields);
+        var secret = Assert.Single(module.ConfigFields, f => !f.Key.StartsWith("Platform", StringComparison.Ordinal)); // PlatformCutover: the filter goes after the cutover
 
         Assert.Equal(CloudSignInService.SecretIdConfigKey, secret.Key);
         Assert.True(secret.Required);
@@ -272,7 +272,7 @@ public class ModuleCatalogTests
         // Versioning; .agents/decisions.md 2026-07-21). This pins the rule where it is easiest to
         // break: the next person to touch this module bumps THIS line, not the csproj.
         var module = _catalog.GetById("TrueLastLogon")!;
-        Assert.Equal("1.0.4", module.Version);
+        Assert.Equal("1.0.5", module.Version);
     }
 
     [Fact]
