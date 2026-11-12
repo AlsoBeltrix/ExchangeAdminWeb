@@ -8,6 +8,17 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - plan rows 5.1 and 5.2 merged (ed8304d2): comments only
+
+On master, not pushed, not deployed; no version bump (nothing ships). `Modules/ModuleCatalog.cs` lost its
+per-version history comments (1982 -> 1032 lines; code untouched: the comment-stripped diff is empty). Eight stale
+`file:line` comments now name a method or type; the Risky Users false comment was already gone. Left: five
+other `file:line` citations the audit counted as still true (Comms10kService:49, GroupManagementService:700,
+IntuneDeviceService:30, ServiceHealthService:35 and :56); three `ClickGateRegistry` reason STRINGS carry a line
+number (not changed: string literals). The agent read the deleted history past line 700 by keyword scan, not in
+full. 9500 xUnit, 19 warnings, format/diff-check/ASCII clean. Next: 5.3 (move implemented plans and closed
+findings, cut state.md), then 5.6 tripwires and 5.4 doc re-verification as far as they do not depend on phase 4.
+
 ### 2026-11-12 - phase 4 STOPPED at its own stop condition: the modules do not share one order. OWNER DECISIONS needed
 
 No runner was written. Survey merged (no code): `.agents/review/operation-flow-survey.md`. Out of Office and
