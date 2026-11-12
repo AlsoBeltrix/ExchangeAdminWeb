@@ -133,11 +133,10 @@ public static class Comms10kAddressResolver
     /// </para>
     /// <para>
     /// Every value goes through <see cref="ProtectedPrincipalService.EscapeLdapFilter"/>. Note what
-    /// that does NOT need to escape: <c>$</c>. The old code interpolated the address into
-    /// <c>-Filter</c>, where PowerShell expands <c>$</c> as a variable and an address containing
-    /// one silently queried something else (the lesson recorded at
-    /// <c>SectionAccessGroupDirectory.cs:132</c>). <c>-LDAPFilter</c> has no such expansion, so
-    /// <c>$</c> survives as the literal it is.
+    /// that does NOT need to escape: <c>$</c>. In <c>-Filter</c> PowerShell expands <c>$</c> as a
+    /// variable, so an address containing one would silently query something else (the reason
+    /// <c>SectionAccessGroupDirectory.QueryGroups</c> gives for its own <c>-LDAPFilter</c>).
+    /// <c>-LDAPFilter</c> has no such expansion, so <c>$</c> survives as the literal it is.
     /// </para>
     /// </remarks>
     /// <param name="batch">A non-empty batch. Blank entries are rejected - see <see cref="Resolve"/>.</param>
