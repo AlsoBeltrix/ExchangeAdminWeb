@@ -27,7 +27,17 @@ public sealed class VerifySummaryTests
     private static string ReportSentence =>
         $"Verified 0 entries at {OnTheServersClock}: 0 findings, 0 ignored, 0 could not be verified.";
 
-    // ---- the shared member ----
+    // ---- the two shared members ----
+
+    [Fact]
+    public void AStoredVerify_SaysWhenOnTheServersClock_ByWhom_AndItsCounts() =>
+        Assert.Equal(StoredSentence, Last.Summary());
+
+    [Fact]
+    public void AStoredVerify_WhoseTimeCannotBeRead_ShowsTheTimeAsStored() =>
+        Assert.Equal(
+            @"Last verified some time ago by CONTOSO\alice: 12 entries, 3 findings, 1 ignored, 2 could not be verified.",
+            (Last with { At = "some time ago" }).Summary());
 
     [Fact]
     public void AReport_GivesItsTimeOnTheServersClock_ToTheMinute() =>

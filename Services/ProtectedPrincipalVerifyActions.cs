@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using ExchangeAdminWeb.Services.Storage;
@@ -285,6 +286,11 @@ internal sealed class ProtectedPrincipalVerifyActions
 internal sealed record VerifyLastEntry(string At, string By, int Total, int Findings, int Ignored, int Unreadable)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>The line a pane shows for it: the time on this server's clock to the minute, or as stored when it cannot be read.</summary>
+    public string Summary() =>
+        $"Last verified {(DateTimeOffset.TryParse(At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : At)} "
+        + $"by {By}: {Total} entries, {Findings} findings, {Ignored} ignored, {Unreadable} could not be verified.";
 
     /// <summary>The stored <c>verify_last</c> map, store to entry; an empty map when unset or unreadable (display-only).</summary>
     public static Dictionary<string, VerifyLastEntry> ParseMap(string? raw)

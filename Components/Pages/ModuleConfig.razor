@@ -2621,15 +2621,9 @@
             return report.Summary(GroupVerifiedAt(store))
                 + (report.StaleIgnores.Count > 0 ? $" {report.StaleIgnores.Count} recorded ignore(s) no longer match what Verify sees." : "");
         if ((store == AccessStore ? accessVerifyLast : adminsVerifyLast) is { } last)
-            return $"Last verified {GroupVerifyLocalTime(last.At)} by {last.By}: {last.Total} entries, {last.Findings} findings, "
-                + $"{last.Ignored} ignored, {last.Unreadable} could not be verified.";
+            return last.Summary();
         return "Not verified yet.";
     }
-
-    private static string GroupVerifyLocalTime(string at) =>
-        DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var t)
-            ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
-            : at;
 
     private VerifyItemResult? GroupVerifyResultFor(string store, string rowKey, string storedValue) =>
         GroupVerifyReportOf(store)?.Results.FirstOrDefault(r =>
@@ -2998,8 +2992,7 @@
             return report.Summary(ConfigVerifiedAt())
                 + (report.StaleIgnores.Count > 0 ? $" {report.StaleIgnores.Count} recorded ignore(s) no longer match what Verify sees." : "");
         if (configVerifyLast is { } last)
-            return $"Last verified {GroupVerifyLocalTime(last.At)} by {last.By}: {last.Total} entries, {last.Findings} findings, "
-                + $"{last.Ignored} ignored, {last.Unreadable} could not be verified.";
+            return last.Summary();
         return "Not verified yet.";
     }
 
