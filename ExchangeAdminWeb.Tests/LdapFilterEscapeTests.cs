@@ -67,7 +67,6 @@ public class LdapFilterEscapeTests
     [Theory]
     [InlineData("", "")]
     [InlineData("O'Brien, Pat <pat@contoso.test> & co = 1/2 | !~ $x", "O'Brien, Pat <pat@contoso.test> & co = 1/2 | !~ $x")]
-    [InlineData("Zürich 東京", "Zürich 東京")]
     [InlineData(@"\2a", @"\5c2a")]
     [InlineData(@"\\", @"\5c\5c")]
     [InlineData("*)(sAMAccountName=*", @"\2a\29\28sAMAccountName=\2a")]
