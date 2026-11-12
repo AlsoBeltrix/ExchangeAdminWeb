@@ -1,15 +1,15 @@
-# Graph user lookups and OData filter/URL builders (PARTIAL)
+# Graph user lookups and OData filter/URL builders
 
-**Partial - work paused before any code.** Surveyed at `1946b761` for plan row 3.13, ledger row B13. Read from the
-source; **no request string has been executed or computed yet**, so the sample-input column the brief asks for is
-missing. Line numbers are those of `1946b761`.
+Surveyed at `29a935f7` (master `01432904` merged in) for plan row 3.13, ledger row B13, before any code changed. Line
+numbers are those of `29a935f7`. Request strings are given for E1 and E2, the pair that moved, from executed tests; the
+other rows are read from the source and their strings were not computed.
 
 ## Escapers
 
 | # | Copy | What it does |
 |---|---|---|
-| E1 | `DefenderEndpointDeviceService.ODataStringLiteral` (`:1753`, internal static) | value only: quote doubled, then `Uri.EscapeDataString`, wrapped in literal quotes |
-| E2 | `IntuneDeviceService.ODataStringLiteral` (`:617`, private static) | the same expression as E1 (by reading: identical output) |
+| E1 | `DefenderEndpointDeviceService.ODataStringLiteral` (`:1745`, internal static) | value only: quote doubled, then `Uri.EscapeDataString`, wrapped in literal quotes |
+| E2 | `IntuneDeviceService.ODataStringLiteral` (`:617`, private static) | the same expression as E1; identical output (section below) |
 | E3 | `IntuneDeviceService.EscapeODataLiteral` (`:620`) | quote doubling only |
 | E4 | `RiskyUsersService.EscapeODataLiteral` (`:396`) | quote doubling only; the caller (`:80`) escapes the whole filter |
 | E5 | inline, `M365GroupManagementService.cs:46` and `:316` | quote doubling; the whole filter escaped (`:47`, `:320`) |
@@ -22,8 +22,8 @@ wire, which is the live check the plan asks for. Not to be moved here.
 ## Built without percent-escaping, or with weaker escaping (findings, not fixed)
 
 - `Services/IntuneDeviceService.cs:361` `EntraDeviceEndpoint`: quote doubling only, no percent-escape, in a URL path
-  key. Its comment says the value is established as a GUID first (`IsUsableEntraDeviceId`); not yet verified that
-  every caller passes through it.
+  key. It has one caller (`:391`), which refuses a value that is not a
+  usable GUID first (`IsUsableEntraDeviceId`, `:386`), so nothing but a GUID reaches it today.
 - `Services/MfaResetService.cs:121-127`: `method.Id` goes into the path unescaped. It is an id Graph returned, not
   typed text.
 - `Services/M365GroupManagementService.cs:424-425`: a next-page link from Graph, used after stripping the base URL.
@@ -48,4 +48,20 @@ Everything else found puts typed or returned text through `Uri.EscapeDataString`
 | L9 | `MfaResetService.cs:24` | `/users/{escaped}/authentication/methods` (not a lookup of the user itself) | throws with the status | the same throw |
 
 L4 and L7 send the same request for the same text; nothing else matches, and no two copies handle not found or failure
-the same way. So far no lookup can move onto a shared piece under the brief's condition; the escaper pair E1/E2 can.
+the same way. No lookup moved: a shared one would have to pick a rule for not found and for failure. The escaper pair E1/E2 moved.
+
+## E1 and E2: the requests for one sample value
+
+Sample value: `O'Brien #1+a b%c` followed by U+00E9 - an apostrophe, a hash, a plus, a space, a percent sign and a
+letter outside ASCII. Both escapers turn it into `'O%27%27Brien%20%231%2Ba%20b%25c%C3%A9'`.
+
+| Caller | Request |
+|---|---|
+| Defender, `BuildMachinesUrl` with the value as OS platform and as device-name prefix, top 10 | `/api/machines?$filter=osPlatform%20eq%20'O%27%27Brien%20%231%2Ba%20b%25c%C3%A9'%20and%20startswith(computerDnsName,'O%27%27Brien%20%231%2Ba%20b%25c%C3%A9')&$top=10` |
+| Intune, `BuildDeviceNameSearchUrl`, top 25 | `/deviceManagement/managedDevices?$top=25&$select=<SelectFields>&$filter=startswith(deviceName,'O%27%27Brien%20%231%2Ba%20b%25c%C3%A9')` |
+| Intune, `BuildUserPrincipalNameSearchUrl`, top 25 | the same with `startswith(userPrincipalName,'...')` |
+| Intune, `BuildSerialNumberSearchUrl`, top 25 | the same with `serialNumber%20eq%20'...'` |
+
+`ODataLiteralTests` holds these strings whole. They passed against the two private escapers before either caller was
+moved, and pass unchanged after. Neither builder has a not-found or failure path of its own; the callers' handling of
+the response is untouched.
