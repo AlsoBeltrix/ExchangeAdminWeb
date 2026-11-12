@@ -479,8 +479,19 @@ public class MailboxPermissionService : ExchangeServiceBase
         extra ??= new Dictionary<string, object?>();
         extra[SendAsSideAuditKey] = side.Side;
         extra[SendAsSideStateAuditKey] = side.State.ToString();
+        if (side.Grantee is not null)
+            extra[GranteeAuditKey] = side.Grantee;
         return extra;
     }
+
+    /// <summary>
+    /// The <c>extra</c> key under which a row records the grantee the Exchange Online commands were bound to - Exchange's
+    /// own GUID for the recipient - beside the mailbox's written identity. The row's <c>affectedUser</c> stays as typed.
+    /// </summary>
+    internal const string GranteeAuditKey = "writtenGrantee";
+
+    /// <summary>The <c>extra</c> key for the grantee's on-premises account an on-premises write named, when one was sent.</summary>
+    internal const string GranteeDirectoryAuditKey = "writtenGranteeDirectoryObject";
 
     /// <summary>
     /// The on-premises side's own row for a Send As on a synced mailbox, in the shape of the on-premises mailbox path's
@@ -500,6 +511,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         extra[SendAsSideStateAuditKey] = side.State.ToString();
         if (side.Settled && side.Reason is not null)
             extra[SendAsSideNoteAuditKey] = side.Reason;
+        if (side.Attempted && side.Grantee is not null)
+            extra[GranteeDirectoryAuditKey] = side.Grantee;
         if (!side.Attempted)
             extra["mutationAttempted"] = false;
 
@@ -547,8 +560,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         else
         {
-            onPremSide = await OnPremSendAsAsync(grant, half, onPrem.Reauthorize) with { DirectoryObject = half.MailboxAccount };
+            onPremSide = await OnPremSendAsAsync(grant, half, onPrem.Reauthorize) with { DirectoryObject = half.MailboxAccount, Grantee = half.GranteeAccount };
         }
+
+        // Who each side's commands named: Exchange's GUID for the recipient, and that recipient's on-premises account.
+        cloudSide = cloudSide with { Grantee = onPrem.Grantee.ExchangeRecipient?.ToString("D") };
 
         _operationTrace?.Step(grant ? "SendAsGrantOnPrem" : "SendAsRevokeOnPrem", onPremSide.Settled ? "Success" : "Warning",
             backend: "OnPremExchange", command: grant ? "Add-ADPermission" : "Remove-ADPermission", target: half.MailboxAccount,

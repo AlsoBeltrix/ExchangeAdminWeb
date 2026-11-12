@@ -218,6 +218,8 @@ per mailbox, at the time of the change.
 - **Records**: the change's audit row carries the Exchange Online side (`sendAsSide`, `sendAsSideState`), and the
   on-premises side has its own row (`OnPrem_AddSendAs` / `OnPrem_RemoveSendAs`; `BulkAdd_OnPrem_SendAs` /
   `BulkRemove_OnPrem_SendAs` for a CSV row) with its own result and `mutationAttempted: false` when nothing was sent.
+  The rows also record who was written, beside the name typed: `writtenGrantee` (Exchange's GUID for the grantee) on
+  the change's row and `writtenGranteeDirectoryObject` (the grantee's on-premises account) on the on-premises row.
   The administrator email states both sides. The grantee and the owner are emailed only for a right that is applied.
 
 Full Access lives in the mailbox and is written in Exchange Online only.

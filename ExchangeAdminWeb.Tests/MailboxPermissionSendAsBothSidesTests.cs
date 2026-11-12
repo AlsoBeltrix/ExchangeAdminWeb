@@ -904,6 +904,13 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(Mailbox.ToString("D"), onPrem.GetProperty(ValidatedMailbox.AuditKey).GetString());
         Assert.Equal(MailboxAccount, onPrem.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
         Assert.False(onPrem.TryGetProperty("mutationAttempted", out _));
+
+        // Who was written, beside what was written: Exchange's GUID for the grantee on the change's row, the grantee's
+        // on-premises account on the on-premises row; the typed name stays the row's affectedUser.
+        Assert.Equal(TrusteeGuid.ToString("D"), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+        Assert.Equal(Trustee, cloud.GetProperty("affectedUser").GetString());
+        Assert.Equal(GranteeAccount, onPrem.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+        Assert.False(onPrem.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
         Assert.Equal("Success: SendAs (Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed.)",
             "Success: " + MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true));
     }
@@ -926,6 +933,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(onPrem.GetProperty("mutationAttempted").GetBoolean());
         Assert.Contains("on-premises Exchange could not be reached", onPrem.GetProperty("error").GetString(), StringComparison.Ordinal);
         Assert.False(onPrem.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _));
+        Assert.False(onPrem.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+        Assert.Equal(TrusteeGuid.ToString("D"), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
         Assert.Contains("on-premises: NOT attempted", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true), StringComparison.Ordinal);
     }
 
@@ -1225,6 +1234,9 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(["Success", "Failed", "Success"], sides.Select(r => r.GetProperty("result").GetString()));
         Assert.Equal(["Confirmed", "Failed", "NotNeeded"], sides.Select(r => r.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString()));
         Assert.Equal(syncedAccount, sides[0].GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
+        Assert.Equal(granteeAccount, sides[0].GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+        Assert.True(Guid.TryParse(changes[1].GetProperty(MailboxPermissionService.GranteeAuditKey).GetString(), out _));
+        Assert.False(changes[0].TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
         Assert.False(sides[2].GetProperty("mutationAttempted").GetBoolean());
         Assert.Contains("has no on-premises account", sides[2].GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString(), StringComparison.Ordinal);
 

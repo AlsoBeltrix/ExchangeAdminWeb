@@ -38,6 +38,12 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     /// <summary>The objectGUID of the on-premises account this side was written to, when a write was sent to one.</summary>
     public string? DirectoryObject { get; init; }
 
+    /// <summary>
+    /// Who this side's commands named as the grantee: Exchange's own GUID for the recipient on the Exchange Online side,
+    /// the objectGUID of the recipient's on-premises account on the on-premises side when a write was sent. Never typed.
+    /// </summary>
+    public string? Grantee { get; init; }
+
     public const string ExchangeOnline = "Exchange Online";
     public const string OnPremises = "on-premises";
 
