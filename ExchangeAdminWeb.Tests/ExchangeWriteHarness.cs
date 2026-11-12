@@ -1033,7 +1033,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-Recipient' $PSBoundParameters
             $entry = $global:Mailboxes["$Identity"]
-            if ($null -ne $entry) { New-Object psobject -Property $entry } else { [pscustomobject]@{ PrimarySmtpAddress = "$Identity" } }
+            if ($null -ne $entry) { New-Object psobject -Property $entry; return }
+            # A GUID names one object or none: one the stand-in does not hold is not found, as Exchange answers it. Any
+            # other string is a recipient the test did not describe, answered under the address asked.
+            $asGuid = [guid]::Empty
+            if ([guid]::TryParse("$Identity", [ref] $asGuid)) {
+                Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."
+                return
+            }
+            [pscustomobject]@{ PrimarySmtpAddress = "$Identity" }
         }
         function global:Add-MailboxPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights, $AutoMapping, $Confirm)

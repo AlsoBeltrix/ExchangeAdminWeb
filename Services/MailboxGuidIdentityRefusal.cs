@@ -58,6 +58,11 @@ internal static class MailboxGuidIdentityRefusal
 
         foreach (var command in ps.Commands.Commands)
         {
+            // Get-Recipient's -Identity names a recipient - a grantee, a group, an address being looked up - never the
+            // validated mailbox, so its not-found is the caller's to word.
+            if (string.Equals(command.CommandText, "Get-Recipient", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             foreach (var value in MailboxValues(command))
             {
                 foreach (Match guid in GuidPattern.Matches(value))

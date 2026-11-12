@@ -679,10 +679,46 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         var result = await Change(service, grant, Synced(), Bound());
 
+        // Exchange answered "couldn't be found" for the grantee's GUID: said of the grantee, in plain words, and never as
+        // a refusal of the mailbox's GUID identity.
         Assert.False(result.Success);
-        Assert.Contains("nothing was written", result.Message, StringComparison.Ordinal);
+        Assert.Equal($"Refused: Exchange Online no longer holds '{Trustee}', the grantee this change was checked for ({TrusteeGuid:D}). Nothing was written.",
+            result.Message);
+        Assert.DoesNotContain(MailboxGuidIdentityRefusal.Marker, result.Message, StringComparison.Ordinal);
+        Assert.Equal(TrusteeGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
         Assert.Empty(_h.Writes);
         Assert.Equal(0, service.Connects);
+    }
+
+    [Fact]
+    public async Task TheStandInExchange_AnswersNotFound_ForAGuidItDoesNotHold_AndStillNamesAnAddressItWasNotTold()
+    {
+        using var rs = _h.OpenExchangeRunspace();
+        using var ps = PowerShell.Create();
+        ps.Runspace = rs;
+
+        ps.AddCommand("Get-Recipient").AddParameter("Identity", SomeoneElse.ToString("D")).AddParameter("ErrorAction", "Stop");
+        var refused = Assert.ThrowsAny<Exception>(() => ps.Invoke());
+        Assert.Contains($"object '{SomeoneElse:D}' couldn't be found", refused.Message, StringComparison.Ordinal);
+
+        ps.Commands.Clear();
+        ps.AddCommand("Get-Recipient").AddParameter("Identity", "anyone@contoso.test");
+        Assert.Single(await Task.FromResult(ps.Invoke()));
+    }
+
+    [Fact]
+    public void ANotFoundForGetRecipientsIdentity_IsNotDescribedAsAMailboxGuidRefusal_AndAMailboxReadStillIs()
+    {
+        var guid = TrusteeGuid.ToString("D");
+        var notFound = $"The operation couldn't be performed because object '{guid}' couldn't be found on 'stand-in'.";
+
+        using var grantee = PowerShell.Create();
+        grantee.AddCommand("Get-Recipient").AddParameter("Identity", guid).AddParameter("ErrorAction", "Stop");
+        Assert.Null(MailboxGuidIdentityRefusal.Describe(grantee, notFound, []));
+
+        using var mailbox = PowerShell.Create();
+        mailbox.AddCommand("Get-Mailbox").AddParameter("Identity", guid).AddParameter("ErrorAction", "Stop");
+        Assert.StartsWith(MailboxGuidIdentityRefusal.Marker, MailboxGuidIdentityRefusal.Describe(mailbox, notFound, []), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -693,7 +729,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var result = await Change(new Service(_h), grant: true, Synced(), Bound());
 
         Assert.False(result.Success);
-        Assert.Equal($"Exchange Online resolved the grantee that was bound ({TrusteeGuid:D}) to a different recipient - nothing was written.", result.Message);
+        Assert.Equal($"Refused: Exchange Online now answers for '{Trustee}', the grantee this change was checked for ({TrusteeGuid:D}), with a different recipient. Nothing was written.", result.Message);
         Assert.Empty(_h.Writes);
     }
 

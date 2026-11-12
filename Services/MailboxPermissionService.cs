@@ -94,7 +94,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     BindValidatedMailbox(ps, tracker, mailbox);
                     if (bothSides)
-                        trustee = BindGrantee(ps, tracker, onPrem!.Grantee.ExchangeRecipient!.Value);
+                        trustee = BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value);
                     else
                         ValidateRecipient(ps, user);
                 }
@@ -194,7 +194,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     BindValidatedMailbox(ps, tracker, mailbox);
                     if (bothSides)
-                        trustee = BindGrantee(ps, tracker, onPrem!.Grantee.ExchangeRecipient!.Value);
+                        trustee = BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value);
                     else
                         ValidateRecipient(ps, user);
                 }
@@ -298,28 +298,35 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// the write, and refuses unless Exchange returns exactly that recipient. Returns the identity every Exchange Online
     /// Send As command of the change names the grantee by: that GUID.
     /// </summary>
-    internal static string BindGrantee(PowerShell ps, ConnectionErrorTracker tracker, Guid bound)
+    internal static string BindGrantee(PowerShell ps, ConnectionErrorTracker tracker, string user, Guid bound)
     {
         var identity = bound.ToString("D");
         ps.AddCommand("Get-Recipient")
           .AddParameter("Identity", identity)
           .AddParameter("ErrorAction", "Stop");
-        var found = Invoke(ps, tracker);
 
-        if (found.Count != 1)
-        {
-            throw new InvalidOperationException(
-                $"Exchange Online returned {found.Count} recipients for the grantee that was bound ({identity}) - nothing was written.");
-        }
+        // Exchange's own "no such recipient" is an answer about the grantee, said as one; any other failure is the read's.
+        var found = ReadUnlessNotFound(ps, tracker);
 
+        if (found.Count == 0)
+            throw new InvalidOperationException(GranteeNoLongerHeld(user, identity));
+        if (found.Count > 1)
+            throw new InvalidOperationException(GranteeAnswersAsSeveral(user, identity, found.Count));
         if (ExchangeIdentityResolver.ReadGuid(found[0], "Guid") != bound)
-        {
-            throw new InvalidOperationException(
-                $"Exchange Online resolved the grantee that was bound ({identity}) to a different recipient - nothing was written.");
-        }
+            throw new InvalidOperationException(GranteeAnswersAsAnother(user, identity));
 
         return identity;
     }
+
+    /// <summary>The refusal when Exchange Online no longer holds the grantee the change was checked for. Nothing is written.</summary>
+    internal static string GranteeNoLongerHeld(string user, string identity) =>
+        $"Refused: Exchange Online no longer holds '{user}', the grantee this change was checked for ({identity}). Nothing was written.";
+
+    internal static string GranteeAnswersAsSeveral(string user, string identity, int count) =>
+        $"Refused: Exchange Online answered with {count} recipients for '{user}', the grantee this change was checked for ({identity}). Nothing was written.";
+
+    internal static string GranteeAnswersAsAnother(string user, string identity) =>
+        $"Refused: Exchange Online now answers for '{user}', the grantee this change was checked for ({identity}), with a different recipient. Nothing was written.";
 
     /// <summary>
     /// The objectGUID of the mailbox's on-premises account: the one the target check bound, or - where that check binds
