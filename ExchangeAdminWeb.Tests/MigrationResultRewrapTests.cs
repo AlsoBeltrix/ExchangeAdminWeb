@@ -179,6 +179,7 @@ public class MigrationResultRewrapTests
                 var t when t == typeof(bool) => !(bool)property.GetValue(defaults)!,
                 var t when t == typeof(string) => $"value-of-{property.Name}",
                 var t when t == typeof(IReadOnlyList<string>) => new[] { $"value-of-{property.Name}" },
+                var t when t == typeof(IReadOnlyList<SendAsSide>) => new[] { new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Failed, $"value-of-{property.Name}") },
                 var t => throw new InvalidOperationException(
                     $"PermissionResult.{property.Name} is a {t}. Give this test a non-default value for it, so every Migration re-wrap is held to carrying it."),
             };

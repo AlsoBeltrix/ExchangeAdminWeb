@@ -1042,6 +1042,7 @@ https://admin.exchange.microsoft.com/#/migration";
             UnconfirmedRights = result.UnconfirmedRights,
             UnchangedRights = result.UnchangedRights,
             Changed = result.Changed,
+            SendAsSides = result.SendAsSides,
             ServicedNote = servicedSummary,
         };
 
@@ -1090,6 +1091,7 @@ https://admin.exchange.microsoft.com/#/migration";
             UnconfirmedRights = result.UnconfirmedRights,
             UnchangedRights = result.UnchangedRights,
             Changed = result.Changed,
+            SendAsSides = result.SendAsSides,
             ServicedNote = result.ServicedNote,
         };
 

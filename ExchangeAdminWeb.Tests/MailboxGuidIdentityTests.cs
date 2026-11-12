@@ -173,6 +173,9 @@ public sealed class MailboxGuidIdentityTests : IDisposable
         // The on-premises writes pass the mailbox as the script block's first argument; the calendar folder and the
         // auto-reply read and the room read take it through a helper.
         { "MailboxPermissionService.cs", @"""ArgumentList"", new object[] { mailbox.Identity, ", 4 },
+        // Send As on a synced cloud mailbox is bound on-premises to the objectGUID of the account the check bound, and the
+        // grantee to theirs: one helper sends the write and the read-back, and nothing else builds an argument list.
+        { "MailboxPermissionService.cs", @"""ArgumentList"", new object[] { mailboxObjectGuid, granteeObjectGuid })", 1 },
         // Sweep-f item 23: the on-premises calendar writes read the mailbox's folder by the validated GUID and pass the
         // identity built from it, so the GUID reaches them through the folder read.
         { "CalendarPermissionService.cs", "OnPremCalendarFolder(ps, session, mailbox.Identity, ", 2 },
@@ -190,8 +193,14 @@ public sealed class MailboxGuidIdentityTests : IDisposable
         var code = Source(file);
 
         Assert.Equal(count, Regex.Matches(code, Regex.Escape(call)).Count);
+        // Every argument list in the file is one of the pinned shapes: none passes anything else.
         if (call.StartsWith(@"""ArgumentList""", StringComparison.Ordinal))
-            Assert.Equal(count, Regex.Matches(code, Regex.Escape(@"""ArgumentList"", new object[] {")).Count);
+        {
+            var pinned = GuidBoundCalls.Select(row => row.Data)
+                .Where(row => row.Item1 == file && row.Item2.StartsWith(@"""ArgumentList""", StringComparison.Ordinal))
+                .Sum(row => row.Item3);
+            Assert.Equal(pinned, Regex.Matches(code, Regex.Escape(@"""ArgumentList"", new object[] {")).Count);
+        }
     }
 
     [Fact]
