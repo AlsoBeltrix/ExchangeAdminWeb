@@ -15,6 +15,11 @@ namespace ExchangeAdminWeb.Services;
 /// identifies the mailbox, so that a write can be bound to the mailbox that was checked rather
 /// than to the string the operator typed (aud-a2d).
 /// </param>
+/// <param name="ExistsOnPrem">
+/// Exchange Online's own answer for the recipient this principal was resolved from: true when it reported the recipient
+/// directory-synced, false when it reported it cloud-only, null when the resolution did not ask Exchange. Carried to
+/// <see cref="ValidatedMailbox.Synced"/>; no protection rule reads it.
+/// </param>
 /// <param name="ObjectSid">
 /// The Active Directory object's objectSid, canonical, when the resolution read it; null otherwise. Filled by
 /// <see cref="ProtectedPrincipalService"/>'s own AD resolution and by its binding of a synced Exchange recipient by SID.
@@ -34,7 +39,8 @@ public sealed record ResolvedDirectoryPrincipal(
     string? ObjectGuid,
     string? EntraObjectId,
     Guid? ExchangeGuid = null,
-    string? ObjectSid = null);
+    string? ObjectSid = null,
+    bool? ExistsOnPrem = null);
 
 /// <summary>
 /// One object the global catalog holds under an objectSid (<see cref="ProtectedPrincipalService.FindObjectsBySidAsync"/>),
@@ -1289,7 +1295,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, canonicalStatus == ResolutionStatus.Resolved ? ResolutionStatus.Unavailable : canonicalStatus);
 
         // aud-a2d: the mailbox Exchange will write, carried for the write to be bound to.
-        return (canonical with { ExchangeGuid = recipient.ExchangeGuid }, ResolutionStatus.Resolved);
+        return (canonical with { ExchangeGuid = recipient.ExchangeGuid, ExistsOnPrem = recipient.ExistsOnPrem }, ResolutionStatus.Resolved);
     }
 
     /// <summary>
@@ -1342,7 +1348,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             ObjectGuid: only.ObjectGuid,
             EntraObjectId: recipient.ExternalDirectoryObjectId,
             ExchangeGuid: recipient.ExchangeGuid,
-            ObjectSid: wanted), ResolutionStatus.Resolved, null);
+            ObjectSid: wanted,
+            ExistsOnPrem: recipient.ExistsOnPrem), ResolutionStatus.Resolved, null);
     }
 
     internal static bool IsUserObject(string? objectClass) =>
@@ -1654,7 +1661,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             EntraObjectId: recipient.ExternalDirectoryObjectId,
             // Exchange's own mailbox GUID: there is no AD object to agree with, so this is simply the
             // identity of the mailbox Exchange will write, carried for aud-a2d.
-            ExchangeGuid: recipient.ExchangeGuid);
+            ExchangeGuid: recipient.ExchangeGuid,
+            ExistsOnPrem: recipient.ExistsOnPrem);
     }
 
     private ResolvedDirectoryPrincipal? ResolveViaActiveDirectory(string identity, string username, string password, string domain)
