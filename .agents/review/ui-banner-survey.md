@@ -321,7 +321,7 @@ Every one is `div.alert.<colour>.alert-dismissible` holding a message and a `but
 | Group | Copies | Colour rule | Content | Dismiss button | Around it | Outcome |
 |---|---|---|---|---|---|---|
 | R1 | ADAttributeEditor:38, EmergencyDisable:38, LicensingUpdates:36, AccountLockoutRemediation:31 | success, else danger | the message text alone | `btn-close`, sets the page's result to null, never disabled, no `aria-label` | directly under `div.container-fluid`, same indentation | `identical`: four pages, same HTML for the same state. The page's own condition stays on the page (`operationResult != null` on three, `!string.IsNullOrWhiteSpace(statusMessage)` on Account Lockout). **Moved.** |
-| R1 sibling | MfaReset:89 | as R1 | as R1 | as R1 | inside `div.row.mt-3 > div.col-md-6`, eight columns deeper | the element, classes and text are R1's; the white space between the message and the button is eight spaces longer because of the deeper nesting. Moved only if the compiled page draws the same bytes as R1 (see section 5). |
+| R1 sibling | MfaReset:89 | as R1 | as R1 | as R1 | inside `div.row.mt-3 > div.col-md-6`, eight columns deeper | the element, classes and text are R1's; the white space between the message and the button is eight spaces longer because of the deeper nesting, and the compiled page draws that white space as written (the render tests of R1 pin it). Not moved: the bytes differ. |
 | R2 | DhcpAuthorization:37, NamedLocations:42 | as R1 | as R1 | as R1 plus `disabled="@isOperating"` | as R1 | two pages. Differs from R1: the button can be disabled. |
 | R2 sibling | M365GroupManagement:41 | as R1 | as R1 | as R1 plus `disabled="@(isOperating \|\| isMemberOp)"` | as R1 | differs from R2 in the disabled rule (a second flag). Not moved: with it R2 would be three pages, but the rule that disables the button is not the same. |
 | R3 | CalendarPermissions:172, MailboxPermissions:173 | as R1 | `<strong>Success:</strong>` or `<strong>Error:</strong>`, the message, then the detail in `div.mt-1 > small` when there is one | `btn-close`, `aria-label="Close"`, never disabled | `role="alert"`; inside `div.row.mt-3 > div.col-md-8` | two pages, identical. |
@@ -381,8 +381,8 @@ one wording for all would change what an administrator reads; none is moved.
 ## 5. Result
 
 One component, for group R1: the dismissible success-or-failure banner of AD Attribute Editor, Emergency Disable,
-Licensing Updates and Account Lockout Remediation. Whether MFA Reset joins is decided by the bytes its compiled page
-draws, and is recorded in the ledger row. Everything else stays, for the differences listed.
+Licensing Updates and Account Lockout Remediation. MFA Reset does not join: its page draws eight more spaces inside
+the banner. Everything else stays, for the differences listed.
 
 Gate identity: the four pages are not registered in `ClickGateRegistry` (each is declared not yet converted), and the
 banner holds no write control - its one button dismisses the banner. No registry entry names it.
