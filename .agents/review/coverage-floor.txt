@@ -16,7 +16,7 @@
 # or instrumented (CI 1296 lines vs ~1569 locally, measured 2026-08-05). A floor set from a local
 # figure can be unreachable on CI, which is the failure this file exists to prevent.
 #
-# 2026-08-05: raised 65.06 -> 65.12 after docs/CoverageRatchetRepair-Plan.md extracted the
+# 2026-08-05: raised 65.06 -> 65.12 after docs/history/CoverageRatchetRepair-Plan.md extracted the
 # directory-reading decisions from SectionAccessGroupDirectory. Measured on CI run 31021097853:
 # 844/1296 = 65.1234...%, floor 65.12. Previous value was 65.068% (1004/1543).
 65.12

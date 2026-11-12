@@ -444,7 +444,7 @@ exception rather than a failed result, so a write Exchange refused reads "could 
 on-prem write reports a refusal through `TryRightOnPrem` - do the same. (13) `IsSuccessfulAuditResult` treats
 any result but "Failed" as a success, so an Undetermined permission row (aud-a73) counts as a success in usage
 telemetry and completes the audit's trace operation as succeeded (the aud-a28z part-5 rule kept for
-eligibility checks; `docs/UsageTelemetry-Plan.md` 343 specified `result == "Success"`) - an owner call whether
+eligibility checks; `docs/history/UsageTelemetry-Plan.md` 343 specified `result == "Success"`) - an owner call whether
 Undetermined counts as neither.
 
 ## Also held (aud-a76 agent, 2026-10-23) - LOW
@@ -469,7 +469,7 @@ Reviewer: codex / @azure-openai-eus2-global/gpt-5.5-dzs / xhigh / frontier=stand
 
 Held as an owner call until the owner asked "how is ineligible a success" (`.agents/decisions.md` 2026-10-26, item 4) and
 restated the mandate on 2026-10-27 (same file, the entry above it, item 0: find and fix bugs, remove or significantly change
-no intended functionality). Under it this is a bug: `docs/UsageTelemetry-Plan.md` (the `AuditService` change, about line 343)
+no intended functionality). Under it this is a bug: `docs/history/UsageTelemetry-Plan.md` (the `AuditService` change, about line 343)
 specified a usage action as successful when its result is `"Success"`, and the hook was built on the trace's older
 `IsSuccessfulAuditResult`, which read every result but `"Failed"` as one.
 

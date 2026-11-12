@@ -12,7 +12,7 @@
 ## Predicted observable failure
 Slice-landing review: no behavior change yet (models only, no consumer). The
 review confirms the shapes are correct and coherent for the downstream slices
-(2-9) of `docs/MessageTraceDetail-Plan.md` and introduce no build break or ASCII
+(2-9) of `docs/history/MessageTraceDetail-Plan.md` and introduce no build break or ASCII
 violation. Guard: `dotnet build ExchangeAdminWeb.slnx -c Release` (0 errors).
 
 ## What
@@ -30,7 +30,7 @@ caller is never blanked. No service, UI, or job code touches these yet.
 
 ## Files changed
 - `Models/LookupModels.cs:40-68` — added the two classes.
-- `docs/MessageTraceDetail-Plan.md` — approved plan (added same commit).
+- `docs/history/MessageTraceDetail-Plan.md` — approved plan (added same commit).
 
 ## Guard proof
 No test — data-model-only slice with no behavior. Verified by
@@ -44,7 +44,7 @@ None.
 The model field mapping (which backend field feeds `Detail`/`Source`) is asserted
 from the plan, not yet exercised by slice 2's service code. Reviewer should grade
 whether the shapes are adequate for both backends as described in
-`docs/MessageTraceDetail-Plan.md`.
+`docs/history/MessageTraceDetail-Plan.md`.
 
 ## Reviewer comments
 `Reviewer: codex / gpt-5.5-dzs / xhigh / std` (codex-cli 0.145.0, `codex exec`,

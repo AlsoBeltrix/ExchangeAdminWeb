@@ -10,8 +10,8 @@ No files, tests, builds, hooks or external systems were changed or exercised.
 
 One shared command-replay defect was confirmed by control flow: ExchangeServiceBase's
 InvokeOptional can retain a failed command, and ConferenceRoomService continues using that
-same PowerShell instance. `findings/psl-1.md` owns that finding and
-`docs/PowerShellCommandLifecycle-Plan.md` owns the proposed repair, pending approval.
+same PowerShell instance. `archive/findings/psl-1.md` owns that finding and
+`docs/history/PowerShellCommandLifecycle-Plan.md` owns the proposed repair, pending approval.
 
 The lexical pattern alone is not a defect: a throw can end the owning using scope, a caller
 can clear before continuing, or the next operation can create a fresh PowerShell object.

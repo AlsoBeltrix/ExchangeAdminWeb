@@ -10,7 +10,7 @@ from `git log -1 -- .agents/review/findings/ute-2.md`.
 
 ## Evidence
 
-`docs/UsageTelemetry-Plan.md` at `4af217e`, section 1: "the one choke point every
+`docs/history/UsageTelemetry-Plan.md` at `4af217e`, section 1: "the one choke point every
 module already passes through, `AuditService.LogModuleAction`"; section 6: only
 `LogModuleAction` gained the hook. `Services/AuditService.cs`: `LogMailboxPermission`
 (`:39`, category `MailboxPermission`), `LogCalendarPermission` (`:72`),
@@ -44,7 +44,7 @@ public `Log*` method once and expects one row each.
 
 ## Files changed
 
-- `docs/UsageTelemetry-Plan.md` - section 1 (settled item), AC3, AC5, AC9, section 6
+- `docs/history/UsageTelemetry-Plan.md` - section 1 (settled item), AC3, AC5, AC9, section 6
   (`UsageTelemetryService`, schema note, `AuditService` change), S2, section 8,
   section 10.
 

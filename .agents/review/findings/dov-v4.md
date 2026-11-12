@@ -4,7 +4,7 @@
 Excluded AD Groups, Emergency Disable's lockdown OU, the AD Attribute Editor and BitLocker Recovery search bases, and the eight
 Conference Rooms group addresses - could not be checked: a deleted group, a moved OU, a search base that no longer exists or an
 address that is not a group looked the same as a good one until the module refused (or, for a search base, quietly found
-nothing). Plan `docs/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04), A5-A8, B.1-B.3, C.2 (rows A5-A8), C.3, D and section
+nothing). Plan `docs/history/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04), A5-A8, B.1-B.3, C.2 (rows A5-A8), C.3, D and section
 E "V4"; decision `.agents/decisions.md` 2026-11-04.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/dov-v4` (worktree `D:\source\ExchangeAdminWeb-wt\dov-v4`, from master `b6281502`)

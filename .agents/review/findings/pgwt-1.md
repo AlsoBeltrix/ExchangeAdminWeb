@@ -16,7 +16,7 @@
 
 ## Evidence
 
-`docs/ProtectedGroupWriteTarget-Plan.md` requires M365 target gates (T2, AC4, AC5) while
+`docs/history/ProtectedGroupWriteTarget-Plan.md` requires M365 target gates (T2, AC4, AC5) while
 its non-goals forbid changing "what the protected-principals config stores or how it is
 edited". Those two cannot both hold.
 
@@ -61,7 +61,7 @@ a new list over reinterpreting `Groups` is recorded.
 
 ## Files changed
 
-- `docs/ProtectedGroupWriteTarget-Plan.md` — non-goal withdrawn; target identity model,
+- `docs/history/ProtectedGroupWriteTarget-Plan.md` — non-goal withdrawn; target identity model,
   storage, and admin surface specified; OQ1 resolved into the design
 
 ## Guard proof

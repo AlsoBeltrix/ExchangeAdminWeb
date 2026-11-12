@@ -7,7 +7,7 @@
 
 ## Evidence
 
-Two defects in one bullet of `docs/GroupMemberNesting-Plan.md` (S5, nesting guards).
+Two defects in one bullet of `docs/history/GroupMemberNesting-Plan.md` (S5, nesting guards).
 
 **Direction.** The prose says to refuse when "the TARGET group is already a member,
 directly or transitively, of the group being added" — the cycle. The filter given beneath
@@ -47,7 +47,7 @@ directions and AC11c pins service-level enforcement with no page involved.
 
 ## Files changed
 
-- `docs/GroupMemberNesting-Plan.md` — corrected filter direction; guards moved to the
+- `docs/history/GroupMemberNesting-Plan.md` — corrected filter direction; guards moved to the
   service slice
 
 ## Guard proof

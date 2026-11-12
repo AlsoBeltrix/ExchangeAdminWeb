@@ -3,7 +3,7 @@
 **Severity**: LOW - recorded under the 2026-10-23 stopping rule, not dispatched. (1) Module Configuration's
 `LoadState` never clears `dirty`; only `ReloadAsync` does, so the previous module's unsaved counts survive a
 move to another module on the same page instance. (2) `ConfigDbMaintenance` sets `busy_timeout=5000` with no
-command timeout, so the `db` CLI waits about 35 s, not the 5 s `docs/ConfigDbToolInApp-Plan.md` documents;
+command timeout, so the `db` CLI waits about 35 s, not the 5 s `docs/history/ConfigDbToolInApp-Plan.md` documents;
 `BitLockerRecoveryService`'s read-only archive connection has the same shape (inferred from the mechanism,
 not measured). (3) `ExoPool.DrainPool()` in `SaveExoConfig` still runs on the circuit: up to five synchronous
 disconnects. (4) No settings page has a re-entrancy guard: a second save started before the disabled Save
@@ -12,7 +12,7 @@ under their locks). (5) `SettingsSaveAuditTests` 444-445 says `SetLevel` "swallo
 rethrown since aud-a28k. (6) `ADAttributeEditorService.SaveAllowlistAndAudit` (464-472) still reports a busy
 store as "Failed to save: SQLite Error 5" (the aud-a40 class inside the service; the exact change is in
 aud-a40.md's follow-up section).
-**Status**: Items (1)-(11), (13) and (14) merged `fe67668d`. (12) closed on guard proof under `docs/CancellationDepth-Plan.md`
+**Status**: Items (1)-(11), (13) and (14) merged `fe67668d`. (12) closed on guard proof under `docs/history/CancellationDepth-Plan.md`
 Part B - B1 to B3 on `feat/cancellation-depth`, verified, awaiting merge (the (12) sections at the end)
 **Branch**: `fix/a64-a67` (from `eb017102`); (12) on `feat/cancellation-depth` (from master `401ec828`)
 **Commit**: `2c52053f` (1), `5d89d3a3` (2), `0fc3dad5` (3), `b1661786` (4) and (13) with `51b2f7fa`, `44d99f3e` (5), `41d3320f` (6), `3cb50d2c` (7), `492725b5` (8), `16392c2a` (9), `ba77f21f` (10), `0a10b484` (11), `7af08914` (14); (12): B1 `f129e5c0`, B2 `d2ef22bf`, B3 `d5120466` on `feat/cancellation-depth`
@@ -126,7 +126,7 @@ is left as it is: the connection's open and the statement after it are two phase
 timeout is a PRAGMA, so it can only be set once the connection is open; during the open itself SQLite's own wait is 0
 and only the provider's retry applies, bounded by the command timeout - about 5 s - and the `integrity_check` then waits
 its own 5 s. A caller that met a held database therefore waits up to about twice the one wait, not six times it.
-`docs/ConfigDbToolInApp-Plan.md`'s "5 s" is an `Implemented` plan's description of the shipped tool rather than a
+`docs/history/ConfigDbToolInApp-Plan.md`'s "5 s" is an `Implemented` plan's description of the shipped tool rather than a
 contract; this record does not edit it (see Known gaps).
 
 (2). Filter `FullyQualifiedName~ConfigDbMaintenanceTests|FullyQualifiedName~ConfigDbCliTests|FullyQualifiedName~SqliteBusyWaitTests|FullyQualifiedName~BitLockerRecovery|FullyQualifiedName~ModuleCatalogTests`
@@ -256,7 +256,7 @@ point of the item.
 **(9) was superseded on 2026-10-26 by cons-4**, which is on this branch: a load whose module the route has moved past
 now applies nothing, so this item's case asserts that outcome instead of the load completing, and its two mutants are
 re-run against the source guard cons-4 added. The mechanism below - one read of the parameter, before the first await -
-is unchanged and is what cons-4's comparison is made against. See `.agents/review/findings/cons-4.md`.
+is unchanged and is what cons-4's comparison is made against. See `.agents/review/archive/findings/cons-4.md`.
 
 (9). `OnParametersSetAsync` read the `ModuleId` parameter after its awaits, twice: the descriptor
 (`Catalog.GetById(ModuleId)`) after the authentication state, and the delegated-admin grant
@@ -379,7 +379,7 @@ Filter as above, 508 tests. `ModuleConfig.razor` MD5 `e125bacb33213c64e443bbe7b2
 
 ### (12) is not fixed, and why - for the owner
 
-Superseded 2026-10-29: `docs/CancellationDepth-Plan.md` Part B took the item on, and it is closed - the (12) sections at the
+Superseded 2026-10-29: `docs/history/CancellationDepth-Plan.md` Part B took the item on, and it is closed - the (12) sections at the
 end. What follows is the record as it stood before the plan. (One fact in it did not survive the plan's reading:
 `SqliteCommand.Cancel()` does nothing in this provider - the plan's 4.4 - so the plan cancels at the store's own looks, not by
 interrupting a statement.)
@@ -406,7 +406,7 @@ Named for the owner as the one thing in this record left undone.
   save stuck in a hung store keeps its worker thread and its connection until the store answers - one per load from the
   button and one more per route change past the bound, as this record's section on (12) described.
 - (2)'s measurement is of `db check` as a process, against a database another process holds exclusively, on this host.
-  The remaining wait - about 8 s rather than the 5 s `docs/ConfigDbToolInApp-Plan.md` names - is structural: the open
+  The remaining wait - about 8 s rather than the 5 s `docs/history/ConfigDbToolInApp-Plan.md` names - is structural: the open
   and the statement each get one wait, because `busy_timeout` is a PRAGMA and cannot be set until the connection is
   open. That plan is marked `Implemented` and describes the shipped tool, so its "5 s" is now imprecise; this record
   does not edit it, and whoever next touches that plan should either correct the number or point it here.
@@ -450,7 +450,7 @@ Named for the owner as the one thing in this record left undone.
 
 Reviewer: codex / @azure-openai-eus2-global/gpt-5.5-dzs / xhigh / standard; codex-cli 0.163.0; base 620e9d5a head f08a664a (merged fe67668d, with d0fc4c70); 2026-10-26; capability proof succeeded (AGENTS.md read, git show --stat f08a664a). Two candidates, admitted as cons-4 (MEDIUM, a stale module load landing after a newer route) and cons-5 (LOW, a dropped second save). Codex found nothing in the log-folder start-up construction and recovery, the telemetry streak reset, the bulk-job range defaults, the Config DB and BitLocker busy-timeout surfacing, or the Exchange Online drain's failure handling. Artefacts: `.agents/review/settings-batch-8.result.txt`, `.stream.log`, `prompt-settings-batch-8.md`.
 
-## (12), under docs/CancellationDepth-Plan.md Part B (2026-10-28)
+## (12), under docs/history/CancellationDepth-Plan.md Part B (2026-10-28)
 
 The plan (approved 2026-10-28) took the item on as its Part B: a save the page has stopped waiting for is cancelled, and a
 cancelled write means nothing written. Each slice's section follows; kd-58's record holds Part A.

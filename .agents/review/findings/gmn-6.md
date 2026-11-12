@@ -8,7 +8,7 @@ groups was conditional and skipped exactly the class the pre-gate already misses
 **Commit**: `0b4b72e`
 
 Reviewer-raised (generation pass over `3f2ab21..45b95e9`, S5a-S6 of
-`docs/GroupMemberNesting-Plan.md`).
+`docs/history/GroupMemberNesting-Plan.md`).
 
 ## Evidence
 `Services/GroupManagementService.cs` - AddMemberAsync ran `CheckResolvedMemberAsync` only

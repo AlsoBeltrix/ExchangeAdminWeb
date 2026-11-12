@@ -4,7 +4,7 @@
 entry the directory could not bind to exactly one group - a deleted group's SID, a renamed/moved group's DN, a name two
 domains share - marked every check incomplete, and an incomplete check with no other match refuses: every change in every
 module that runs the check was refused, with "Group membership check was incomplete due to expansion errors", naming nothing.
-**Status**: Fixed on branch; awaiting review. Rebuilt to `docs/ProtectedPrincipalIdentifiers-Plan.md` K.3 by ppi-s6; the
+**Status**: Fixed on branch; awaiting review. Rebuilt to `docs/history/ProtectedPrincipalIdentifiers-Plan.md` K.3 by ppi-s6; the
 first build (`db0813b9`) is superseded on the branch before merge (decision 2026-11-03 "Identifier conversion is a one-time
 command-line step, not a startup pass").
 **Branch**: `fix/sweep-c` (worktree `D:\source\ExchangeAdminWeb-wt\sweep-c`, from master `72611fc2`)

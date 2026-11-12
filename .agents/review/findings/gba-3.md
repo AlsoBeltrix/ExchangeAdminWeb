@@ -10,7 +10,7 @@ from `git log -1 -- .agents/review/findings/gba-3.md`.
 
 ## Evidence
 
-`docs/GroupBulkActions-Plan.md` at `2e89f7a`, section 6: the `Candidate` record
+`docs/history/GroupBulkActions-Plan.md` at `2e89f7a`, section 6: the `Candidate` record
 carried `DistinguishedName, ObjectClass, DisplayName, UserPrincipalName,
 SamAccountName, Mail, ObjectGuid` - no `Name`; the `Match` comment said "for group
 candidates also name"; `BuildBatchFilter`'s group clause was
@@ -40,7 +40,7 @@ and `Match_UserCandidate_NameDoesNotMatch`. AC10 updated.
 
 ## Files changed
 
-- `docs/GroupBulkActions-Plan.md` - AC10, section 6 (`Candidate`, `Match` comment,
+- `docs/history/GroupBulkActions-Plan.md` - AC10, section 6 (`Candidate`, `Match` comment,
   both seam comments), section 8 (two tests), section 10.
 
 ## Guard proof

@@ -40,7 +40,7 @@ sitting in the pool.
 2. **If true, the repair is a design change, not a fix.** Either every destroy names its
    connection (`Disconnect-ExchangeOnline -ConnectionId`, which Microsoft documents for REST
    connections) or the pool stops holding concurrent connections. Both are well outside
-   `docs/RepoAudit-Remediation-Plan.md`.
+   `docs/history/RepoAudit-Remediation-Plan.md`.
 3. It needs an owner decision about scope before any code moves.
 
 ## Proposed next step

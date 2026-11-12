@@ -43,8 +43,8 @@ location-narrowing column set to be proposed for approval.
 > 	Report should be exportable. New appreg created. SS Secret ID 657.
 
 New module `DefenderEndpointDevices`. Read-only. Closest precedent in this repo is
-`docs/IntuneDeviceManagement-Plan.md` (a device-listing module over a per-module Entra app
-registration) and the CSV half of `docs/ModuleCsvExport-Plan.md`. This module is independent of
+`docs/history/IntuneDeviceManagement-Plan.md` (a device-listing module over a per-module Entra app
+registration) and the CSV half of `docs/history/ModuleCsvExport-Plan.md`. This module is independent of
 both: no shared code, no ordering constraint either way.
 
 All API facts below were verified against Microsoft Learn on **2026-09-18**, and everything the
@@ -929,7 +929,7 @@ Not applicable, and stated rather than silently omitted. The protected-principal
 **the target of a write** (`docs/ProjectConstitution.md`, Protected Principals). This module
 performs no write, so there is no target to check. If a later plan adds isolate or offboard, that
 plan must add the guard - a device action's principal would be the device's primary user, the
-two-branch shape `docs/IntuneDeviceManagement-Plan.md` T4 works out.
+two-branch shape `docs/history/IntuneDeviceManagement-Plan.md` T4 works out.
 
 ## Design constraints and traps
 
@@ -945,7 +945,7 @@ taking its base URL and token scope as constructor arguments instead of hardcodi
 generalisation of the shared client, for two reasons: three other modules use that file, and
 changing it is a shared infrastructure change that would bump the base app version - which the
 "adding a module does not bump the base version" rule is specifically there to avoid.
-`docs/IntuneDeviceManagement-Plan.md` S0 is the precedent for the other direction, and it bumped
+`docs/history/IntuneDeviceManagement-Plan.md` S0 is the precedent for the other direction, and it bumped
 the base version exactly because it touched this file.
 
 **The discovery-sources call goes through a SECOND INSTANCE of that same module-local client, not
@@ -1060,7 +1060,7 @@ The mechanics:
    client can do this and the shared `GraphTokenClient` cannot: `GraphTokenClient` prepends its
    base URL to whatever path it is handed (`GraphTokenClient.cs:35`), so concatenating an absolute
    `nextLink` onto it produces a broken request - the trap
-   `docs/IntuneDeviceManagement-Plan.md` T1 and `docs/RiskyUsersModule-Plan.md` both pin. Because
+   `docs/history/IntuneDeviceManagement-Plan.md` T1 and `docs/history/RiskyUsersModule-Plan.md` both pin. Because
    this client is module-local, the fix is available here without touching shared code:
    `GetWithStatusAsync` accepts either a relative path or an absolute URL, and a test asserts an
    absolute URL is sent unmodified.
@@ -1210,7 +1210,7 @@ Learn: "If successful, and the machines exist, you see `200 OK` with list of mac
 the body. If there are no recent machines, you see `404 Not Found`."
 
 This inverts the usual rule. Everywhere else in this repo a non-success status must not render as
-a benign empty result (`docs/IntuneDeviceManagement-Plan.md` T7); here, **404 specifically** is the
+a benign empty result (`docs/history/IntuneDeviceManagement-Plan.md` T7); here, **404 specifically** is the
 documented empty result and must render as "no devices matched", while 403, 429 and 5xx must
 render as named failures. Both directions are asserted by tests, because getting either one wrong
 produces a confident lie.
@@ -1223,7 +1223,7 @@ Three separate hazards in one line of query string:
    name box) must have embedded single quotes doubled and must then be escaped as a query
    parameter, value-only - **not** the whole expression, or the parentheses, commas and delimiting
    quotes reach the service percent-encoded and the filter silently stops meaning what it says.
-   This is `docs/IntuneDeviceManagement-Plan.md` T4c and its 2026-09-03 revision, learned the hard
+   This is `docs/history/IntuneDeviceManagement-Plan.md` T4c and its 2026-09-03 revision, learned the hard
    way on a different endpoint. Tests cover a value containing `'`, one containing `&` and `#`, an
    empty value and an overlong one.
 2. **Property-name casing is inconsistent in Microsoft's own documentation.** The machine resource

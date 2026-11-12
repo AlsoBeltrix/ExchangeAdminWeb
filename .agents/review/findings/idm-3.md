@@ -7,7 +7,7 @@
 
 ## Evidence
 
-- `docs/IntuneDeviceManagement-Plan.md` AC8 requires "a member of a group holding
+- `docs/history/IntuneDeviceManagement-Plan.md` AC8 requires "a member of a group holding
   `ProtectedServicer:IntuneDevices`" to succeed against a protected target.
 - `Components/Pages/ModuleConfig.razor:650-657` - `ModulesWithProtectedPrincipalServicing` is a
   hardcoded `HashSet<string>` of fifteen module ids. `IntuneDevices` is not among them, and the
@@ -52,7 +52,7 @@ row proves the gate reads it; only the page proves an operator can create it.
 
 ## Files changed
 
-- `docs/IntuneDeviceManagement-Plan.md` - S3 gains the list registration and the tripwire; AC8
+- `docs/history/IntuneDeviceManagement-Plan.md` - S3 gains the list registration and the tripwire; AC8
   restated to run through the page; manual check 10 restated to make the grant on the page
   rather than assume it exists.
 

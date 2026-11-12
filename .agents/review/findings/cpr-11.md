@@ -36,7 +36,7 @@ change with its own blast radius, and not this stream's to make.
 ## Files changed
 
 - `Components/Pages/CloudPasswordReset.razor` - the sentinel in `AuditReset`.
-- `docs/CloudPasswordReset-Plan.md` - rule 4 of the Splunk section, and the affected field types.
+- `docs/history/CloudPasswordReset-Plan.md` - rule 4 of the Splunk section, and the affected field types.
 - `ExchangeAdminWeb.Tests/CloudPasswordResetWritePathTests.cs` - two guards.
 
 ## Guard proof

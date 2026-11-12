@@ -4,7 +4,7 @@
 address (`mail` / UPN / sAMAccountName, local domain only) and then proved it by a search for `msExchMailboxGuid` (aud-a2c).
 An address is not an identifier: the proof refused every mailbox whose account is in another domain or whose GUID was never
 stamped on-premises, and the object it checked was still found by a string. Owner ruling 2026-11-03 (`.agents/decisions.md`,
-"The protection check reads the on-premises SID from Graph ..."), plan `docs/ProtectedPrincipalIdentifiers-Plan.md`
+"The protection check reads the on-premises SID from Graph ..."), plan `docs/history/ProtectedPrincipalIdentifiers-Plan.md`
 (Approved 2026-11-03), sections C.2, E, H, I.1, slice S3.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/ppi-s3` (worktree `D:\source\ExchangeAdminWeb-wt\ppi-s3`, from master `28f6ba67`)

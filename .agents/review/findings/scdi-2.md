@@ -10,7 +10,7 @@ fail later with the missing-file error instead of the intended validation error.
 
 ## Evidence
 
-`docs/SharedConfigDb-Plan.md` AC1 requires an absolute file path and refuses relative
+`docs/history/SharedConfigDb-Plan.md` AC1 requires an absolute file path and refuses relative
 ones. `Services/Storage/ConfigStorePath.cs:37-48` checks only `Path.IsPathRooted`
 (true for `D:x.db`) and rejects roots of `\`/`/`; `ExchangeAdminWeb.Tests/ConfigStorePathTests.cs:41-50`
 covers `config\...`, `..\...`, `\config\...` but no drive-relative value. The same

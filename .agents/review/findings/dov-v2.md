@@ -2,7 +2,7 @@
 
 **Severity**: MEDIUM - feature slice. A protected group deleted from the directory refused every write whose check found no
 other match, and an admin's Ignore on Verify (V1) changed only what Verify reported; the refusal did not name the cure.
-Plan `docs/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04), B.4 and section E "V2"; decision `.agents/decisions.md`
+Plan `docs/history/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04), B.4 and section E "V2"; decision `.agents/decisions.md`
 2026-11-04.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/dov-v2` (worktree `D:\source\ExchangeAdminWeb-wt\dov-v2`, from master `98105998`)

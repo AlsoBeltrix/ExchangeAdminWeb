@@ -11,7 +11,7 @@ from `git log -1 -- .agents/review/findings/gba-1.md`.
 ## Evidence
 
 `docs/ProjectConstitution.md:28` - "Every mutating operation must re-check
-authorization immediately before the write." `docs/GroupBulkActions-Plan.md` at
+authorization immediately before the write." `docs/history/GroupBulkActions-Plan.md` at
 `2e89f7a`: section 4 row "Authorization re-check (once before the loop, page)" and
 section 6's bulk handler pseudo-code "auth re-check once" followed by the sequential
 loop; AC3 simultaneously claimed the per-member path was "byte-for-byte the single
@@ -43,7 +43,7 @@ authorized, fetched inside the handler. New source guard
 
 ## Files changed
 
-- `docs/GroupBulkActions-Plan.md` - AC3, section 4 (two rows), section 6
+- `docs/history/GroupBulkActions-Plan.md` - AC3, section 4 (two rows), section 6
   (extraction paragraph and pseudo-code), section 8 (new guard), section 10.
 
 ## Guard proof

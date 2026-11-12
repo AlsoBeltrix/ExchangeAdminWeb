@@ -2,7 +2,7 @@
 
 Status: Independent Astra review raised one P2 recovery-advice correction, now resolved
 on coder-side guard proof and a passing restored full gate. Push remains pending.
-Approved scope: `docs/Comms10kDefenderRemediation-Plan.md`, Revision 6, C4.
+Approved scope: `docs/history/Comms10kDefenderRemediation-Plan.md`, Revision 6, C4.
 Baseline: clean master `b936c604482447c36f93010b6fae135dd71d6df9`.
 Origin master verified at `885397981d7550afebf6518ef21b4fc54b062859` on 2026-10-15.
 
@@ -31,7 +31,7 @@ These are verified source flows; no directory call was made.
   `Comms10kTargetPinTests.cs`: adapt fixtures to GUID identities and revised primary semantics;
   share the existing local audit/credential/page fixture with the new guards.
 - `Modules/ModuleCatalog.cs`: Comms-10k patch bump only.
-- `docs/Comms10kDefenderRemediation-Plan.md`, `.agents/state.md`,
+- `docs/history/Comms10kDefenderRemediation-Plan.md`, `.agents/state.md`,
   `.agents/review/index.md`, `.agents/token-log.md`, this finding: scoped records and packet.
 - ClickGateRegistry / ProgressRegistry only if re-anchoring proves necessary; the playbook
   is read and Comms has no line-keyed ClickGate entries.
@@ -107,7 +107,7 @@ at max followed by independent Astra review at max. This slice implements C4 onl
 
 ### Approved Plan
 
-`docs/Comms10kDefenderRemediation-Plan.md`, APPROVED Revision 6, C4, with
+`docs/history/Comms10kDefenderRemediation-Plan.md`, APPROVED Revision 6, C4, with
 `../cdr-c4-design.md` and C2's command-boundary coordination note.
 
 ### Commit Range
@@ -257,7 +257,7 @@ completion notification; the fix must preserve the write diagnostics and PartlyA
   through row/audit/notification, original write diagnostics and the next refused attempt.
 - `Modules/ModuleCatalog.cs`: Comms-10k patch bump to 1.4.10; no base bump.
 - This record, `.agents/review/index.md`, `.agents/state.md`, `.agents/token-log.md`,
-  `docs/Comms10kDefenderRemediation-Plan.md`: correction/review evidence and current status.
+  `docs/history/Comms10kDefenderRemediation-Plan.md`: correction/review evidence and current status.
 
 This is a noncritical correction, closed on coder-side guard proof under repo policy; no
 second review pass is required or requested. The separate PowerShell plan was DRAFT when

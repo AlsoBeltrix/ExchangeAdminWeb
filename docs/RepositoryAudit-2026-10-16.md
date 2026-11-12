@@ -79,10 +79,10 @@ Additional lower-priority findings and improvements:
 
 Existing issues remain separate from these new findings:
 
-- [Licensing diagnostics: psl-2](../.agents/review/findings/psl-2.md).
-- [DHCP diagnostics: psl-3](../.agents/review/findings/psl-3.md).
-- [EXO exception classification: psl-4](../.agents/review/findings/psl-4.md).
-- [Comms count wording: cdr-followup-1](../.agents/review/findings/cdr-followup-1.md).
+- [Licensing diagnostics: psl-2](../.agents/review/archive/findings/psl-2.md).
+- [DHCP diagnostics: psl-3](../.agents/review/archive/findings/psl-3.md).
+- [EXO exception classification: psl-4](../.agents/review/archive/findings/psl-4.md).
+- [Comms count wording: cdr-followup-1](../.agents/review/archive/findings/cdr-followup-1.md).
 - [Event Log CSV formula-injection gap: csv-1](../.agents/review/findings/csv-1.md).
 
 The broad navigation-cancellation promise also exceeds currently implemented cancellation.

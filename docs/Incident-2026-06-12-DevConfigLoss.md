@@ -5,7 +5,7 @@ implemented, #8 closed by diagnostics; remaining: owner sign-off and task-20 man
 UI verification of the new error states)
 Owner: Michael
 Written by: the session that caused/handled the incident, for a successor model.
-Authority context: read `AGENTS.md`, `docs/ProjectConstitution.md`, `docs/ProdReadiness-Plan.md`
+Authority context: read `AGENTS.md`, `docs/ProjectConstitution.md`, `docs/history/ProdReadiness-Plan.md`
 (Status: Approved), and `docs/ProdReadinessReview-2026-06-12.md` before acting.
 
 ## DIAGNOSTIC RESULTS (2026-06-12 PM session — supersedes the root-cause picture below)
@@ -166,7 +166,7 @@ for the diff); do NOT copy prod's appsettings (prod-specific PathBase); (4) recy
 
 ## Fixes required (NOT implemented — need owner approval per plan process)
 
-Recorded in `docs/ProdReadiness-Plan.md` review log round 6. In priority order:
+Recorded in `docs/history/ProdReadiness-Plan.md` review log round 6. In priority order:
 
 1. **Remove startup enablement writes** (`RunUpgradeMigration` deleted or reduced to a
    read-only warning). Enablement is written ONLY by `SaveEnablement` from Admin Settings.

@@ -23,7 +23,7 @@
 
 ## What was reviewed
 
-`docs/MessageTraceDownloadLink-Plan.md` (v2) and the `.agents/state.md` entry for it.
+`docs/history/MessageTraceDownloadLink-Plan.md` (v2) and the `.agents/state.md` entry for it.
 A plan document, not shipped code: findings are defects in the *intended design*, and
 the repair is a plan revision, not a code change. No code exists for this work stream.
 
@@ -118,7 +118,7 @@ actually about.
 
 ### F5 -- the Constitution-conflict section was dropped in the v2 rewrite
 
-Plan v1 (`13e3f49:docs/MessageTraceDownloadLink-Plan.md:117`) carried "Constitution
+Plan v1 (`13e3f49:docs/history/MessageTraceDownloadLink-Plan.md:117`) carried "Constitution
 Conflict To Record, Not To Silently Resolve", covering the Never-Do rule *"Do not write
 durable state into locations that deployment or log pruning scripts delete."* The v2
 rewrite (`1e98eaf`) dropped it.

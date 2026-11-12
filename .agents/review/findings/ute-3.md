@@ -12,7 +12,7 @@ from `git log -1 -- .agents/review/findings/ute-3.md`.
 ## Evidence
 
 `.agents/decisions.md` (2026-09-04 entry): "Each row carries a random session id ...
-so 'opened and left without acting' can be answered per visit." `docs/UsageTelemetry-Plan.md`
+so 'opened and left without acting' can be answered per visit." `docs/history/UsageTelemetry-Plan.md`
 at `4af217e`, section 1: "Action rows carry no session id ... A per-circuit id is not
 reachable from a singleton without threading a new parameter through every page";
 AC2: `SessionSummary` inferred "acted" from any action in an opened module "within the
@@ -44,7 +44,7 @@ another session as acted, and another pins the handler's set-and-restore.
 
 ## Files changed
 
-- `docs/UsageTelemetry-Plan.md` - section 1 (settled item rewritten), AC2, AC3, AC4,
+- `docs/history/UsageTelemetry-Plan.md` - section 1 (settled item rewritten), AC2, AC3, AC4,
   section 4 (new row), section 5, section 6 (`UsageSession`,
   `UsageSessionCircuitHandler`, Program.cs), S2, section 8, manual check 1, section 10.
 

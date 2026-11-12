@@ -19,8 +19,8 @@ items 1-4 are the ones whose failure would mean a protection control does not wo
 
 ## A. Protection controls (highest consequence)
 
-Source: `docs/ProtectedPrincipalResolution-Plan.md`,
-`docs/ProtectedPrincipalInputValidation-Plan.md`.
+Source: `docs/history/ProtectedPrincipalResolution-Plan.md`,
+`docs/history/ProtectedPrincipalInputValidation-Plan.md`.
 
 These four decide whether a protected principal can be modified by someone who should not
 be able to. Everything else on the page is cosmetic next to them.
@@ -52,7 +52,7 @@ be able to. Everything else on the page is cosmetic next to them.
 
 ## B. The reported L1/L2 friction (the reason this started)
 
-Source: `docs/ProtectedPrincipalResolution-Plan.md`.
+Source: `docs/history/ProtectedPrincipalResolution-Plan.md`.
 
 - [ ] **B1. `Jabil.support@analog.com` as target resolves and proceeds.** The original
   ticket (INC1195142). Cloud-only; previously "identity resolution is unavailable".
@@ -74,7 +74,7 @@ Source: `docs/ProtectedPrincipalResolution-Plan.md`.
 
 ## C. Protected-principal admin page
 
-Source: `docs/ProtectedPrincipalInputValidation-Plan.md`. Admin Settings -> Protected
+Source: `docs/history/ProtectedPrincipalInputValidation-Plan.md`. Admin Settings -> Protected
 Principals.
 
 - [ ] **C1. An O365/Entra-only group is REFUSED as not found.** The question that started
@@ -118,7 +118,7 @@ Principals.
 
 ## D. Operator email resolution (on dev since `2.3.32`, never validated)
 
-Source: `docs/OperatorEmailResolution-Plan.md`. Full list is items 1-8 there; these are the
+Source: `docs/history/OperatorEmailResolution-Plan.md`. Full list is items 1-8 there; these are the
 load-bearing ones.
 
 - [ ] **D1. Message Analysis: the Notify box pre-fills with your own address.** This is
@@ -143,7 +143,7 @@ load-bearing ones.
 
 ## E. MessageTrace export delivery (on dev since `2.3.31`, never validated)
 
-Source: `docs/MessageTraceDownloadLink-Plan.md`. Full list is items 1-9 there.
+Source: `docs/history/MessageTraceDownloadLink-Plan.md`. Full list is items 1-9 there.
 
 - [ ] **E1. An 11+ message export arrives as a link with no attachment**, and the link
   lists the export on the reports page.
@@ -173,7 +173,7 @@ Source: `docs/MessageTraceDownloadLink-Plan.md`. Full list is items 1-9 there.
 - [ ] **F1. Re-run the message-trace search that failed in prod** with
   `Object reference not set to an instance of an object.` Fixed in `2.3.32`; dev has the
   fix, prod does not. Confirms the fix works before promotion.
-  Source: `docs/MessageTraceNullRow-Plan.md`.
+  Source: `docs/history/MessageTraceNullRow-Plan.md`.
   Result: ______
 
 ---
@@ -184,5 +184,5 @@ Source: `docs/MessageTraceDownloadLink-Plan.md`. Full list is items 1-9 there.
   groups** UI validation -- both long-deferred, tracked in `.agents/state.md` "Next up"
   items 1-2. Foldable into the same session but not part of the `2.3.34` change set.
 - **Whether `sporting.tickets@analog.com` and `Jabil.support@analog.com` should be
-  administratively reachable at all** (`docs/ProtectedPrincipalResolution-Plan.md` OQ-2) --
+  administratively reachable at all** (`docs/history/ProtectedPrincipalResolution-Plan.md` OQ-2) --
   an ops question, not a check.

@@ -9,7 +9,7 @@ from `git log -1 -- .agents/review/findings/csv-1.md`.
 
 ## Evidence
 
-`docs/ModuleCsvExport-Plan.md` (pre-fix, at `533c1fe`): AC1 required only the
+`docs/history/ModuleCsvExport-Plan.md` (pre-fix, at `533c1fe`): AC1 required only the
 CsvHelper `WriteField` quoting contract (commas, quotes, newlines). The repo's own
 stronger standard exists at `Services/MessageTraceDetailReport.cs:216-225` -
 `CsvEscape` is documented as "CSV field escaping with CSV-injection
@@ -39,7 +39,7 @@ exports; pre-existing, owner's call.
 
 ## Files changed
 
-- `docs/ModuleCsvExport-Plan.md` - AC1b, design sketch (neutralize before
+- `docs/history/ModuleCsvExport-Plan.md` - AC1b, design sketch (neutralize before
   `WriteField` + recorded Event Log gap), test table
   (`Write_NeutralizesFormulaLeadingCells`), Review log.
 

@@ -86,8 +86,8 @@ changes* - the shape is right, four things need fixing before anyone implements 
 
 The "o365 status page" is this repo's Service Health module:
 `Components/Pages/ServiceHealth.razor`, `Services/ServiceHealthService.cs`,
-`docs/ServiceHealth-Plan.md` (appearance, binding) and
-`docs/ServiceHealthLoadFeedback-Plan.md` (load shape, must not regress).
+`docs/history/ServiceHealth-Plan.md` (appearance, binding) and
+`docs/history/ServiceHealthLoadFeedback-Plan.md` (load shape, must not regress).
 
 ## 2. Research findings
 
@@ -365,7 +365,7 @@ surface is reporting trouble.
 
 ## 4. Non-goals
 
-- **No redesign.** `docs/ServiceHealth-Plan.md` binds the appearance and stays
+- **No redesign.** `docs/history/ServiceHealth-Plan.md` binds the appearance and stays
   binding: no charts, no gradients, no new card geometry, no restyle of the existing
   summary cards, service grid or incident list. `.agents/state.md:150-152` records
   the ruling. This change adds one compact strip built from CSS classes and colour
@@ -374,7 +374,7 @@ surface is reporting trouble.
   sentence per surface. This plan does not promise, and must not be implemented as,
   a richer incident list.
 - **No background polling service, no notifications, no history store.** All three
-  are already non-goals of `docs/ServiceHealth-Plan.md` section 2 and stay so. The
+  are already non-goals of `docs/history/ServiceHealth-Plan.md` section 2 and stay so. The
   new source is fetched on the same on-demand path as the Graph data.
 - **No change to the Graph fetch, the Graph error contract, the cache TTL, the
   authorization check, or the load-feedback shape** beyond the one `Task.WhenAll`
@@ -724,7 +724,7 @@ both.
 measured what these `Message` bodies contain in the steady state: generic boilerplate
 about what the site is for, one of them eleven months old. Printing that permanently
 above the summary cards would be a paragraph of noise on a board whose appearance is
-binding, and `docs/ServiceHealth-Plan.md` section 1 sets the bar at "comprehensible
+binding, and `docs/history/ServiceHealth-Plan.md` section 1 sets the bar at "comprehensible
 at a glance". A healthy row is therefore name, badge and source label only. The
 sanitized `ContentHtml` appears on the not-healthy path, which is exactly when
 Microsoft's wording carries information. The sanitizer requirement in 8.1 is
@@ -893,7 +893,7 @@ change to `OnAfterRenderAsync`, and no change to `LoadAsync`'s `finally`.
 
 This is the whole reason the fetch belongs in the service and not in the page. A new
 serial `await` in `OnInitializedAsync` would reintroduce exactly the bug
-`docs/ServiceHealthLoadFeedback-Plan.md` fixed on 2026-09-18, and tripwire 1 would
+`docs/history/ServiceHealthLoadFeedback-Plan.md` fixed on 2026-09-18, and tripwire 1 would
 correctly fail it.
 
 One substring hazard to note for the implementer: tripwire 1 asserts
@@ -1269,7 +1269,7 @@ furthest before being caught; probes I and J are the guards for the two that sur
 a full per-assertion audit and were only caught by the predicate-level sweep in 13.1.
 
 Note the mutation-probe restore trap recorded in memory and in
-`docs/ServiceHealthLoadFeedback-Plan.md:170-172`: `Copy-Item` preserves the old
+`docs/history/ServiceHealthLoadFeedback-Plan.md:170-172`: `Copy-Item` preserves the old
 timestamp, MSBuild skips the rebuild and the probe then tests the mutated binary.
 Touch each restored file.
 
@@ -1479,7 +1479,7 @@ that an operator actually sees the feature. All require a dev deploy
   as a permanent "could not read" line rather than as an outage. Flagged, not verified.
 - **Everything about the rendered page.** No test here renders anything; section 14 is
   the evidence of record, exactly as it was for
-  `docs/ServiceHealthLoadFeedback-Plan.md`.
+  `docs/history/ServiceHealthLoadFeedback-Plan.md`.
 
 ## 16. Is this still worth building?
 

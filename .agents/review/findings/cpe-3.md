@@ -4,7 +4,7 @@
 missing. Which of the two is not established.
 **Status**: Open - logged, not approved
 **Branch**: -
-**Commit**: the commit that adds this record (S4 of `docs/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
+**Commit**: the commit that adds this record (S4 of `docs/history/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
 **Reviewer**: implementer (found while drafting the plan, section 14; recorded at its S4)
 
 ## Evidence
@@ -16,7 +16,7 @@ At `714c4128`:
 - The LDAP filter is `(employeeID=...)` alone (`BuildEmployeeIdFilter`). The per-domain loop requests `Enabled` (line 199,
   `"Enabled"` in `-Properties`), and nothing reads it: `SearchEveryDomainForOneUser` builds its `ADSearchResult` without it,
   and neither lookup's caller consults it.
-- `docs/CloudPasswordReset-Plan.md`'s revision history, the sixth revision (2026-09-14), deleted "the corroboration and
+- `docs/history/CloudPasswordReset-Plan.md`'s revision history, the sixth revision (2026-09-14), deleted "the corroboration and
   leaver rules, which are not coming back", and its slice notes removed `Enabled` from `ADSearchResult` because it "was needed
   for corroboration and the leaver rule". That points to the comment being stale; the comment itself does not say so.
 

@@ -10,7 +10,7 @@ it had.
 ## Evidence
 
 From the **lower-priority Wave 4** list of the 2026-10-16 audit
-(`docs/RepoAudit-Remediation-Plan.md`): *"`tools/deploy-pipeline.ps1:124` - provenance check
+(`docs/history/RepoAudit-Remediation-Plan.md`): *"`tools/deploy-pipeline.ps1:124` - provenance check
 fails open; a missing commit id or a Git failure still yields 'matches source HEAD'."*
 Verified against the code.
 

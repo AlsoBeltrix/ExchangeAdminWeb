@@ -51,7 +51,7 @@ PerformSave 1325-1473 sends the pre-write re-read (`Get-ADUser -Identity <DN>`, 
 `-Server`; `UnconfirmedWrites` 1548-1567 compares every attribute `string.Equals(expected, actual, Ordinal)`
 (1557); `ConfirmWrite`'s two messages (1500, 1508) name no server. `EditableAttribute.Type` (12) is the
 editor's input kind - the configuration page offers String and Choice only (`ModuleConfig.razor` 579-582;
-`docs/ADAttributeEditor-Plan.md` 246, "v1 supports String and Choice") - so it never names the directory's
+`docs/history/ADAttributeEditor-Plan.md` 246, "v1 supports String and Choice") - so it never names the directory's
 syntax: the comparison takes the syntax from the value the directory returns and from the attribute's name.
 
 **Rule.** A save is confirmed when every attribute it wrote reads back holding the value written, judged in

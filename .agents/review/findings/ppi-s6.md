@@ -5,7 +5,7 @@ name-resolution and shared-name branches (sweep-c item 17's first build, `db0813
 build: an unconverted protected user or OU was still matched by its text, a protected group by a name lookup at every
 check. Owner, 2026-11-03: "why do we need to build in a conversion pass and carry that tech debt when we could just
 write something to update the db before deploying." ... "I don't want that to be part of the deployment pipeline."
-Plan `docs/ProtectedPrincipalIdentifiers-Plan.md` section K (Approved 2026-11-03), K.3, slice S6; decision
+Plan `docs/history/ProtectedPrincipalIdentifiers-Plan.md` section K (Approved 2026-11-03), K.3, slice S6; decision
 `.agents/decisions.md` 2026-11-03 "Identifier conversion is a one-time command-line step, not a startup pass".
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/sweep-c` (worktree `D:\source\ExchangeAdminWeb-wt\sweep-c`, from `712694a6`, which merged master `37b74833`)
@@ -68,7 +68,7 @@ Plan `docs/ProtectedPrincipalIdentifiers-Plan.md` section K (Approved 2026-11-03
 6. **Help and docs.** Admin Settings pane paragraph, its count warning and the "not in AD" tips; Module Configuration
    Admins pane paragraph and warning; README Module Admins, Protected Users and a new Troubleshooting entry;
    `docs/ConfigDbOperations.md` "Converting protected principals and module-admin grants to identifiers" (K.4 run-book
-   and the old-build-save constraint); `docs/ConfigDbToolInApp-Plan.md` 3.1 pointer.
+   and the old-build-save constraint); `docs/history/ConfigDbToolInApp-Plan.md` 3.1 pointer.
 7. **Versions.** AdminSettings 1.2.5 -> 1.2.6. Base 2.36.0 unchanged.
 
 ## Where the code goes beside K.3's text

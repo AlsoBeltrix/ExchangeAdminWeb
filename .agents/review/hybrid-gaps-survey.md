@@ -296,7 +296,7 @@ Nothing reads the permission back.
 - On-prem Exchange was recorded as going away: "on-prem Exchange is being decommissioned this year and all
   conference rooms are cloud mailboxes, so the dead ConferenceRooms on-prem credential path is retired, not
   repaired" and the non-goal "No repair or extension of on-prem Exchange code paths"
-  (`docs/ProdReadiness-Plan.md:28-30`, `:38-40`; that plan's status is Implemented, so it is history); and
+  (`docs/history/ProdReadiness-Plan.md:28-30`, `:38-40`; that plan's status is Implemented, so it is history); and
   `.agents/decisions.md:3071` "on-prem Exchange is slated for decommission (next year)", inside the active
   2026-06-18 entry that makes room lists cloud-only. The owner's order today contradicts that premise, and gap 6
   reverses it outright. Record a new decision before building on-prem Exchange paths back.

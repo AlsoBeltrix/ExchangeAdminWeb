@@ -10,7 +10,7 @@ from `git log -1 -- .agents/review/findings/scd-2.md`.
 
 ## Evidence
 
-`docs/SharedConfigDb-Plan.md` at `8bb46a4`: section 6 S2 `HasChangedSince(ref
+`docs/history/SharedConfigDb-Plan.md` at `8bb46a4`: section 6 S2 `HasChangedSince(ref
 lastSeen)` "returns true when the stored token differs from lastSeen (and updates it)"
 placed on the cache-hit path; section 8 test `HasChangedSince_FirstCall_SeedsAndReturnsFalse`.
 Caches are loaded independently of the watcher: `Services/ExtendedLogService.cs:52`
@@ -40,7 +40,7 @@ poll" test plus an out-of-band log-level test.
 
 ## Files changed
 
-- `docs/SharedConfigDb-Plan.md` - section 1, AC4, section 4, section 6 (S2 sketch),
+- `docs/history/SharedConfigDb-Plan.md` - section 1, AC4, section 4, section 6 (S2 sketch),
   section 8, section 10.
 
 ## Guard proof

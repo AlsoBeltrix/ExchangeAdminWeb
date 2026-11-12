@@ -95,7 +95,7 @@ added to the page would still be free to get it wrong.
 - `ExchangeAdminWeb.Tests/MigrationStatusPageTests.cs` - three tripwires.
 - `Modules/ModuleCatalog.cs` - Migration module 1.8.1 -> 1.8.2. No base app bump; the
   change is module-scoped.
-- `docs/MigrationStaleReport-Plan.md` - an `msr-1 fixed` subsection and a shortened
+- `docs/history/MigrationStaleReport-Plan.md` - an `msr-1 fixed` subsection and a shortened
   Outstanding.
 
 ## Guard proof
@@ -133,7 +133,7 @@ None. The mechanism was checked line by line and holds.
 
 The window requires the operator to click Report during a reload that is already running.
 How likely that is in practice is unmeasured; the manual acceptance checklist on
-`docs/MigrationStaleReport-Plan.md` is owner-deferred, so no observation exists either way.
+`docs/history/MigrationStaleReport-Plan.md` is owner-deferred, so no observation exists either way.
 That uncertainty is why this is MEDIUM and not HIGH.
 
 ## Reviewer comments

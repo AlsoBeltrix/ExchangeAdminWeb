@@ -4,7 +4,7 @@
 `Modules/` and `Components/Pages/` and says to check its version header against the csproj and flag drift.
 **Status**: Open - logged, not approved
 **Branch**: -
-**Commit**: the commit that adds this record (S4 of `docs/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
+**Commit**: the commit that adds this record (S4 of `docs/history/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
 **Reviewer**: implementer (found while drafting the plan, section 14; recorded at its S4)
 
 ## Evidence

@@ -3,7 +3,7 @@
 **Severity**: MEDIUM - feature slice. The Protected Principals pane had no way to say which stored entries no longer match
 the directory except a page-load sweep that looked at legacy rows only and a count banner; a deleted protected group kept
 refusing writes with nothing on the page naming the cure (decision 2026-11-03's open question).
-Plan `docs/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04, three codex-commercial rounds, section G), section E "V1";
+Plan `docs/history/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04, three codex-commercial rounds, section G), section E "V1";
 decision `.agents/decisions.md` 2026-11-04.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/dov-v1` (worktree `D:\source\ExchangeAdminWeb-wt\dov-v1`, from master `6062d6f5`)

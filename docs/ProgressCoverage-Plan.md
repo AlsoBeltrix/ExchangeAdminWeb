@@ -234,7 +234,7 @@ right, and the fix should copy it rather than invent one.
 covers `OUService.GetOrganizationalUnits`, the page's only remote call. Every `Save*` there is
 a local write to the config store, which is why they are N/A rather than SILENT. (The
 surveyor called these JSON file writes; the reviewer corrected it - config moved to SQLite
-under `docs/SqliteConfigStore-Plan.md`. The N/A verdict is unchanged, the reason is not.)
+under `docs/history/SqliteConfigStore-Plan.md`. The N/A verdict is unchanged, the reason is not.)
 ### Group C - 11 pages, 53 operations
 
 `SILENT+MUTATING` 1, `SILENT+READ` 5, `PARTIAL` 2.

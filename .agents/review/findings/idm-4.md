@@ -9,7 +9,7 @@
 
 - `.agents/state.md` - the Intune entry says the plan was "revised through `b681185`", while the
   plan file's last content revision is `74c36b9` (the D3 ruling). Confirmed with
-  `git log -1 -- docs/IntuneDeviceManagement-Plan.md`.
+  `git log -1 -- docs/history/IntuneDeviceManagement-Plan.md`.
 - `.agents/state.md` - "FOUR plans are written ... As of `b681185`".
 - `.agents/state.md` - "SEVEN COMMITS ARE UNPUSHED ... local `master` is at `b681185`" and names
   the range `6aef9e3..b681185`.

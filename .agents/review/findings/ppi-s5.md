@@ -6,7 +6,7 @@ usable SIDs only), and nothing converted them or said which grants were affected
 list has NOT been produced". Owner ruling 2026-11-03 (`.agents/decisions.md`, item 8: "stored names are migrated to SIDs by
 directory lookup; a name that does not resolve to exactly one group is listed on the Module Configuration page for
 re-picking. Nothing the directory can resolve is re-picked by hand."), D3 settled (convert every name that resolves to
-exactly one group, effective at once; the audit event lists each). Plan `docs/ProtectedPrincipalIdentifiers-Plan.md`
+exactly one group, effective at once; the audit event lists each). Plan `docs/history/ProtectedPrincipalIdentifiers-Plan.md`
 (Approved 2026-11-03), B.6, slice S5.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/ppi-s5` (worktree `D:\source\ExchangeAdminWeb-wt\ppi-s5`, from master `73d1fdf5`)

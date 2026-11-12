@@ -526,7 +526,7 @@ fields are unchanged; every write row gains `writtenIdentity` (Conference Rooms 
   and that group is never put through the Protected Group Targets check. The list is named from the
   operator's Building field (`"<building> Conference Rooms"`, or legacy `RoomList-<building>`), so the
   operator chooses, within that naming, which existing group is written into.
-  `docs/ProtectedGroupWriteTarget-Plan.md` scoped Conference Rooms out because "their write target is
+  `docs/history/ProtectedGroupWriteTarget-Plan.md` scoped Conference Rooms out because "their write target is
   a mailbox"; this write's target is a group. Not fixed here: it reverses a recorded owner-approved
   scope (and the target check is AD-only, while most room lists are cloud groups).
 

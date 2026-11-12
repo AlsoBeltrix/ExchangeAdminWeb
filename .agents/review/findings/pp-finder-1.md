@@ -64,7 +64,7 @@ Confirmed:
 - codex-cli 0.144.6 · reviewed_sha=base_sha=`27d7918` · guard_confirmed=false · **verdict: accepted** · 2026-07-20 ~18:15 UTC · exit 0, schema-valid (`.agents/review/pp-finder-plan-r3.result.json`).
 - All four round-2 reopen points confirmed closed: (1) guarded-orchestration seam routes the real write through an observable delegate; tests assert the write delegate is NOT invoked for protected/fail-closed targets; (2) `NotFound ⇒ allow` explicitly covered; (3) non-vacuity instruction now targets the runtime gate branch requiring an assertion failure; (4) commit slice kept to one finding fix, no Type-path expansion. Previously-accepted parts (gate ordering, audit-label scoping, versioning 2.2.0→2.3.0 no app bump, verification) intact. OD-1 (Option A vs B) correctly left as the owner gate.
 
-### Round 2 — plan review (`docs/ConferenceRoomsFinderProtectedPrincipalGate-Plan.md`)
+### Round 2 — plan review (`docs/history/ConferenceRoomsFinderProtectedPrincipalGate-Plan.md`)
 
 `Reviewer: codex / @azure-openai-eus2-global/gpt-5.5-dzs (inline, session-only) / xhigh / standard`  `escalated: T5` (reopen escalates on redispatch)
 - codex-cli 0.144.6 · reviewed_sha=base_sha=`27d7918` · guard_confirmed=false · **verdict: reopened** · 2026-07-20 ~18:05 UTC · exit 0, schema-valid (`.agents/review/pp-finder-plan.result.json`).

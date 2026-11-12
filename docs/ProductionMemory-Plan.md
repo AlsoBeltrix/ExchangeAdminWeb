@@ -2,7 +2,7 @@
 
 Status: **DRAFT - awaiting owner go.** Nothing below is authorised yet.
 
-Parent of `docs/CircuitLifetimeLeak-Plan.md`, `docs/BoundedJobQueries-Plan.md` and
+Parent of `docs/history/CircuitLifetimeLeak-Plan.md`, `docs/BoundedJobQueries-Plan.md` and
 `docs/DownloadMemoryRetention-Plan.md`. Those three were first written as independent
 plans; a review found that framing wrong, because they interact. **This document owns the
 order and the measurement gates. Read it before any of the three.**
@@ -58,7 +58,7 @@ bytes, GC heap size, Gen2, LOH, allocation rate. Elevated shell;
 decides whether step 3 is real work or a wrong turn. **Do this before recycling the pool** -
 a recycle frees the memory and destroys the evidence.
 
-**Step 1 - the circuit leak** (`docs/CircuitLifetimeLeak-Plan.md`). First because it is the
+**Step 1 - the circuit leak** (`docs/history/CircuitLifetimeLeak-Plan.md`). First because it is the
 only *verified unbounded lifetime defect* found: everything else is bounded per use, per tab
 or per job. Also the cheapest, and the fix pattern already exists in the codebase.
 

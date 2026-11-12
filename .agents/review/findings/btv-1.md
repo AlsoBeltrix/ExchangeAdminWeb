@@ -9,7 +9,7 @@ from `git log -1 -- .agents/review/findings/btv-1.md` (never inferred, per idm-5
 
 ## Evidence
 
-`docs/BitLockerMandatoryTicket-Plan.md` (pre-fix, at `533c1fe`): AC4 read "An
+`docs/history/BitLockerMandatoryTicket-Plan.md` (pre-fix, at `533c1fe`): AC4 read "An
 unparseable `ValidateTickets` value behaves as Off - the `PreventSelfGrant`
 convention (`PermissionValidator.cs:62`)", and design step 3 folded
 absent/blank/unparseable/false into one Accepted branch. The field is free text in
@@ -41,7 +41,7 @@ not need, and the fail-closed parse achieves the safety property.
 
 ## Files changed
 
-- `docs/BitLockerMandatoryTicket-Plan.md` - AC4, design step 3, failure-behavior
+- `docs/history/BitLockerMandatoryTicket-Plan.md` - AC4, design step 3, failure-behavior
   table (new row), test table (`UnparseableSwitchUnavailable`), AC12, Review log.
 
 ## Guard proof

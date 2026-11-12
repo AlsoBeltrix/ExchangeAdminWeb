@@ -7,9 +7,9 @@
 
 ## Evidence
 
-- `docs/IntuneDeviceManagement-Plan.md` test plan: "Delete / retire / wipe: 204 success; 403;
+- `docs/history/IntuneDeviceManagement-Plan.md` test plan: "Delete / retire / wipe: 204 success; 403;
   404; 5xx - each mapped to a distinct reported outcome, never a blanket success."
-- `docs/IntuneDeviceManagement-Plan.md` S4: names `PostNoContentAsync` for retire and wipe.
+- `docs/history/IntuneDeviceManagement-Plan.md` S4: names `PostNoContentAsync` for retire and wipe.
 - `Services/GraphTokenClient.cs:53-61` - `DeleteAsync` returns `bool`. The status code is
   discarded at `:60`.
 - `Services/GraphTokenClient.cs:63-77` - `PostNoContentAsync` returns `bool`. Same discard at
@@ -60,7 +60,7 @@ correct for a module that only reads; it is not correct for this one.
 
 ## Files changed
 
-- `docs/IntuneDeviceManagement-Plan.md` - new slice S0 ahead of S1 for the two helpers and
+- `docs/history/IntuneDeviceManagement-Plan.md` - new slice S0 ahead of S1 for the two helpers and
   their tests; S3/S4 reference the status-returning calls; T7 extended to writes; the
   versioning section corrected; D2's cost framing corrected (see Known gaps).
 

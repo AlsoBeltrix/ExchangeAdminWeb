@@ -10,7 +10,7 @@ from `git log -1 -- .agents/review/findings/scd-4.md`.
 
 ## Evidence
 
-`docs/SharedConfigDb-Plan.md` at `8bb46a4`, AC9: "ACLs that directory for the app pool
+`docs/history/SharedConfigDb-Plan.md` at `8bb46a4`, AC9: "ACLs that directory for the app pool
 identity instead of (in addition to) `config\`" - ambiguous, and the "instead of"
 reading is the dangerous one. `Program.cs:68` puts `exchangeadmin-jobs.db` under
 `<ContentRoot>\config`; `tools/Install-ExchangeAdminWeb.ps1:559` grants the local
@@ -36,7 +36,7 @@ add `deploy-pipeline.ps1` message updates with a Pester source guard.
 
 ## Files changed
 
-- `docs/SharedConfigDb-Plan.md` - section 1, AC6, AC9, section 6 (S3 sketch), section
+- `docs/history/SharedConfigDb-Plan.md` - section 1, AC6, AC9, section 6 (S3 sketch), section
   8, section 10.
 
 ## Guard proof

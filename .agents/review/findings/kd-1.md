@@ -1,7 +1,7 @@
 # kd-1: Message Trace detail exports are listed and downloadable by any policy holder, not only their submitter
 
 **Severity**: MEDIUM - an authorization gap. `Services/MessageTraceExportListing.cs` `GetExports` lists every operator's finished exports and `TryDownloadAsync` checks the ticket and the export's state but never the submitter, so any operator holding the Message Trace policy can download any other operator's detail export (message metadata for addresses they never searched).
-**Status**: Declined by owner ruling 2026-10-26 ("1. no") - the fix reversed D2 and D4 of docs/MessageTraceDownloadLink-Plan.md, which stand. The fix commit `c139a31b` was merged with its branch at `5ea424d5` and reverted in the next commit; the Message Analysis 1.8.0 bump it carried is left as the catalog note now documents kd-45 at that number. Any policy holder may list and download any operator's detail export, by design.
+**Status**: Declined by owner ruling 2026-10-26 ("1. no") - the fix reversed D2 and D4 of docs/history/MessageTraceDownloadLink-Plan.md, which stand. The fix commit `c139a31b` was merged with its branch at `5ea424d5` and reverted in the next commit; the Message Analysis 1.8.0 bump it carried is left as the catalog note now documents kd-45 at that number. Any policy holder may list and download any operator's detail export, by design.
 **Branch**: `fix/kd-misc` (worktree `D:\source\ExchangeAdminWeb-wt\kd-misc`, from master `eb017102`)
 **Commit**: fix `c139a31b`; module version in `d79e1b79`
 **Reviewer**: implementer (recorded in `.agents/state.md` "Known defects", re-verified 2026-10-23 as of `d881ea58`)
@@ -127,7 +127,7 @@ full suite passed with it included.
 Not a dispute of the defect as admitted, but the fix reverses two earlier owner rulings, and the owner should
 confirm before merge:
 
-- `docs/MessageTraceDownloadLink-Plan.md:94-101`, **D2 (RULED 2026-07-29)**: "message trace isn't privileged and
+- `docs/history/MessageTraceDownloadLink-Plan.md:94-101`, **D2 (RULED 2026-07-29)**: "message trace isn't privileged and
   anyone who can log in and is able to access the message analysis module should be able to download it" -
   "**No ownership check**: an operator with module access may download any export, not only their own."
 - `:142-156`, **D4 (RULED)**: the operator may send the export-ready mail to any address ("the data stays behind the

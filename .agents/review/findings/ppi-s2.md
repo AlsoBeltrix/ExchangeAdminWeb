@@ -5,7 +5,7 @@ older build's whole-store save strips of its identifier row) is still compared b
 suffix, a group by a DN re-resolved on every check. Nothing converted them and the admin page did not say which entries
 were affected; its "not in AD" hover said such an entry "protects nothing", false for a Group (it fails every check
 closed) and for a User (it still matches a target carrying that exact value). Owner ruling 2026-11-03
-(`.agents/decisions.md`), plan `docs/ProtectedPrincipalIdentifiers-Plan.md` (Approved 2026-11-03), slice S2.
+(`.agents/decisions.md`), plan `docs/history/ProtectedPrincipalIdentifiers-Plan.md` (Approved 2026-11-03), slice S2.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/ppi-s2` (worktree `D:\source\ExchangeAdminWeb-wt\ppi-s2`, from master `853275e4`)
 **Commit**: `d6c175a0`, `b41c6f53` | **Reviewer**: implementer (candidate)

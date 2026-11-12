@@ -70,7 +70,7 @@ Cancel remains available throughout and keeps its own narrower gate
   insertions - and each new line read back to confirm it carries the control its snippet
   names.
 - `ExchangeAdminWeb.Tests/MigrationStatusPageTests.cs` - one test.
-- `docs/MigrationRemoveCompleted-Plan.md` - the Gate section carries the freeze and the
+- `docs/history/MigrationRemoveCompleted-Plan.md` - the Gate section carries the freeze and the
   rejected alternative.
 
 No module version bump: this corrects the unreleased `1.23.0` slice.

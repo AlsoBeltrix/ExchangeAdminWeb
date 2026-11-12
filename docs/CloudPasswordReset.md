@@ -3,7 +3,7 @@
 Resets the password of an **Entra ID cloud-only account** - one with no on-premises Active
 Directory object, which is therefore unreachable from the existing AD tooling L2 already has.
 
-The plan and its full reasoning are in `docs/CloudPasswordReset-Plan.md`. This document is the
+The plan and its full reasoning are in `docs/history/CloudPasswordReset-Plan.md`. This document is the
 operator- and maintainer-facing summary.
 
 ## What it does
@@ -22,7 +22,7 @@ control rather than a convenience: an operator cannot mail themselves another ac
 ### An account with no employee ID (from `1.2.0`, off until switched on)
 
 With "Fill in a missing employee ID" switched on, step 3 has a second route for an account that
-carries no `employeeId` (`docs/CloudPasswordResetEmployeeId-Plan.md`):
+carries no `employeeId` (`docs/history/CloudPasswordResetEmployeeId-Plan.md`):
 
 1. The account's name proposes an owner: the part before the `@`, less the longest configured
    ending it ends with (compared ignoring case), looked up as a logon name in every domain of the
@@ -175,7 +175,7 @@ bother.
 `destinationEmployeeId`, `forceChangePasswordNextSignIn`, `passwordDelivery`, `revealUsed`,
 `refusalReason`, `protectedPrincipalServiced`, and from `1.2.0` `employeeIdFill`,
 `employeeIdFillValue` and `employeeIdFillSource`. The closed lists are the canonical table in
-`docs/CloudPasswordReset-Plan.md`, "Audit fields, and Splunk".
+`docs/history/CloudPasswordReset-Plan.md`, "Audit fields, and Splunk".
 
 `destinationEmployeeId` is what lets a wrong destination be traced back to the directory record
 that caused it: `destinationAddress` says where a password went, and this says why there.

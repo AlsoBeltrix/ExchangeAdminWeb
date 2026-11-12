@@ -33,7 +33,7 @@ security notification reports a successful lockdown, and the audit records
 `result=Success, lockdownOutcome=Moved` with no stamp failure anywhere. The account is
 moved but carries no breadcrumb, and nothing durable says the breadcrumb is missing.
 
-This contradicts the plan directly (`docs/EmergencyDisableLockdownOU-Plan.md`, Overall
+This contradicts the plan directly (`docs/history/EmergencyDisableLockdownOU-Plan.md`, Overall
 success accounting): "its failure shows as a red row in the step table, in the
 notification and in the audit, and is not silent."
 

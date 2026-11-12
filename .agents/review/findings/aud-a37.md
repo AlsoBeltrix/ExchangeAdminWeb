@@ -52,7 +52,7 @@ INSERT OR IGNORE INTO section_access(policy_alias, group_value)
 
 `section_access` has carried three columns since migration v6
 (`ConfigStoreMigrator.cs:158`): `policy_alias`, `group_value`, `group_display_name`.
-`group_value` holds a **SID** (`docs/SectionAccessSidStorage-Plan.md`, Implemented
+`group_value` holds a **SID** (`docs/history/SectionAccessSidStorage-Plan.md`, Implemented
 2026-08-03: "store an unambiguous identifier, display the friendly name"). The documented
 insert writes a display string into the SID column and leaves the display column null.
 
@@ -105,7 +105,7 @@ What was done instead is that **every factual claim in the new text was read out
 code or the scripts** during the rewrite, with the file and line recorded above:
 `deploy.ps1:152` (backup root), `deploy.ps1:437-447` (shared path, must exist, never
 created), `SqliteConfigBackup.psm1:146` (backup file name), `ConfigStoreMigrator.cs:158`
-(three columns), `docs/SectionAccessSidStorage-Plan.md:3` (SID decision and its status),
+(three columns), `docs/history/SectionAccessSidStorage-Plan.md:3` (SID decision and its status),
 `Services/Jobs/JobStoreMigrator.cs` and `Services/Storage/UsageEventRepository.cs`
 (per-instance databases).
 
