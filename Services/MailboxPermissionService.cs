@@ -49,14 +49,23 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, onPrem) is { } refusal)
+        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
             return PermissionResult.Fail(refusal);
 
         // Directory sync does not carry Send As: on a synced mailbox the right is written in Exchange Online, below, and
-        // then on the mailbox's on-premises account, and counts as granted only when both are confirmed.
+        // then on the mailbox's on-premises account, and counts as granted only when both are confirmed. Everything the
+        // on-premises half needs that can be known beforehand is settled first, so nothing is written to Exchange Online
+        // for a change whose on-premises half could not be.
         var bothSides = sendAs && mailbox.Synced == true;
-        if (bothSides && await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
-            return PermissionResult.Fail(denied);
+        OnPremHalf? onPremHalf = null;
+        if (bothSides)
+        {
+            (onPremHalf, var notReady) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
+            if (notReady is not null)
+                return PermissionResult.Fail(notReady);
+            if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
+                return PermissionResult.Fail(denied);
+        }
         List<RightOutcome>? written = null;
 
         // Each right is granted in its own try/catch and the successes/failures are
@@ -111,7 +120,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, user, granted: true, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, user, ReadBackPause, granted: true, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Add-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -128,7 +137,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         return bothSides && written is not null
-            ? await WithOnPremSendAsAsync(grant: true, targetMailbox, mailbox, user, written, onPrem!)
+            ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!)
             : cloud;
     }
 
@@ -140,13 +149,21 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, onPrem) is { } refusal)
+        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
             return PermissionResult.Fail(refusal);
 
-        // As the grant: on a synced mailbox the removal is made on both sides, and counts only when both are confirmed.
+        // As the grant: on a synced mailbox the removal is made on both sides, counts only when both are confirmed, and
+        // is not started when its on-premises half could not be.
         var bothSides = sendAs && mailbox.Synced == true;
-        if (bothSides && await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
-            return PermissionResult.Fail(denied);
+        OnPremHalf? onPremHalf = null;
+        if (bothSides)
+        {
+            (onPremHalf, var notReady) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
+            if (notReady is not null)
+                return PermissionResult.Fail(notReady);
+            if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
+                return PermissionResult.Fail(denied);
+        }
         List<RightOutcome>? written = null;
 
         // Per-right try/catch with aggregation - see AddMailboxPermissionsAsync for why
@@ -187,7 +204,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, user, granted: false, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, user, ReadBackPause, granted: false, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Remove-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -204,7 +221,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         return bothSides && written is not null
-            ? await WithOnPremSendAsAsync(grant: false, targetMailbox, mailbox, user, written, onPrem!)
+            ? await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!)
             : cloud;
     }
 
@@ -215,10 +232,25 @@ public class MailboxPermissionService : ExchangeServiceBase
         $"Refused: whether '{target}' has an on-premises account could not be read, and Send As has to be written on-premises "
         + "as well when it has one. Nothing was written.";
 
-    /// <summary>The refusal for a Send As on a synced mailbox whose on-premises account the check did not bind. Nothing is written.</summary>
-    internal static string SendAsNoDirectoryObject(string target) =>
+    /// <summary>The refusal for a Send As on a synced mailbox whose on-premises account could not be bound. Nothing is written.</summary>
+    internal static string SendAsNoDirectoryObject(string target, string? problem = null) =>
         $"Refused: '{target}' is directory-synced, so Send As has to be written on its on-premises account as well, and that "
-        + "account was not identified when the mailbox was checked. Nothing was written.";
+        + $"account could not be identified{(string.IsNullOrWhiteSpace(problem) ? "" : $" ({problem.Trim().TrimEnd('.')})")}. Nothing was written.";
+
+    /// <summary>
+    /// The refusal for a Send As whose grantee is directory-synced, or could not be read, and was not bound to exactly one
+    /// on-premises user or group. Nothing is written on either side.
+    /// </summary>
+    internal static string SendAsGranteeNotBound(string target, string? problem) =>
+        $"Refused: '{target}' is directory-synced, so Send As has to be written on-premises as well, and "
+        + $"{(problem ?? "the grantee's on-premises account could not be identified").Trim().TrimEnd('.')}. Nothing was written.";
+
+    /// <summary>
+    /// The refusal for a Send As whose on-premises half cannot be started: no on-premises server set, or the module's
+    /// on-premises credential not to be had. Nothing is written on either side.
+    /// </summary>
+    internal static string SendAsOnPremNotReady(string target, string reason) =>
+        $"Refused: '{target}' is directory-synced, so Send As has to be written on-premises as well, and {reason}. Nothing was written.";
 
     /// <summary>The refusal for a Send As on a synced mailbox handed nothing for its on-premises half. Nothing is written.</summary>
     internal static string SendAsOnPremHalfNotPrepared(string target) =>
@@ -230,14 +262,78 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// carry the objectGUID of its on-premises account and be handed what the on-premises half needs. Never a guess, and
     /// asked before anything is written. A mailbox Exchange Online reports as cloud-only needs none of it.
     /// </summary>
-    internal static string? SendAsRefusal(string target, ValidatedMailbox mailbox, SendAsOnPrem? onPrem) => mailbox.Synced switch
+    internal static string? SendAsRefusal(string target, ValidatedMailbox mailbox, string user, SendAsOnPrem? onPrem) => mailbox.Synced switch
     {
         null => SendAsSyncStateUnknown(target),
         false => null,
-        true when string.IsNullOrWhiteSpace(mailbox.DirectoryObjectGuid) => SendAsNoDirectoryObject(target),
         true when onPrem is null => SendAsOnPremHalfNotPrepared(target),
+        true when MailboxAccount(mailbox, onPrem) is null => SendAsNoDirectoryObject(target, onPrem.MailboxAccount?.Problem),
+        true when !onPrem.Grantee.CloudOnly && string.IsNullOrWhiteSpace(onPrem.Grantee.DirectoryObjectGuid) =>
+            SendAsGranteeNotBound(target, onPrem.Grantee.Problem ?? $"the on-premises account of '{user}' could not be identified"),
         true => null,
     };
+
+    /// <summary>
+    /// The objectGUID of the mailbox's on-premises account: the one the target check bound, or - where that check binds
+    /// none - the one the caller bound for this change. Null when neither did.
+    /// </summary>
+    private static string? MailboxAccount(ValidatedMailbox mailbox, SendAsOnPrem onPrem) =>
+        !string.IsNullOrWhiteSpace(mailbox.DirectoryObjectGuid) ? mailbox.DirectoryObjectGuid
+        : !string.IsNullOrWhiteSpace(onPrem.MailboxAccount?.DirectoryObjectGuid) ? onPrem.MailboxAccount.DirectoryObjectGuid
+        : null;
+
+    /// <summary>
+    /// What the on-premises half of a Send As runs with, settled before anything is written: the two accounts, and - when
+    /// the grantee has an on-premises account, so the half is needed - the module's on-premises credential.
+    /// </summary>
+    private sealed record OnPremHalf(string MailboxAccount, string? GranteeAccount, (string username, string password, string domain)? Credentials);
+
+    /// <summary>
+    /// Settles what can be known before the first write: the on-premises server is set and the module's own on-premises
+    /// credential is in hand. Either missing refuses, with nothing written on either side. A grantee with no on-premises
+    /// account needs neither. The operator's cancel during the credential fetch leaves as a write never submitted.
+    /// </summary>
+    private async Task<(OnPremHalf? half, string? refusal)> PrepareOnPremHalfAsync(string target, ValidatedMailbox mailbox, SendAsOnPrem onPrem,
+        CancellationToken cancellationToken)
+    {
+        var mailboxAccount = MailboxAccount(mailbox, onPrem)!;
+        if (onPrem.Grantee.CloudOnly)
+            return (new OnPremHalf(mailboxAccount, null, null), null);
+
+        if (string.IsNullOrWhiteSpace(_onPremServerUri))
+            return (null, SendAsOnPremNotReady(target, OnPremNotConfigured));
+
+        var creds = await new PermissionWriteSubmission().TrackAsync(
+            () => GetModuleCredentialsAsync("on-premises Send As for a directory-synced cloud mailbox", cancellationToken));
+        return creds is null
+            ? (null, SendAsOnPremNotReady(target, $"{OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)"))
+            : (new OnPremHalf(mailboxAccount, onPrem.Grantee.DirectoryObjectGuid!, creds), null);
+    }
+
+    /// <summary>How many times a side is read back before a write it accepted is reported as not confirmed.</summary>
+    internal const int ReadBackAttempts = 3;
+
+    /// <summary>The wait between two read-backs: a read made the moment after a write can be answered before the write shows.</summary>
+    internal static readonly TimeSpan ReadBackInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>Test seam: the wait between two read-backs. Production sleeps <see cref="ReadBackInterval"/>.</summary>
+    internal Action<TimeSpan> ReadBackPause { get; set; } = Thread.Sleep;
+
+    /// <summary>
+    /// Reads a side back until it shows what the write should have left - <paramref name="wanted"/> - or
+    /// <see cref="ReadBackAttempts"/> reads have not: a pause between reads, never another write. A read that throws ends it.
+    /// </summary>
+    internal static bool ReadBackShows(bool wanted, Func<bool> read, Action<TimeSpan> pause)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            if (read() == wanted)
+                return true;
+            if (attempt == ReadBackAttempts)
+                return false;
+            pause(ReadBackInterval);
+        }
+    }
 
     /// <summary>
     /// Reads a Send As that Exchange Online accepted back, and fails the right when the read does not bear it out: a grant
@@ -248,7 +344,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// fails leaves the right not confirmed, which is a failed right - said as such, with what Exchange accepted.
     /// </remarks>
     internal static RightOutcome ConfirmSendAsInExchangeOnline(PowerShell ps, ConnectionErrorTracker operation, ValidatedMailbox mailbox,
-        string user, bool granted, RightOutcome written)
+        string user, Action<TimeSpan> pause, bool granted, RightOutcome written)
     {
         if (!written.Succeeded)
             return written;
@@ -257,13 +353,17 @@ public class MailboxPermissionService : ExchangeServiceBase
         var own = new ConnectionErrorTracker();
         try
         {
-            ps.AddCommand("Get-RecipientPermission")
-              .AddParameter("Identity", mailbox.Identity)
-              .AddParameter("Trustee", user)
-              .AddParameter("AccessRights", "SendAs")
-              .AddParameter("ErrorAction", "Stop");
-            var shown = Invoke(ps, own).Any(row => !IsDeny(row) && (granted || !IsTrue(row.Properties["IsInherited"]?.Value)));
-            if (shown == granted)
+            bool Shown()
+            {
+                ps.AddCommand("Get-RecipientPermission")
+                  .AddParameter("Identity", mailbox.Identity)
+                  .AddParameter("Trustee", user)
+                  .AddParameter("AccessRights", "SendAs")
+                  .AddParameter("ErrorAction", "Stop");
+                return Invoke(ps, own).Any(row => !IsDeny(row) && (granted || !IsTrue(row.Properties["IsInherited"]?.Value)));
+            }
+
+            if (ReadBackShows(granted, Shown, pause))
                 return written;
 
             return RightOutcome.Failed("SendAs", granted
@@ -346,7 +446,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (result.SendAsSides?.FirstOrDefault(side => side.Side == SendAsSide.OnPremises) is not { } side)
             return JsonlWriteOutcome.Written;
 
-        extra = ValidatedMailbox.WithWrittenIdentity(extra, mailbox, side.Attempted ? mailbox?.DirectoryObjectGuid : null)
+        extra = ValidatedMailbox.WithWrittenIdentity(extra, mailbox, side.Attempted ? side.DirectoryObject : null)
             ?? new Dictionary<string, object?>();
         extra[SendAsSideAuditKey] = side.Side;
         extra[SendAsSideStateAuditKey] = side.State.ToString();
@@ -377,8 +477,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// succeed the on-premises half is not attempted. The operator's cancel is not looked at here - a change whose first
     /// write was sent runs on.
     /// </remarks>
-    private async Task<PermissionResult> WithOnPremSendAsAsync(bool grant, string targetMailbox, ValidatedMailbox mailbox, string user,
-        List<RightOutcome> outcomes, SendAsOnPrem onPrem)
+    private async Task<PermissionResult> WithOnPremSendAsAsync(bool grant, string targetMailbox, string user,
+        List<RightOutcome> outcomes, SendAsOnPrem onPrem, OnPremHalf half)
     {
         var index = outcomes.FindIndex(o => o.Right == "SendAs");
         var cloud = outcomes[index];
@@ -392,23 +492,18 @@ public class MailboxPermissionService : ExchangeServiceBase
             onPremSide = new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted,
                 "the Exchange Online half did not succeed, so the on-premises half was not attempted");
         }
-        else if (onPrem.Grantee.CloudOnly)
+        else if (half.GranteeAccount is null)
         {
             onPremSide = new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotNeeded,
                 $"{user} has no on-premises account, so no on-premises entry can name them");
         }
-        else if (onPrem.Grantee.DirectoryObjectGuid is not { } granteeGuid)
-        {
-            onPremSide = new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted,
-                onPrem.Grantee.Problem ?? $"the on-premises account of '{user}' could not be identified");
-        }
         else
         {
-            onPremSide = await OnPremSendAsAsync(grant, mailbox.DirectoryObjectGuid!, granteeGuid, onPrem.Reauthorize);
+            onPremSide = await OnPremSendAsAsync(grant, half, onPrem.Reauthorize) with { DirectoryObject = half.MailboxAccount };
         }
 
         _operationTrace?.Step(grant ? "SendAsGrantOnPrem" : "SendAsRevokeOnPrem", onPremSide.Settled ? "Success" : "Warning",
-            backend: "OnPremExchange", command: grant ? "Add-ADPermission" : "Remove-ADPermission", target: mailbox.DirectoryObjectGuid,
+            backend: "OnPremExchange", command: grant ? "Add-ADPermission" : "Remove-ADPermission", target: half.MailboxAccount,
             details: new Dictionary<string, object?> { ["state"] = onPremSide.State.ToString() });
 
         if (cloud.Succeeded)
@@ -468,8 +563,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <param name="mailboxObjectGuid">The objectGUID of the mailbox's on-premises account, from the target check.</param>
     /// <param name="granteeObjectGuid">The objectGUID of the grantee's on-premises account, from <see cref="OnPremGrantee"/>.</param>
     /// <param name="reauthorize">Asked immediately before the session is opened; a refusal writes nothing.</param>
-    private async Task<SendAsSide> OnPremSendAsAsync(bool grant, string mailboxObjectGuid, string granteeObjectGuid, Func<Task<string?>> reauthorize)
+    private async Task<SendAsSide> OnPremSendAsAsync(bool grant, OnPremHalf half, Func<Task<string?>> reauthorize)
     {
+        var (mailboxObjectGuid, granteeObjectGuid, creds) = (half.MailboxAccount, half.GranteeAccount!, half.Credentials!);
+        var pause = ReadBackPause;
         static SendAsSide NotAttempted(string reason) => new(SendAsSide.OnPremises, SendAsSideState.NotAttempted, reason);
 
         if (await ReauthorizationRefusalAsync(reauthorize) is { } denied)
@@ -477,13 +574,6 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            if (string.IsNullOrWhiteSpace(_onPremServerUri))
-                return NotAttempted(OnPremNotConfigured);
-
-            var creds = await GetModuleCredentialsAsync("on-premises Send As for a directory-synced cloud mailbox");
-            if (creds is null)
-                return NotAttempted($"{OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)");
-
             return await ThrottledAsync(() => Task.Run(() =>
             {
                 using var runspace = OpenOnPremRunspace(CancellationToken.None);
@@ -503,8 +593,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                     var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
                     return grant
-                        ? GrantSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid)
-                        : RevokeSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid);
+                        ? GrantSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid, pause)
+                        : RevokeSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid, pause);
                 }
                 finally
                 {
@@ -519,14 +609,14 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
     }
 
-    private static SendAsSide GrantSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid)
+    private static SendAsSide GrantSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause)
     {
         if (SendOnPremSendAs(ps, session, OnPremSendAsGrantScript, mailboxObjectGuid, granteeObjectGuid) is { } notWritten)
             return notWritten;
 
         try
         {
-            return OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: false)
+            return ReadBackShows(true, () => OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: false), pause)
                 ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
                 : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
                     "on-premises Exchange accepted the write, but reading the account's Send As entries back does not show it");
@@ -538,7 +628,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
     }
 
-    private static SendAsSide RevokeSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid)
+    private static SendAsSide RevokeSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause)
     {
         // Read first: an entry that was never there is nothing to remove, and is not a failure - so a mailbox put right
         // by hand on one side can still be cleaned up.
@@ -558,10 +648,10 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            return OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: true)
-                ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
-                    "on-premises Exchange accepted the removal, but reading the account's Send As entries back still shows it")
-                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed);
+            return ReadBackShows(false, () => OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: true), pause)
+                ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
+                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
+                    "on-premises Exchange accepted the removal, but reading the account's Send As entries back still shows it");
         }
         catch (Exception ex)
         {
@@ -868,7 +958,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // A Send As row on a directory-synced mailbox is written on both sides, as a single change is: this
                 // row's grantee is bound to its on-premises account before anything of the row is written.
                 var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
-                    ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize)
+                    ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
                     : null;
                 var result = isAdd
                     ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem)

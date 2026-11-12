@@ -35,6 +35,9 @@ public enum SendAsSideState
 /// <param name="Reason">Why, for every state but <see cref="SendAsSideState.Confirmed"/>; null when there is nothing to add.</param>
 public sealed record SendAsSide(string Side, SendAsSideState State, string? Reason = null)
 {
+    /// <summary>The objectGUID of the on-premises account this side was written to, when a write was sent to one.</summary>
+    public string? DirectoryObject { get; init; }
+
     public const string ExchangeOnline = "Exchange Online";
     public const string OnPremises = "on-premises";
 

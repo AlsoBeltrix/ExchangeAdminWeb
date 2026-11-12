@@ -268,10 +268,10 @@ public class PermissionValidator
 
     /// <summary>
     /// The on-premises account of a grantee, for a right on-premises Exchange must hold as well as Exchange Online: asked
-    /// of Exchange Online first, and a directory-synced grantee is bound to the one account holding the on-premises SID
-    /// Microsoft Graph reports for it (<see cref="ProtectedPrincipalService.BindSyncedRecipientAsync"/>), the binder the
-    /// target check uses. No protection rule is read here. Never throws: a lookup that could not be made is
-    /// <see cref="OnPremGrantee.Unbound"/>, never "no on-premises account".
+    /// of Exchange Online first, and a directory-synced grantee - a person or a group - is bound to the one on-premises
+    /// object holding the on-premises SID Microsoft Graph reports for it
+    /// (<see cref="ProtectedPrincipalService.BindOnPremObjectBySidAsync"/>). No protection rule is read here. Never throws:
+    /// a lookup that could not be made is <see cref="OnPremGrantee.Unbound"/>, never "no on-premises account".
     /// </summary>
     public virtual async Task<OnPremGrantee> BindGranteeOnPremAsync(string grantee)
     {
@@ -283,21 +283,49 @@ public class PermissionValidator
         if (!recipient.ExistsOnPrem)
             return OnPremGrantee.NoOnPremAccount;
 
+        return await BindBySidAsync(grantee, recipient, recipient.IsGroup ? "group" : "account");
+    }
+
+    /// <summary>
+    /// The on-premises account of a directory-synced mailbox a Send As is written to, for a check that bound none: the
+    /// account the target check bound when it bound one, otherwise the one object holding the on-premises SID Microsoft
+    /// Graph reports for the mailbox Exchange Online resolves <paramref name="target"/> to - which must still be the
+    /// mailbox that was checked. No protection rule is read or skipped here: the target check has already run, and this
+    /// adds the identity an on-premises write is bound to. Never throws.
+    /// </summary>
+    public virtual async Task<OnPremGrantee> BindMailboxOnPremAsync(string target, ValidatedMailbox? mailbox)
+    {
+        if (mailbox is null)
+            return OnPremGrantee.Unbound($"no mailbox was validated for '{target}'");
+        if (!string.IsNullOrWhiteSpace(mailbox.DirectoryObjectGuid))
+            return OnPremGrantee.Bound(mailbox.DirectoryObjectGuid);
+        if (mailbox.Synced != true)
+            return OnPremGrantee.NoOnPremAccount;
+
+        var (answered, recipient) = await LookUpRecipientAsync(target, "binding the mailbox to its on-premises account");
+        if (!answered)
+            return OnPremGrantee.Unbound($"Exchange Online could not be asked which mailbox '{target}' is");
+        if (recipient?.ExchangeGuid != mailbox.ExchangeGuid)
+            return OnPremGrantee.Unbound($"Exchange Online no longer resolves '{target}' to the mailbox that was checked");
+
+        return await BindBySidAsync(target, recipient, "account");
+    }
+
+    private async Task<OnPremGrantee> BindBySidAsync(string identity, ResolvedRecipient recipient, string kind)
+    {
         try
         {
-            var (bound, status) = await _protectedPrincipalService.BindSyncedRecipientAsync(grantee, recipient);
-            if (status == ProtectedPrincipalService.ResolutionStatus.Resolved && !string.IsNullOrWhiteSpace(bound?.ObjectGuid))
-                return OnPremGrantee.Bound(bound.ObjectGuid);
+            var (objectGuid, problem) = await _protectedPrincipalService.BindOnPremObjectBySidAsync(recipient);
+            if (objectGuid is not null)
+                return OnPremGrantee.Bound(objectGuid);
 
-            _logger.LogWarning("The on-premises account of the grantee {Grantee} could not be bound ({Status})", grantee, status);
-            return OnPremGrantee.Unbound(status == ProtectedPrincipalService.ResolutionStatus.Ambiguous
-                ? $"'{grantee}' is directory-synced, but it names more than one on-premises object or one that is not a user account"
-                : $"'{grantee}' is directory-synced, but its on-premises account could not be identified");
+            _logger.LogWarning("The on-premises {Kind} of {Identity} could not be bound: {Problem}", kind, identity, problem);
+            return OnPremGrantee.Unbound($"the on-premises {kind} of '{identity}' could not be identified: {problem}");
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "The on-premises account of the grantee {Grantee} could not be bound", grantee);
-            return OnPremGrantee.Unbound($"'{grantee}' is directory-synced, but its on-premises account could not be identified");
+            _logger.LogWarning(ex, "The on-premises {Kind} of {Identity} could not be bound", kind, identity);
+            return OnPremGrantee.Unbound($"the on-premises {kind} of '{identity}' could not be identified");
         }
     }
 

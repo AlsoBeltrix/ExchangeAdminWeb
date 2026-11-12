@@ -48,10 +48,15 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         public int Connects;
         public bool SecretUnset;
         public string? ConnectFails;
+        public List<TimeSpan> Pauses { get; } = [];
 
         public Service(ExchangeWriteHarness h, string? serverUri = "http://onprem.invalid/PowerShell")
             : base(h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { ["OnPremExchange:ServerUri"] = serverUri }).Build(), null!, h.Trace) => _h = h;
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["OnPremExchange:ServerUri"] = serverUri }).Build(), null!, h.Trace)
+        {
+            _h = h;
+            ReadBackPause = Pauses.Add; // no test sleeps: the wait between two read-backs is recorded instead
+        }
 
         protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken)
         {
@@ -291,7 +296,6 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Contains("The trustee is not valid for the stand-in", result.Message, StringComparison.Ordinal);
-        Assert.Equal(0, service.CredentialRequests);
         Assert.Equal(0, service.Connects);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
@@ -300,35 +304,50 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
-    public async Task TheOnPremisesSecretUnset_FailsTheRight_WithThatReason_AndNothingIsAttemptedOnPremises()
+    public async Task TheOnPremisesSecretUnset_IsRefused_WithThatReason_BeforeAnythingIsWrittenOnEitherSide()
     {
         var service = new Service(_h) { SecretUnset = true };
 
         var result = await Change(service, grant: true, Synced(), Bound());
 
         Assert.False(result.Success);
-        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: ", result.Message, StringComparison.Ordinal);
-        Assert.Contains(ExchangeServiceBase.OnPremCredentialsUnavailable, result.Message, StringComparison.Ordinal);
-        Assert.Contains("Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(MailboxPermissionService.SendAsOnPremNotReady(Typed,
+            $"{ExchangeServiceBase.OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)"), result.Message);
+        Assert.EndsWith("Nothing was written.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _h.Connects);
         Assert.Equal(0, service.Connects);
-        Assert.Empty(_h.CallsTo("Invoke-Command"));
-        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        Assert.Null(result.SendAsSides);
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("  ")]
-    public async Task TheOnPremisesServerUnset_FailsTheRight_WithThatReason_AndAsksForNoCredential(string? serverUri)
+    public async Task TheOnPremisesServerUnset_IsRefused_WithThatReason_BeforeAnythingIsWritten_AndAsksForNoCredential(string? serverUri)
     {
         var service = new Service(_h, serverUri);
 
         var result = await Change(service, grant: true, Synced(), Bound());
 
         Assert.False(result.Success);
-        Assert.Contains(ExchangeServiceBase.OnPremNotConfigured, result.Message, StringComparison.Ordinal);
+        Assert.Equal(MailboxPermissionService.SendAsOnPremNotReady(Typed, ExchangeServiceBase.OnPremNotConfigured), result.Message);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _h.Connects);
         Assert.Equal(0, service.CredentialRequests);
         Assert.Equal(0, service.Connects);
-        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    public async Task AGranteeWithNoOnPremisesAccount_NeedsNeitherTheServerNorTheSecret(string? serverUri, bool secretSet)
+    {
+        var service = new Service(_h, serverUri) { SecretUnset = !secretSet };
+
+        var result = await Change(service, grant: true, Synced(), new SendAsOnPrem(OnPremGrantee.NoOnPremAccount, () => Task.FromResult<string?>(null)));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(0, service.CredentialRequests);
     }
 
     [Fact]
@@ -400,9 +419,80 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains(grant ? "NOT confirmed in Exchange Online" : "NOT confirmed removed in Exchange Online", result.Message, StringComparison.Ordinal);
         Assert.Empty(result.AppliedRights ?? []);
-        Assert.Equal(0, service.CredentialRequests);
+        Assert.Equal(0, service.Connects);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+
+        // Read three times, two seconds apart, before it is called not confirmed - and the write is sent once.
+        Assert.Equal(MailboxPermissionService.ReadBackAttempts, _h.CallsTo("Get-RecipientPermission").Count);
+        Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)], service.Pauses);
+        Assert.Single(_h.CallsTo(grant ? "Add-RecipientPermission" : "Remove-RecipientPermission"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineReadThatLagsTheWrite_IsReadAgain_AndTheRightIsConfirmedOnTheSecondRead(bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+        _h.StaleReads["Get-RecipientPermission"] = 1;
+        _h.StaleReadsShow["Get-RecipientPermission"] = !grant;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, CloudOnly(), onPrem: null);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, _h.CallsTo("Get-RecipientPermission").Count);
+        Assert.Equal([MailboxPermissionService.ReadBackInterval], service.Pauses);
+        Assert.Single(_h.CallsTo(grant ? "Add-RecipientPermission" : "Remove-RecipientPermission"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesReadThatLagsTheWrite_IsReadAgain_AndTheRightIsConfirmedOnTheSecondRead(bool grant)
+    {
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        // A removal reads once before it writes; that read and the first read-back are the stale ones.
+        _h.StaleReads["Get-ADPermission"] = grant ? 1 : 2;
+        _h.StaleReadsShow["Get-ADPermission"] = !grant;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(grant ? 2 : 3, _h.CallsTo("Get-ADPermission").Count);
+        Assert.Equal([MailboxPermissionService.ReadBackInterval], service.Pauses);
+        Assert.Single(_h.CallsTo(grant ? "Add-ADPermission" : "Remove-ADPermission"));
+    }
+
+    [Fact]
+    public void ARead_IsMadeAtMostThreeTimes_WithAPauseBetween_AndStopsAtTheFirstThatShowsWhatWasWritten()
+    {
+        var reads = 0;
+        var pauses = new List<TimeSpan>();
+
+        Assert.True(MailboxPermissionService.ReadBackShows(true, () => ++reads == 3, pauses.Add));
+        Assert.Equal(3, reads);
+        Assert.Equal(2, pauses.Count);
+
+        reads = 0;
+        pauses.Clear();
+        Assert.False(MailboxPermissionService.ReadBackShows(true, () => { reads++; return false; }, pauses.Add));
+        Assert.Equal(3, reads);
+        Assert.Equal(2, pauses.Count);
+
+        reads = 0;
+        pauses.Clear();
+        Assert.True(MailboxPermissionService.ReadBackShows(false, () => { reads++; return false; }, pauses.Add));
+        Assert.Equal(1, reads);
+        Assert.Empty(pauses);
     }
 
     [Fact]
@@ -501,7 +591,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(Denied, result.Message);
         Assert.Empty(_h.Calls);
         Assert.Equal(0, _h.Connects);
-        Assert.Equal(0, service.CredentialRequests);
+        Assert.Equal(0, service.Connects);
     }
 
     [Fact]
@@ -516,7 +606,6 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization was refused before the on-premises write", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
-        Assert.Equal(0, service.CredentialRequests);
         Assert.Equal(0, service.Connects);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
@@ -554,19 +643,60 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains($"on-premises: not needed ({Trustee} has no on-premises account, so no on-premises entry can name them)", result.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task ASyncedGranteeWhoseAccountCouldNotBeBound_FailsTheRight_WithTheBindersReason_AndWritesNothingOnPremises()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGranteeThatCouldNotBeBound_IsRefused_WithTheBindersReason_BeforeAnythingIsWrittenOnEitherSide(bool grant)
     {
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
         var service = new Service(_h);
+        const string problem = "the on-premises group of 'jdoe@contoso.test' could not be identified: Microsoft Graph reports no on-premises SID for it";
 
-        var result = await Change(service, grant: true, Synced(),
-            new SendAsOnPrem(OnPremGrantee.Unbound("'jdoe@contoso.test' is directory-synced, but its on-premises account could not be identified"),
-                () => Task.FromResult<string?>(null)));
+        var result = await Change(service, grant, Synced(), new SendAsOnPrem(OnPremGrantee.Unbound(problem), () => Task.FromResult<string?>(null)));
 
         Assert.False(result.Success);
-        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: 'jdoe@contoso.test' is directory-synced, but its on-premises account could not be identified. Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(MailboxPermissionService.SendAsGranteeNotBound(Typed, problem), result.Message);
+        Assert.Equal($"Refused: '{Typed}' is directory-synced, so Send As has to be written on-premises as well, and {problem}. Nothing was written.", result.Message);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _h.Connects);
         Assert.Equal(0, service.CredentialRequests);
-        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Null(result.SendAsSides);
+    }
+
+    // ---- a mailbox whose target check bound no account ------------------------------------------------------------
+
+    [Fact]
+    public async Task AMailboxWhoseCheckBoundNoAccount_IsWrittenOnTheAccountBoundForTheChange_AndTheRecordNamesIt()
+    {
+        var unbound = ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true);
+
+        var result = await Change(new Service(_h), grant: true, unbound,
+            new SendAsOnPrem(OnPremGrantee.Bound(GranteeAccount), () => Task.FromResult<string?>(null), OnPremGrantee.Bound(MailboxAccount)));
+
+        Assert.True(result.Success, result.Message);
+        Assert.All(_h.CallsTo("Invoke-Command"), call => Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0)));
+        Assert.Equal(_mailboxOnPrem, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-ADPermission")), "Identity")?.ToString());
+        var onPrem = Assert.Single(Record(result, unbound), r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal(MailboxAccount, onPrem.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMailboxWhoseAccountCouldNotBeBoundForTheChange_IsRefused_WithTheReason_BeforeAnythingIsWritten(bool grant)
+    {
+        var service = new Service(_h);
+        const string problem = "the on-premises account of 'shared' could not be identified: no on-premises object holds the SID Microsoft Graph reports for it";
+
+        var result = await Change(service, grant, ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true),
+            new SendAsOnPrem(OnPremGrantee.Bound(GranteeAccount), () => Task.FromResult<string?>(null), OnPremGrantee.Unbound(problem)));
+
+        Assert.False(result.Success);
+        Assert.Equal(MailboxPermissionService.SendAsNoDirectoryObject(Typed, problem), result.Message);
+        Assert.Contains(problem, result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
     }
 
     // ---- the records ------------------------------------------------------------------------------------------------
@@ -609,7 +739,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task AnOnPremisesHalfNeverAttempted_IsRecordedFailed_SayingNothingWasAttempted_AndNamingNoObjectWritten()
     {
-        var result = await Change(new Service(_h) { SecretUnset = true }, grant: true, Synced(), Bound());
+        var result = await Change(new Service(_h) { ConnectFails = "The stand-in server refused the session." }, grant: true, Synced(), Bound());
 
         var rows = Record(result, Synced());
 
@@ -622,7 +752,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("Failed", onPrem.GetProperty("result").GetString());
         Assert.Equal("NotAttempted", onPrem.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
         Assert.False(onPrem.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Contains(ExchangeServiceBase.OnPremCredentialsUnavailable, onPrem.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Contains("on-premises Exchange could not be reached", onPrem.GetProperty("error").GetString(), StringComparison.Ordinal);
         Assert.False(onPrem.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _));
         Assert.Contains("on-premises: NOT attempted", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true), StringComparison.Ordinal);
     }
@@ -732,7 +862,150 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         Assert.False(grantee.CloudOnly);
         Assert.Null(grantee.DirectoryObjectGuid);
-        Assert.Contains("is directory-synced, but its on-premises account could not be identified", grantee.Problem, StringComparison.Ordinal);
+        Assert.Equal($"the on-premises account of '{SyncedGrantee}' could not be identified: its on-premises SID could not be read from Microsoft Graph: not scripted",
+            grantee.Problem);
+    }
+
+    // ---- a synced group as grantee, and a mailbox bound for the change --------------------------------------------
+
+    private const string SyncedGroup = "sendas-team@contoso.test";
+
+    /// <summary>Exchange Online names a synced mail-enabled security group; the forest holds it; Graph reports its SID as a group's.</summary>
+    private (PermissionValidator Validator, SelfGrantDirectoryStandIn.Entry Group) HybridValidatorWithAGroup()
+    {
+        var resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudBoxGuid);
+        resolver.ResolveRecipientAsync(SyncedGroup).Returns(new ResolvedRecipient(SyncedGroup, "ext-" + SyncedGroup,
+            "MailUniversalSecurityGroup", ExistsOnPrem: true, RecipientTypeDetails: "MailUniversalSecurityGroup"));
+        var member = _h.Forest.AddUser("member", upn: "member@contoso.test", mail: "member@contoso.test", proxies: ["SMTP:member@contoso.test"]);
+        var group = _h.Forest.AddGroup("SendAs Team", mail: SyncedGroup, members: [member]);
+        _h.GraphGroupSids["ext-" + SyncedGroup] = group.Sid;
+        var mailboxAccount = _h.Forest.AddUser("syncedbox", upn: SyncedBox, mail: SyncedBox, proxies: [$"SMTP:{SyncedBox}"]);
+        _h.GraphSids["ext-" + SyncedBox] = mailboxAccount.Sid;
+        _h.AddMailbox(SyncedBox, SyncedBoxGuid);
+        resolver.ResolveRecipientAsync(SyncedBox).Returns(
+            new ResolvedRecipient(SyncedBox, "ext-" + SyncedBox, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: SyncedBoxGuid));
+        var vip = _h.Forest.AddUser("vip", upn: "vip@contoso.test", mail: "vip@contoso.test", proxies: ["SMTP:vip@contoso.test"]);
+        return (_h.ProtectedValidator(resolver, new ProtectedPrincipalConfig { Groups = [_h.Forest.AddGroup("VIP Staff", members: [vip]).Sid!] }), group);
+    }
+
+    [Fact]
+    public async Task ASyncedGroupAsGrantee_IsBoundToTheOneGroupHoldingTheSidGraphReports()
+    {
+        var (validator, group) = HybridValidatorWithAGroup();
+
+        var grantee = await validator.BindGranteeOnPremAsync(SyncedGroup);
+
+        Assert.Null(grantee.Problem);
+        Assert.False(grantee.CloudOnly);
+        Assert.Equal(group.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+    }
+
+    [Fact]
+    public async Task ASyncedGroupGraphWillNotAnswerFor_IsUnbound_SayingWhy_NeverCloudOnly()
+    {
+        var (validator, _) = HybridValidatorWithAGroup();
+        _h.GraphGroupSids.Remove("ext-" + SyncedGroup);
+
+        var grantee = await validator.BindGranteeOnPremAsync(SyncedGroup);
+
+        Assert.False(grantee.CloudOnly);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal($"the on-premises group of '{SyncedGroup}' could not be identified: its on-premises SID could not be read from Microsoft Graph: not scripted",
+            grantee.Problem);
+    }
+
+    [Fact]
+    public async Task ASyncedGroupWhoseSidAUserAccountHolds_IsUnbound_TheObjectIsNotOfTheKindExchangeNamed()
+    {
+        var (validator, _) = HybridValidatorWithAGroup();
+        _h.GraphGroupSids["ext-" + SyncedGroup] = _h.Forest.AddUser("impostor").Sid;
+
+        var grantee = await validator.BindGranteeOnPremAsync(SyncedGroup);
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Contains("the on-premises object holding its SID is not a group", grantee.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AMailboxWhoseCheckBoundNoAccount_IsBoundBySid_ToTheAccountTheFullCheckBinds_AndOnlyWhileItIsStillThatMailbox()
+    {
+        var validator = HybridValidator();
+        var full = (await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!;
+
+        var bound = await validator.BindMailboxOnPremAsync(SyncedBox, ExchangeWriteHarness.Validated(SyncedBoxGuid, directoryObjectGuid: null, synced: true));
+        var carried = await validator.BindMailboxOnPremAsync(SyncedBox, full);
+        var cloudOnly = await validator.BindMailboxOnPremAsync(CloudBox, ExchangeWriteHarness.Validated(CloudBoxGuid, synced: false));
+        var another = await validator.BindMailboxOnPremAsync(SyncedBox, ExchangeWriteHarness.Validated(BrokenBoxGuid, directoryObjectGuid: null, synced: true));
+
+        Assert.Equal(full.DirectoryObjectGuid, bound.DirectoryObjectGuid);
+        Assert.Equal(full.DirectoryObjectGuid, carried.DirectoryObjectGuid);
+        Assert.True(cloudOnly.CloudOnly);
+        Assert.Null(another.DirectoryObjectGuid);
+        Assert.Equal($"Exchange Online no longer resolves '{SyncedBox}' to the mailbox that was checked", another.Problem);
+    }
+
+    [Fact]
+    public async Task WithNoProtectedPrincipalConfiguration_ASyncedSendAsRowWhoseAccountCannotBeBound_IsRefused_BeforeAnythingIsWritten()
+    {
+        // The legacy path: the target check binds no account, and this validator's service has no SID source to bind one with.
+        var resolver = ExchangeWriteHarness.ExchangeKnows(SyncedBox, SyncedBox, SyncedBoxGuid);
+        resolver.ResolveRecipientAsync(SyncedBox).Returns(
+            new ResolvedRecipient(SyncedBox, "ext-" + SyncedBox, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: SyncedBoxGuid));
+        resolver.ResolveRecipientAsync(CloudGrantee).Returns(new ResolvedRecipient(CloudGrantee, "ext-" + CloudGrantee, "UserMailbox", ExistsOnPrem: false));
+        _h.AddMailbox(SyncedBox, SyncedBoxGuid);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{CloudGrantee},False,True,False\n")),
+            isAdd: true, _h.NothingProtectedValidator(resolver), ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100",
+            actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.StartsWith($"Refused: '{SyncedBox}' is directory-synced, so Send As has to be written on its on-premises account as well, and that account could not be identified (", entry.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was written.", entry.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Writes);
+    }
+
+    [Fact]
+    public async Task TheBulkLoop_GrantsToASyncedGroup_OnBothSides_NamingTheGroupsOwnAccount()
+    {
+        var (validator, group) = HybridValidatorWithAGroup();
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var mailboxAccount = (await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!;
+        var onPremIdentity = _h.AddOnPremAccount(mailboxAccount);
+        var groupAccount = (await validator.BindGranteeOnPremAsync(SyncedGroup)).DirectoryObjectGuid!;
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGroup},False,True,False\n")),
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Equal(group.Guid, Guid.Parse(groupAccount));
+        var write = Assert.Single(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(onPremIdentity, ExchangeWriteHarness.Bound(write, "Identity")?.ToString());
+        Assert.Equal(groupAccount, ExchangeWriteHarness.Bound(write, "User")?.ToString());
+    }
+
+    [Fact]
+    public async Task TheBulkLoop_RefusesARowWhoseSyncedGroupCannotBeBound_BeforeAnythingIsWritten()
+    {
+        var (validator, _) = HybridValidatorWithAGroup();
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.GraphGroupSids.Remove("ext-" + SyncedGroup);
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGroup},False,True,False\n")),
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Equal($"Refused: '{SyncedBox}' is directory-synced, so Send As has to be written on-premises as well, and the on-premises group of "
+            + $"'{SyncedGroup}' could not be identified: its on-premises SID could not be read from Microsoft Graph: not scripted. Nothing was written.", entry.Message);
+        Assert.Empty(_h.Writes);
+        Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name is "SendUserNotificationAsync" or "SendOwnerNotificationAsync");
     }
 
     [Fact]
@@ -835,7 +1108,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var page = File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Pages", "MailboxPermissions.razor"));
 
-        var bind = page.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync)", StringComparison.Ordinal);
+        var bind = page.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))", StringComparison.Ordinal);
         var write = page.IndexOf("await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem)", StringComparison.Ordinal);
         Assert.True(bind > 0 && write > bind, "the grantee is bound to its on-premises account before the grant is written");
         Assert.Contains("sendAs && validation.Mailbox?.Synced == true", page, StringComparison.Ordinal);

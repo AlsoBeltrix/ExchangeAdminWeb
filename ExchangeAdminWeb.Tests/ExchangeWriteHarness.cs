@@ -118,6 +118,22 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable LostWrites { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Read command name (<c>Get-RecipientPermission</c>, <c>Get-ADPermission</c>) to a count: that many of its next reads
+    /// answer as <see cref="StaleReadsShow"/> says instead of from <see cref="SendAsEntries"/> - a read that lags a write.
+    /// </summary>
+    public Hashtable StaleReads { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>Read command name to whether a stale read (<see cref="StaleReads"/>) shows the entry. Absent is "does not show".</summary>
+    public Hashtable StaleReadsShow { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// What the stand-in Graph reports as each synced group's on-premises SID, by ExternalDirectoryObjectId, as
+    /// <see cref="GraphSids"/> is for users: a SID, or null for "answered, none reported". A group not listed is one Graph
+    /// could not be asked about - and a user's id is never answered as a group's.
+    /// </summary>
+    public Hashtable GraphGroupSids { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// What the on-premises stand-in <c>Get-User -Identity</c> answers, keyed by the account's objectGUID: an object whose
     /// <c>Identity</c> the <c>ADPermission</c> stand-ins bind from the pipeline. An identity not listed is not found.
     /// </summary>
@@ -701,6 +717,16 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 : answer with { ObjectId = objectId, UserPrincipalName = null };
         }
 
+        public Task<OnPremisesSidAnswer> ReadGroupAsync(string externalDirectoryObjectId)
+        {
+            Interlocked.Increment(ref harness._graphSidReads);
+            if (!harness.GraphGroupSids.ContainsKey(externalDirectoryObjectId))
+                return Task.FromResult(OnPremisesSidAnswer.NotAnswered("not scripted"));
+            return Task.FromResult(harness.GraphGroupSids[externalDirectoryObjectId] is string sid
+                ? new OnPremisesSidAnswer(OnPremisesSidOutcome.Reported, sid, Synced: true)
+                : new OnPremisesSidAnswer(OnPremisesSidOutcome.NoneReported, Synced: true));
+        }
+
         public Task<OnPremisesSidAnswer> ReadAsync(string externalDirectoryObjectId)
         {
             Interlocked.Increment(ref harness._graphSidReads);
@@ -905,6 +931,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
+        rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
+        rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
         rs.SessionStateProxy.SetVariable("OnPremTransportFailures", OnPremTransportFailures);
         rs.SessionStateProxy.SetVariable("FailuresAfterSetPlace", FailuresAfterSetPlace);
@@ -1001,6 +1029,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity, $User, $AccessRights, $Confirm)
             Write-StandInCall 'Remove-MailboxPermission' $PSBoundParameters
         }
+        # Whether a read shows a Send As entry: from the entries, unless the read is one of the stale ones a test set.
+        function global:Test-StandInSendAsShown([string] $Command, [string] $Key) {
+            $stale = $global:StaleReads[$Command]
+            if ($stale -gt 0) { $global:StaleReads[$Command] = $stale - 1; return [bool]$global:StaleReadsShow[$Command] }
+            [bool]$global:SendAsEntries[$Key]
+        }
         function global:Add-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights, $Confirm)
             Write-StandInCall 'Add-RecipientPermission' $PSBoundParameters
@@ -1014,7 +1048,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Get-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights)
             Write-StandInCall 'Get-RecipientPermission' $PSBoundParameters
-            if ($global:SendAsEntries["EXO|$Identity|$Trustee"]) {
+            if (Test-StandInSendAsShown 'Get-RecipientPermission' "EXO|$Identity|$Trustee") {
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $false }
             }
         }
@@ -1245,7 +1279,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param([Parameter(ValueFromPipelineByPropertyName)] $Identity, $User)
             process {
                 Write-StandInCall 'Get-ADPermission' $PSBoundParameters
-                if ($global:SendAsEntries["AD|$Identity|$User"]) {
+                if (Test-StandInSendAsShown 'Get-ADPermission' "AD|$Identity|$User") {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As') }
                 }
             }

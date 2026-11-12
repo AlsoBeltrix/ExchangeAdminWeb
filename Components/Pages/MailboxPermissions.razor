@@ -511,7 +511,7 @@
                 // Send As on a directory-synced mailbox is written on-premises as well: the grantee's on-premises account is
                 // bound here, before anything is written, and the service re-checks authorization before each side.
                 var sendAsOnPrem = sendAs && validation.Mailbox?.Synced == true
-                    ? new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync)
+                    ? new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))
                     : null;
                 step = PermissionChangeFailure.TheWrite;
                 var opResult = isAdd // kd-81: the activity's token, the one the navigation guard cancels - looked at as the change starts and once its connection is held, before its first write command

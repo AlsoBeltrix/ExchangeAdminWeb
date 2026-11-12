@@ -41,4 +41,8 @@ public sealed record OnPremGrantee
 /// </summary>
 /// <param name="Grantee">The grantee as <see cref="PermissionValidator.BindGranteeOnPremAsync"/> bound them.</param>
 /// <param name="Reauthorize">Null when the operator may still make the change; otherwise the refusal, and nothing more is written.</param>
-public sealed record SendAsOnPrem(OnPremGrantee Grantee, Func<Task<string?>> Reauthorize);
+/// <param name="MailboxAccount">
+/// The mailbox's own on-premises account as <see cref="PermissionValidator.BindMailboxOnPremAsync"/> bound it, for a
+/// mailbox whose target check bound none; null when the caller bound none, and the validated mailbox must then carry it.
+/// </param>
+public sealed record SendAsOnPrem(OnPremGrantee Grantee, Func<Task<string?>> Reauthorize, OnPremGrantee? MailboxAccount = null);
