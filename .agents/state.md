@@ -8,6 +8,17 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - plan rows 3.12 and 3.14 merged (e664c1a0): one LDAP escaper, one to-the-minute time helper; base 2.36.13
+
+On master, not pushed, not deployed. 3.14: the three private LDAP filter escapers are deleted; every caller is on
+`ProtectedPrincipalService.EscapeLdapFilter` (equal on every UTF-16 code unit; none was less strict). 3.12 partly:
+five callers on `ServerLocalTime.ToMinute`; the zone readers and other formats differ and stay
+(`.agents/review/timezone-survey.md`; one failure rule for zones is an OWNER QUESTION). Noted, not changed:
+`tools/Discover-GroupMembershipDelegation.ps1:65` builds `(objectSid=$sid)` unescaped (hand-run, read-only
+script). The BitLocker escaper call site has no executed test (no seam). 9235 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester not run. A third load-sensitive test seen once by the agent:
+`MessageTraceDetailJobProcessorTests.Runner_AJobThatNeverRanARow...`. Remaining: 3.11, 3.13, 3.15, phases 4, 5.
+
 ### 2026-11-12 - vault move: plan drafted (`docs/DelineaPlatform-Plan.md`), awaiting owner approval
 
 The vault team's guide and screenshot settle the login: POST `.../identity/api/oauth2/token/xpmplatform`,
