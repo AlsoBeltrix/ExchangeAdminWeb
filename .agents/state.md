@@ -8,6 +8,22 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - codex is back as reviewer; Send As review repairs merged (8b1aa6f0); base 2.36.14; Delinea build started
+
+codex (Portkey, codex-cli 0.167.0, config model at xhigh, `exec --sandbox read-only`) works again (owner verified;
+two dispatches succeeded) and is the code-review harness. codereview over f362844b..390da741 (hybrid slice 1): two
+candidate findings, both accepted and repaired, one commit each: HIGH - Exchange Online was told the typed grantee
+while on-premises was told the bound object; now the bound recipient GUID is the Trustee on write, removal and
+read-back for a synced mailbox, re-read before the first write. MEDIUM - Admin Settings help now names
+Group.Read.All. Mailbox Permissions 1.7.1. 9245 xUnit, 19 warnings, format/diff-check/ASCII clean. Result file
+`.agents/review/h1-sendas-codereview.result.txt` (untracked). The repairs themselves were not re-reviewed
+(CRITICAL-only rule). OPEN, not changed: Full Access granted together with Send As still names the grantee as typed
+(pre-existing). EXTRA DEV CHECK: Exchange Online accepts a recipient GUID as `Get-Recipient -Identity` and
+`-Trustee`; if not, every synced Send As is refused with nothing written.
+`docs/DelineaPlatform-Plan.md` approved for slices 1 and 2 (owner: "send an agent, fable 5.2, to build it");
+agent in worktree `ExchangeAdminWeb-wt/dp`, branch `feat/delinea-platform`. PAUSED: branch
+`refactor/p3-11-defaults-graph` at cd8c3aeb (two partial surveys only; worktree `ExchangeAdminWeb-wt/p3-11`).
+
 ### 2026-11-12 - plan rows 3.12 and 3.14 merged (e664c1a0): one LDAP escaper, one to-the-minute time helper; base 2.36.13
 
 On master, not pushed, not deployed. 3.14: the three private LDAP filter escapers are deleted; every caller is on
