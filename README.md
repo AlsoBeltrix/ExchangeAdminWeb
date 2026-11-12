@@ -6,8 +6,12 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 
 ### Mailbox Permissions
 - **Full Access** - Grant/revoke full mailbox access with optional AutoMapping
-- **Send As** - Grant/revoke Send As permissions
-- Single operations and bulk CSV upload support
+- **Send As** - Grant/revoke Send As. On a cloud mailbox that has an on-premises account the right is written and
+  read back on both sides - Exchange Online and the mailbox's on-premises account - and counts as applied only when
+  both are confirmed (see "Send As on a synced cloud mailbox" below)
+- Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change
+- When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied; a
+  bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
 - On-premises mailbox support for authorized power users (see below)
 
 ### Calendar Permissions
@@ -170,6 +174,43 @@ When a target mailbox is detected as on-premises:
   Calendar Permissions change reads the mailbox's own calendar folder first (a localized name such as "Kalender" is
   written as such; a failed read writes nothing), then sets the permission, and adds it only when Exchange answers that
   the user holds no entry on the folder. Any other refusal is reported as that failure.
+
+### Send As on a synced cloud mailbox
+
+Directory sync does not carry Send As. A right granted in Exchange Online alone leaves a sender on the on-premises
+side refused, so Mailbox Permissions writes Send As on both sides whenever the cloud mailbox has an on-premises
+account. No setting turns this on: Exchange Online's own answer for the mailbox (directory-synced or not) decides it
+per mailbox, at the time of the change.
+
+- **Cloud-only mailbox**: written in Exchange Online only, and no on-premises session is opened.
+- **Synced mailbox**: written in Exchange Online, then on the mailbox's on-premises account, which is found by the
+  Active Directory objectGUID the protection check bound - never by the address typed. The grantee is bound the same
+  way, to the account holding the on-premises SID Microsoft Graph reports for them.
+- **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
+  Send As entries on-premises). A grant that does not show, or a removal that still shows, is not confirmed.
+- **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
+  FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
+  in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
+  Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
+  attempted.
+- **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
+  failure, so a mailbox that was put right by hand can be cleaned up.
+- **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
+  from the cloud, so only Exchange Online is written and the right is not failed for it. A synced grantee whose
+  on-premises account cannot be identified (a group, or Graph or the directory not answering) fails the right with
+  that reason, with Exchange Online written and nothing written on-premises.
+- **Refused before anything is written**: a mailbox whose sync state could not be read, and a synced mailbox whose
+  on-premises account was not identified by the protection check.
+- **Permission and credential**: the on-premises half runs under the operator's ordinary Mailbox Permissions
+  permission, re-checked immediately before each side is written; the `MailboxPermissionsOnPrem` group and its
+  confirmation still gate mailboxes that live on-premises. It uses the module's own on-premises Exchange secret and
+  `OnPremExchange:ServerUri`; with either unset the right fails with that reason and nothing is attempted on-premises.
+- **Records**: the change's audit row carries the Exchange Online side (`sendAsSide`, `sendAsSideState`), and the
+  on-premises side has its own row (`OnPrem_AddSendAs` / `OnPrem_RemoveSendAs`; `BulkAdd_OnPrem_SendAs` /
+  `BulkRemove_OnPrem_SendAs` for a CSV row) with its own result and `mutationAttempted: false` when nothing was sent.
+  The administrator email states both sides. The grantee and the owner are emailed only for a right that is applied.
+
+Full Access lives in the mailbox and is written in Exchange Online only.
 
 ### Admin Settings Page (`/admin-settings`)
 
