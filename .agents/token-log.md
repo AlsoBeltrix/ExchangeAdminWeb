@@ -509,3 +509,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 2026-11-12 | hybrid slice 1 (merged 390da741) | supervisor Fable 5.2 + one Fable 5.2 implementation agent, two rounds (429K subagent tokens, 126 tool uses); rows 3.12/3.14 agent stopped early and parked (163K, 48 tool uses)
 2026-11-12 | plan 3.12+3.14 (merged e664c1a0) | one Fable 5.2 agent resumed after parking (198K subagent tokens, 26 tool uses in the second leg)
 2026-11-12 | Send As review repairs (merged 8b1aa6f0) | resumed Fable 5.2 agent (20 tool uses); codex openreview + codereview dispatches, read-only
+2026-11-12 | Delinea Platform slices 1+2 (merged 1969ade0) | one Fable 5.2 agent (336K subagent tokens, 114 tool uses)

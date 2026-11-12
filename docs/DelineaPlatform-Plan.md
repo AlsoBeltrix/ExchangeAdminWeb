@@ -1,6 +1,6 @@
 # Vault login through the Delinea Platform, selectable per instance
 
-Status: Approved 2026-11-12 for slices 1 and 2 (owner: "send an agent, fable 5.2, to build it"); slice 3 waits for the owner to say the cutover is complete.
+Status: In progress - slices 1 and 2 merged 1969ade0 2026-11-12 (owner: "send an agent, fable 5.2, to build it"), not deployed; slice 3 waits for the owner to say the cutover is complete.
 Owner: Michael
 Last verified against code: `b579b5a5` / 2026-11-12
 Evidence: the vault team's reply and quick guide (relayed by the owner 2026-11-12; summarised in `.agents/state.md`),

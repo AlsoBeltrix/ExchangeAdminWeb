@@ -8,6 +8,24 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - Delinea Platform slices 1 and 2 merged (1969ade0); base 2.37.0
+
+On master, not pushed, not deployed. Slice 1: `ModuleConfigService.GetSecretId` is the one reader of a vault
+secret ID; nine readers moved, each keeping its own "not configured" behaviour. Slice 2: with
+`Delinea:PlatformTokenUrl` set, the token is asked of that address (`client_credentials`, `xpmheadless`,
+client ID as stored) and secrets read at `<SecretServerUrl>/api/v2/secrets/<id>`, fields found by display name or
+slug; unset, requests are byte-identical to before. Platform IDs are stored under the original key with
+`Platform` in front (`PlatformDelineaSecretId`, `PlatformGraphDelineaSecretId`,
+`ProtectedPrincipals.PlatformDirectoryReadSecretId` / `PlatformGraphDirectoryReadSecretId`); a Platform
+instance reads only those. `ConferenceRooms.OnPremDelineaSecretId` in the live database is a dead row (no
+reader). 37 `PlatformCutover` tags mark what slice 3 removes. 9349 xUnit, Pester 700, 19 warnings,
+format/diff-check/ASCII clean. Accepted by the supervisor: the two directory-read IDs have no second input on
+Admin Settings (the page edits the Platform ones when the instance is on the Platform; they will be pre-filled);
+`-RegenerateAppSettings` drops the Platform setting unless the parameter is passed again (README says so); a
+non-JSON vault reply is no longer quoted into the log. Not done: `docs/AdminModuleSpec.md` / developer guide not
+updated for the Platform field; codex review of the range pending. NEXT for the owner: Platform login test still
+refused - re-run with client ID `svc_iam_automation@analog`; then a one-line fill of the Platform IDs.
+
 ### 2026-11-12 - vault move: the vault admin's definitive answer - Platform service user (the plan's route)
 
 Vault admin: use the Platform login, nothing from the SDK onboarding rule. Client ID `svc_iam_automation@analog`
