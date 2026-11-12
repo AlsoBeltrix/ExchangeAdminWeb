@@ -8,6 +8,17 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: the Delinea team answered; a code change is needed, no plan yet
+
+Confirmed by the vault team (owner relayed): the app logs in as a Platform service user; token by POST to
+`https://analog.delinea.app/identity/api/oauth2/token/xpmplatform`; secrets read at
+`https://analog.secretservercloud.com/api/v2/secrets/<id>`; the service user already has view on the folders; new
+IDs are found by searching in the new vault (no mapping supplied); an IP allow-list is being arranged. So the app
+needs: a separate token address, the Platform grant (no `sdk-client-` prefix), and the v2 secrets call - all in
+`Services/DelineaService.cs`. Still unknown: grant type and scope exactly (they are in a screenshot the supervisor
+has not seen), the client ID format, and whether the v2 response has the same `items[].fieldName/itemValue` shape
+the app parses. Next: owner supplies those; then a plan (both logins selectable by setting, so dev moves first).
+
 ### 2026-11-12 - hybrid slice 1 merged (390da741): Send As on a synced cloud mailbox, both sides; base 2.36.12
 
 On master, not pushed, not deployed. Mailbox Permissions 1.7.0. Grant and revoke, single and CSV: the mailbox and
