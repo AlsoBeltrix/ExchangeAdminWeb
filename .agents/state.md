@@ -8,6 +8,18 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - OPEN: vault moving from on-premises Secret Server to the Delinea Platform (weeks-long transition)
+
+No plan yet; waiting on answers from the new vault's owner. Known from the owner: new address is
+`https://analog.delinea.app/` (a Platform address); secret IDs will probably change; templates and field names stay;
+no checkout or approval on our secrets; old and new run in parallel for weeks. Unknown: whether an unattended app
+can still log in as a Secret Server SDK client or must use a Platform service user (token URL, grant, scope, client
+ID format), the REST API base URL for secrets, access restrictions, token lifetime. App side today: one class
+(`Services/DelineaService.cs`), one address (`Delinea:SecretServerUrl`) used for both `oauth2/token` and
+`api/v1/secrets/{id}`, client ID forced to `sdk-client-<name>`, numeric secret IDs stored per module with no bulk
+remap. ASSUMPTION (not verified against the tenant): a Platform address means Platform login, which the app cannot
+do yet - a small change in that one class, needing a plan.
+
 ### 2026-11-12 - hybrid slice 1 (P0) running; rows 3.12/3.14 parked on a branch
 
 Owner rulings recorded (`.agents/decisions.md` 2026-11-12); slice 1 of `docs/HybridCompleteness-Plan.md` (Send As
