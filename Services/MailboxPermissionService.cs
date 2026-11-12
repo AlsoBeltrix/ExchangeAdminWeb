@@ -71,6 +71,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
         // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
         // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
+        // Full Access in the same change names the same recipient, so one change is never for two.
         var trustee = user;
 
         // Each right is granted in its own try/catch and the successes/failures are
@@ -118,7 +119,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     {
                         ps.AddCommand("Add-MailboxPermission")
                           .AddParameter("Identity", mailbox.Identity)
-                          .AddParameter("User", user)
+                          .AddParameter("User", trustee)
                           .AddParameter("AccessRights", "FullAccess")
                           .AddParameter("AutoMapping", autoMapping)
                           .AddParameter("Confirm", false);
@@ -177,6 +178,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
         // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
         // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
+        // Full Access in the same change names the same recipient, so one change is never for two.
         var trustee = user;
 
         // Per-right try/catch with aggregation - see AddMailboxPermissionsAsync for why
@@ -211,7 +213,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     {
                         ps.AddCommand("Remove-MailboxPermission")
                           .AddParameter("Identity", mailbox.Identity)
-                          .AddParameter("User", user)
+                          .AddParameter("User", trustee)
                           .AddParameter("AccessRights", "FullAccess")
                           .AddParameter("Confirm", false);
                         Invoke(ps, own);

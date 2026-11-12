@@ -647,6 +647,31 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task FullAccessAndSendAsTogether_AreBothForTheBoundGrantee_WhenTheTypedNameNowMeansSomeoneElse(bool grant)
+    {
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        // Between the binding and the write, the typed alias comes to name another recipient in Exchange Online.
+        _h.AddRecipient("other@contoso.test", SomeoneElse, aliases: TypedTrustee);
+        var bound = TrusteeGuid.ToString("D");
+
+        var result = grant
+            ? await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: true, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, Bound())
+            : await new Service(_h).RemoveMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: true, sendAs: true, TestContext.Current.CancellationToken, Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission")), "User")?.ToString());
+        Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(grant ? "Add-RecipientPermission" : "Remove-RecipientPermission")), "Trustee")?.ToString());
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => Equals(ExchangeWriteHarness.Bound(call, "User")?.ToString(), TypedTrustee)
+            || Equals(ExchangeWriteHarness.Bound(call, "Trustee")?.ToString(), TypedTrustee));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ABoundGranteeExchangeOnlineNoLongerHolds_IsRefused_BeforeAnythingIsWritten(bool grant)
     {
         _h.Mailboxes.Remove(TrusteeGuid.ToString("D"));
