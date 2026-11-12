@@ -408,6 +408,18 @@ try
             throw new InvalidOperationException(ExchangeAdminWeb.Services.AuditLogRoot.UnsetMessage);
         }
 
+        // PlatformCutover: settings that name the Delinea Platform but cannot work stop start-up, naming the setting.
+        // Settings that do not name it are not looked at.
+        try
+        {
+            DelineaService.ValidatePlatformSettings(builder.Configuration);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log.Fatal(ex.Message);
+            throw;
+        }
+
         // PowerShell started once, in the background, before the first sessions open (aud-a28w): nothing else serialises the
         // app's first runspace opens, and two of them at once is the shape of PowerShell's start-up race. Here - after the
         // log-root check, ahead of the passes below so it overlaps them - and before the host is run, so before any request.

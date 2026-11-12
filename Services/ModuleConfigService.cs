@@ -11,8 +11,13 @@ public class ModuleConfigService
     private readonly ILogger<ModuleConfigService> _logger;
     private readonly object _writeLock = new();
 
-    public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger)
+    // PlatformCutover: whether this instance reads its secrets from the Delinea Platform, fixed for the instance's life.
+    private readonly bool _platformVault;
+
+    public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger,
+        IConfiguration? configuration = null) // PlatformCutover: the configuration is here only to choose the secret-ID key
     {
+        _platformVault = configuration is not null && DelineaService.UsesPlatform(configuration);
         _catalog = catalog;
         _logger = logger;
         _repository = repository;
@@ -67,14 +72,28 @@ public class ModuleConfigService
     /// The vault secret ID a module's setting names: the whole number above zero stored under <paramref name="key"/>, or
     /// null when the setting is missing, blank, not a number, zero or negative. The one place a module secret ID is read.
     /// </summary>
+    /// <remarks>
+    /// PlatformCutover: on an instance that is on the Delinea Platform the ID is read from the setting's Platform
+    /// counterpart (<see cref="SecretIdKey"/>) and from nowhere else - the two vaults number secrets differently, so a
+    /// missing Platform ID is no ID, never the old vault's.
+    /// </remarks>
     public int? GetSecretId(string moduleId, string key) => GetSecretId(ReadModuleConfig(moduleId), key);
+
+    /// <summary>PlatformCutover: whether this instance reads its secrets from the Delinea Platform.</summary>
+    public bool UsesPlatformVault => _platformVault;
+
+    /// <summary>
+    /// PlatformCutover: the key this instance's secret ID is stored under for the setting <paramref name="key"/> - the
+    /// setting's own key, or its Platform counterpart on an instance that is on the Delinea Platform.
+    /// </summary>
+    public string SecretIdKey(string key) => _platformVault ? ModuleCatalog.PlatformSecretIdKey(key) : key;
 
     /// <summary>
     /// The same rule over values already read, for a caller that has first told an unreadable store from an unset
     /// setting (<see cref="TryGetModuleConfig"/>).
     /// </summary>
     public int? GetSecretId(IReadOnlyDictionary<string, string> values, string key) =>
-        values.TryGetValue(key, out var stored) && int.TryParse(stored, out var id) && id > 0 ? id : null;
+        values.TryGetValue(SecretIdKey(key), out var stored) && int.TryParse(stored, out var id) && id > 0 ? id : null;
 
     public Dictionary<string, string> GetModuleConfig(string moduleId)
     {

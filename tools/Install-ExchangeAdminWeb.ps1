@@ -98,6 +98,9 @@ param(
 
     [string]$DelineaUrl,
     [string]$DelineaCredentialTarget = "Delinea_Client",
+    # PlatformCutover: the full https address of the Delinea Platform token endpoint. Given, the
+    # generated appsettings.json logs in through the Platform; omitted, through Secret Server.
+    [string]$DelineaPlatformTokenUrl,
     [string]$OnPremExchangeServerUri,
     [string]$CertSubject,
 
@@ -137,6 +140,21 @@ function Write-Ok { param([string]$Message) Write-Host " OK  $Message" -Foregrou
 function Write-Warn { param([string]$Message) Write-Host "  !  $Message" -ForegroundColor Yellow }
 function Write-Plan { param([string]$Message) Write-Host "PLAN $Message" -ForegroundColor DarkGray }
 function Write-Fail { param([string]$Message) throw $Message }
+
+function Assert-DelineaPlatformSetting {
+    # PlatformCutover: the same two rules the app applies at start-up, so a generated
+    # appsettings.json is never one the app refuses to start on. Nothing is checked when no
+    # Platform token address is given.
+    param([string]$TokenUrl, [string]$VaultUrl)
+    if ([string]::IsNullOrWhiteSpace($TokenUrl)) { return }
+    $tokenUri = $null
+    if (-not [uri]::TryCreate($TokenUrl.Trim(), [System.UriKind]::Absolute, [ref]$tokenUri) -or $tokenUri.Scheme -ne 'https') {
+        Write-Fail "-DelineaPlatformTokenUrl must be an absolute https address."
+    }
+    if ([string]::IsNullOrWhiteSpace($VaultUrl)) {
+        Write-Fail "-DelineaPlatformTokenUrl needs -DelineaUrl as well: the address secrets are read from."
+    }
+}
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -598,6 +616,12 @@ function New-AppSettingsObject {
         }
     }
 
+    # PlatformCutover: only when a Platform token address was given; without it the generated
+    # file is byte-identical to before and the app uses the Secret Server login.
+    if (-not [string]::IsNullOrWhiteSpace($DelineaPlatformTokenUrl)) {
+        $settings.Delinea.PlatformTokenUrl = $DelineaPlatformTokenUrl.Trim()
+    }
+
     return $settings
 }
 
@@ -828,6 +852,7 @@ $PublicBaseUrl = Read-Value "Absolute external URL of the app for email links (b
 $AdminNotificationEmail = Read-Value "Admin notification email" $AdminNotificationEmail $ContactEmail
 $FromAddress = Read-Value "Notification from address" $FromAddress $AdminNotificationEmail
 $DelineaUrl = Read-Value "Delinea Secret Server URL (blank to configure later)" $DelineaUrl ""
+Assert-DelineaPlatformSetting -TokenUrl $DelineaPlatformTokenUrl -VaultUrl $DelineaUrl
 $OnPremExchangeServerUri = Read-Value "On-prem Exchange PowerShell URI (blank to configure later)" $OnPremExchangeServerUri ""
 $CertSubject = Read-Value "EXO certificate subject (blank to configure later in Exchange Online module)" $CertSubject ""
 

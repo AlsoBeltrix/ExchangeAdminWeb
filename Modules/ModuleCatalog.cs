@@ -12,7 +12,7 @@ public sealed class ModuleCatalog
 
     public ModuleCatalog()
     {
-        var modules = RegisterAll();
+        var modules = RegisterAll().Select(WithPlatformSecretIds).ToList(); // PlatformCutover
         Validate(modules);
 
         _modules = modules;
@@ -27,6 +27,39 @@ public sealed class ModuleCatalog
                 _byPolicyAlias.TryAdd(gp.PolicyAlias, m);
         }
     }
+
+    /// <summary>
+    /// PlatformCutover: the key a secret-ID setting's Delinea Platform counterpart is stored under - the setting's own key
+    /// with "Platform" in front (DelineaSecretId -> PlatformDelineaSecretId). One rule for every secret-ID setting.
+    /// </summary>
+    public static string PlatformSecretIdKey(string key) => "Platform" + key;
+
+    // PlatformCutover: beside each module secret-ID field, its optional Delinea Platform counterpart. Added here, once,
+    // for every module, so that removing it after the cutover is removing this method and its one call.
+    private static AdminModuleDescriptor WithPlatformSecretIds(AdminModuleDescriptor module)
+    {
+        if (!module.ConfigFields.Any(IsSecretIdField))
+            return module;
+
+        var fields = new List<ModuleConfigField>();
+        foreach (var field in module.ConfigFields)
+        {
+            fields.Add(field);
+            if (IsSecretIdField(field))
+            {
+                fields.Add(new ModuleConfigField(
+                    PlatformSecretIdKey(field.Key),
+                    field.Label + " (Delinea Platform)",
+                    "Used in place of the ID above only while this instance is on the Delinea Platform; this field will be removed after the cutover.",
+                    Required: false));
+            }
+        }
+
+        return module with { ConfigFields = fields };
+    }
+
+    private static bool IsSecretIdField(ModuleConfigField field) => // PlatformCutover
+        field.Key is "DelineaSecretId" or "GraphDelineaSecretId";
 
     public IReadOnlyList<AdminModuleDescriptor> GetAll() => _modules;
     // Display order is alphabetical by display name, case-insensitive and culture-independent.
@@ -1798,7 +1831,7 @@ public sealed class ModuleCatalog
             // Settings"; the pane note and the Ignore and missing tips say so (docs/DirectoryObjectVerify-Plan.md B.4, slice V2).
             // 1.3.3: help sweep - the Protected principals note, the Verify note, and the Verify button, badge and action tips cut to
             // what an operator acts on; the two credential fields' help to one sentence each.
-            Version = "1.3.3",
+            Version = "1.3.4",
             MainPermission = new(
                 "Access",
                 "AdminSettings",
