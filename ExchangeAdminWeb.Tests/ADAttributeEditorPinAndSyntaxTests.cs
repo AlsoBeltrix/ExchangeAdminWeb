@@ -237,6 +237,20 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         Assert.Contains($"(lDAPDisplayName={DisplayType})", read.Filter, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task TheSchemaRead_EscapesAnAttributeNameThatHoldsFilterCharacters()
+    {
+        const string odd = @"x(y)*\z";
+        _h.Allowlist.SaveAllowlist([new AttributeRow(odd, "Odd", "String", null, false, true, null, null, 1)]);
+        _h.Service.InvalidateAllowlistCache();
+        var user = _h.Ad.Add("odd.name@example.test", "CN=Odd Name,OU=Staff,DC=example,DC=test", "Odd Name", (odd, "before"));
+
+        await Save(user, new() { [odd] = "after" });
+
+        var read = Assert.Single(_h.Ad.SchemaReads);
+        Assert.Equal(@"(|(lDAPDisplayName=x\28y\29\2a\5cz))", read.Filter);
+    }
+
     [Theory]
     [InlineData("Boolean", "String", "Boolean")]
     [InlineData("Integer", "String", "Integer")]
