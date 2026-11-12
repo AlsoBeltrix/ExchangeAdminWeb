@@ -270,12 +270,11 @@ public class MessageTraceExportListing
         // serve it as never produced. The processor builds that partial export deliberately,
         // marking unreached rows "Not processed", so the file is real and wanted.
         //
-        // Interrupted is included too. The first fix excluded it, on the stated grounds that
-        // the startup orphan sweep flips jobs with no completion hook - and review showed that
-        // is simply FALSE: BulkJobService.cs:95 captures the active jobs and fires their
-        // completion notifications right after the flip. All three sources of Interrupted run
-        // the hook, so all three produce and email an export, and excluding it left those
-        // files permanently undownloadable.
+        // Interrupted is included too. The startup orphan sweep runs the completion hook as the
+        // runner does: BulkJobService.InitializeAsync captures the active jobs and fires their
+        // completion notifications right after the flip. An Interrupted job can therefore have
+        // produced and emailed an export, and excluding it would leave that file permanently
+        // undownloadable.
         //
         // Queued and Running are the only statuses that have certainly produced nothing, and
         // neither reaches this listing anyway.
