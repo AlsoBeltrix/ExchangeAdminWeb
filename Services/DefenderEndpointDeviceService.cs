@@ -1679,7 +1679,7 @@ public sealed class DefenderEndpointDeviceService
 
         var namePrefix = filters.DeviceNameStartsWith?.Trim() ?? "";
         if (namePrefix.Length > 0)
-            clauses.Add($"startswith(computerDnsName,{ODataStringLiteral(namePrefix)})");
+            clauses.Add($"startswith(computerDnsName,{ODataLiteral.String(namePrefix)})");
 
         if (range.IsNullBucket)
         {
@@ -1698,7 +1698,7 @@ public sealed class DefenderEndpointDeviceService
             return $"{MachinesEndpoint}?$top={top}";
 
         // Only SYNTAX spaces survive to this point - every operator-supplied value went through
-        // ODataStringLiteral, which percent-escapes its own contents - so replacing them wholesale
+        // ODataLiteral.String, which percent-escapes its own contents - so replacing them wholesale
         // cannot touch a value.
         var filter = string.Join(" and ", clauses).Replace(" ", "%20");
         return $"{MachinesEndpoint}?$filter={filter}&$top={top}";
@@ -1708,7 +1708,7 @@ public sealed class DefenderEndpointDeviceService
     {
         var trimmed = value?.Trim() ?? "";
         if (trimmed.Length > 0)
-            clauses.Add($"{property} eq {ODataStringLiteral(trimmed)}");
+            clauses.Add($"{property} eq {ODataLiteral.String(trimmed)}");
     }
 
     /// <summary>
@@ -1725,18 +1725,6 @@ public sealed class DefenderEndpointDeviceService
     /// </remarks>
     internal static string ODataDateTimeLiteral(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
-
-    /// <summary>
-    /// One OData string literal: the quotes delimiting it are SYNTAX and stay literal, and only the
-    /// value is percent-escaped - after doubling any single quote it contains (T6.1).
-    /// </summary>
-    /// <remarks>
-    /// Escaping the whole expression instead is a defect this repo has already shipped once, on a
-    /// different endpoint: the parentheses, commas and delimiting quotes reach the service
-    /// percent-encoded, the service answers 200, and the filter silently stops meaning what it says.
-    /// </remarks>
-    internal static string ODataStringLiteral(string value) =>
-        $"'{Uri.EscapeDataString(value.Replace("'", "''"))}'";
 
     internal static int ClampMaxDevices(string? configured)
     {
