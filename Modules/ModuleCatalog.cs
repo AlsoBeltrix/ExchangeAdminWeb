@@ -207,7 +207,7 @@ public sealed class ModuleCatalog
             MainPermission = new(
                 "Access",
                 "MailboxPermissions",
-                "Open the module, look up a mailbox, and grant or revoke Full Access and Send As on Exchange Online mailboxes.",
+                "Open the module, look up a mailbox, and grant or revoke Full Access and Send As on Exchange Online mailboxes, including the on-premises half of Send As on a synced mailbox.",
                 FailClosed: true),
             GranularPermissions = [
                 new("OnPrem", "MailboxPermissionsOnPrem",
@@ -215,7 +215,7 @@ public sealed class ModuleCatalog
                     FailClosed: true)
             ],
             ConfigFields = [
-                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by mailbox permission operations", Required: false),
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used for on-premises mailboxes and for the on-premises half of Send As on a synced cloud mailbox", Required: false),
                 new("PreventSelfGrant", "Prevent Self-Grant", "Block users from granting permissions to themselves - applies to all permission operations", Required: false, DefaultValue: "true", FieldType: ConfigFieldType.Boolean)
             ]
         },
