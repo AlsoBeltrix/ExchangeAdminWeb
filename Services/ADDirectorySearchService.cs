@@ -966,14 +966,7 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
     // psl-7. The session the availability probe opens. A TEST SEAM - the class is sealed, so a property rather than
     // a virtual (AdSiteDirectory.WorkerScheduler's shape): a test hands back a session whose Import-Module is a local
     // function. Production builds the session the probe always did.
-    internal Func<Runspace> CreateProbeRunspace { get; init; } = ProbeRunspace;
-
-    private static Runspace ProbeRunspace()
-    {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
-    }
+    internal Func<Runspace> CreateProbeRunspace { get; init; } = DirectorySessionPool.DefaultRunspace;
 
     private void ProbeAvailability()
     {

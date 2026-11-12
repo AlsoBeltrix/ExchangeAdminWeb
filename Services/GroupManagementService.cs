@@ -1356,9 +1356,7 @@ public class GroupManagementService
     /// </remarks>
     internal virtual Runspace CreateDirectoryRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
+        return DirectorySessionPool.DefaultRunspace();
     }
 
     private async Task<T> ThrottledAdAsync<T>(Func<Task<T>> operation)

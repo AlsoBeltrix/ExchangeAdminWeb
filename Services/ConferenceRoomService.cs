@@ -1724,9 +1724,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // below opened for themselves - since sweep item 28 once per row, by its directory session.
     protected virtual Runspace OpenDirectoryRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        var runspace = RunspaceFactory.CreateRunspace(iss);
+        var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         return runspace;
     }

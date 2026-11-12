@@ -205,9 +205,7 @@ public abstract class ExchangeServiceBase
     // policy, not yet opened (the shape of the pool's ConnectRunspace, psl-9). No behaviour change.
     internal virtual Runspace CreateOnPremRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
+        return DirectorySessionPool.DefaultRunspace();
     }
 
     // -------------------------------------------------------------------------
