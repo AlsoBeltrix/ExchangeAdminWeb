@@ -1,0 +1,44 @@
+namespace ExchangeAdminWeb.Services;
+
+/// <summary>
+/// The on-premises account of the person a right is granted to or taken from, for a write on-premises Exchange makes:
+/// the objectGUID of the one account the grantee is synced from, never the string the operator typed.
+/// </summary>
+/// <remarks>
+/// Three answers, and a caller may not read one as another. <see cref="DirectoryObjectGuid"/> set: the account was bound.
+/// <see cref="CloudOnly"/>: Exchange Online reports the grantee as not directory-synced, so there is no on-premises
+/// account an on-premises entry could name. <see cref="Problem"/> set: the grantee is synced, or could not be read at
+/// all, and no single account could be bound - the on-premises write is not made, and that is said.
+/// </remarks>
+public sealed record OnPremGrantee
+{
+    private OnPremGrantee(string? directoryObjectGuid, bool cloudOnly, string? problem)
+    {
+        DirectoryObjectGuid = directoryObjectGuid;
+        CloudOnly = cloudOnly;
+        Problem = problem;
+    }
+
+    /// <summary>The objectGUID of the grantee's on-premises account, when one was bound.</summary>
+    public string? DirectoryObjectGuid { get; }
+
+    /// <summary>True when Exchange Online reports the grantee as having no on-premises account.</summary>
+    public bool CloudOnly { get; }
+
+    /// <summary>Why no account was bound, when none was and the grantee is not cloud-only.</summary>
+    public string? Problem { get; }
+
+    public static OnPremGrantee Bound(string directoryObjectGuid) => new(directoryObjectGuid, false, null);
+
+    public static OnPremGrantee NoOnPremAccount { get; } = new(null, true, null);
+
+    public static OnPremGrantee Unbound(string problem) => new(null, false, problem);
+}
+
+/// <summary>
+/// What a Send As change on a directory-synced cloud mailbox is handed for its on-premises half: the grantee's
+/// on-premises account, and the authorization re-check asked immediately before each side is written.
+/// </summary>
+/// <param name="Grantee">The grantee as <see cref="PermissionValidator.BindGranteeOnPremAsync"/> bound them.</param>
+/// <param name="Reauthorize">Null when the operator may still make the change; otherwise the refusal, and nothing more is written.</param>
+public sealed record SendAsOnPrem(OnPremGrantee Grantee, Func<Task<string?>> Reauthorize);
