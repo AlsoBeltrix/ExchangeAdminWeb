@@ -53,12 +53,27 @@ public class DelineaService
         public long Retrieved { get; } = retrieved;
     }
 
-    public DelineaService(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<DelineaService> logger, ExtendedLogService extLog, OperationTraceService operationTrace)
-        : this(httpClientFactory, config, logger, extLog, operationTrace, CredentialManagerService.ReadCredential)
+    // The one constructor the container can use. It is handed the settings the instance started with and never sees the
+    // configuration, so a settings file edited while the app runs cannot move it to another vault or another login.
+    public DelineaService(IHttpClientFactory httpClientFactory, VaultSettings vault, ILogger<DelineaService> logger, ExtendedLogService extLog, OperationTraceService operationTrace)
+        : this(httpClientFactory, vault, logger, extLog, operationTrace, CredentialManagerService.ReadCredential)
+    {
+    }
+
+    // For tests that hold a configuration: the settings are read from it here, once, as start-up reads them.
+    internal DelineaService(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<DelineaService> logger, ExtendedLogService extLog, OperationTraceService operationTrace)
+        : this(httpClientFactory, VaultSettings.FromConfiguration(config), logger, extLog, operationTrace, CredentialManagerService.ReadCredential)
     {
     }
 
     internal DelineaService(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<DelineaService> logger,
+        ExtendedLogService extLog, OperationTraceService operationTrace,
+        Func<string, (string? username, string? password)> readBootstrapCredentials)
+        : this(httpClientFactory, VaultSettings.FromConfiguration(config), logger, extLog, operationTrace, readBootstrapCredentials)
+    {
+    }
+
+    internal DelineaService(IHttpClientFactory httpClientFactory, VaultSettings vault, ILogger<DelineaService> logger,
         ExtendedLogService extLog, OperationTraceService operationTrace,
         Func<string, (string? username, string? password)> readBootstrapCredentials)
     {
@@ -67,50 +82,30 @@ public class DelineaService
         _extLog = extLog;
         _operationTrace = operationTrace;
         _readBootstrapCredentials = readBootstrapCredentials;
-        ValidatePlatformSettings(config);
-        _secretServerUrl = config["Delinea:SecretServerUrl"] ?? throw new InvalidOperationException("Delinea:SecretServerUrl not configured");
+        _secretServerUrl = vault.SecretServerUrl ?? throw new InvalidOperationException("Delinea:SecretServerUrl not configured");
 
-        // PlatformCutover: the login is chosen once, here, from this instance's settings, and never changes or falls back.
-        _platform = UsesPlatform(config);
-        _tokenUrl = _platform ? config[PlatformTokenUrlSetting]!.Trim() : $"{_secretServerUrl}/oauth2/token";
+        // PlatformCutover: the login is the one the instance started with, and never changes or falls back.
+        _platform = vault.UsesPlatform;
+        _tokenUrl = vault.PlatformTokenUrl ?? $"{_secretServerUrl}/oauth2/token";
         _secretUrlPrefix = _platform ? $"{_secretServerUrl.TrimEnd('/')}/api/v2/secrets/" : $"{_secretServerUrl}/api/v1/secrets/";
         _secretCommand = _platform ? "GET /api/v2/secrets/{secretId}" : "GET /api/v1/secrets/{secretId}";
         _fieldNames = _platform ? SecretFieldNameComparer.Instance : StringComparer.OrdinalIgnoreCase;
 
-        _credentialTarget = config["Delinea:CredentialTarget"] ?? "Delinea_Client";
+        _credentialTarget = vault.CredentialTarget;
         LoadCredentials();
     }
 
     private readonly string _credentialTarget;
 
-    /// <summary>The setting that puts an instance on the Delinea Platform: the full address its token is asked for at.</summary>
-    internal const string PlatformTokenUrlSetting = "Delinea:PlatformTokenUrl"; // PlatformCutover
+    /// <summary>Where this instance asks for its token and reads its secrets, and under which stored credential.</summary>
+    internal (bool Platform, string TokenUrl, string SecretUrlPrefix, string CredentialTarget) Endpoints =>
+        (_platform, _tokenUrl, _secretUrlPrefix, _credentialTarget);
 
     private readonly bool _platform; // PlatformCutover
     private readonly string _tokenUrl;
     private readonly string _secretUrlPrefix;
     private readonly string _secretCommand;
     private readonly IEqualityComparer<string> _fieldNames;
-
-    /// <summary>Whether this instance's settings put it on the Delinea Platform.</summary>
-    internal static bool UsesPlatform(IConfiguration config) => // PlatformCutover
-        !string.IsNullOrWhiteSpace(config[PlatformTokenUrlSetting]);
-
-    /// <summary>
-    /// Refuses settings that name the Delinea Platform but cannot work, naming the setting. Run at start-up and again
-    /// when the service is built. Settings that do not name the Platform are not looked at.
-    /// </summary>
-    internal static void ValidatePlatformSettings(IConfiguration config)
-    {
-        if (!UsesPlatform(config))
-            return;
-
-        if (!Uri.TryCreate(config[PlatformTokenUrlSetting]!.Trim(), UriKind.Absolute, out var tokenUrl) || tokenUrl.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException($"{PlatformTokenUrlSetting} must be an absolute https address. Correct it in appsettings.json, or remove it to use the Secret Server login.");
-
-        if (string.IsNullOrWhiteSpace(config["Delinea:SecretServerUrl"]))
-            throw new InvalidOperationException($"Delinea:SecretServerUrl is not set, and {PlatformTokenUrlSetting} is: the Delinea Platform login needs both. Set Delinea:SecretServerUrl in appsettings.json to the address secrets are read from.");
-    }
 
     // The request for one secret. PlatformCutover: the Secret Server request carries no Accept header.
     private HttpRequestMessage SecretRequest(int secretId, string token)
@@ -459,6 +454,34 @@ public class DelineaService
         return "unavailable";
     }
 
+    /// <summary>What a read fails with when the token address answered with something that is not a token.</summary>
+    internal const string TokenResponseNotReadable =
+        "The vault's token response was not the JSON expected, so no token was taken. Check the token address in this instance's Delinea settings.";
+
+    // The token and its lifetime out of a token response. One that is not the JSON expected - a wrong token address
+    // answering with a page, a response with no token in it - fails here with its own plain message, so it is not
+    // reported as a secret that could not be read. The parser's message can quote the response, so it is neither logged
+    // nor kept as an inner exception.
+    private (string Token, int ExpiresIn) ReadTokenResponse(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var token = document.RootElement.GetProperty("access_token").GetString();
+            var expiresIn = document.RootElement.GetProperty("expires_in").GetInt32();
+            if (!string.IsNullOrEmpty(token))
+                return (token, expiresIn);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+        }
+
+        _logger.LogError("Delinea token response could not be read: it was not the JSON expected | CredentialTarget: {Target}", _credentialTarget);
+        _extLog.Write(LogEventLevel.Error, "Delinea token response not readable", "Delinea", () => $"Target={_credentialTarget}");
+        _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget, ["reason"] = "Token response not readable" });
+        throw new InvalidOperationException(TokenResponseNotReadable);
+    }
+
     private void InvalidateToken()
     {
         _accessToken = null;
@@ -506,9 +529,8 @@ public class DelineaService
                     if (retryResponse.IsSuccessStatusCode)
                     {
                         var retryContent = await retryResponse.Content.ReadAsStringAsync(cancellationToken);
-                        using var retryDoc = JsonDocument.Parse(retryContent);
-                        _accessToken = retryDoc.RootElement.GetProperty("access_token").GetString()!;
-                        var retryExpiresIn = retryDoc.RootElement.GetProperty("expires_in").GetInt32();
+                        var (retryToken, retryExpiresIn) = ReadTokenResponse(retryContent);
+                        _accessToken = retryToken;
                         _tokenExpiry = DateTime.UtcNow.AddSeconds(retryExpiresIn);
                         _logger.LogInformation("Delinea authentication succeeded after credential reload");
                         _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token (retry)", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget });
@@ -524,10 +546,9 @@ public class DelineaService
             }
 
             var tokenContent = await authResponse.Content.ReadAsStringAsync(cancellationToken);
-            using var tokenDoc = JsonDocument.Parse(tokenContent);
+            var (token, expiresIn) = ReadTokenResponse(tokenContent);
 
-            _accessToken = tokenDoc.RootElement.GetProperty("access_token").GetString()!;
-            var expiresIn = tokenDoc.RootElement.GetProperty("expires_in").GetInt32();
+            _accessToken = token;
             _tokenExpiry = DateTime.UtcNow.AddSeconds(expiresIn);
 
             _logger.LogInformation("Successfully authenticated to Delinea Secret Server");

@@ -40,6 +40,12 @@ public class ModuleCredentialService
         _logger = logger;
     }
 
+    /// <summary>
+    /// PlatformCutover: the key the module credential's secret ID is read from on this instance, for a message that tells
+    /// an administrator which setting to fill in: DelineaSecretId, or PlatformDelineaSecretId on the Delinea Platform.
+    /// </summary>
+    public string SecretIdFieldName => _moduleConfig?.SecretIdFieldName("DelineaSecretId") ?? "DelineaSecretId";
+
     // aud-a2x. The lookup every caller has used, unchanged for them: the same credential or null, the same lines. kd-37: and the
     // caller's token, which goes on to the vault request; none, the default, is every caller's but Recipient Lookup's.
     public async Task<(string username, string password, string domain)?> GetCredentialsAsync(string moduleId, string purpose, CancellationToken cancellationToken = default) =>
@@ -72,7 +78,7 @@ public class ModuleCredentialService
         if (_moduleConfig.GetSecretId(moduleId, "DelineaSecretId") is not { } secretId)
         {
             cancellationToken.ThrowIfCancellationRequested(); // kd-69: the same, for the read above
-            _logger.LogError("Cannot retrieve credentials for {Module}: DelineaSecretId is not configured. Purpose: {Purpose}", moduleId, purpose);
+            _logger.LogError("Cannot retrieve credentials for {Module}: {SecretIdField} is not configured. Purpose: {Purpose}", moduleId, SecretIdFieldName, purpose);
             return new ModuleCredentialLookup(null, ModuleCredentialFailure.SecretIdNotSet);
         }
 

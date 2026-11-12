@@ -1882,7 +1882,10 @@
         finally { saving = false; }
     }
 
-    private const string SecretSection = "ProtectedPrincipals:DirectoryReadSecretId";
+    // The section the secret's audit rows carry: the module and the key that is written. PlatformCutover: on a Platform
+    // instance that key is the Platform counterpart; after the cutover this is a constant again.
+    private string SecretSection =>
+        $"{ProtectedPrincipalService.ProtectedPrincipalsModuleKey}:{ProtectedPrincipalService.DirectoryReadSecretKey}";
 
     /// <summary>
     /// Writes the directory-read secret id after the rules have been saved and records it. Null when it
@@ -1953,7 +1956,9 @@
             ? [value.Trim()]
             : [];
 
-    private const string GraphSecretSection = "ProtectedPrincipals:GraphDirectoryReadSecretId";
+    // PlatformCutover: as SecretSection - the key that is written.
+    private string GraphSecretSection =>
+        $"{ProtectedPrincipalService.ProtectedPrincipalsModuleKey}:{ProtectedPrincipalService.GraphDirectoryReadSecretKey}";
 
     /// <summary>
     /// Writes the Graph Directory Read Credential's Secret ID after the rules have been saved and records it under its own

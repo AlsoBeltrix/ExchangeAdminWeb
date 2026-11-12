@@ -17,6 +17,9 @@ public class DhcpAuthorizationService
 
     private int? GetSecretId() => _moduleConfig.GetSecretId("DhcpAuthorization", "DelineaSecretId");
 
+    // PlatformCutover: the setting named is the one this instance reads.
+    private string NotConfigured => $"DHCP module not configured. Set {_moduleConfig.SecretIdFieldName("DelineaSecretId")} in Module Config.";
+
     public async Task<List<DhcpServerEntry>> GetAuthorizedServersAsync()
     {
         return await Task.Run(() =>
@@ -55,7 +58,7 @@ public class DhcpAuthorizationService
     {
         var secretId = GetSecretId();
         if (secretId is null)
-            return new DhcpOperationResult { Success = false, Message = "DHCP module not configured. Set DelineaSecretId in Module Config." };
+            return new DhcpOperationResult { Success = false, Message = NotConfigured };
         var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP authorization");
         if (creds is null)
             return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };
@@ -120,7 +123,7 @@ public class DhcpAuthorizationService
     {
         var secretId = GetSecretId();
         if (secretId is null)
-            return new DhcpOperationResult { Success = false, Message = "DHCP module not configured. Set DelineaSecretId in Module Config." };
+            return new DhcpOperationResult { Success = false, Message = NotConfigured };
         var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP deauthorization");
         if (creds is null)
             return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };

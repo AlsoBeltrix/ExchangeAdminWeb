@@ -1592,7 +1592,7 @@ An instance logs in through the Delinea Platform when its own `appsettings.json`
 | `SecretServerUrl` | The address secrets are read from (`/api/v2/secrets/<id>`). Required. |
 | `CredentialTarget` | The Windows Credential Manager entry holding the Platform client ID (user name, sent exactly as stored) and client secret (password). |
 
-**Secret IDs.** The two vaults number secrets differently and the config database is shared between instances, so every secret-ID setting has a Platform counterpart, stored under the same key with `Platform` in front. An instance on the Platform reads only the counterpart; an instance on the old vault reads only the original. A missing counterpart means "not configured" for that module on that instance - the old ID is never sent to the new vault.
+**Secret IDs.** The two vaults number secrets differently and the config database is shared between instances, so every secret-ID setting has a Platform counterpart, stored under the same key with `Platform` in front. An instance on the Platform reads only the counterpart; an instance on the old vault reads only the original. A missing counterpart means "not configured" for that module on that instance - the old ID is never sent to the new vault. On a Platform instance the "required fields" notice on Module Config looks at the counterpart, and a message that says which field to set names the counterpart.
 
 | Setting | Where it is edited | Platform counterpart |
 |---------|--------------------|----------------------|

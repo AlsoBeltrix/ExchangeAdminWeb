@@ -76,6 +76,21 @@ function Write-Fail    { param($m) Write-Host "  X  $m" -ForegroundColor Red; th
 # Sweep item 36: -PlanOnly prints a step instead of running it, and prints a refusal a read would make
 # instead of throwing it, so the plan shows every step.
 function Write-Plan    { param($m) Write-Host "PLAN $m" -ForegroundColor DarkGray }
+function Get-PlatformTokenUrlNotAppliedWarning {
+    # PlatformCutover: -DelineaPlatformTokenUrl only reaches a file this run generates. When the run
+    # keeps an existing appsettings.json that does not already carry the same address, this is the
+    # warning to print; otherwise nothing. A file that cannot be read is treated as not carrying it.
+    param([string]$SettingsPath, [string]$TokenUrl)
+    if ([string]::IsNullOrWhiteSpace($TokenUrl)) { return $null }
+    $existing = $null
+    try {
+        $existing = (Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json).Delinea.PlatformTokenUrl
+    } catch {
+        $existing = $null
+    }
+    if ("$existing".Trim() -eq $TokenUrl.Trim()) { return $null }
+    return "-DelineaPlatformTokenUrl was given, but this run keeps the existing $SettingsPath, so the setting was NOT applied and this instance still logs in to the vault the way that file says. To move it to the Delinea Platform, add Delinea:PlatformTokenUrl to that file by hand (README, 'Delinea Platform login') and recycle the app pool."
+}
 # -Verdict (rev-i3): $m is a verdict that already says a real run refuses (Resolve-ConfigDbTool's
 # AclSummary, which the other scripts print as a plain plan line), so it is printed without the
 # "a real run REFUSES here" prefix rather than saying REFUSES twice. Counted either way.
@@ -456,6 +471,12 @@ if ($PlanOnly) {
     }
     if ($movesFolder -and (Test-Path -LiteralPath $servingConfigPath)) {
         Write-Plan "Copy $servingConfigPath, the appsettings.json the application runs on now, to $planBackupDir\appsettings.${timestamp}.pre-move.bak"
+    }
+
+    if ($planIsUpgrade) {
+        # PlatformCutover: an upgrade keeps appsettings.json, so say now that the address goes nowhere.
+        $platformWarning = Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $configPath -TokenUrl $DelineaPlatformTokenUrl
+        if ($platformWarning) { Write-Warn $platformWarning }
     }
 
     if (-not $planIsUpgrade) {
@@ -1087,6 +1108,10 @@ try {
                 }
                 Write-Warn "Migration:OnPremTargetDAG is obsolete. Leaving appsettings.json unchanged during deploy; remove it manually after confirming Migration:OnPremTargetDatabases."
             }
+
+            # PlatformCutover: an upgrade keeps appsettings.json, so the address given was not applied.
+            $platformWarning = Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $configPath -TokenUrl $DelineaPlatformTokenUrl
+            if ($platformWarning) { Write-Warn $platformWarning }
 
             if ($config.Delinea -and (Get-Member -InputObject $config.Delinea -Name "ExchangeSecretId" -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
                 Write-Warn "Delinea:ExchangeSecretId is obsolete. Leaving appsettings.json unchanged during deploy; configure DelineaSecretId separately per module."

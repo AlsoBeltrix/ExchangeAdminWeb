@@ -15,9 +15,9 @@ public class ModuleConfigService
     private readonly bool _platformVault;
 
     public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger,
-        IConfiguration? configuration = null) // PlatformCutover: the configuration is here only to choose the secret-ID key
+        VaultSettings? vault = null) // PlatformCutover: the settings the instance started with, here only to choose the secret-ID key
     {
-        _platformVault = configuration is not null && DelineaService.UsesPlatform(configuration);
+        _platformVault = vault is { UsesPlatform: true };
         _catalog = catalog;
         _logger = logger;
         _repository = repository;
@@ -89,6 +89,18 @@ public class ModuleConfigService
     public string SecretIdKey(string key) => _platformVault ? ModuleCatalog.PlatformSecretIdKey(key) : key;
 
     /// <summary>
+    /// PlatformCutover: the name a message gives a secret-ID field, as an administrator of this instance finds it. On the
+    /// old vault it is <paramref name="name"/> as given, so every message there is what it was. On the Delinea Platform a
+    /// key becomes its Platform counterpart ("DelineaSecretId" -> "PlatformDelineaSecretId") and a label takes the
+    /// counterpart's label ("Graph App Delinea Secret ID" -> "Graph App Delinea Secret ID (Delinea Platform)"), because
+    /// that is the field that is missing there.
+    /// </summary>
+    public string SecretIdFieldName(string name) =>
+        !_platformVault ? name
+        : name.Contains(' ') ? name + ModuleCatalog.PlatformLabelSuffix
+        : ModuleCatalog.PlatformSecretIdKey(name);
+
+    /// <summary>
     /// The same rule over values already read, for a caller that has first told an unreadable store from an unset
     /// setting (<see cref="TryGetModuleConfig"/>).
     /// </summary>
@@ -115,7 +127,8 @@ public class ModuleConfigService
         var config = GetModuleConfig(moduleId);
         return module.ConfigFields
             .Where(f => f.Required)
-            .All(f => config.TryGetValue(f.Key, out var val) && !string.IsNullOrWhiteSpace(val));
+            // PlatformCutover: a required secret ID is, on a Platform instance, its Platform counterpart - the one read there.
+            .All(f => config.TryGetValue(ModuleCatalog.IsSecretIdField(f) ? SecretIdKey(f.Key) : f.Key, out var val) && !string.IsNullOrWhiteSpace(val));
     }
 
     /// <summary>

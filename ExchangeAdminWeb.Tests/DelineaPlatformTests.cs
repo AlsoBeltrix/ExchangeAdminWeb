@@ -88,7 +88,8 @@ public sealed class DelineaPlatformTests : IDisposable
     }
 
     private ModuleConfigService ModuleConfig(IConfiguration? settings) =>
-        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance, settings);
+        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance,
+            settings is null ? null : VaultSettings.FromConfiguration(settings));
 
     private static string V1Account => Items(("fieldName", "Username", "svc-fixture"), ("fieldName", "Password", SecretValue), ("fieldName", "Domain", "CONTOSO"));
 
@@ -359,7 +360,7 @@ public sealed class DelineaPlatformTests : IDisposable
     {
         var settings = Settings(platform: true, tokenUrl: tokenUrl);
 
-        var refusal = Assert.Throws<InvalidOperationException>(() => DelineaService.ValidatePlatformSettings(settings));
+        var refusal = Assert.Throws<InvalidOperationException>(() => VaultSettings.FromConfiguration(settings));
 
         Assert.Equal("Delinea:PlatformTokenUrl must be an absolute https address. Correct it in appsettings.json, or remove it to use the Secret Server login.", refusal.Message);
         Assert.DoesNotContain(tokenUrl, refusal.Message, StringComparison.Ordinal);
@@ -374,7 +375,7 @@ public sealed class DelineaPlatformTests : IDisposable
     {
         var settings = Settings(platform: true, vaultUrl: vaultUrl);
 
-        var refusal = Assert.Throws<InvalidOperationException>(() => DelineaService.ValidatePlatformSettings(settings));
+        var refusal = Assert.Throws<InvalidOperationException>(() => VaultSettings.FromConfiguration(settings));
 
         Assert.Equal("Delinea:SecretServerUrl is not set, and Delinea:PlatformTokenUrl is: the Delinea Platform login needs both. Set Delinea:SecretServerUrl in appsettings.json to the address secrets are read from.", refusal.Message);
     }
@@ -390,19 +391,118 @@ public sealed class DelineaPlatformTests : IDisposable
     {
         var settings = Settings(platform: tokenUrl != null, vaultUrl: vaultUrl, tokenUrl: tokenUrl);
 
-        DelineaService.ValidatePlatformSettings(settings);
+        var read = VaultSettings.FromConfiguration(settings);
 
-        Assert.False(DelineaService.UsesPlatform(settings));
+        Assert.False(read.UsesPlatform);
+        Assert.Null(read.PlatformTokenUrl);
+        Assert.Equal(vaultUrl, read.SecretServerUrl);
     }
 
+    // Start-up reads the settings once, before the app is built, inside a block that logs the refusal as fatal and
+    // rethrows; the one object it reads is what the container hands out; and nothing reads them a second time.
     [Fact]
-    public void StartUp_RunsTheCheck_BeforeAnythingIsServed()
+    public void StartUp_ReadsTheVaultSettingsOnce_BeforeTheAppIsBuilt_AndRegistersThatOneObject()
     {
         var program = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Program.cs"));
 
-        var check = program.IndexOf("DelineaService.ValidatePlatformSettings(builder.Configuration);", StringComparison.Ordinal);
-        Assert.True(check > program.IndexOf("builder.Build()", StringComparison.Ordinal));
-        Assert.True(check < program.IndexOf("app.Run(", StringComparison.Ordinal));
+        var read = program.IndexOf("vaultSettings = VaultSettings.FromConfiguration(builder.Configuration);", StringComparison.Ordinal);
+        var fatal = program.IndexOf("catch (InvalidOperationException ex)", read, StringComparison.Ordinal);
+        var registered = program.IndexOf("builder.Services.AddSingleton(vaultSettings);", StringComparison.Ordinal);
+        var built = program.IndexOf("builder.Build()", StringComparison.Ordinal);
+        Assert.True(read > 0 && read < fatal && fatal < registered && registered < built,
+            "Program.cs must read the vault settings, refuse fatally, and register the one object, before builder.Build().");
+        Assert.Contains("Log.Fatal(ex.Message);", program.Substring(fatal, 120), StringComparison.Ordinal);
+        Assert.Contains("throw;", program.Substring(fatal, 160), StringComparison.Ordinal);
+
+        foreach (var file in Directory.GetFiles(Path.GetDirectoryName(AuditCategoryFilingTests.FindRepoFile("Program.cs"))!, "*.*", SearchOption.AllDirectories)
+                     .Where(f => (f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".razor", StringComparison.Ordinal))
+                         && !f.Contains("ExchangeAdminWeb.Tests", StringComparison.Ordinal)
+                         && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                         && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+        {
+            var text = File.ReadAllText(file);
+            var name = Path.GetFileName(file);
+            if (name == "VaultSettings.cs")
+                continue;
+
+            Assert.False(text.Contains("[\"Delinea:", StringComparison.Ordinal), $"{name} reads a Delinea setting itself; it must be handed VaultSettings.");
+            Assert.False(text.Contains("PlatformTokenUrlSetting", StringComparison.Ordinal), $"{name} reads the Platform setting itself; it must be handed VaultSettings.");
+
+            // DelineaService.cs holds the two internal constructors tests use; the container cannot reach them.
+            if (name is not ("Program.cs" or "DelineaService.cs"))
+                Assert.False(text.Contains("VaultSettings.FromConfiguration(", StringComparison.Ordinal), $"{name} reads the vault settings a second time.");
+        }
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(program, "VaultSettings[.]FromConfiguration[(]"));
+    }
+
+    // The container can build the vault client and the resolver only from the settings start-up read: neither has a
+    // public constructor that takes the configuration.
+    [Fact]
+    public void NeitherTheVaultClientNorTheResolver_CanBeBuiltByTheContainerFromTheConfiguration()
+    {
+        foreach (var type in new[] { typeof(DelineaService), typeof(ModuleConfigService) })
+        {
+            foreach (var constructor in type.GetConstructors())
+            {
+                Assert.DoesNotContain(constructor.GetParameters(), p => p.ParameterType == typeof(IConfiguration));
+                Assert.Contains(constructor.GetParameters(), p => p.ParameterType == typeof(VaultSettings));
+            }
+        }
+    }
+
+    // The finding: appsettings.json reloads on change, the resolver was built at start-up and the vault client when first
+    // used, so an edit in between left one on each vault. Built as Program.cs builds them, with the resolver resolved at
+    // start-up and the vault client only after the settings changed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettingsChangedAfterStartUp_ChangeNeitherServicesModeNorAnyAddress_AndTheTwoAgree(bool startedOnPlatform)
+    {
+        var target = "eaw-test-no-such-entry-" + Guid.NewGuid().ToString("N");
+        var settings = Settings(startedOnPlatform, more: new() { ["Delinea:CredentialTarget"] = target });
+        var services = new ServiceCollection();
+        services.AddSingleton(settings);
+        services.AddSingleton(VaultSettings.FromConfiguration(settings));
+        services.AddSingleton(new ModuleCatalog());
+        services.AddSingleton(Environment());
+        services.AddSingleton(TestConfigStore.CreateModuleConfig(_temp.Path));
+        services.AddSingleton(Http());
+        services.AddLogging();
+        services.AddSingleton(sp => new ExtendedLogService(settings, sp.GetRequiredService<IWebHostEnvironment>(),
+            new AppSettingRepository(TestConfigStore.Create(_temp.Path)), NullLogger<ExtendedLogService>.Instance));
+        services.AddSingleton(new JsonlLogService(settings, NullLogger<JsonlLogService>.Instance));
+        services.AddSingleton<OperationTraceService>();
+        services.AddSingleton<ModuleConfigService>();
+        services.AddSingleton<DelineaService>();
+        using var provider = services.BuildServiceProvider();
+        var resolver = provider.GetRequiredService<ModuleConfigService>(); // start-up resolves it; the vault client is lazy
+
+        // The settings file is edited while the app runs: the other login, another vault, another stored credential.
+        settings["Delinea:PlatformTokenUrl"] = startedOnPlatform ? null : "https://other-platform.example.test/token";
+        settings["Delinea:SecretServerUrl"] = "https://other-vault.example.test";
+        settings["Delinea:CredentialTarget"] = "another-entry";
+        Assert.Equal(!startedOnPlatform, VaultSettings.FromConfiguration(settings).UsesPlatform); // the edit is real
+
+        var vault = provider.GetRequiredService<DelineaService>();
+        Assert.Equal(
+            startedOnPlatform
+                ? (true, PlatformTokenUrl, VaultUrl + "/api/v2/secrets/", target)
+                : (false, VaultUrl + "/oauth2/token", VaultUrl + "/api/v1/secrets/", target),
+            vault.Endpoints);
+        Assert.Equal(startedOnPlatform, resolver.UsesPlatformVault);
+        Assert.Equal(vault.Endpoints.Platform, resolver.UsesPlatformVault);
+        Assert.Equal(startedOnPlatform ? "PlatformDelineaSecretId" : "DelineaSecretId", resolver.SecretIdKey("DelineaSecretId"));
+
+        // And in the requests themselves: a vault client built after the edit from the settings start-up read.
+        _net.SecretBody = startedOnPlatform ? V2SlugAccount : V1Account;
+        var late = new DelineaService(Http(), provider.GetRequiredService<VaultSettings>(), _logger,
+            provider.GetRequiredService<ExtendedLogService>(), provider.GetRequiredService<OperationTraceService>(), _ => ("fixture-client", "fixture-key"));
+        Assert.NotNull(await late.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal(2, _net.Requests.Count);
+        Assert.StartsWith(startedOnPlatform ? "POST " + PlatformTokenUrl + "\n" : "POST " + VaultUrl + "/oauth2/token\n", _net.Requests[0], StringComparison.Ordinal);
+        Assert.StartsWith("GET " + VaultUrl + (startedOnPlatform ? "/api/v2/secrets/31\n" : "/api/v1/secrets/31\n"), _net.Requests[1], StringComparison.Ordinal);
+        Assert.All(_net.Requests, request => Assert.DoesNotContain("other-", request, StringComparison.Ordinal));
     }
 
     // ---- A6: no secret, token or response body in any log, trace or message -------------------------------
@@ -446,6 +546,48 @@ public sealed class DelineaPlatformTests : IDisposable
         }
     }
 
+    // A token address that answers with something that is not a token - a page, JSON with no token in it - is reported
+    // as the token response, not as a secret that could not be read; and nothing of the response is logged.
+    [Theory]
+    [InlineData(true, "<html>" + BodyMarker + "</html>")]
+    [InlineData(false, "<html>" + BodyMarker + "</html>")]
+    [InlineData(true, "{\"error\":\"" + BodyMarker + "\"}")]
+    [InlineData(true, "{\"access_token\":17,\"expires_in\":\"" + BodyMarker + "\"}")]
+    [InlineData(true, "{\"access_token\":\"\",\"expires_in\":3600}")]
+    public async Task ATokenResponseThatIsNotAToken_IsReportedAsTheTokenResponse_NotAsAnUnreadableSecret(bool platform, string tokenBody)
+    {
+        _net.TokenBody = tokenBody;
+        var vault = Vault(Settings(platform));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Null(await vault.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal(2, _net.Requests.Count); // one token request for each read; no secret was asked for
+        Assert.All(_net.Requests, request => Assert.StartsWith("POST ", request, StringComparison.Ordinal));
+        Assert.Equal(2, _logger.Lines.Count(line => line.StartsWith("Delinea token response could not be read: it was not the JSON expected", StringComparison.Ordinal)));
+        Assert.Contains(_logger.Lines, line => line.Contains(DelineaService.TokenResponseNotReadable, StringComparison.Ordinal));
+        Assert.DoesNotContain(_logger.Lines, line => line.Contains("could not be read: the vault's response was not the JSON expected", StringComparison.Ordinal));
+        Assert.All(_logger.Lines, line => Assert.DoesNotContain(BodyMarker, line, StringComparison.Ordinal));
+    }
+
+    // And the other way: a good token and a secret body that is not JSON is the secret's own message, with no token message.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASecretBodyThatIsNotJson_IsReportedAsTheSecret_NotAsTheToken(bool platform)
+    {
+        _net.SecretBody = "<html>" + BodyMarker + "</html>";
+        var vault = Vault(Settings(platform));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Null(await vault.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Contains("Secret 31 could not be read: the vault's response was not the JSON expected", _logger.Lines);
+        Assert.Contains("Secret fields for secret 31 could not be read: the vault's response was not the JSON expected", _logger.Lines);
+        Assert.DoesNotContain(_logger.Lines, line => line.Contains("token response", StringComparison.Ordinal));
+        Assert.All(_logger.Lines, line => Assert.DoesNotContain(BodyMarker, line, StringComparison.Ordinal));
+    }
+
     // ---- A7: on the Platform a secret ID comes from the Platform counterpart only -------------------------
 
     [Theory]
@@ -485,7 +627,7 @@ public sealed class DelineaPlatformTests : IDisposable
     public void TheContainer_BuildsTheResolverOverTheInstancesSettings(bool platform)
     {
         var services = new ServiceCollection();
-        services.AddSingleton(Settings(platform));
+        services.AddSingleton(VaultSettings.FromConfiguration(Settings(platform)));
         services.AddSingleton(new ModuleCatalog());
         services.AddSingleton(Environment());
         services.AddSingleton(TestConfigStore.CreateModuleConfig(_temp.Path));
@@ -649,6 +791,9 @@ public sealed class DelineaPlatformTests : IDisposable
 
         public int ExpiresIn { get; set; } = 3600;
 
+        /// <summary>What the token endpoint answers a successful request with, in place of a token.</summary>
+        public string? TokenBody { get; set; }
+
         public Func<string, HttpStatusCode> TokenStatus { get; set; } = _ => HttpStatusCode.OK;
 
         public Func<int, HttpStatusCode> SecretStatus { get; set; } = _ => HttpStatusCode.OK;
@@ -669,7 +814,7 @@ public sealed class DelineaPlatformTests : IDisposable
             {
                 var status = TokenStatus(body);
                 return Answer(status, status == HttpStatusCode.OK
-                    ? "{\"access_token\":\"" + Token + "\",\"expires_in\":" + ExpiresIn + "}"
+                    ? TokenBody ?? "{\"access_token\":\"" + Token + "\",\"expires_in\":" + ExpiresIn + "}"
                     : "{\"error\":\"invalid_client\",\"error_description\":\"" + BodyMarker + "\"}");
             }
 

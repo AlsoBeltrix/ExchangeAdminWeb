@@ -34,6 +34,9 @@ public sealed class ModuleCatalog
     /// </summary>
     public static string PlatformSecretIdKey(string key) => "Platform" + key;
 
+    /// <summary>PlatformCutover: what the label of a secret-ID field's Platform counterpart adds to the field's own label.</summary>
+    public const string PlatformLabelSuffix = " (Delinea Platform)";
+
     // PlatformCutover: beside each module secret-ID field, its optional Delinea Platform counterpart. Added here, once,
     // for every module, so that removing it after the cutover is removing this method and its one call.
     private static AdminModuleDescriptor WithPlatformSecretIds(AdminModuleDescriptor module)
@@ -49,7 +52,7 @@ public sealed class ModuleCatalog
             {
                 fields.Add(new ModuleConfigField(
                     PlatformSecretIdKey(field.Key),
-                    field.Label + " (Delinea Platform)",
+                    field.Label + PlatformLabelSuffix,
                     "Used in place of the ID above only while this instance is on the Delinea Platform; this field will be removed after the cutover.",
                     Required: false));
             }
@@ -58,7 +61,7 @@ public sealed class ModuleCatalog
         return module with { ConfigFields = fields };
     }
 
-    private static bool IsSecretIdField(ModuleConfigField field) => // PlatformCutover
+    internal static bool IsSecretIdField(ModuleConfigField field) => // PlatformCutover
         field.Key is "DelineaSecretId" or "GraphDelineaSecretId";
 
     public IReadOnlyList<AdminModuleDescriptor> GetAll() => _modules;
@@ -656,7 +659,7 @@ public sealed class ModuleCatalog
             // waited its turn and ran first. A read already sent finishes. The leave prompt says so.
             // 1.8.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.8.9: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.8.15",
+            Version = "1.8.16",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -853,7 +856,7 @@ public sealed class ModuleCatalog
             // 2.16.1: the manager notice reaches the manager - objectClass is read as the string the AD
             // module returns, not as characters - and a group with no manager files no Failed row (kd-92).
             // 2.16.3: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "2.16.11",
+            Version = "2.16.12",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
@@ -883,7 +886,7 @@ public sealed class ModuleCatalog
             // 1.9.0: nor a ticket with nothing visible in it, or a zero-width or bidi character anywhere
             // - the shared TicketPresence rule (kd-48).
             // 1.9.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "1.9.8",
+            Version = "1.9.9",
             MainPermission = new(
                 "Access",
                 "M365GroupManagement",
@@ -1038,7 +1041,7 @@ public sealed class ModuleCatalog
             // sees changes today - no await sits between the two - but one added there would have skipped the
             // refresh silently (kd-74).
             // 1.14.4: help sweep - the paste-list note cut from four sentences to three (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.14.7",
+            Version = "1.14.8",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
@@ -1122,7 +1125,7 @@ public sealed class ModuleCatalog
             // 1.2.1: the module card and the Access permission say one thing each again; the employee-ID detail
             // lives in the settings' own hints and the README (owner, 2026-10-30).
             // 1.2.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.2.8",
+            Version = "1.2.9",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -1276,7 +1279,7 @@ public sealed class ModuleCatalog
             // directory runspace for all its AD steps (the two preflights, the City/State/Country write, the on-prem room-list add).
             // 2.20.2: help sweep - its settings' help cut to one sentence each, and the job-removal tip to one (help is
             // behaviour: Constitution, Code Change Discipline).
-            Version = "2.20.10",
+            Version = "2.20.11",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1319,7 +1322,7 @@ public sealed class ModuleCatalog
             // 1.6.0: nor a ticket with nothing visible in it, or a zero-width or bidi character anywhere
             // - the shared TicketPresence rule (kd-48).
             // 1.6.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "1.6.6",
+            Version = "1.6.7",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
@@ -1360,7 +1363,7 @@ public sealed class ModuleCatalog
             // 1.7.3: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.7.4: help sweep - its settings' help cut to one sentence each, and the page warning's no-recipient branch from two
             // sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.7.9",
+            Version = "1.7.10",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
@@ -1402,7 +1405,7 @@ public sealed class ModuleCatalog
             // run. Now an RFC 4515 filter matching either attribute, escaped in C# so the
             // escaping is testable; no match and more than one match both fail closed.
             // 1.0.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.0.5",
+            Version = "1.0.6",
             // One permission, no granular tier: the module reads and mutates nothing anywhere.
             // Classified NON-ALERTING under the Constitution's notification rule - it exposes
             // logon timestamps already visible in AD and Entra, and it is an account-hygiene
@@ -1448,7 +1451,7 @@ public sealed class ModuleCatalog
             // their yield, and a second submit during one is ignored (kd-72).
             // 1.6.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.6.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.8",
+            Version = "1.6.9",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -1489,7 +1492,7 @@ public sealed class ModuleCatalog
             // it refused and that nothing was attempted, as authorize already did (kd-49).
             // 1.9.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.9.2: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.9.8",
+            Version = "1.9.9",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -1625,7 +1628,7 @@ public sealed class ModuleCatalog
             // 1.2.0: device table paged at 50 rows. Rendering all of them killed the circuit.
             //        Paging bounds the DOM only - the CSV still carries the whole matching set.
             // 1.6.20: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.22",
+            Version = "1.6.23",
             // One permission, no granular tier: the module reads and exports and mutates nothing.
             MainPermission = new(
                 "Access",
@@ -1675,7 +1678,7 @@ public sealed class ModuleCatalog
             // 1.6.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.6.2: help sweep - its settings' and permissions' help cut to one sentence each, and the page's audit note to three
             // (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.8",
+            Version = "1.6.9",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -1720,7 +1723,7 @@ public sealed class ModuleCatalog
             EnabledByDefault = false,
             IsSystemModule = false,
             // 1.3.4: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.3.5",
+            Version = "1.3.6",
             // One permission, no granular tier: the module reads and renders, and mutates
             // nothing (docs/ServiceHealth-Plan.md).
             MainPermission = new(
@@ -1752,7 +1755,7 @@ public sealed class ModuleCatalog
             // 1.1.7: a second click on Apply during an apply is ignored, so a double click no longer runs a second bulk
             // licence change over the same rows (kd-74).
             // 1.1.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.1.15",
+            Version = "1.1.16",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
@@ -1792,7 +1795,7 @@ public sealed class ModuleCatalog
             // nothing unless it had committed, and is recorded and shown as the page-moved refusal (kd-58 B3).
             // 1.7.6: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.7.7: a save's re-read, write and read-back are pinned to the DC that answered the domain's RootDSE, and the read-back compares in the schema's syntax (Boolean and integer by value from any CLR type, DN by DN) (sweep-f item 27).
-            Version = "1.7.16",
+            Version = "1.7.17",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -1847,7 +1850,7 @@ public sealed class ModuleCatalog
             // Settings"; the pane note and the Ignore and missing tips say so (docs/DirectoryObjectVerify-Plan.md B.4, slice V2).
             // 1.3.3: help sweep - the Protected principals note, the Verify note, and the Verify button, badge and action tips cut to
             // what an operator acts on; the two credential fields' help to one sentence each.
-            Version = "1.3.4",
+            Version = "1.3.5",
             MainPermission = new(
                 "Access",
                 "AdminSettings",

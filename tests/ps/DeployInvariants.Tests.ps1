@@ -2359,7 +2359,7 @@ Describe 'deploy.ps1' {
     It 'runs each branch''s real mirror-and-restart region: a failed mirror leaves the pool stopped, and the first error wins (cdt-16)' {
         # The region - the flags, the try/finally and the check after it - is lifted from deploy.ps1
         # by AST and run with only robocopy, the pool start and the manifest writer stubbed.
-        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile') {
+        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
             . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
         }
         function robocopy { $script:cdt16Calls.Add('robocopy'); $global:LASTEXITCODE = $script:cdt16Exit }
@@ -2490,7 +2490,7 @@ Describe 'deploy.ps1' {
     }
 
     It 'runs each branch''s real region: a failed manifest write never hides a failed restart (cdt-31)' {
-        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile') {
+        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
             . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
         }
         function robocopy { $script:cdt31Calls.Add('robocopy'); $global:LASTEXITCODE = 1 }
@@ -2774,7 +2774,7 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
 
     Context 'a run of the plan block, with every writer and read stubbed' {
         BeforeAll {
-            foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success') {
+            foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning') {
                 . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
             }
             $script:PlanBody = [scriptblock]::Create($planIf[0].Clauses[0].Item2.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
@@ -3361,6 +3361,47 @@ Describe 'Delinea Platform settings in the scripts' {
         $deploy.Text | Should -Match 'CredentialTarget = \$DelineaTargetName'
         ([regex]::Matches($deploy.Text, 'PlatformTokenUrl = ')).Count | Should -Be 1 `
             -Because 'the only write is into the fresh-install settings object; an upgrade never rewrites appsettings.json'
+    }
+
+    It '<Script> warns that -DelineaPlatformTokenUrl was NOT applied when it keeps an existing appsettings.json' -TestCases @(
+        @{ Script = 'tools/Install-ExchangeAdminWeb.ps1' }
+        @{ Script = 'deploy.ps1' }
+    ) {
+        $fn = Find-FunctionDefinition (Get-ScriptUnderTest $Script) 'Get-PlatformTokenUrlNotAppliedWarning'
+        $fn | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $oldVault = Join-Path $TestDrive 'old-vault.json'
+        $onPlatform = Join-Path $TestDrive 'on-platform.json'
+        $broken = Join-Path $TestDrive 'broken.json'
+        '{ "Delinea": { "SecretServerUrl": "https://vault.example.test", "CredentialTarget": "Delinea_Client" } }' | Set-Content -LiteralPath $oldVault
+        '{ "Delinea": { "SecretServerUrl": "https://vault.example.test", "PlatformTokenUrl": "https://platform.example.test/token" } }' | Set-Content -LiteralPath $onPlatform
+        '{ not json' | Set-Content -LiteralPath $broken
+
+        Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $oldVault -TokenUrl '' | Should -BeNullOrEmpty -Because 'nothing was asked for'
+        Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $onPlatform -TokenUrl ' https://platform.example.test/token ' |
+            Should -BeNullOrEmpty -Because 'the file already carries that address'
+
+        foreach ($kept in $oldVault, $broken) {
+            $warning = Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $kept -TokenUrl 'https://platform.example.test/token'
+            $warning | Should -Match 'NOT applied'
+            $warning | Should -Match ([regex]::Escape($kept))
+            $warning | Should -Match 'by hand'
+        }
+        Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $onPlatform -TokenUrl 'https://other.example.test/token' |
+            Should -Match 'NOT applied' -Because 'a different address was asked for and not written'
+    }
+
+    It 'installer prints the warning where it keeps the file, and deploy.ps1 in the upgrade and in its plan' {
+        $installer = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
+        $keep = (Find-FunctionDefinition $installer 'Write-AppSettings').Extent.Text
+        $keep | Should -Match '(?s)appsettings\.json exists - preserving"\s+\$platformWarning = Get-PlatformTokenUrlNotAppliedWarning -SettingsPath \$Path -TokenUrl \$DelineaPlatformTokenUrl\s+if \(\$platformWarning\) \{ Write-Warn \$platformWarning \}\s+return'
+
+        $deploy = (Get-ScriptUnderTest 'deploy.ps1').Text
+        $call = 'Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $configPath -TokenUrl $DelineaPlatformTokenUrl'
+        ([regex]::Matches($deploy, [regex]::Escape($call))).Count | Should -Be 2
+        $deploy | Should -Match '(?s)if \(\$planIsUpgrade\) \{[^}]*Get-PlatformTokenUrlNotAppliedWarning[^}]*if \(\$platformWarning\) \{ Write-Warn \$platformWarning \}'
+        $reconcile = $deploy.IndexOf('Write-Step "Reconciling configuration"')
+        $deploy.IndexOf($call, $reconcile) | Should -BeGreaterThan $reconcile -Because 'the real upgrade prints it where it reconciles the kept file'
     }
 
     It 'the sample settings explain the Platform login without switching it on' {

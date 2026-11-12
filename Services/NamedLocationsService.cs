@@ -18,6 +18,9 @@ public class NamedLocationsService
 
     public bool IsAvailable => _graphClients.IsConfigured("NamedLocations");
 
+    /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for the page's "not configured" notice.</summary>
+    public string SecretIdFieldLabel => _graphClients?.SecretIdFieldLabel ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
+
     public async Task<List<NamedLocation>> GetAllAsync()
     {
         var client = await GetGraphClientAsync();
