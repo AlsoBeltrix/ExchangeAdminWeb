@@ -64,6 +64,13 @@ public class PermissionResult
         (AppliedRights ?? []).Where(r => UnchangedRights?.Contains(r, StringComparer.OrdinalIgnoreCase) != true).ToList();
 
     /// <summary>
+    /// What became of each side of a Send As change on a directory-synced cloud mailbox: Exchange Online first, then the
+    /// mailbox's on-premises account. Null for every other change - a cloud-only mailbox has one side, and nothing is said
+    /// of sides for it. The record and the administrator mail are written from it, one entry per side.
+    /// </summary>
+    public IReadOnlyList<SendAsSide>? SendAsSides { get; init; }
+
+    /// <summary>
     /// False when the operation succeeded without changing anything. See
     /// <see cref="NoChange"/>.
     /// </summary>
@@ -127,6 +134,7 @@ public class PermissionResult
                 UnchangedRights = UnchangedRights,
                 Changed = Changed,
                 ServicedNote = servicedNote,
+                SendAsSides = SendAsSides,
             };
 
     /// <summary>
@@ -145,6 +153,26 @@ public class PermissionResult
         UnchangedRights = UnchangedRights,
         Changed = Changed,
         ServicedNote = ServicedNote,
+        SendAsSides = SendAsSides,
+    };
+
+    /// <summary>
+    /// The same result carrying what became of each side of its Send As (<see cref="SendAsSides"/>) and saying
+    /// <paramref name="message"/>; every other field carried as it is (<c>PermissionResultCopyTests</c>).
+    /// </summary>
+    public PermissionResult WithSendAsSides(IReadOnlyList<SendAsSide> sides, string message) => new()
+    {
+        Success = Success,
+        Message = message,
+        Detail = Detail,
+        ExcludedTargets = ExcludedTargets,
+        UnverifiedTargets = UnverifiedTargets,
+        AppliedRights = AppliedRights,
+        UnconfirmedRights = UnconfirmedRights,
+        UnchangedRights = UnchangedRights,
+        Changed = Changed,
+        ServicedNote = ServicedNote,
+        SendAsSides = sides,
     };
 
     /// <summary>
@@ -165,5 +193,6 @@ public class PermissionResult
             UnchangedRights = unchangedRights,
             Changed = Changed,
             ServicedNote = ServicedNote,
+            SendAsSides = SendAsSides,
         };
 }
