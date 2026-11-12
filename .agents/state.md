@@ -255,8 +255,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
 
 ### 8. In progress and queued
 
-- Plan row 5.3 (this cut: implemented plans to `docs/history/`, closed findings to `.agents/review/archive/`,
-  this file): on branch `chore/p5-3-paperwork`, awaiting merge.
+- Plan row 5.3 merged 671b3118 (77 plans to `docs/history/`, 350 findings archived, this file cut from 118 KB).
+  Left for a later pass: 552 comment references in code and tests still name the old plan paths (prose only; no
+  test or script resolves them); the live review index has about 100 rows whose status text is stale;
+  `.agents/decisions.md` (224 KB) is uncut.
 - Phase 5 remaining: 5.6 (a tripwire test per shared piece) and 5.4 (re-verify the spec and the developer
   guide) as far as they do not depend on phase 4; 5.5 waits on decision 14.
 - Phase 4 (the operation runner) is STOPPED at its own stop condition; nothing was written. It waits on
