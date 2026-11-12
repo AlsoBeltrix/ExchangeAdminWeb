@@ -1,4 +1,4 @@
-@* The outcome of the page's last write: green for a success, red for a failure, with a button that takes it away.
+@* The outcome of the page's last write: green for a success, red for a failure, with a button the page clears it on.
    The message and the button sit at the depth the pages drew them at, so the white space between them is theirs. *@
 <div class="alert @(Success ? "alert-success" : "alert-danger") alert-dismissible">
             @Message
@@ -7,9 +7,6 @@
 
 @code {
     [Parameter] public bool Success { get; set; }
-
     [Parameter] public string? Message { get; set; }
-
-    /// <summary>The page clears its result here; the banner holds no state of its own.</summary>
     [Parameter] public EventCallback OnDismiss { get; set; }
 }
