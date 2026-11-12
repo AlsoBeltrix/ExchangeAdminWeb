@@ -5,6 +5,24 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-12 - Owner ruling: Claude-only blind review replaces the cross-family reviewer; agy kept for comparison while it lasts
+
+Context: Portkey access is ended (no codex), Bedrock is assumed unavailable, and Gemini through agy is the owner's
+personal account, soon to be blocked. Owner, asked whether he approves Claude-only review done blind as the
+replacement: "yes, make a plan to set up stryker and make the switch going forward. after this agy review. we'll
+keep using agy and contrast what it finds with what the new model finds to see how much of an issue it'll be and
+whether I should complain to the AI team."
+
+So: (1) Review by a fresh Claude agent is authorised (this is the explicit owner request AGENTS.md requires for
+same-family review). It is blind - commit range and repository only, no plan, brief, state or other reviewer's
+result - and runs on a different Claude model from the author's. Every such review is recorded as same-family.
+(2) While agy still works, the same range also goes to agy with the same prompt, and the two results are compared
+in `.agents/review/reviewer-comparison.md` (what each found, what only one found, what was real after triage) so
+the owner has evidence for the AI team. (3) A plan sets up Stryker.NET mutation testing and writes the switch into
+the guidance. Supersedes the reviewer parts of D1 (2026-08-14, amended 2026-08-27 and 2026-10-21) and the
+2026-11-09 codex ruling for as long as no cross-family harness is available. The CRITICAL-only rule for
+verification rounds (2026-08-31) is unchanged.
+
 ### 2026-11-12 - Owner ruling: Delinea Platform cutover - a temporary second secret ID, removed after cutover
 
 Owner: "we can add a platform secret field, but once the cutover is complete we'll need to remove it. I want to
