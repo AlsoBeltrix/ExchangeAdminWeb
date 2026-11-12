@@ -74,7 +74,7 @@
                                 <td><small>@(job.SubmittedByDisplay ?? job.SubmittedBy)</small></td>
                                 <td><small>@job.Ticket</small></td>
                                 <td><span class="badge @(status == "Running" ? "bg-info" : status == "Stalled" ? "bg-warning text-dark" : "bg-secondary")">@status</span></td>
-                                <td class="text-nowrap"><small>@LocalTime(job.SubmittedAtUtc)</small></td>
+                                <td class="text-nowrap"><small>@ServerLocalTime.ToMinute(job.SubmittedAtUtc)</small></td>
                                 <td class="text-nowrap"><small class="text-muted">@HeartbeatAge(job)</small></td>
                                 <td><small>@job.ProcessedRows / @job.TotalRows</small></td>
                                 <td><small class="text-success">@job.SuccessCount</small></td>
@@ -104,8 +104,8 @@
                                 <td><small>@(job.SubmittedByDisplay ?? job.SubmittedBy)</small></td>
                                 <td><small>@job.Ticket</small></td>
                                 <td><span class="badge @(job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0 ? "bg-success" : job.Status == BulkJobStatus.Completed ? "bg-warning text-dark" : "bg-secondary")">@job.Status</span></td>
-                                <td class="text-nowrap"><small>@LocalTime(job.SubmittedAtUtc)</small></td>
-                                <td class="text-nowrap"><small>@LocalTime(job.FinishedAtUtc)</small></td>
+                                <td class="text-nowrap"><small>@ServerLocalTime.ToMinute(job.SubmittedAtUtc)</small></td>
+                                <td class="text-nowrap"><small>@ServerLocalTime.ToMinute(job.FinishedAtUtc)</small></td>
                                 <td><small>@job.ProcessedRows / @job.TotalRows</small></td>
                                 <td><small class="text-success">@job.SuccessCount</small></td>
                                 <td><small class="text-warning">@job.PartialCount</small></td>
@@ -516,9 +516,6 @@
         catch (Exception ex) { Logger.LogError(ex, "Audit failed for {Action}", action); }
     }
 
-    private static string LocalTime(DateTime? utc)
-        => utc is null ? "" : utc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-
     private static string HeartbeatAge(BulkJob job)
     {
         if (job.HeartbeatAtUtc is not { } hb)
@@ -551,7 +548,7 @@
             }
             <div class="mb-2">
                 <small class="text-muted">
-                    Submitted @LocalTime(job.SubmittedAtUtc)
+                    Submitted @ServerLocalTime.ToMinute(job.SubmittedAtUtc)
                     by @(job.SubmittedByDisplay ?? job.SubmittedBy)
                     from @job.SubmittedIp
                     @if (!string.IsNullOrWhiteSpace(job.Ticket)) { <text>&mdash; ticket @job.Ticket</text> }

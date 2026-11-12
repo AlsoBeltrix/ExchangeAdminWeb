@@ -75,7 +75,7 @@
                     @foreach (var item in items)
                     {
                         <tr>
-                            <td class="text-nowrap">@item.SubmittedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                            <td class="text-nowrap">@ServerLocalTime.ToMinute(item.SubmittedAtUtc)</td>
                             <td>@item.SubmittedBy</td>
                             <td>@item.MessageCount</td>
                             <td class="small text-break">@item.Descriptor</td>

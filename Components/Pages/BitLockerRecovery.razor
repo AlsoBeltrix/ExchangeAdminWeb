@@ -174,7 +174,7 @@
                                             }
                                         </td>
                                         <td class="text-nowrap">
-                                            @(key.CreatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "")
+                                            @ServerLocalTime.ToMinute(key.CreatedUtc)
                                         </td>
                                         <td><small class="text-muted">@key.KeyId</small></td>
                                         <td class="text-nowrap">
@@ -483,10 +483,10 @@
         {
             r.ComputerName,
             r.RecoveryPassword,
-            r.CreatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "",
+            ServerLocalTime.ToMinute(r.CreatedUtc),
             r.KeyId ?? "",
             r.StatusLabel,
-            r.LastSeenInAdUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "",
+            ServerLocalTime.ToMinute(r.LastSeenInAdUtc),
             ticket,
         });
 

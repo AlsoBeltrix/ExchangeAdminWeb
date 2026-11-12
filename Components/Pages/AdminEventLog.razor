@@ -487,7 +487,7 @@
 
     private static string RotationFailureText(LogRotationFailure failure) =>
         $"This instance cannot rotate its {failure.Log} log file {Path.GetFileName(failure.Path)}, and has not since "
-        + $"{failure.SinceUtc.ToLocalTime():yyyy-MM-dd HH:mm}: the file is {SizeText(failure.SizeBytes)}, {SizeText(failure.OverBytes)} "
+        + $"{ServerLocalTime.ToMinute(failure.SinceUtc)}: the file is {SizeText(failure.SizeBytes)}, {SizeText(failure.OverBytes)} "
         + $"past its limit of {SizeText(failure.LimitBytes)}. Every entry is still written to it, so it grows until the rotation "
         + "succeeds. Whatever holds it open without delete sharing must let go of it, or this instance's account must be allowed "
         + "to delete in the log folder.";
