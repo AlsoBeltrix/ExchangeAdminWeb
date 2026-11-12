@@ -55,3 +55,12 @@ finding 1 again), one turned into an owner ruling (who is mailed when only the c
 | Delinea Platform | 4 | 1 | 4 | 0 | 3 | 1 |
 | Send As repairs | 3 | 1 | 2 | 1 | 2 | 0 |
 | Total | 7 | 2 | 6 | 1 | 5 | 1 |
+
+## Phase 3 merges 65faf7e5, e664c1a0, 903adf6a, 32879c7e - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the four merge ranges, 2026-11-12: clean, no findings.
+It read the tests it named; it did not read four test harness bodies (listed in its report) and it opened one
+excluded record by accident (`findings/psl-7.md`, about an earlier change) and said so. Notes, not findings:
+`DefaultRunspaceTests` pins five of the moved factories, not all; `VerifySummaryTests` builds its expected time
+with the invariant culture while the code uses the current one (would only matter on a host whose time separator
+is not a colon). Not part of the like-for-like tally: no cross-family reviewer ran on these ranges.
