@@ -8,6 +8,23 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - Send As second review repairs merged (f72be1a0); Mailbox Permissions 1.8.0; base 2.37.3
+
+On master, not pushed, not deployed. Nine items, one commit each (two from the blind review, six from the narrow
+pass, one from Gemini, the owner's mail ruling): Full Access names the bound grantee; audit rows record the grantee
+written (`writtenGrantee`, `writtenGranteeDirectoryObject`); a bound grantee Exchange Online no longer holds is
+refused in plain words (and the stand-in `Get-Recipient` no longer invents one); a Deny entry means not
+confirmed; a removal that leaves an inherited entry says so; an Exchange Online write that threw is read back
+once; "accepted but not read back" is Undetermined; CSV reports an unwritten audit row; and when the Exchange
+Online half is confirmed and the on-premises half is not, the admins get a separate FOLLOW-UP mail and the
+grantee and owner are told it works from cloud mailboxes (`PermissionResult.HalfAppliedRights`). Accepted calls:
+unknown on-premises outcome, or a cloud half already in place, mails the admins only; CSV sends these per row. The
+follow-up says truthfully whether the grantee and owner were told. 9469 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester not run (no script changed). Not re-reviewed (CRITICAL-only rule).
+ADDED DEV CHECKS: a Deny Send As entry is returned by each read-back; inherited entries carry IsInherited;
+Exchange Online not-found for a recipient GUID gives the plain grantee refusal; force an on-premises failure on
+dev to see the three new mails.
+
 ### 2026-11-12 - Delinea Platform review repairs merged (01edfb18); base 2.37.2
 
 On master, not pushed, not deployed. Four accepted findings (Gemini 1, blind Claude 4; table in
