@@ -1119,7 +1119,7 @@ public class EmailService
     /// a mail of its own, beside the change's ordinary notification, naming the mailbox, the grantee and the reason.
     /// </summary>
     public virtual async Task SendOnPremHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
-        string grantee, bool isGrant, string reason, string ticketNumber)
+        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
@@ -1127,7 +1127,7 @@ public class EmailService
             return;
         }
 
-        var (subject, body) = OnPremHalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber);
+        var (subject, body) = OnPremHalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold);
         foreach (var email in SplitAddresses(_adminEmail))
             await SendEmailAsync(email, subject, body);
     }
@@ -1161,8 +1161,12 @@ public class EmailService
         await SendEmailAsync(ownerEmail, subject, body);
     }
 
+    /// <param name="peopleNotTold">
+    /// Null when the grantee and the mailbox owner were mailed that the on-premises part is pending; otherwise why they
+    /// were not, in a few words. The mail says whichever is true.
+    /// </param>
     internal static (string Subject, string Body) OnPremHalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
-        string grantee, bool isGrant, string reason, string ticketNumber)
+        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null)
     {
         var done = isGrant ? "granted" : "removed";
         var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} in Exchange Online, on-premises half owed - {targetMailbox} - Ticket #{ticketNumber}";
@@ -1175,7 +1179,9 @@ public class EmailService
             [
                 said,
                 "The change is recorded as failed. Complete the on-premises half by hand, or run the change again once the cause is fixed. "
-                + "The grantee and the mailbox owner have been told that the on-premises part is pending.",
+                + (peopleNotTold is null
+                    ? "The grantee and the mailbox owner have been told that the on-premises part is pending."
+                    : $"The grantee and the mailbox owner have NOT been told: {peopleNotTold.Trim().TrimEnd('.')}."),
             ],
             [
                 ("Mailbox", targetMailbox), ("Grantee", grantee), ("Reason", reason), ("Ticket Number", ticketNumber),

@@ -623,6 +623,11 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// (the rule for every unconfirmed change). An Exchange Online half that was already in place changed nothing for
     /// the people, so they are not mailed again; the administrators still are, because the on-premises half is still owed.
     /// </remarks>
+    /// <summary>Why the grantee and the mailbox owner were not mailed, as the administrators' follow-up says it.</summary>
+    internal const string PeopleNotToldOutcomeUnknown = "the on-premises outcome is not yet known";
+    internal const string PeopleNotToldAlreadyInPlace = "the Exchange Online half was already in place, so nothing changed for them";
+    internal const string PeopleNotToldNotificationsOff = "user notifications are switched off";
+
     internal static async Task NotifyOnPremHalfOwedAsync(EmailService email, PermissionResult result, string performedBy, string ipAddress,
         string target, string user, bool grant, string ticket, ILogger logger)
     {
@@ -633,17 +638,23 @@ public class MailboxPermissionService : ExchangeServiceBase
             return;
         }
 
+        // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
+        var peopleNotTold = onPrem.State == SendAsSideState.Unknown ? PeopleNotToldOutcomeUnknown
+            : result.HalfAppliedRights.Count == 0 ? PeopleNotToldAlreadyInPlace
+            : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
+            : null;
+
         try
         {
             await email.SendOnPremHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
-                onPrem.Describe(grant), ticket);
+                onPrem.Describe(grant), ticket, peopleNotTold);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "The administrators' follow-up for the on-premises half owed on {Target} could not be sent; the change's result stands", target);
         }
 
-        if (result.HalfAppliedRights.Count == 0)
+        if (peopleNotTold is not null)
             return;
 
         try

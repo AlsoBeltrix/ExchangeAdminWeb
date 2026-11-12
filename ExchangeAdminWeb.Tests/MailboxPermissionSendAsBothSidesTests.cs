@@ -818,9 +818,18 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     private static readonly string[] HalfAppliedMails =
         ["SendOnPremHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"];
 
-    private async Task<(EmailService Email, PermissionResult Result)> Notified(Service service, bool grant, ValidatedMailbox mailbox, SendAsOnPrem? onPrem)
+    /// <summary>A stand-in mail service; user notifications on unless told otherwise, as the setting the real one reads.</summary>
+    private EmailService Mail(bool notifyUsers = true)
     {
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        email.UserNotificationsEnabled.Returns(notifyUsers);
+        return email;
+    }
+
+    private async Task<(EmailService Email, PermissionResult Result)> Notified(Service service, bool grant, ValidatedMailbox mailbox, SendAsOnPrem? onPrem,
+        bool notifyUsers = true)
+    {
+        var email = Mail(notifyUsers);
         var result = await Change(service, grant, mailbox, onPrem);
         await MailboxPermissionService.NotifyOnPremHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
             grant, "INC100", NullLogger.Instance);
@@ -849,7 +858,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
         Assert.Equal(HalfAppliedMails, Sent(email));
         await email.Received(1).SendOnPremHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, grant,
-            Arg.Is<string>(reason => reason.StartsWith("on-premises: FAILED (Access is denied for the stand-in", StringComparison.Ordinal)), "INC100");
+            Arg.Is<string>(reason => reason.StartsWith("on-premises: FAILED (Access is denied for the stand-in", StringComparison.Ordinal)), "INC100",
+            Arg.Is<string?>(notTold => notTold == null)); // they are mailed, and the follow-up says so
         await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, grant);
         await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, grant);
     }
@@ -896,6 +906,38 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.True(result.Unconfirmed);
         Assert.Empty(result.HalfAppliedRights);
         Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldOutcomeUnknown, FollowUpSaidOfThePeople(email));
+    }
+
+    /// <summary>What the one follow-up sent was told of the grantee and the owner: null when they were mailed, else why not.</summary>
+    private static string? FollowUpSaidOfThePeople(EmailService email) =>
+        (string?)Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendOnPremHalfOwedAdminNotificationAsync").GetArguments()[7];
+
+    [Fact]
+    public async Task WithUserNotificationsSwitchedOff_TheFollowUpSaysThePeopleWereNotTold_AndTheyAreNotMailed()
+    {
+        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound(), notifyUsers: false);
+
+        Assert.Equal(["SendAs"], result.HalfAppliedRights);
+        Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldNotificationsOff, FollowUpSaidOfThePeople(email));
+    }
+
+    [Theory]
+    [InlineData(null, "The grantee and the mailbox owner have been told that the on-premises part is pending.")]
+    [InlineData(MailboxPermissionService.PeopleNotToldOutcomeUnknown, "The grantee and the mailbox owner have NOT been told: the on-premises outcome is not yet known.")]
+    [InlineData(MailboxPermissionService.PeopleNotToldAlreadyInPlace, "The grantee and the mailbox owner have NOT been told: the Exchange Online half was already in place, so nothing changed for them.")]
+    [InlineData(MailboxPermissionService.PeopleNotToldNotificationsOff, "The grantee and the mailbox owner have NOT been told: user notifications are switched off.")]
+    public void TheFollowUp_SaysOfTheGranteeAndTheOwner_OnlyWhatIsTrue(string? notTold, string sentence)
+    {
+        var (_, body) = EmailService.OnPremHalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", true,
+            "on-premises: FAILED (Access is denied)", "INC100", notTold);
+
+        Assert.Contains(sentence, body, StringComparison.Ordinal);
+        Assert.Equal(notTold is null, body.Contains("have been told", StringComparison.Ordinal));
+        Assert.Equal(notTold is not null, body.Contains("have NOT been told", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1541,7 +1583,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             new ResolvedRecipient(SyncedBox, "ext-" + SyncedBox, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: SyncedBoxGuid));
         resolver.ResolveRecipientAsync(CloudGrantee).Returns(Named(new ResolvedRecipient(CloudGrantee, "ext-" + CloudGrantee, "UserMailbox", ExistsOnPrem: false)));
         _h.AddMailbox(SyncedBox, SyncedBoxGuid);
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
 
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{CloudGrantee},False,True,False\n")),
@@ -1559,7 +1601,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task TheBulkLoop_GrantsToASyncedGroup_OnBothSides_NamingTheGroupsOwnAccount()
     {
         var (validator, group) = HybridValidatorWithAGroup();
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
         var mailboxAccount = (await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!;
         var onPremIdentity = _h.AddOnPremAccount(mailboxAccount);
         var groupAccount = (await validator.BindGranteeOnPremAsync(SyncedGroup)).DirectoryObjectGuid!;
@@ -1580,7 +1622,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task TheBulkLoop_RefusesARowWhoseSyncedGroupCannotBeBound_BeforeAnythingIsWritten()
     {
         var (validator, _) = HybridValidatorWithAGroup();
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
         _h.GraphGroupSids.Remove("ext-" + SyncedGroup);
 
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
@@ -1600,7 +1642,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task TheBulkLoop_HoldsEachRowToBothSides_CountsARowMissingASideAsFailed_AndSendsItsOwnMails()
     {
         var validator = HybridValidator();
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
         // The synced mailbox's account is known to on-premises Exchange; the broken one's is not, so its on-premises write fails.
         var syncedAccount = (await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!;
         var granteeAccount = (await validator.BindGranteeOnPremAsync(SyncedGrantee)).DirectoryObjectGuid!;
@@ -1650,7 +1692,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         // The row missing its on-premises half has mails of its own: the admins' follow-up, and its grantee and owner told
         // it works from cloud mailboxes only. None goes for a row that is whole.
         await email.Received(1).SendOnPremHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", BrokenBox, OtherGrantee, true,
-            Arg.Any<string>(), "INC100");
+            Arg.Any<string>(), "INC100", Arg.Is<string?>(notTold => notTold == null));
         await email.Received(1).SendHalfAppliedUserNotificationAsync(OtherGrantee, BrokenBox, ExchangeWriteHarness.OperatorLogonName, true);
         await email.Received(1).SendHalfAppliedOwnerNotificationAsync(BrokenBox, OtherGrantee, ExchangeWriteHarness.OperatorLogonName, true);
         Assert.Equal(3, email.ReceivedCalls().Count(call => HalfAppliedMails.Contains(call.GetMethodInfo().Name)));
@@ -1671,7 +1713,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task ARowMissingItsOnPremisesHalf_SendsNoneOfTheOrdinaryGrantMails()
     {
         var validator = HybridValidator();
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
 
         // The broken mailbox's account is not one on-premises Exchange holds: Exchange Online is written, on-premises is not.
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
@@ -1689,7 +1731,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task ACsvRowWhoseAuditRowsWereNotWritten_SaysSoInItsEntry_AndItsResultStands()
     {
         var validator = HybridValidator();
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
         _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
         var csv = "Target,User,FullAccess,SendAs,AutoMapping\n"
             + $"{SyncedBox},{SyncedGrantee},False,True,False\n"
@@ -1722,7 +1764,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     public async Task TheBulkLoop_GivenNoAuthorizationReCheck_RefusesASyncedSendAsRow_BeforeAnythingIsWritten()
     {
         var validator = HybridValidator();
-        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var email = Mail();
 
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n")),
