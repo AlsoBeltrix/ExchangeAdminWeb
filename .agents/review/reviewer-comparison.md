@@ -25,3 +25,33 @@ one, plus one non-defect. Nothing was found by Gemini alone. One range is not a 
 
 - f362844b..390da741, Send As slice 1: codex found 2, both real (grantee could differ between the two sides;
   help text missing Group.Read.All). No second reviewer ran.
+
+## Range 79f5bc36..755cee6f - Send As review repairs (author: Claude Fable 5.2)
+
+Reviewers: agy / gemini-4-argon-high (cross-family, owner-launched), result
+`sendas-repairs-codereview-gemini.result.txt`; Claude Opus blind general review (same-family); plus a Claude Opus
+narrow pass over the whole Send As write path at 8b1aa6f0 (same-family; a different mandate, so not part of the
+like-for-like tally).
+
+| # | Finding | Severity claimed | Gemini | Claude blind | Triage |
+|---|---|---|---|---|---|
+| 1 | Full Access granted with Send As on a synced mailbox still names the typed grantee, and the pre-write check of that name was dropped | MEDIUM | no | yes | Real |
+| 2 | Audit rows record the typed grantee, not the recipient written | LOW | no | yes | Real |
+| 3 | A bound grantee that Exchange Online no longer holds is reported as "Exchange refused the mailbox GUID identity" (the refusal describer treats any `-Identity` GUID as the mailbox), and the test for that case never reaches it because the stand-in `Get-Recipient` invents a recipient | MEDIUM | yes | no | Real. `MailboxGuidIdentityRefusal.MailboxValues`, `ExchangeWriteHarness.cs` stand-in |
+
+Like-for-like tally for this range: 3 real findings; Claude blind found 2, Gemini found 1, no overlap. The one
+Gemini found alone is a misreported error text plus a vacuous test - found by reading the test harness, which the
+Claude reviewer said it did not review in depth.
+
+Narrow pass (Claude, own mandate): no path reports a half-done Send As as done; seven narrower gaps, six accepted
+(deny entry counted as confirmed; inherited entry survives a removal unreported; a write that errored after
+commit filed as failed; unread read-back filed Failed not Undetermined; CSV audit-write failure unreported; plus
+finding 1 again), one turned into an owner ruling (who is mailed when only the cloud half applied).
+
+## Running totals (like-for-like ranges only)
+
+| Range | Real findings | Gemini | Claude blind | Gemini only | Claude only | Both |
+|---|---|---|---|---|---|---|
+| Delinea Platform | 4 | 1 | 4 | 0 | 3 | 1 |
+| Send As repairs | 3 | 1 | 2 | 1 | 2 | 0 |
+| Total | 7 | 2 | 6 | 1 | 5 | 1 |
