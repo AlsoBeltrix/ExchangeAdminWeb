@@ -1,9 +1,5 @@
-using System.Globalization;
 using System.Management.Automation;
 using System.Security.Claims;
-using System.Text;
-using CsvHelper;
-using CsvHelper.Configuration;
 using ExchangeAdminWeb.Models;
 
 namespace ExchangeAdminWeb.Services;
@@ -309,24 +305,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// </param>
     public async Task<BulkOperationResult> ProcessCalendarPermissionsCsvAsync(Stream csvStream, bool isSet, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser)
     {
-        var config = new CsvConfiguration(CultureInfo.InvariantCulture)
-        {
-            HeaderValidated = null,
-            MissingFieldFound = null
-        };
-
-        using var reader = new StreamReader(csvStream, Encoding.UTF8);
-        using var csv = new CsvReader(reader, config);
-
-        var records = new List<CalendarPermissionCsvRow>();
-        await foreach (var row in csv.GetRecordsAsync<CalendarPermissionCsvRow>())
-        {
-            records.Add(row);
-            // Stop one row past the cap: enough to know the file is oversized, without reading an
-            // unbounded file into memory.
-            if (BulkCsvRowLimit.ShouldStopReading(records.Count))
-                break;
-        }
+        var records = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
             return BulkCsvRowLimit.Rejected(records.Count);
         var errors = new List<string>();
