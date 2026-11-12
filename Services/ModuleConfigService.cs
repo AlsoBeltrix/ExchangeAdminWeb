@@ -15,9 +15,9 @@ public class ModuleConfigService
     private readonly bool _platformVault;
 
     public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger,
-        IConfiguration? configuration = null) // PlatformCutover: the configuration is here only to choose the secret-ID key
+        VaultSettings? vault = null) // PlatformCutover: the settings the instance started with, here only to choose the secret-ID key
     {
-        _platformVault = configuration is not null && DelineaService.UsesPlatform(configuration);
+        _platformVault = vault is { UsesPlatform: true };
         _catalog = catalog;
         _logger = logger;
         _repository = repository;
