@@ -8,6 +8,22 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - Delinea Platform review repairs merged (01edfb18); base 2.37.2
+
+On master, not pushed, not deployed. Four accepted findings (Gemini 1, blind Claude 4; table in
+`.agents/review/reviewer-comparison.md`), one commit each: (1) one vault decision, read once at start-up into
+`Services/VaultSettings.cs` and shared, so a settings edit without a recycle can no longer split the resolver
+and the vault client; a bad setting stops start-up; (2) Admin Settings audit rows name the key written; (3) an
+unreadable token reply is reported as the token reply; (4) `IsModuleConfigured` and every "set this field"
+message name the field this instance uses (16 module patch bumps; old-vault text pinned unchanged). Plus a warning
+when `-DelineaPlatformTokenUrl` is given but an existing `appsettings.json` is kept. 9433 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester 703 at the agent's tip (the supervisor's master run was still going when
+this was written). The repairs themselves are not re-reviewed (CRITICAL-only rule). The dev switch to the
+Platform is no longer held on this.
+NEXT: Send As repair round (nine items: two from the blind review, six from the narrow pass, one from Gemini,
+plus the owner's mail ruling), then phase 3 row 3.15, phases 4 and 5; hybrid slices 2 to 8 and Stryker await the
+owner.
+
 ### 2026-11-12 - plan rows 3.11 and 3.13 merged (903adf6a): catalog defaults, one OData literal; base 2.37.1
 
 On master, not pushed, not deployed. 3.11: 15 reads take their fallback from `ModuleCatalog.DefaultValue/Int/Bool`
