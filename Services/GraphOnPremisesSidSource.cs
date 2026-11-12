@@ -275,8 +275,7 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
             return (null, 0, "the Graph Directory Read Credential setting could not be read");
         }
 
-        var stored = values.GetValueOrDefault(ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey);
-        if (!int.TryParse(stored, out var secretId) || secretId <= 0)
+        if (_moduleConfig.GetSecretId(values, ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey) is not { } secretId)
         {
             _logger.LogWarning(
                 "The Graph Directory Read Credential (Delinea Secret ID) is not set on Admin Settings (Protected Principals): "

@@ -63,6 +63,19 @@ public class ModuleConfigService
         return config.TryGetValue(key, out var value) ? value : null;
     }
 
+    /// <summary>
+    /// The vault secret ID a module's setting names: the whole number above zero stored under <paramref name="key"/>, or
+    /// null when the setting is missing, blank, not a number, zero or negative. The one place a module secret ID is read.
+    /// </summary>
+    public int? GetSecretId(string moduleId, string key) => GetSecretId(ReadModuleConfig(moduleId), key);
+
+    /// <summary>
+    /// The same rule over values already read, for a caller that has first told an unreadable store from an unset
+    /// setting (<see cref="TryGetModuleConfig"/>).
+    /// </summary>
+    public int? GetSecretId(IReadOnlyDictionary<string, string> values, string key) =>
+        values.TryGetValue(key, out var stored) && int.TryParse(stored, out var id) && id > 0 ? id : null;
+
     public Dictionary<string, string> GetModuleConfig(string moduleId)
     {
         return ReadModuleConfig(moduleId);

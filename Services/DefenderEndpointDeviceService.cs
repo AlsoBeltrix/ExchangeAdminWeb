@@ -362,8 +362,7 @@ public sealed class DefenderEndpointDeviceService
         if (_moduleConfig == null || _delineaService == null || _httpClientFactory == null)
             return null;
 
-        var secretIdStr = _moduleConfig.GetValue(ModuleId, SecretIdConfigKey);
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
+        if (_moduleConfig.GetSecretId(ModuleId, SecretIdConfigKey) is not { } secretId)
             throw new InvalidOperationException(
                 "Defender for Endpoint Devices is not configured. Set Graph App Delinea Secret ID in Module Config.");
 
@@ -414,14 +413,7 @@ public sealed class DefenderEndpointDeviceService
         }
     }
 
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig?.GetValue(ModuleId, SecretIdConfigKey);
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _moduleConfig?.GetSecretId(ModuleId, SecretIdConfigKey) is not null;
 
     /// <summary>
     /// Lists every device matching the filters, or refuses.

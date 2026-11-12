@@ -37,22 +37,27 @@ secret through reader 1 or reader 2.
 - `Services/ModuleConfigService.cs:78-87` (`IsModuleConfigured`): "every required field is non-blank"; used only for
   the Module Config page's "required fields not yet configured" notice.
 
-## C. Secret IDs that are NOT module secret IDs - found, not moved, and outside the plan
+## C. Secret IDs stored under other keys
 
 The plan and its acceptance criteria speak of `DelineaSecretId` and `GraphDelineaSecretId`. Two more secret IDs live
-in the same shared config database, under the `ProtectedPrincipals` key, edited on Admin Settings, not Module Config:
+in the same shared config database, under the `ProtectedPrincipals` key, edited on Admin Settings, not Module Config.
+The supervisor extended the brief to them on 2026-11-12 (every key that holds a vault secret ID goes through the
+resolver), so both were moved in slice 1, each keeping what it did:
 
 | File:line | Key | No usable ID -> | Notes |
 |-----------|-----|-----------------|-------|
 | `Services/ProtectedPrincipalService.cs:1987-1989` (`GetDirectoryReadSecretId`), `:2018-2019`, `:2031-2032` (`PositiveId`) | `DirectoryReadSecretId` | Falls back to appsettings `Security:ProtectedPrincipalDirectoryReadSecretId`; if that is unusable too, null and every protected-principal lookup fails closed. | Same parse rule (`int.TryParse && > 0`). The Admin Settings page accepts a stricter form on save (`IsSecretId`). Also read through this method by `Services/PermissionValidator.cs:1303`. |
 | `Services/GraphOnPremisesSidSource.cs:278-285` (`ClientAsync`) | `GraphDirectoryReadSecretId` | Logs a warning; returns no client with the reason "the Graph Directory Read Credential (Delinea Secret ID) is not set"; every synced write target is refused. An unreadable store is told apart first (`TryGetModuleConfig`). | Same parse rule. |
 
-These are shared infrastructure credentials (Constitution, Credential Isolation), not a module's own secret, each
-with its own save, compare, audit and fallback rules on Admin Settings. They were not moved onto the module resolver
-in slice 1 because their behaviour differs (appsettings fallback; unreadable-store distinction) and because the plan
-does not name them.
+Differences kept: `DirectoryReadSecretId` still falls back to the appsettings value when the stored one is unusable
+(the resolver answers the stored value only; the fallback stays in `GetDirectoryReadSecretId`). The Graph one still
+tells an unreadable store from an unset setting first, so it uses the resolver's form over values already read.
 
-**Open question for the owner (raised by this survey, not settled by it):** the plan's second "Platform secret ID"
-covers module secrets only. An instance switched to the Platform would still send these two IDs - which number
-secrets in the OLD vault - to the NEW vault. Until they too have a Platform value, the protected-principal
-directory read and the synced-recipient SID read on a Platform instance ask the new vault for the wrong number.
+Other keys checked:
+
+- `ConferenceRooms.OnPremDelineaSecretId`: a row may exist in a live database, but the field was retired and no code
+  reads it (`Services/ConferenceRoomService.cs:1706` comment; `ModuleCatalogTests` pins its absence). Conference
+  Rooms reads `DelineaSecretId` through reader 1. Nothing to move.
+- `Security:ProtectedPrincipalDirectoryReadSecretId` (appsettings, per instance): the fallback named above; the only
+  app-level setting that holds a secret ID. `Delinea:ExchangeSecretId` is obsolete and only warned about by
+  `deploy.ps1:1082`; no code reads it. SMTP and ServiceNow settings hold no secret ID.

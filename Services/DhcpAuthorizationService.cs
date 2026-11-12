@@ -15,11 +15,7 @@ public class DhcpAuthorizationService
         _moduleConfig = moduleConfig;
     }
 
-    private int? GetSecretId()
-    {
-        var val = _moduleConfig.GetValue("DhcpAuthorization", "DelineaSecretId");
-        return int.TryParse(val, out var id) && id > 0 ? id : null;
-    }
+    private int? GetSecretId() => _moduleConfig.GetSecretId("DhcpAuthorization", "DelineaSecretId");
 
     public async Task<List<DhcpServerEntry>> GetAuthorizedServersAsync()
     {

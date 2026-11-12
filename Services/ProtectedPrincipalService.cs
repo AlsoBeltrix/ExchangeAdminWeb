@@ -1985,7 +1985,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     public int? GetDirectoryReadSecretId() =>
-        PositiveId(_moduleConfig.GetValue(ProtectedPrincipalsModuleKey, DirectoryReadSecretConfigKey))
+        _moduleConfig.GetSecretId(ProtectedPrincipalsModuleKey, DirectoryReadSecretConfigKey)
         ?? PositiveId(_config["Security:ProtectedPrincipalDirectoryReadSecretId"]);
 
     /// <summary>

@@ -23,7 +23,7 @@ public class Comms10kService
         _moduleCredentials = moduleCredentials;
     }
 
-    private bool HasCredentialSecret => int.TryParse(_moduleConfig.GetValue("Comms10k", "DelineaSecretId"), out var id) && id > 0;
+    private bool HasCredentialSecret => _moduleConfig.GetSecretId("Comms10k", "DelineaSecretId") is not null;
 
     public bool IsConfigured => !_moduleConfig.IsModuleCorrupt("Comms10k") && HasCredentialSecret;
 
