@@ -1158,7 +1158,7 @@ public sealed class ModuleCatalog
             IsSystemModule = false,
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
             // 1.3.5: rev-j1 - the execute buttons and the service gate judge the ticket sanitized (TicketPresence), so they agree.
-            Version = "1.3.9",
+            Version = "1.3.10",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
@@ -1363,7 +1363,7 @@ public sealed class ModuleCatalog
             // 1.7.3: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.7.4: help sweep - its settings' help cut to one sentence each, and the page warning's no-recipient branch from two
             // sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.7.10",
+            Version = "1.7.11",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
@@ -1755,7 +1755,7 @@ public sealed class ModuleCatalog
             // 1.1.7: a second click on Apply during an apply is ignored, so a double click no longer runs a second bulk
             // licence change over the same rows (kd-74).
             // 1.1.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.1.16",
+            Version = "1.1.17",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
@@ -1795,7 +1795,7 @@ public sealed class ModuleCatalog
             // nothing unless it had committed, and is recorded and shown as the page-moved refusal (kd-58 B3).
             // 1.7.6: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.7.7: a save's re-read, write and read-back are pinned to the DC that answered the domain's RootDSE, and the read-back compares in the schema's syntax (Boolean and integer by value from any CLR type, DN by DN) (sweep-f item 27).
-            Version = "1.7.17",
+            Version = "1.7.18",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -1850,7 +1850,7 @@ public sealed class ModuleCatalog
             // Settings"; the pane note and the Ignore and missing tips say so (docs/DirectoryObjectVerify-Plan.md B.4, slice V2).
             // 1.3.3: help sweep - the Protected principals note, the Verify note, and the Verify button, badge and action tips cut to
             // what an operator acts on; the two credential fields' help to one sentence each.
-            Version = "1.3.5",
+            Version = "1.3.6",
             MainPermission = new(
                 "Access",
                 "AdminSettings",

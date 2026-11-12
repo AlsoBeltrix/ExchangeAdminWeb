@@ -1,0 +1,12 @@
+@* The outcome of the page's last write: green for a success, red for a failure. The page clears it when the close button is pressed.
+   The message and the button sit at the depth the pages drew them at, so the white space between them is theirs. *@
+<div class="alert @(Success ? "alert-success" : "alert-danger") alert-dismissible">
+            @Message
+            <button type="button" class="btn-close" @onclick="OnDismiss"></button>
+</div>
+
+@code {
+    [Parameter] public bool Success { get; set; }
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public EventCallback OnDismiss { get; set; }
+}

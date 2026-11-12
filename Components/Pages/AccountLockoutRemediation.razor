@@ -28,10 +28,7 @@
 
     @if (!string.IsNullOrWhiteSpace(statusMessage))
     {
-        <div class="alert @(lastSucceeded ? "alert-success" : "alert-danger") alert-dismissible">
-            @statusMessage
-            <button type="button" class="btn-close" @onclick="() => statusMessage = null"></button>
-        </div>
+        <ResultBanner Success="lastSucceeded" Message="@statusMessage" OnDismiss="() => statusMessage = null" />
     }
 
     <div class="row g-3">

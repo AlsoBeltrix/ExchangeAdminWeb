@@ -1204,7 +1204,7 @@
         _ => action.ToString(),
     };
 
-    private string VerifiedAt() => ppVerifyReport?.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "";
+    private string VerifiedAt() => ppVerifyReport?.LocalTime() ?? "";
 
     private VerifyItemResult? VerifyResultFor(string kind, string storedValue) =>
         ppVerifyReport?.Results.FirstOrDefault(r =>
@@ -1232,15 +1232,9 @@
             return report.Summary(VerifiedAt())
                 + (report.StaleIgnores.Count > 0 ? $" {report.StaleIgnores.Count} recorded ignore(s) no longer match what Verify sees." : "");
         if (ppVerifyLast is { } last)
-            return $"Last verified {LocalTime(last.At)} by {last.By}: {last.Total} entries, {last.Findings} findings, {last.Ignored} ignored, "
-                + $"{last.Unreadable} could not be verified.";
+            return last.Summary();
         return "Not verified yet.";
     }
-
-    private static string LocalTime(string at) =>
-        DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var t)
-            ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
-            : at;
 
     /// <summary>The finding under an entry, for the markup's verifyRow template; null for a verified entry or before a press.</summary>
     private VerifyItemResult? VerifyRowFor(string kind, string storedValue) =>
@@ -1317,7 +1311,7 @@
                 ActivitySize.Items(items.Count));
             var report = await Verifier.VerifyAsync(items, workset.Ignores(Logger), CancellationToken.None);
             activity.Report(items.Count);
-            activity.Complete(true, report.Summary(report.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
+            activity.Complete(true, report.Summary(report.LocalTime()));
 
             // rev-c3, as Module Configuration does: the pane's controls stay live while Verify reads, so an edit made meanwhile
             // is the admin's - neither overwritten with the rows verified nor shown against a report of other rows.
