@@ -11,7 +11,7 @@ capitalisation style; the code tried twenty times and then shipped whatever it h
 `Services/PasswordGenerator.cs` as of `c219a27`: `ShuffleAvoidingAdjacentDuplicates` shuffled,
 re-shuffled while `attempt < 20 && HasAdjacentDuplicate(styles)`, and returned regardless.
 
-`docs/CloudPasswordReset-Plan.md` AC14 states the property absolutely, and the method description
+`docs/history/CloudPasswordReset-Plan.md` AC14 states the property absolutely, and the method description
 presents it as part of the algorithm rather than as best-effort.
 
 **And my own test encoded the weaker claim.** It counted violations across 500 passwords and

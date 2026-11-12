@@ -39,7 +39,7 @@ first is the defect.
 
 - `Services/CloudPasswordResetService.cs` - the enum member and the try/catch around the PATCH.
 - `Components/Pages/CloudPasswordReset.razor` - the indeterminate branch.
-- `docs/CloudPasswordReset-Plan.md` - `passwordDelivery`'s value list and the refusal list.
+- `docs/history/CloudPasswordReset-Plan.md` - `passwordDelivery`'s value list and the refusal list.
 - `ExchangeAdminWeb.Tests/CloudPasswordResetWritePathTests.cs` - two guards.
 
 ## Guard proof

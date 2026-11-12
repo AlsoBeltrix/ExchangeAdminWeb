@@ -10,7 +10,7 @@ compile; and the S1 commit fails two existing tests that the plan never mentione
 
 Two separate defects in one finding, both in the plan's test guidance.
 
-1. `docs/RiskyUsersModule-Plan.md` S2 instructed tests to drive the seam "through
+1. `docs/history/RiskyUsersModule-Plan.md` S2 instructed tests to drive the seam "through
    `GraphTokenClientTests.StubHandler`". That type is declared
    `private sealed class StubHandler : HttpMessageHandler` at
    `ExchangeAdminWeb.Tests/GraphTokenClientTests.cs:12`. A private nested type is not
@@ -58,7 +58,7 @@ precision.
 
 ## Files changed
 
-- `docs/RiskyUsersModule-Plan.md` -- S1 notes (breaking assertions), S2 test-seam
+- `docs/history/RiskyUsersModule-Plan.md` -- S1 notes (breaking assertions), S2 test-seam
   paragraph (local stub, and why not to share), S4 catalog-test section and heading
 
 ## Guard proof

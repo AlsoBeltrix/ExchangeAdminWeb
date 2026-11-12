@@ -8,7 +8,7 @@ fails `dotnet build`, defeating the per-slice revertibility the slicing exists f
 
 ## Evidence
 
-`docs/RiskyUsersModule-Plan.md` `## Slices` listed S1 as "Catalog descriptor +
+`docs/history/RiskyUsersModule-Plan.md` `## Slices` listed S1 as "Catalog descriptor +
 `Program.cs` DI + catalog tests" while S2 was where `RiskyUsersService` is first written.
 The same section required each slice to be committed independently, and
 `## Verification` requires a build at each.
@@ -47,7 +47,7 @@ registration pointing at it, which is a worse artifact to revert to than no type
 
 ## Files changed
 
-- `docs/RiskyUsersModule-Plan.md` -- S2 section registration note, `## Slices` table rows
+- `docs/history/RiskyUsersModule-Plan.md` -- S2 section registration note, `## Slices` table rows
   S1/S2, per-slice build rule
 
 ## Guard proof

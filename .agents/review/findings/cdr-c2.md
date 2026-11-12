@@ -3,7 +3,7 @@
 Status: Independent Astra max review returned CHANGES REQUIRED / P2; P2 resolved on coder-side proof.
 The restored correction gate passed; no second review was requested or run. C7 is next.
 Push remains pending under policy ask.
-Approved scope: `docs/Comms10kDefenderRemediation-Plan.md`, Revision 6, C2, with
+Approved scope: `docs/history/Comms10kDefenderRemediation-Plan.md`, Revision 6, C2, with
 `.agents/review/cdr-c2-design.md` defining the capture/dispatch boundaries.
 Baseline: clean master `ec824c03fcef2cb6abf357378d8950b17f976df2`, base 2.27.3,
 Comms-10k 1.4.13. Both origin and github HEAD verified live at
@@ -242,7 +242,7 @@ honest refusal or observed/unknown post-clear state without losing reasons or au
 
 ### Approved Plan
 
-`docs/Comms10kDefenderRemediation-Plan.md`, APPROVED Revision 6, C2; implementation
+`docs/history/Comms10kDefenderRemediation-Plan.md`, APPROVED Revision 6, C2; implementation
 boundary guidance in `.agents/review/cdr-c2-design.md`.
 
 ### Commit Range

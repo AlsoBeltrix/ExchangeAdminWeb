@@ -6,7 +6,7 @@ Notepad.
 
 > **Tools, two kinds.** The backup, integrity-check and "create an empty database" recipes use
 > the app's own `db` command-line mode, run through the .NET host in Program Files - the same
-> thing the deploy/promote/installer scripts use (`docs/ConfigDbToolInApp-Plan.md`). Nothing
+> thing the deploy/promote/installer scripts use (`docs/history/ConfigDbToolInApp-Plan.md`). Nothing
 > extra to install:
 >
 > ```powershell
@@ -60,7 +60,7 @@ Notepad.
 ## Where the database is — read this before anything else
 
 **The database is SHARED between dev and prod on this server** (decision 2026-09-04,
-`docs/SharedConfigDb-Plan.md`). Each instance's `appsettings.json` names it:
+`docs/history/SharedConfigDb-Plan.md`). Each instance's `appsettings.json` names it:
 
 | `ConfigStore:Path` in that instance's `appsettings.json` | Database used |
 |---|---|
@@ -157,7 +157,7 @@ After any edit, re-run `& $dotnet $app db check $db` and start the pools.
 ### Authorization rows are SIDs, not names
 
 `section_access` has **three** columns — `policy_alias`, `group_value`, `group_display_name`
-— and since the 2026-08-03 SID migration (`docs/SectionAccessSidStorage-Plan.md`)
+— and since the 2026-08-03 SID migration (`docs/history/SectionAccessSidStorage-Plan.md`)
 `group_value` holds a **SID**. `group_display_name` is only what the admin page shows.
 
 A row inserted with a `DOMAIN\Group` string in `group_value` is the retired form. Prefer the
@@ -184,7 +184,7 @@ it too (harmless if already present).
 
 ## Converting protected principals and module-admin grants to identifiers
 
-Once, by hand, before deploying the first build with `docs/ProtectedPrincipalIdentifiers-Plan.md` section K
+Once, by hand, before deploying the first build with `docs/history/ProtectedPrincipalIdentifiers-Plan.md` section K
 (decision 2026-11-03). That build never resolves or matches a stored name: a protected user, group or OU stored by
 name only refuses every protection check that finds no other match, naming it ("not converted - run db
 convert-identifiers"), and a module-admin grant stored by name grants nothing. The deploy pipeline does not run,
@@ -201,11 +201,11 @@ check or know about this step.
 - `db identifier-status <db>` is read-only: one line per protected-principal row and module-admin grant -
   `converted`, `identifier` (an identifier row with no name row), `legacy` (a name row with no identifier),
   `grant-sid`, `grant-name` - and exit 0 only when nothing is `legacy` or `grant-name`. When the Verify ignore list
-  (`verify_ignores`, docs/DirectoryObjectVerify-Plan.md B.3) holds entries, the report ends with one `ignored ...` line per
+  (`verify_ignores`, docs/history/DirectoryObjectVerify-Plan.md B.3) holds entries, the report ends with one `ignored ...` line per
   entry and a count; a stored list that cannot be read is named (it ignores nothing). Only an
   `ignored ProtectedPrincipals group_sid: ... - Missing (not found)` line changes enforcement: that protected group stops
   refusing writes while the directory confirms it is gone, and is still looked up on every check
-  (docs/DirectoryObjectVerify-Plan.md B.4); every other line changes only what Verify reports.
+  (docs/history/DirectoryObjectVerify-Plan.md B.4); every other line changes only what Verify reports.
 
 On exit 0 the report is on stdout; on exit 2 it is on stderr, ending in an `error:` line.
 
@@ -233,7 +233,7 @@ $copy = "D:\backups\exchangeadmin.identifiers-test.$(Get-Date -Format yyyyMMdd-H
 # 3. Then the dev deploy (tools/deploy-pipeline.ps1 -Dev).
 ```
 
-**After the deploy, press Verify on each page** (docs/DirectoryObjectVerify-Plan.md D) - the post-deploy check that every
+**After the deploy, press Verify on each page** (docs/history/DirectoryObjectVerify-Plan.md D) - the post-deploy check that every
 stored directory object still names what it should: Admin Settings, **Protected principals**; Module Configuration, the
 **Access** and **Module Admins** tabs of each module; and the **Configuration** pane of Migration, Emergency Disable, AD
 Attribute Editor, BitLocker Recovery and Conference Rooms. Each press only reads. Act on what it finds there - Fix, Edit,

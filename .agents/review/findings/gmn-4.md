@@ -7,7 +7,7 @@ the warning was opened for, erasing D2's required second action.
 **Commit**: `6452ce9`
 
 Reviewer-raised (generation pass over `695e73f..3f2ab21`, S3+S4 of
-`docs/GroupMemberNesting-Plan.md`).
+`docs/history/GroupMemberNesting-Plan.md`).
 
 ## Evidence
 `Components/Pages/SelfServiceGroups.razor` - the confirm row rendered on

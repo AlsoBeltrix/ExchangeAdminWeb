@@ -12,7 +12,7 @@ from `git log -1 -- .agents/review/findings/gba-2.md`.
 
 `docs/ProjectConstitution.md:112` - "Shared infrastructure changes bump the base app
 version." `.agents/repo-guidance.md` (Versioning) - shared/app-wide changes bump the
-csproj triple. `docs/GroupBulkActions-Plan.md` at `2e89f7a`: header "No base app
+csproj triple. `docs/history/GroupBulkActions-Plan.md` at `2e89f7a`: header "No base app
 bump" and section 6 "Shared helpers" arguing module bumps only on the precedent of
 helpers added to `GroupManagementService` and consumed by `SelfServiceGroupService`.
 
@@ -36,7 +36,7 @@ paragraph updated; the withdrawn argument is recorded so it is not re-drafted.
 
 ## Files changed
 
-- `docs/GroupBulkActions-Plan.md` - header Versions, AC13, section 6 "Shared
+- `docs/history/GroupBulkActions-Plan.md` - header Versions, AC13, section 6 "Shared
   helpers", S1, section 10.
 
 ## Guard proof

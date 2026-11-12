@@ -11,7 +11,7 @@ from `git log -1 -- .agents/review/findings/ute-1.md`.
 ## Evidence
 
 `.agents/decisions.md` (2026-09-04 entry, first form): "Storage is the existing SQLite
-config database". `docs/UsageTelemetry-Plan.md` at `4af217e`: S1 appended a
+config database". `docs/history/UsageTelemetry-Plan.md` at `4af217e`: S1 appended a
 `ConfigStoreMigrator` step v7 creating `usage_event` in `config/exchangeadmin.db`.
 `tools/promote-dev-to-prod.ps1:400-408`: prod promotion calls `Copy-SqliteConfigDb`,
 a "wholesale replace, not a per-key merge" of prod's `exchangeadmin.db` with dev's
@@ -43,7 +43,7 @@ decisions entry was corrected in place and says it was wrong.
 
 ## Files changed
 
-- `docs/UsageTelemetry-Plan.md` - header, section 1 (new settled item), AC1, AC8,
+- `docs/history/UsageTelemetry-Plan.md` - header, section 1 (new settled item), AC1, AC8,
   section 4 (three rows), section 5 (rewritten), section 6 (storage, repository
   constructor, Program.cs, new Deploy scripts note), S1, S6, section 8, section 10.
 - `.agents/decisions.md` - storage bullet of the 2026-09-04 entry.

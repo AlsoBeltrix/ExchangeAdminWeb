@@ -3,7 +3,7 @@
 **Severity**: MEDIUM - feature slice. Module Configuration's Access tab (a module's access groups and its Protection servicer
 groups) and Module Admins tab had no way to say which stored grants no longer name a group: a deleted or retyped group, a
 renamed one whose shown name went stale, a grant still stored by name that grants nothing, all looked the same as a good one.
-Plan `docs/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04), A3/A4, B.2-B.4, C.1, C.2 and section E "V3"; decision
+Plan `docs/history/DirectoryObjectVerify-Plan.md` (Approved 2026-11-04), A3/A4, B.2-B.4, C.1, C.2 and section E "V3"; decision
 `.agents/decisions.md` 2026-11-04.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/dov-v3` (worktree `D:\source\ExchangeAdminWeb-wt\dov-v3`, from master `c10f669f`)

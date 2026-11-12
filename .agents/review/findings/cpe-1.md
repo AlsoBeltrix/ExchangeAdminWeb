@@ -4,14 +4,14 @@
 behaviour, no security effect.
 **Status**: Open - logged, not approved
 **Branch**: -
-**Commit**: the commit that adds this record (S4 of `docs/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
+**Commit**: the commit that adds this record (S4 of `docs/history/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
 **Reviewer**: implementer (found while drafting the plan, section 14; recorded at its S4)
 
 ## Evidence
 
 At `714c4128`:
 
-- `docs/CloudPasswordReset-Plan.md` about line 701, "Diagnostic logging": "**The operation trace still carries the step
+- `docs/history/CloudPasswordReset-Plan.md` about line 701, "Diagnostic logging": "**The operation trace still carries the step
   transcript** (`OperationTraceService`, ...)".
 - Neither `Components/Pages/CloudPasswordReset.razor` nor `Services/CloudPasswordResetService.cs` calls
   `OperationTraceService` or opens a trace scope (no match for `OperationTraceService` or `OperationTrace.` in either file).

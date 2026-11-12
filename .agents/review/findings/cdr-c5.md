@@ -10,7 +10,7 @@ partial replace or interrupted run can lose its only operator-visible explanatio
 Successful submission also fabricates a directory refusal result.
 
 Owner 2026-10-15 "approved. go." approves Revision 6 C5 and its required verification.
-Approved plan: `docs/Comms10kDefenderRemediation-Plan.md`, C5. Concrete choices:
+Approved plan: `docs/history/Comms10kDefenderRemediation-Plan.md`, C5. Concrete choices:
 `.agents/review/cdr-c5-design.md`, read in full before changes. Base: clean master
 `5d5db6f9c35f223598947f64287bfef1e44cee18`. Live origin/github master both
 `885397981d7550afebf6518ef21b4fc54b062859`; no push or branch operation.
@@ -162,7 +162,7 @@ existing page, retaining AdminBulkJobs' separate permission and all reporting sa
 
 ## Approved Plan
 
-`docs/Comms10kDefenderRemediation-Plan.md`, approved Revision 6 C5, with concrete design
+`docs/history/Comms10kDefenderRemediation-Plan.md`, approved Revision 6 C5, with concrete design
 choices in `.agents/review/cdr-c5-design.md`.
 
 ## Commit Range

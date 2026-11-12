@@ -26,7 +26,7 @@ CLI fallback has broken auth) -- see the last section.
 
 ## What was reviewed
 
-`docs/OperatorEmailResolution-Plan.md` (Draft) and its `.agents/state.md` entry. A plan
+`docs/history/OperatorEmailResolution-Plan.md` (Draft) and its `.agents/state.md` entry. A plan
 document, not shipped code: findings are defects in the *intended design*, and the repair
 is a plan revision. No code exists for this work stream.
 

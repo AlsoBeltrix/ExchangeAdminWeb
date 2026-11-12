@@ -18,7 +18,7 @@
   notifies administrators only. No code change; this records the ruling where the Constitution's own rule is read.
 - **Constitution line 95 vs `ProtectedPrincipalEntryValidator.cs` (aud-a2e conflict).** The sentence said a cloud-only
   principal "must be protected by address, never by group membership", from the 2026-07 name-matched design. Since
-  `docs/ProtectedPrincipalIdentifiers-Plan.md` (Implemented 2026-11-03) protected rows are on-premises SIDs and
+  `docs/history/ProtectedPrincipalIdentifiers-Plan.md` (Implemented 2026-11-03) protected rows are on-premises SIDs and
   objectGUIDs and the check reads the target's on-premises SID (ruling 2026-11-03), so a cloud-only recipient cannot be
   named by any row; the validator says so when an entry is not found in AD. The sentence is rewritten to state that
   structural limit. This edits the highest-authority document to match an owner-approved plan, not to match code;

@@ -39,7 +39,7 @@ deliberately neither.
 
 The section below calls the ungranted state "the intended default", which is correct and
 fail-closed. What it never said is that there was no way OUT of that state short of a hand-written
-database row. Fixed by `docs/ProtectedPrincipalServicerAdminUI-Plan.md`.
+database row. Fixed by `docs/history/ProtectedPrincipalServicerAdminUI-Plan.md`.
 
 **The lesson, and it is not specific to this plan: a capability is not implemented until it can be
 reached by the person meant to use it.** Registered, consumed and unit-tested is not the same as
@@ -179,7 +179,7 @@ stays uniform regardless; that argument did not require a single group.
 
 So: a **per-module break-glass group**, expressed as a section-access key per module in the same
 store and shape as existing per-module access
-(`section_access`, SIDs, `docs/SectionAccessSidStorage-Plan.md`), edited on the module's own config
+(`section_access`, SIDs, `docs/history/SectionAccessSidStorage-Plan.md`), edited on the module's own config
 page beside its other access lists.
 
 Consequences the implementer must honour:
@@ -294,7 +294,7 @@ separate from break-glass.
 **D5. Notification recipients.** The configured admin address, or a distinct security address?
 
 **D6. CLOSED 2026-08-06 - gaps first.** GAP A and GAP B are now
-`docs/ProtectedPrincipalGapFix-Plan.md` and are prerequisites for this plan. Scope grew on
+`docs/history/ProtectedPrincipalGapFix-Plan.md` and are prerequisites for this plan. Scope grew on
 regeneration: GAP B is **six** call sites, not the three the review found. Until they land, six
 modules treat cloud-only principals as unprotected - which is the population this feature exists to
 service.

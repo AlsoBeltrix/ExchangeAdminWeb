@@ -75,7 +75,7 @@ the batch-side `PruneSelection()` wrapper named as the shape to copy.
 - `ExchangeAdminWeb.Tests/ClickGateRegistry.cs` - `ExpectedLineCount` 4296 -> 4310. Both hunks
   are at 2715 or below in the old numbering... which is still above the highest line-keyed
   entry for this page (1528), so no key moved; read off the hunk headers.
-- `docs/MigrationRemoveCompleted-Plan.md` - the candidate-set section carries the prune and
+- `docs/history/MigrationRemoveCompleted-Plan.md` - the candidate-set section carries the prune and
   the reason.
 - `.agents/state.md` - the pre-existing wider defect, recorded rather than fixed.
 

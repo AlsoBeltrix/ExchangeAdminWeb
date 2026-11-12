@@ -40,7 +40,7 @@ invalidate that click, or be invalidated by it. Guarding a handler against re-en
 control left live during a long operation can be clicked, accepted, and then silently
 discarded or applied to state that has since been replaced underneath it.
 
-`docs/MigrationButtonGating-Plan.md` is the worked precedent and the shape to copy.
+`docs/history/MigrationButtonGating-Plan.md` is the worked precedent and the shape to copy.
 
 ## How the audit was produced
 
@@ -810,7 +810,7 @@ reference in Revision 1, `.agents/state.md` and `.agents/token-log.md`.
   tier-heading inconsistency in section 1.
 - **Lines 294-298, Versioning** - the stated conditional fired. `3c21270` was genuinely shared UI
   infrastructure, so the base app went 2.21.0 -> 2.21.1 with no module bump, on the
-  `docs/ProtectedPrincipalInputValidation-Plan.md` precedent. Twelve module versions were bumped
+  `docs/history/ProtectedPrincipalInputValidation-Plan.md` precedent. Twelve module versions were bumped
   across the sweep, one per converted or repaired page.
 - **Revision 1, line 410** - "roughly thirty-five" non-button controls across eleven pages, against
   88 registered on nine.

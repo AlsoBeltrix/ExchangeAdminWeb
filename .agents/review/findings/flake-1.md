@@ -80,7 +80,7 @@ slice.
 
 ## Why it is not fixed here
 
-It is in the Defender work stream, not `docs/RepoAudit-Remediation-Plan.md`, and it was found
+It is in the Defender work stream, not `docs/history/RepoAudit-Remediation-Plan.md`, and it was found
 by the audit wave's gate rather than by that plan. It needs an owner go.
 
 ## Guard

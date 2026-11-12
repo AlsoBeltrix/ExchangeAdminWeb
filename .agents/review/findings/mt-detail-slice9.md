@@ -6,7 +6,7 @@
 **Commit**: `b5e668865f151b41c5bf45507e5b935e7321019e` (slice 9), base `6a3298c5c9de821e8f0ff6843417b5c7f04af138`
 
 ## Evidence
-`docs/MessageTraceDetail-Plan.md` only. Status header changes from `Approved` to
+`docs/history/MessageTraceDetail-Plan.md` only. Status header changes from `Approved` to
 `Implemented`; a new "Implementation status (2026-07-27)" section records the
 per-slice commit/review map, slice-9 automated verification results, and the
 deferred manual-validation items. No shipped-code file in the diff.
@@ -27,11 +27,11 @@ Docs-only edit: Status header + appended "Implementation status" section. No cod
 change.
 
 ## Files changed
-- `docs/MessageTraceDetail-Plan.md` — Status header + Implementation status section.
+- `docs/history/MessageTraceDetail-Plan.md` — Status header + Implementation status section.
 
 ## Guard proof
 Docs-only; no automated test guards a plan note. Guard proof is a STATIC
-read-through: (1) the diff touches only `docs/MessageTraceDetail-Plan.md`
+read-through: (1) the diff touches only `docs/history/MessageTraceDetail-Plan.md`
 (no shipped-code file); (2) the recorded per-slice claims match the review index
 (`.agents/review/index.md` rows mt-detail-slice1..8 all `[x]` accepted). Slice-9
 automated verification (build 0 errors, 807/807 tests, format/diff clean) was run
@@ -50,7 +50,7 @@ standing gap the note itself documents, not a slice-9 defect.
 ### Round 1 — accepted (codex CLI, gpt-5.5-dzs/xhigh/std), commit b5e6688, base 6a3298c
 Verdict `accepted`, `guard_confirmed:true`, `capability_ok:true`, SHAs match dispatch.
 
-Confirmed: the diff touches ONLY `docs/MessageTraceDetail-Plan.md` (no
+Confirmed: the diff touches ONLY `docs/history/MessageTraceDetail-Plan.md` (no
 shipped-code/test/config file). The per-slice claims in the new "Implementation
 status" section each cross-check against `.agents/review/index.md` rows
 mt-detail-slice1..8 (all `[x]` accepted, SHAs corroborated: slice 1 ade48c1,

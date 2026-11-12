@@ -71,7 +71,7 @@ re-runs it on **every refresh while a row is open**, so a large job is re-read a
 repeatedly rather than once.
 
 **Interaction with the leak.** A `ConferenceRooms` circuit leaked by
-`docs/CircuitLifetimeLeak-Plan.md`'s defect holds its `detailsRows` forever. The two plans
+`docs/history/CircuitLifetimeLeak-Plan.md`'s defect holds its `detailsRows` forever. The two plans
 multiply; neither alone describes the cost.
 
 ## Scope

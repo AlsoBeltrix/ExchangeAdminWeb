@@ -709,7 +709,7 @@ review found.
 Two kinds, and the difference is worth stating because the review turned on it. The page gates are
 **source-level tripwires**: there is no bUnit harness in this repo, so nothing can render either
 page and these read the page as text. The limitation is inherited and is already recorded in
-`docs/MigrationStaleReport-Plan.md` and `MessageTracePageRoutingTests.cs:9-22`. The background-job
+`docs/history/MigrationStaleReport-Plan.md` and `MessageTracePageRoutingTests.cs:9-22`. The background-job
 gate is **behavioural**: the processor is an ordinary class with injectable dependencies, so that
 one gate is executed rather than read.
 

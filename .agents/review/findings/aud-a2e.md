@@ -1,6 +1,6 @@
 # aud-a2e: Conference Rooms writes to a room-list group that is never checked against Protected Group Targets
 
-**Severity**: MEDIUM - an authorization gap (Known Failure Class 3). Conference Rooms adds a room mailbox to a room-list distribution group chosen through the Building field (`ConferenceRoomService.AddToRoomListAsync`, on-prem fallback included); that group write is never routed through `ProtectedPrincipalService.CheckWriteTarget`. `docs/ProtectedGroupWriteTarget-Plan.md` scoped the module out as "its write target is a mailbox", which is true of `Set-Place` but not of the room-list membership write. A room list configured as a Protected Group Target can therefore be written by any Conference Rooms operator.
+**Severity**: MEDIUM - an authorization gap (Known Failure Class 3). Conference Rooms adds a room mailbox to a room-list distribution group chosen through the Building field (`ConferenceRoomService.AddToRoomListAsync`, on-prem fallback included); that group write is never routed through `ProtectedPrincipalService.CheckWriteTarget`. `docs/history/ProtectedGroupWriteTarget-Plan.md` scoped the module out as "its write target is a mailbox", which is true of `Set-Place` but not of the room-list membership write. A room list configured as a Protected Group Target can therefore be written by any Conference Rooms operator.
 **Status**: Merged to master `3e43b35b` (fix `ebd66b91`); codex cr-batch-7 raised aud-a2ab (HIGH: a created list is checked only after Set-Place and New-DistributionGroup) and aud-a2ac (MEDIUM: ambiguous lookup read as missing); closes when they land. The Constitution:94 vs ProtectedPrincipalEntryValidator:90 conflict stays an open owner question.
 **Branch**: `fix/a2e` (worktree `D:\source\ExchangeAdminWeb-wt\a2e`, forked from master at `eb017102`)
 **Commit**: the one commit on `fix/a2e` that adds this record (its SHA is in the implementer's hand-back)
@@ -36,7 +36,7 @@ the add (`AddToRoomListAsync`, `:710-865`, called at `:663-685`; `AddToRoomListV
 `ProtectedPrincipalServicing.ForWriteTarget` (`Services/ProtectedPrincipalServicing.cs:89`), and the service holds neither
 dependency (constructor, `:15-30`). Group Management is the precedent for a group write target: it resolves the group once
 into a full snapshot and gates that snapshot before the write that names it (`Services/GroupManagementService.cs:642-661`,
-`:813-832`). `docs/ProtectedGroupWriteTarget-Plan.md:184-186` left Conference Rooms out because "their write target is a
+`:813-832`). `docs/history/ProtectedGroupWriteTarget-Plan.md:184-186` left Conference Rooms out because "their write target is a
 mailbox" - true of `Set-Place`, not of this write.
 
 **The rule.** The room list is checked with the shared gate `ForWriteTarget` (module id `ConferenceRooms`, the room
@@ -86,7 +86,7 @@ the check refuses refuses the whole row before Set-Place (Known gaps).
 `Services/Jobs/ConferenceRoomBulkProcessor.cs`, `Models/ConferenceRoomModels.cs`, `Components/Pages/ConferenceRooms.razor`
 (two lines edited in place; the line count, 1758, is kept, so no ClickGate or Progress entry moves), `Modules/ModuleCatalog.cs`
 (Conference Rooms 2.6.8 -> 2.7.0); a one-line correction pointer at each plan's stale claim
-(`docs/ProtectedGroupWriteTarget-Plan.md`, `docs/ConferenceRooms-OnPremRoomListAdd-Plan.md`). Tests:
+(`docs/history/ProtectedGroupWriteTarget-Plan.md`, `docs/ConferenceRooms-OnPremRoomListAdd-Plan.md`). Tests:
 `ExchangeAdminWeb.Tests/ExchangeWriteHarness.cs` (a group re-read reports sAMAccountName and name, a list its
 ExternalDirectoryObjectId, a created list an address; real protection services over the harness's store), the room-service
 fixtures of `ConferenceRoomRoomListPreflightTests.cs`, `ConferenceRoomWriteIdentityTests.cs`,
@@ -122,7 +122,7 @@ Snapshot before repair: `eb017102`. Implemented as the Approach describes; nothi
   (1073), and its audit records `GroupManagementService.CombineNotes(serviced, r.RoomListServicedNote)` (1079). 1758
   lines before and after, so no `ClickGateRegistry` or `ProgressRegistry` entry moves.
 - `Modules/ModuleCatalog.cs` - Conference Rooms 2.6.8 -> 2.7.0. The base app version is not bumped here.
-- `docs/ProtectedGroupWriteTarget-Plan.md`, `docs/ConferenceRooms-OnPremRoomListAdd-Plan.md` - a correction pointer at
+- `docs/history/ProtectedGroupWriteTarget-Plan.md`, `docs/ConferenceRooms-OnPremRoomListAdd-Plan.md` - a correction pointer at
   each stale "the write target is a mailbox" claim.
 - `ExchangeAdminWeb.Tests/ExchangeWriteHarness.cs` - a group re-read answers `SamAccountName` (`DirectoryGroupSamAccountNames`,
   else its CN) and `Name`; a list answers `ExternalDirectoryObjectId` (`ListExternalIds`); a created list an address

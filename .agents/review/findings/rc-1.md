@@ -84,7 +84,7 @@ skip only when one of the three agreed mailboxes genuinely stopped being eligibl
   line-keyed entry for this page is at or below 1528 and every hunk of this fix is at 2760 or
   below in the old numbering, so no key moved; checked against the hunk headers rather than
   assumed.
-- `docs/MigrationRemoveCompleted-Plan.md` - the Design section said "the candidate address
+- `docs/history/MigrationRemoveCompleted-Plan.md` - the Design section said "the candidate address
   set" and now says `plan.Eligible`, with the reason.
 
 No module version bump: `Migration` moved to `1.23.0` in `c57b41e` and this corrects that

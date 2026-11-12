@@ -5,7 +5,7 @@ another account carrying a protected user's address in `mail` or UPN is protecte
 address changes is not; protected OUs by DN suffix, so a renamed OU stops protecting; protected groups by a DN re-resolved on
 every check. Entry validation accepted an ambiguous User, Group or OU and stored whichever object AD returned first, and
 looked users and OUs up in the local domain only. Owner ruling 2026-11-03 (`.agents/decisions.md`), plan
-`docs/ProtectedPrincipalIdentifiers-Plan.md` (Approved 2026-11-03), slice S1.
+`docs/history/ProtectedPrincipalIdentifiers-Plan.md` (Approved 2026-11-03), slice S1.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/ppi-s1` (worktree `D:\source\ExchangeAdminWeb-wt\ppi-s1`, from master `f4eaa649`)
 **Commit**: `d22e992b`, `dd18c667`, `b3813a0f`, `45049f6e` | **Reviewer**: implementer (candidate)

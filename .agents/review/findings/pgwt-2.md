@@ -7,7 +7,7 @@
 
 ## Evidence
 
-`docs/ProtectedGroupWriteTarget-Plan.md` T2 says to gate the on-prem target on the
+`docs/history/ProtectedGroupWriteTarget-Plan.md` T2 says to gate the on-prem target on the
 module's existing resolution, `ResolveAdGroupIdentity`
 (`Services/GroupManagementService.cs:368-391`) — which returns a bare distinguished-name
 string (`:385-386`), nothing else.
@@ -48,7 +48,7 @@ test alongside the DN one.
 
 ## Files changed
 
-- `docs/ProtectedGroupWriteTarget-Plan.md` — T2 target resolution; pattern-rule coverage
+- `docs/history/ProtectedGroupWriteTarget-Plan.md` — T2 target resolution; pattern-rule coverage
   in Verification
 
 ## Guard proof

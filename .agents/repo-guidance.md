@@ -62,7 +62,7 @@ which should win. Do not silently choose whichever source is convenient.
   cutover and installer scripts take the verified online backup of the config database by
   running the app's own `db` command-line mode (`backup`, `check`, `active-jobs`, `init`)
   through `<ProgramFiles>\dotnet\dotnet.exe`, against the build they are about to deploy
-  (`tools/SqliteConfigBackup.psm1`, `docs/ConfigDbToolInApp-Plan.md`, decision 2026-10-22).
+  (`tools/SqliteConfigBackup.psm1`, `docs/history/ConfigDbToolInApp-Plan.md`, decision 2026-10-22).
   `sqlite3.exe` is never resolved or run by any script; a Pester guard enforces that. The
   sqlite3 shell is needed only for the manual ad-hoc SQL and `.recover` recipes in
   `docs/ConfigDbOperations.md`.
@@ -228,7 +228,7 @@ only the new module's own version is set (Constitution "Deployment And Versionin
 ## Token Budget
 
 Working protocol for implementing plans at materially lower token cost. Evidence and
-derivation live in `docs/TokenBudget-Plan.md`; measure with `tools/Get-TokenUsage.ps1`
+derivation live in `docs/history/TokenBudget-Plan.md`; measure with `tools/Get-TokenUsage.ps1`
 against the committed baseline `.agents/token-baseline.json`. Every cost the tool
 prints is an estimate at first-party list rates, scoped to this machine's transcripts.
 

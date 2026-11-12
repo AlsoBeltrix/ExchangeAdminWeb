@@ -44,7 +44,7 @@ cloud admin account.
 ## Constraint that shapes the whole design: the runner is single-lane
 
 `BulkJobService` runs **exactly one job at a time, FIFO** (`Services/Jobs/BulkJobService.cs:284`
-pump loop, `:301` awaits one `RunJobAsync`; `docs/BulkJobRunner-Plan.md:159-165`). That rule was
+pump loop, `:301` awaits one `RunJobAsync`; `docs/history/BulkJobRunner-Plan.md:159-165`). That rule was
 approved for a specific measured reason: all Exchange/AD work funnels through one
 `ExoConnectionPool` with **5 fixed slots** (`Services/ExoConnectionPool.cs:73`), and two large
 batches in parallel fight for slots and invite EXO throttling.
@@ -263,7 +263,7 @@ audit-survival tests must stay and must be extended to the new prefix in the sam
 writes the first file with it.
 
 **Authorization.** Download stays behind the MessageTrace module policy with its ticket prompt
-(`docs/MessageTraceDownloadLink-Plan.md` D2). A historical report is the same class of data as a
+(`docs/history/MessageTraceDownloadLink-Plan.md` D2). A historical report is the same class of data as a
 detail export, so it inherits that gate unchanged. No new authorization surface.
 
 ## Owner decisions - open
@@ -284,7 +284,7 @@ unacceptable, the alternative is a runner change to record rows conditionally, w
 scope and would need its own decision.
 
 **D4. Interrupted poller after an app-pool recycle.** The runner has no resume by design
-(`docs/BulkJobRunner-Plan.md:172-178`, owner direction); startup flips non-terminal jobs to
+(`docs/history/BulkJobRunner-Plan.md:172-178`, owner direction); startup flips non-terminal jobs to
 Interrupted. For a poller that discards recoverable work - the search still exists at Microsoft and
 is still fetchable by JobId. Options: (a) keep no-resume, operator re-submits; (b) allow this one
 job type to be re-queued at startup because a status check is idempotent. Recommend **(a)** here

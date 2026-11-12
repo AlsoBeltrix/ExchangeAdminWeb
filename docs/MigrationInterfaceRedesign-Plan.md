@@ -349,7 +349,7 @@ Remove. Owner request 2026-09-24; one combined file was explicitly rejected.
 R31a. **It cannot run on the circuit.** Each report is a `Get-MigrationUserStatistics` that
 can take twenty minutes or more, so fifty ticked mailboxes is potentially a whole day. It runs
 as a background job through the existing bulk-job machinery
-(`docs/BulkJobRunner-Plan.md`), not in a request handler, and the operator is told the
+(`docs/history/BulkJobRunner-Plan.md`), not in a request handler, and the operator is told the
 expected cost before it starts rather than watching a page that appears to do nothing.
 
 R31b. **Per-mailbox outcomes, and a partial result is still delivered.** R25 applies: three of

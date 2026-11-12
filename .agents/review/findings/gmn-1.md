@@ -7,7 +7,7 @@
 
 ## Evidence
 
-`docs/GroupMemberNesting-Plan.md` S1 closes the blind spot only inside
+`docs/history/GroupMemberNesting-Plan.md` S1 closes the blind spot only inside
 `ProtectedPrincipalService.CheckTransitiveGroupMembership` (`:690-774`).
 
 `GroupManagementService.CheckProtectedAsync` (`Services/GroupManagementService.cs:56-95`)
@@ -49,7 +49,7 @@ asserts the gate was consulted, not merely that the write failed.
 
 ## Files changed
 
-- `docs/GroupMemberNesting-Plan.md` — S5 gains an explicit resolve-then-check contract
+- `docs/history/GroupMemberNesting-Plan.md` — S5 gains an explicit resolve-then-check contract
 
 ## Guard proof
 

@@ -36,7 +36,7 @@ employee-ID save and the password write (`CloudPasswordReset.razor:551` before `
   `.agents/review/findings/cpr-9.md`, "The plan requires the whole derivation at the moment of reset") made the confirm
   re-read the account and re-derive the destination so a password is never mailed to the owner of an employee ID the
   account no longer carries. Reusing the preflight's search answers at the confirm would reintroduce cpr-9. Left as is.
-- The employee-ID plan (`docs/CloudPasswordResetEmployeeId-Plan.md` 4.7, 4.8) said the save's alert goes "immediately
+- The employee-ID plan (`docs/history/CloudPasswordResetEmployeeId-Plan.md` 4.7, 4.8) said the save's alert goes "immediately
   after" the save. It now goes after the password write; the page's doc comment says so. The plan is `Implemented`
   history and is not edited here.
 - The window is absolute, not kd-88's sliding window, for the rotation reason above.

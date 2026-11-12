@@ -4,14 +4,14 @@
 where the Constitution describes this app's reads as all auditing.
 **Status**: Open - logged, not approved
 **Branch**: -
-**Commit**: the commit that adds this record (S4 of `docs/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
+**Commit**: the commit that adds this record (S4 of `docs/history/CloudPasswordResetEmployeeId-Plan.md`, branch `feat/cpr-employee-id`)
 **Reviewer**: implementer (found while drafting the plan, section 14; recorded at its S4)
 
 ## Evidence
 
 At `714c4128`:
 
-- `docs/CloudPasswordReset-Plan.md` about line 630, "Audit and notification", lists the actions
+- `docs/history/CloudPasswordReset-Plan.md` about line 630, "Audit and notification", lists the actions
   "`CloudPasswordReset_Preview`, `CloudPasswordReset_Execute`, `CloudPasswordReset_Revealed` and
   `CloudPasswordReset_DeliveryFailed`".
 - No `.cs` or `.razor` file in the repo contains `CloudPasswordReset_Preview`. The page's `LookupAsync` - the preflight that

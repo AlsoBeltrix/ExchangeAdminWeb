@@ -6,7 +6,7 @@ medium or higher was independently re-verified by an adversarial agent that re-r
 cited code. 6 findings were refuted at that stage and are listed at the end. One further
 finding was refuted after the fact by the owner + direct code read (see Corrections).
 Verified against: commit 0021502, working tree clean.
-Remediation plan: docs/ProdReadiness-Plan.md
+Remediation plan: docs/history/ProdReadiness-Plan.md
 
 ## Corrections (post-review)
 
@@ -315,7 +315,7 @@ PermissionValidator and ProtectedPrincipalService both read module-config key 'E
 retired from both readers (`PermissionValidator`, `ProtectedPrincipalService`); exclusions
 now come only from the MailboxPermissions module config, so no principal can be blocked by
 an appsettings source the admin UI cannot see. See
-`docs/RetireExcludedUsersAppsettingsFallback-Plan.md`.
+`docs/history/RetireExcludedUsersAppsettingsFallback-Plan.md`.
 
 ### [catalog] Graph modules fall back to 'DelineaSecretId' for Graph app secrets, against the credential naming rule
 
@@ -487,11 +487,11 @@ The README (which AGENTS.md calls 'the full behavior reference') says the Confer
 
 ### [docs-drift] Three plan documents have no Status: header, so the repo's own plan-lifecycle rule cannot classify them; two describe work that is already implemented
 
-`docs/ADAttributeEditor-Plan.md:1`
+`docs/history/ADAttributeEditor-Plan.md:1`
 
-AGENTS.md authority item 8 says: 'Check the Status: header; only Approved or In progress plans represent current intent. Implemented/Superseded are history.' Grepping all docs/*-Plan.md headers shows four plans carry a Status header (all 'Implemented') but three carry none: ADAttributeEditor-Plan.md, AdminModuleModularization-Plan.md, and FutureModules-Plan.md. The first two describe work that demonstrably shipped — the AD Attribute Editor module exists (README.md:116 '### AD Attribute Editor (/ad-attribute-editor)' and a catalog entry) and the descriptor architecture the modularization plan proposes is the current architecture (Modules/AdminModuleDescriptor.cs, ModuleCatalog.cs with 21 modules). Without an Implemented/Superseded marker, the documented convention forces an agent to either treat finished plans as live intent or guess — exactly the cross-session ambiguity the convention exists to prevent. FutureModules-Plan.md is genuinely forward-looking but is equally unclassifiable.
+AGENTS.md authority item 8 says: 'Check the Status: header; only Approved or In progress plans represent current intent. Implemented/Superseded are history.' Grepping all docs/*-Plan.md headers shows four plans carry a Status header (all 'Implemented') but three carry none: history/ADAttributeEditor-Plan.md, history/AdminModuleModularization-Plan.md, and history/FutureModules-Plan.md. The first two describe work that demonstrably shipped — the AD Attribute Editor module exists (README.md:116 '### AD Attribute Editor (/ad-attribute-editor)' and a catalog entry) and the descriptor architecture the modularization plan proposes is the current architecture (Modules/AdminModuleDescriptor.cs, ModuleCatalog.cs with 21 modules). Without an Implemented/Superseded marker, the documented convention forces an agent to either treat finished plans as live intent or guess — exactly the cross-session ambiguity the convention exists to prevent. history/FutureModules-Plan.md is genuinely forward-looking but is equally unclassifiable.
 
-**Suggested fix:** Add Status headers: ADAttributeEditor-Plan.md and AdminModuleModularization-Plan.md as 'Implemented' (with version landed), FutureModules-Plan.md as whatever lifecycle state fits ('Approved' backlog or a new 'Roadmap' status documented in AGENTS.md).
+**Suggested fix:** Add Status headers: history/ADAttributeEditor-Plan.md and history/AdminModuleModularization-Plan.md as 'Implemented' (with version landed), history/FutureModules-Plan.md as whatever lifecycle state fits ('Approved' backlog or a new 'Roadmap' status documented in AGENTS.md).
 
 ### [docs-drift] README installation instructions point all users at ADI-specific deploy.ps1 and never mention the generic installer tools/Install-ExchangeAdminWeb.ps1
 

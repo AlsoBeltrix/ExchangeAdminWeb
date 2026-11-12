@@ -47,7 +47,7 @@ different stores feed the same handler:
 - **`section_access`** -- migrated to SIDs; a name there is an unconverted row and must not
   authorize (sid-1).
 - **`Security:AllowedGroups` / `Security:AdminGroups`** -- appsettings, never migrated, an
-  explicit **Non-Goal** of `docs/SectionAccessSidStorage-Plan.md`; a name there is the normal and
+  explicit **Non-Goal** of `docs/history/SectionAccessSidStorage-Plan.md`; a name there is the normal and
   only supported format.
 
 Applying one store's rule to the other is the defect. The plan even said the appsettings fallback

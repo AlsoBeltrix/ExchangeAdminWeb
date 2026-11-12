@@ -273,7 +273,7 @@ to work in that environment. fix this and find any other gaps that would leave t
 all. P0." Survey: `.agents/review/hybrid-gaps-survey.md` (13 gaps: 1 critical, 2 high, 6 medium, 4 low). Plan:
 `docs/HybridCompleteness-Plan.md`, Status Draft. NO code until the owner approves it. Three owner decisions are in
 its exec summary (who may trigger the on-premises half; on-premises Exchange is staying, superseding the decommission
-records at `docs/ProdReadiness-Plan.md:28-40` and the 2026-06-18 decisions entry; Out of Office on-premises). Once
+records at `docs/history/ProdReadiness-Plan.md:28-40` and the 2026-06-18 decisions entry; Out of Office on-premises). Once
 approved, slice 1 goes ahead of the remaining shared-pieces rows.
 
 ### 2026-11-11 - plan rows 3.7 and 3.8 merged (8acbc251): Graph client factory, credential builder; base 2.36.10
@@ -856,7 +856,7 @@ reasonable.
 
 ### 2026-11-06 - Verify plan Implemented (V1-V4 landed); back to the sweep
 
-**Master `fe3b86b8`** (merge of `fix/dov-v4`; worktree and branch gone). `docs/DirectoryObjectVerify-Plan.md` Implemented;
+**Master `fe3b86b8`** (merge of `fix/dov-v4`; worktree and branch gone). `docs/history/DirectoryObjectVerify-Plan.md` Implemented;
 section H lists the as-built departures. V4: `Services/ModuleConfigVerifyAdapter.cs` and `ModuleConfigVerifyActions.cs`
 verify the config pane's text settings one list entry at a time - Migration excluded groups through the module's own
 per-domain lookup (`MigrationService.TryResolveExcludedGroup`, throw preserved), the lockdown OU via
@@ -908,7 +908,7 @@ of 2026-11-03 is closed by this slice. Left for V4: the post-deploy "press Verif
 
 ### 2026-11-05 - Verify slice V1 landed (engine, ignore list, Protected Principals pane); V2 next
 
-**Master `77ad7fcd`** (merge of `fix/dov-v1`; worktree and branch gone). `docs/DirectoryObjectVerify-Plan.md` (Approved
+**Master `77ad7fcd`** (merge of `fix/dov-v1`; worktree and branch gone). `docs/history/DirectoryObjectVerify-Plan.md` (Approved
 2026-11-04) slice V1: `Services/DirectoryObjectVerifier.cs` with `IVerifyStoreAdapter` and the A1/A2 adapter (one operation,
 one warm session with the directory-read credential, catalog lookups in chunks of 50, forest check on every stored DN,
 unreadable never Verified or Missing); `verify_ignores` with compare-and-swap, read with the rules in one transaction, pruned
@@ -948,7 +948,7 @@ confirm application `User.Read.All`; host ACLs (item 12); then the supervisor's 
 
 ### 2026-11-03 - protected principals by identifier landed (S1-S5); one dev deploy owed when everything in flight is done
 
-**Master `2e80f488`** (superseded above for S2/S5: the passes are gone). `docs/ProtectedPrincipalIdentifiers-Plan.md` Implemented: protected users/groups by SID and OUs by
+**Master `2e80f488`** (superseded above for S2/S5: the passes are gone). `docs/history/ProtectedPrincipalIdentifiers-Plan.md` Implemented: protected users/groups by SID and OUs by
 objectGUID in their own kinds with companion legacy rows (S1); conversion pass at every start plus Resolve now and badges
 (S2); synced write targets bound by the on-premises SID Graph reports through the new Admin Settings field "Graph Directory
 Read Credential (Delinea Secret ID)", the aud-a2c GUID proof retired (S3); Conference Rooms runs no protected-principal
@@ -1101,7 +1101,7 @@ kd-44, kd-45, kd-46, kd-48..kd-51, kd-53, kd-54, kd-55, kd-56, cdt-55, cdt-56, a
 aud-a2ac.
 
 **Owner decisions the stream is blocked on** (none were answered; each is recorded in its finding):
-1. `kd-1` - Message Trace detail exports: the fix reverses D2 and D4 of `docs/MessageTraceDownloadLink-Plan.md`
+1. `kd-1` - Message Trace detail exports: the fix reverses D2 and D4 of `docs/history/MessageTraceDownloadLink-Plan.md`
    (no ownership check; a mailed link anyone can use). Keep it and supersede those rulings, or drop the one commit
    and close `kd-1` as by design. **`fix/kd-misc` cannot merge either way until this is answered.**
 2. `aud-a70` (6) - refuse every grant while the directory-read credential cannot be had. Agent recommends yes.
@@ -1170,7 +1170,7 @@ The deploy and the host:
 
 - The first dev deploy itself (`./tools/deploy-pipeline.ps1 -Dev`, elevated).
 - ConfigDbTool AC7: the plan-mode runs, `deploy-pipeline.ps1 -Prod -PlanOnly` among them
-  (`docs/ConfigDbToolInApp-Plan.md`, section 10).
+  (`docs/history/ConfigDbToolInApp-Plan.md`, section 10).
 - Remove the per-user `sqlite3.exe` (`aud-sqlite3-path`; the path is in `.agents/machines.md`).
 
 After the deploy:
@@ -1185,7 +1185,7 @@ Labelled live assumptions, each named in its record and proven only in productio
 - `aud-a23h`, `aud-a23n`, `aud-a23r`, `aud-a23j`, `aud-a23o`, `aud-a54`, `aud-a55`: Exchange
   not-found shapes and `Get-MigrationUser` status values.
 - `aud-a43`: no UPN claim under Negotiate.
-- `aud-a2ac`, `aud-a2ad` (Conference Rooms room-list lookup) and Recipient Lookup A4 (`docs/RecipientLookupAccuracy-Plan.md`): rest on the Exchange not-found recogniser that kd-89 restored (sweep item 2).
+- `aud-a2ac`, `aud-a2ad` (Conference Rooms room-list lookup) and Recipient Lookup A4 (`docs/history/RecipientLookupAccuracy-Plan.md`): rest on the Exchange not-found recogniser that kd-89 restored (sweep item 2).
 
 **Held LOW backlog:** released 2026-10-23 evening; see the REOPENED paragraph above. No index row reads "held by
 the 2026-10-23 stopping rule" any more.
@@ -1211,7 +1211,7 @@ and earlier). Each line names its owner; the derivations are in the archive.
 - **Emergency Disable's lockdown checkbox is a temporary escape hatch** until the stakeholder says
   what they want; then it goes away or becomes the settled default. The default lives in the one
   `LockdownDefaultArmed` constant (`.agents/decisions.md` 2026-10-05 and 2026-10-06;
-  `docs/EmergencyDisableLockdownOU-Plan.md`).
+  `docs/history/EmergencyDisableLockdownOU-Plan.md`).
 
 ### Engineering rules with no other home
 
@@ -1229,12 +1229,12 @@ and earlier). Each line names its owner; the derivations are in the archive.
 ### Live residue of archived streams
 
 - **Defender for Endpoint** (`docs/DefenderEndpointDevices-Plan.md`, S1-S7 implemented; the twenty
-  findings of `docs/Comms10kDefenderRemediation-Plan.md` closed). No live result is recorded for
+  findings of `docs/history/Comms10kDefenderRemediation-Plan.md` closed). No live result is recorded for
   its three environmental unknowns, each of which fails visibly: the forest read behind Site, the
   `SeenBy()` observer column, and whether an AD site is a physical locator at all (owner: it is
   not). The owner's 26,812-row export found Site the only location signal present for
   essentially every device; measure any proposed locator against that table (archived).
-- **Circuit lifetime leak** (`docs/CircuitLifetimeLeak-Plan.md`, Implemented). The fix was
+- **Circuit lifetime leak** (`docs/history/CircuitLifetimeLeak-Plan.md`, Implemented). The fix was
   codex-reviewed (`leak-1`, 2026-10-07; its recurrence guard repaired 2026-10-08). Unproven is
   that the leak is gone: that needs a worker with about 24 hours of uptime and one elevated shell
   (`.agents/machines.md`). `docs/ProductionMemory-Plan.md` is a Draft awaiting an owner go.
@@ -1276,8 +1276,8 @@ and earlier). Each line names its owner; the derivations are in the archive.
 - **Former "Known defects recorded only in this file":** promoted to `.agents/review/index.md` as `kd-1`..`kd-9`
   on 2026-10-23 evening (the DC "required audit event could not be generated" refusal is not a code defect and
   stays the owner's to chase; it is not a row).
-- **Implementation codereviews recorded as never dispatched:** `docs/ServiceHealth-Plan.md`,
-  `docs/GroupBulkActions-Plan.md` and `docs/AlphabeticalModuleOrdering-Plan.md`.
+- **Implementation codereviews recorded as never dispatched:** `docs/history/ServiceHealth-Plan.md`,
+  `docs/history/GroupBulkActions-Plan.md` and `docs/AlphabeticalModuleOrdering-Plan.md`.
 - **Coverage:** re-measure on green CI and ratchet per `.agents/review/coverage-floor.txt`;
   `PermissionValidator` still needs its own approved plan for the credential-carrying I/O seam.
 - **Module development platform** (`docs/ModuleDevelopmentPlatform-Plan.md`, Draft revision 2):
@@ -1299,7 +1299,7 @@ and earlier). Each line names its owner; the derivations are in the archive.
   and `RoleManagement.Read.Directory`, admin-consented; never another module's registration) and
   its Delinea record (`Tenant ID`, `Application ID`, `Client Secret`, no checkout workflow), enters
   that id as the module's `GraphDelineaSecretId`, then deploys, enables the module (it ships
-  disabled) and grants section access. `docs/CloudPasswordReset-Plan.md` owns the checklist; the
+  disabled) and grants section access. `docs/history/CloudPasswordReset-Plan.md` owns the checklist; the
   cases that matter most are two people sharing an employee ID and the cleared force-change case.
   Residuals: the survey exports' disposition (none is in the workspace, re-checked 2026-10-23),
   and survey registration `16866221-3e2b-4ea5-8aae-157b043b6d7c`, recorded as holding unnecessary
@@ -1329,9 +1329,9 @@ and earlier). Each line names its owner; the derivations are in the archive.
 - **SharedConfigDb record flags:** the decision says SQLite `data_version` / next read; the
   implementation uses the store's change token with a throttle. The additive-only rule has
   operative homes in the decision, guidance and test but not in the Constitution.
-  `docs/SharedConfigDb-Plan.md` section 9; no ruling inferred.
+  `docs/history/SharedConfigDb-Plan.md` section 9; no ruling inferred.
 - **Doc and plan status drift, re-verified 2026-10-23 as of `d881ea58`** (docs, outside a drift
-  sweep's reach; do not silently relabel; `docs/RepoAudit-Remediation-Plan.md` was relabelled
+  sweep's reach; do not silently relabel; `docs/history/RepoAudit-Remediation-Plan.md` was relabelled
   IMPLEMENTED 2026-10-23 by the stream and is no longer in drift):
   `docs/BlockedSendersLoadTiming-Plan.md` and `docs/Comms10kReplaceUx-Plan.md` read Approved and
   `docs/ConferenceRooms-OnPremRoomListAdd-Plan.md` Approved / In progress, with completion
@@ -1344,8 +1344,8 @@ and earlier). Each line names its owner; the derivations are in the archive.
   (`:125`) and `DeleteGroupAsync` (`:143`) call neither, and protection configuration cannot
   identify a cloud-only group. Re-verified 2026-10-23 as of `d881ea58`. The owner excluded this
   module from the on-prem target work; no work approved.
-- **Older questions:** `docs/MessageTraceNullRow-Plan.md` needs a live rerun (OQ-1, the upstream
-  null-row cause undiagnosed); `docs/ProtectedPrincipalResolution-Plan.md` keeps OQ-2, whether the
+- **Older questions:** `docs/history/MessageTraceNullRow-Plan.md` needs a live rerun (OQ-1, the upstream
+  null-row cause undiagnosed); `docs/history/ProtectedPrincipalResolution-Plan.md` keeps OQ-2, whether the
   reported cloud-only mailbox targets should stay reachable.
 - **Ops gaps:** ConferenceRooms' AD secret on prod was outstanding and has not been checked since;
   `deploy.ps1` still has no native `-PlanOnly` (Architectural Invariant 4), and the pipeline's dry

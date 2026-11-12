@@ -56,7 +56,7 @@ The settings that hold a directory object as text - Migration `ExcludedADGroups`
 `LockdownOuDn` (`OU`), AD Attribute Editor `DefaultSearchBase` (`SearchBase`, `;`), BitLocker Recovery
 `ActiveDirectorySearchBase` (`SearchBase`) and the eight Conference Rooms group settings (`RecipientGroup`) - are checked by
 the config pane's **Verify**, each by the rule its module applies (`Services/ModuleConfigVerifyAdapter.cs`,
-`docs/DirectoryObjectVerify-Plan.md` A5-A8, C.3). A new setting of that kind is added to the adapter's `Settings` with its
+`docs/history/DirectoryObjectVerify-Plan.md` A5-A8, C.3). A new setting of that kind is added to the adapter's `Settings` with its
 module's own lookup rule.
 
 ### Category And Ordering

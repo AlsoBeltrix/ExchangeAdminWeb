@@ -13,7 +13,7 @@ H3 and every module slice). Docs-only changes bump nothing. Section 5.3.
 Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. The Constitution does not
 require a written plan for UI text; this one exists because the owner asked for pre-planning, and
 because it changes the module contract (two records every module declares) and the shared layout.
-Builds on: `docs/CloudPasswordResetEmployeeId-Plan.md` (Implemented 2026-10-28), whose two settings
+Builds on: `docs/history/CloudPasswordResetEmployeeId-Plan.md` (Implemented 2026-10-28), whose two settings
 are the worked example.
 
 > Superseding note: `ClickGateRegistry` is now keyed by page and control identity, not by line number, and
@@ -93,7 +93,7 @@ Owner, 2026-10-28:
 > necessary and on the settings pages, etc. that's next after the current changes are in prod, so
 > start the pre-planning with an agent.
 
-"This" is the Cloud Password Reset setting of `docs/CloudPasswordResetEmployeeId-Plan.md` 4.3: the
+"This" is the Cloud Password Reset setting of `docs/history/CloudPasswordResetEmployeeId-Plan.md` 4.3: the
 owner name endings (`OwnerNameEndings`, shipped with the label "Cloud admin account name endings")
 and its switch (`FillMissingEmployeeId`, "Fill in a missing employee ID"). Both landed during this
 draft (`683a8ce7`).
@@ -137,7 +137,7 @@ help text". Note 2 withdraws coverage tripwires. Settings get help by constructi
 - **No clutter** (2026-09-25, `.agents/decisions.md:945-953`): help text may not be added by
   "ruining the UI", context must not be dumped into UI elements, and a control that appears once
   may carry the shared fact in one line and no more.
-- **Rows** (`docs/RiskyUsersCompleteResults-Plan.md:509`, 2026-09-24): a control repeated on every
+- **Rows** (`docs/history/RiskyUsersCompleteResults-Plan.md:509`, 2026-09-24): a control repeated on every
   row carries only what differs. **Consequences** (same plan, AC12 at `:768`): the consequence of a
   chosen action is visible without hovering at the confirmation step; "a tooltip alone does not
   satisfy this". **Today's hover text** (same plan, `:151-155`): a `title` attribute "does not
@@ -512,7 +512,7 @@ report, run on request. No test, gate or validator rule reads it.
 
 ## 4. Worked example: Cloud Password Reset
 
-Read at `1464aa7f`, after `docs/CloudPasswordResetEmployeeId-Plan.md` merged (`683a8ce7`). Setting
+Read at `1464aa7f`, after `docs/history/CloudPasswordResetEmployeeId-Plan.md` merged (`683a8ce7`). Setting
 labels render from the catalog through `{Setting:Key}`, so a later rename follows. The deployment's
 own endings, recorded in that plan's section 1 from its source script, never appear in help text;
 the example is invented.
@@ -718,7 +718,7 @@ A few tips only, grouped two or three to a slice:
 country examples in documentation ranges). 13. Self-Service Groups. 14. M365 Group Management.
 15. Comms-10k. 16. DHCP Authorization. 17. BitLocker Recovery. 18. AD Attribute Editor (its "Reset"
 button is not the shared term). 19. Defender for Endpoint Devices. 20. Risky Users. 21. True Last
-Logon. 22. Recipient Lookup, after `docs/RecipientLookupAccuracy-Plan.md` lands (5.5).
+Logon. 22. Recipient Lookup, after `docs/history/RecipientLookupAccuracy-Plan.md` lands (5.5).
 
 None recommended - the derived help is enough:
 
@@ -734,7 +734,7 @@ if a line is added on a converted page (3.8).
 
 - Shared help components and the Module Configuration rendering are shared infrastructure: H1 bumps
   the base app minor version (a new shared capability, the `2.34.0` precedent of
-  `docs/ConfigDbToolInApp-Plan.md`), H2 the patch.
+  `docs/history/ConfigDbToolInApp-Plan.md`), H2 the patch.
 - Help text is a module change: a patch bump of that module's `Version` in `ModuleCatalog`, with a
   version-comment line, in the slice that adds its help (H2 for Admin Settings and Exchange Online,
   H3 for Cloud Password Reset, every module slice).
@@ -771,7 +771,7 @@ descriptions, optional `Help`) and setting help on Module Config pages. Its chec
 
 ### 5.5 Other plans this meets
 
-- **`docs/CloudPasswordResetEmployeeId-Plan.md`** (Implemented 2026-10-28): H3 explains what it
+- **`docs/history/CloudPasswordResetEmployeeId-Plan.md`** (Implemented 2026-10-28): H3 explains what it
   shipped; its manual live checks (its section 13) are unaffected.
 - **`docs/VerbositySweep-Plan.md`** (approved, not started): the same pages and the same kind of
   text. Help follows its shape rule. A page's help slice runs after that page's sweep slice, or the
@@ -781,10 +781,10 @@ descriptions, optional `Help`) and setting help on Module Config pages. Its chec
 - **`docs/ClickGatingAudit-Plan.md` tiers 2-4** (approved, not started): Module Configuration, Admin
   Settings and Exchange Online are tier 2 and not yet converted, so H2 before their conversion costs
   no re-anchoring; after it, H2 keeps line counts or re-anchors.
-- **`docs/RecipientLookupAccuracy-Plan.md`** (approved 2026-10-28): the owner ruled the field list
+- **`docs/history/RecipientLookupAccuracy-Plan.md`** (approved 2026-10-28): the owner ruled the field list
   goes "in the record and the README". Recipient Lookup's tips (item 22) explain the fields from the
   page's own definitions and leave the README copy as ruled.
-- **`docs/CancellationDepth-Plan.md`** (approved 2026-10-28): no conflict. Once its truthful leave
+- **`docs/history/CancellationDepth-Plan.md`** (approved 2026-10-28): no conflict. Once its truthful leave
   prompt lands, a shared term quoting its three cases by reference is follow-up F5.
 - **`docs/ModuleDevelopmentPlatform-Plan.md`** (draft): compatible; help lives on the descriptor.
 
@@ -815,7 +815,7 @@ it out; section 3.6's report is the only coverage view.
 
 **Mutation convention** (`AGENTS.md`, "Prove new tests bite"): each new guard is shown to fail
 against a deliberate break of the code it guards, then the break is reverted byte-exact (`git diff`
-clean) and the full suite re-run. Recorded per slice, as `docs/CloudPasswordResetEmployeeId-Plan.md`
+clean) and the full suite re-run. Recorded per slice, as `docs/history/CloudPasswordResetEmployeeId-Plan.md`
 section 9 records its rows:
 
 | Mutant | Break | Must fail |
@@ -928,7 +928,7 @@ of that range and a tips-only slice near the bottom. These are estimates, not me
 - **F3** Count Help-panel opens in usage telemetry, to see which pages need better help.
 - **F4** Turn explanatory `title` tooltips (79 on 15 pages) into keyboard- and touch-reachable tips,
   page by page.
-- **F5** After `docs/CancellationDepth-Plan.md` lands, a shared term for leaving a page while work
+- **F5** After `docs/history/CancellationDepth-Plan.md` lands, a shared term for leaving a page while work
   runs, quoting its prompt's three cases by reference.
 - **F6** A scripted coverage report, if the search command is not enough.
 - Side findings, outside this plan: Service Health renders `bi` icon classes

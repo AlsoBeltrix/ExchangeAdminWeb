@@ -298,7 +298,7 @@ A recycle or redeploy resets this clock. Take the reading before the next one.
 **Owner decision, 2026-10-09: acceptance testing happens in production.** Extended and rehomed
 2026-10-12 - the decision now lives in `.agents/decisions.md`, which is its correct home; this
 file keeps only the pointer. The dev manual pass in `docs/ProgressCoverage-Plan.md` and
-`docs/MigrationRemoveCompleted-Plan.md` was deliberately skipped, not forgotten.
+`docs/history/MigrationRemoveCompleted-Plan.md` was deliberately skipped, not forgotten.
 - **2026-11-12:** plain `codex` (Portkey) verified working again by the owner and by two dispatches (codex-cli
   `0.167.0`; same incantation as the 2026-11-09 entry; the `Failed to refresh token` lines are still noise). It is
   the code-review harness again (owner: "if that works, use it for codereviews").

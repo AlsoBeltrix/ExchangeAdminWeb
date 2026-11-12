@@ -7,7 +7,7 @@
 
 ## Evidence
 
-- `docs/IntuneDeviceManagement-Plan.md`, Out of scope: "This module sends **no body**, which is
+- `docs/history/IntuneDeviceManagement-Plan.md`, Out of scope: "This module sends **no body**, which is
   a full factory reset."
 - Microsoft Learn, wipe action, v1.0 (read 2026-08-14): "In the request body, supply JSON
   representation of the parameters", followed by a table of `keepEnrollmentData`,
@@ -54,7 +54,7 @@ does with the explicit body.
 
 ## Files changed
 
-- `docs/IntuneDeviceManagement-Plan.md` - Out of scope entry rewritten; S4 specifies the body;
+- `docs/history/IntuneDeviceManagement-Plan.md` - Out of scope entry rewritten; S4 specifies the body;
   the verified-API table annotated to distinguish retire (no body) from wipe (body); test plan
   gains the body assertion; AC16 added.
 

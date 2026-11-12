@@ -34,7 +34,7 @@ Check migration eligibility and create move batches between Exchange Online and 
   none passes, with a warning); enter the group's SID or objectGUID to name one. A check that cannot be completed is
   Undetermined, never Eligible; in a bulk file a failed read is read once and repeated for each row, which says so. The
   check runs in a warm directory session and logs its time (sweep-c item 14)
-- **Verify** on the module's Module Configuration pane (docs/DirectoryObjectVerify-Plan.md A5, slice V4) checks each
+- **Verify** on the module's Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A5, slice V4) checks each
   comma entry of Excluded AD Groups exactly as the eligibility check resolves it - `Get-ADGroup -Identity` in each domain of
   the forest, the lookup both share: **verified** (one group), **missing** (no domain holds it - the check could not be
   completed for anyone while it is set), **several objects** (groups in several domains; the check excludes the members of
@@ -90,7 +90,7 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
 
 Look up any recipient - by its address, another of its addresses, its alias or its name - and see what it is, where its
 mailbox is, and that mailbox's size, quotas, archive and settings. Read-only; every lookup is written to the audit log.
-The exact field list per recipient kind, with each value's source, is in `docs/RecipientLookupAccuracy-Plan.md`,
+The exact field list per recipient kind, with each value's source, is in `docs/history/RecipientLookupAccuracy-Plan.md`,
 "Displayed fields per recipient kind".
 
 - **What it is.** Recipient Type names the recipient in plain words - "Mailbox", "Shared mailbox", "Room mailbox",
@@ -252,9 +252,9 @@ Each module has its own config page (linked in the sidebar) with:
   app's `db convert-identifiers` command (run by hand before the deploy - see Troubleshooting) looks each such name up
   once (`DOMAIN\name` in that domain, a bare name across the forest, matched on sAMAccountName, common name, name or
   display name, groups only) and replaces it with the SID of the one group it names, which grants from then on; it
-  refuses, writing nothing, while any name matches no group or several (`docs/ProtectedPrincipalIdentifiers-Plan.md` K).
+  refuses, writing nothing, while any name matches no group or several (`docs/history/ProtectedPrincipalIdentifiers-Plan.md` K).
 
-**Verify** (docs/DirectoryObjectVerify-Plan.md, slice V3). The **Section Access** tab (the module's access groups and its
+**Verify** (docs/history/DirectoryObjectVerify-Plan.md, slice V3). The **Section Access** tab (the module's access groups and its
 *Protected principal servicing* groups) and the **Module Admins** tab each have a Verify button, for global admins only. The
 page asks the directory nothing when it opens; pressing Verify asks Active Directory about every group stored on that tab -
 by SID at the global catalog, read with the Directory Read Credential - and marks each: **verified**; **missing** (the
@@ -339,7 +339,7 @@ tactical account; resetting a Global Administrator is the module's normal operat
   passwords sees it once, as before; nothing is saved. A save Entra refuses, or does not answer,
   never stops the reset, and the administrators are told the number was not saved. The endings are
   the deployment's to type in; the module ships with none. Detail:
-  `docs/CloudPasswordResetEmployeeId-Plan.md`.
+  `docs/history/CloudPasswordResetEmployeeId-Plan.md`.
 - Refuses, with its reason audited, when the account is synced or a guest, when the employee ID is
   missing (and not filled in) or matches nobody, when it matches **more than one** person, when the
   owner has no mailbox, or when the directory could not be searched. None falls back to another
@@ -496,7 +496,7 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   `config/ad-editable-attributes.json` is imported once and archived; one the import refuses is
   left in place and named, with its reason, on the Module Configuration page
 - Optional search base boundary restrictions (`DefaultSearchBase`, semicolon-separated; empty means no boundary). On the
-  Module Configuration pane the field offers the OU browser, and **Verify** (docs/DirectoryObjectVerify-Plan.md A7, slice V4)
+  Module Configuration pane the field offers the OU browser, and **Verify** (docs/history/DirectoryObjectVerify-Plan.md A7, slice V4)
   reads each entry at its DN in its own domain: an OU, a container or a domain root is **verified**, nothing there is
   **missing**. **Remove now** takes that one semicolon entry out and keeps the others; removing the last one asks for a
   confirmation, because no search-base boundary will remain: the editor may then search the whole directory
@@ -538,7 +538,7 @@ Room mailbox metadata configuration and booking policy management.
 - CSV bulk upload for multi-room setup
 - Room list management (add/remove rooms from room lists)
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
-  **Verify** on the Module Configuration pane (docs/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
+  **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is
   **missing**, any other kind of recipient is **wrong type** (a check Verify adds: the module passes the address on as it
   is), any other failure **could not verify**. Verify only reads, and adds no protected-principal check
@@ -566,7 +566,7 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result, that the security team
   is not notified; the administrators are
 - **Lockdown OU** (`LockdownOuDn`, optional): the OU a disabled account is moved into, where delegation does not allow routine re-enablement; blank makes the step unavailable.
-  The field offers the OU browser. **Verify** on the Module Configuration pane (docs/DirectoryObjectVerify-Plan.md A6,
+  The field offers the OU browser. **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A6,
   slice V4) checks it as the step does, with `Get-ADOrganizationalUnit`: an OU is **verified**; nothing there, or a
   container that is not an OU, is **missing**, because the step refuses both. Verify reads with the Directory Read
   Credential, so it proves the OU exists, not that this module's own account can reach it
@@ -728,7 +728,7 @@ Disabled by default and fail-closed, because a recovery key decrypts a whole dis
   that can read `msFVE-RecoveryPassword`, plus the ActiveDirectory PowerShell
   module on the web server
 - **Active Directory Search Base** (optional): one DN that live searches start at; the field offers the OU browser.
-  **Verify** on the Module Configuration pane (docs/DirectoryObjectVerify-Plan.md A7, slice V4) reads it at its DN in its
+  **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A7, slice V4) reads it at its DN in its
   own domain: any object there - an OU, a container or a domain root - is **verified**, nothing is **missing**. Verify reads
   with the Directory Read Credential, so it proves the object exists, not that this module's own account, against its
   configured server, can reach it
@@ -1400,7 +1400,7 @@ its identifier row (see Troubleshooting), and **Verify** below offers the same c
 entry stored as a SID is compared by that SID. A protected group whose SID no group carries any more, or whose read fails,
 also refuses every check that finds no other match, and the refusal names the entry.
 
-**Verify** (the button at the top of the pane; docs/DirectoryObjectVerify-Plan.md, slice V1). The page asks the directory
+**Verify** (the button at the top of the pane; docs/history/DirectoryObjectVerify-Plan.md, slice V1). The page asks the directory
 nothing when it opens; pressing Verify asks Active Directory about every stored user, group, OU and group target, read
 with the Directory Read Credential in one session (batched global-catalog reads by SID and object GUID), and marks each
 entry: **verified**; **missing** (the directory answered and holds no such object); **name changed** (the object's current
@@ -1417,7 +1417,7 @@ since refuses: "run Verify again"), re-authorized at the click and audited under
 names - an OU protects the groups and accounts beneath it by its object GUID, in a group write-target check too), **Convert** (one entry, as `db convert-identifiers` would), **Replace...** (pick the object it should
 name; checked as an Add is), **Remove now** (the entry, its companion and any ignore of it), and **Ignore** (keep the entry
 and stop the finding being reported until what Verify sees changes; never offered for an entry not converted or one that
-could not be verified). One ignore changes a protection check (slice V2, docs/DirectoryObjectVerify-Plan.md B.4): a
+could not be verified). One ignore changes a protection check (slice V2, docs/history/DirectoryObjectVerify-Plan.md B.4): a
 protected group ignored as **missing** stops refusing writes while the directory confirms it is gone. The check still
 looks the group up on every write; a group restored with the same SID is found and protects again at once, and the
 ignore then shows as no longer matching on the next Verify; a lookup that fails or a domain that cannot be read still

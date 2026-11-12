@@ -13,7 +13,7 @@ the subject.
 classified as a security-response surface", and states that the classification "is a
 deployment classification, not an automatic property of touching directory data".
 
-`docs/RiskyUsersModule-Plan.md` D2 argued, correctly, that this module meets that clause
+`docs/history/RiskyUsersModule-Plan.md` D2 argued, correctly, that this module meets that clause
 on its face -- "it is the first module in the repo that meets the clause on its face".
 It then instructed audit-only implementation with no `EmailService` on the read path, and
 listed D2 under `## Open questions` as "Blocks nothing".
@@ -57,7 +57,7 @@ for a classification. What is not permitted is shipping with no ruling at all.
 
 ## Files changed
 
-- `docs/RiskyUsersModule-Plan.md` -- `Status:` line, D2 section, AC17, manual check 7,
+- `docs/history/RiskyUsersModule-Plan.md` -- `Status:` line, D2 section, AC17, manual check 7,
   `## Open questions` entry
 
 ## Guard proof

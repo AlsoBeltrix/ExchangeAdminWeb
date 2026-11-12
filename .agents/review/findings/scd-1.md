@@ -11,7 +11,7 @@ from `git log -1 -- .agents/review/findings/scd-1.md`.
 
 ## Evidence
 
-`docs/SharedConfigDb-Plan.md` at `8bb46a4`: AC1 resolved the path with no existence
+`docs/history/SharedConfigDb-Plan.md` at `8bb46a4`: AC1 resolved the path with no existence
 requirement; section 4 row "Shared file unreachable at startup" said the factory
 "creates the directory"; the backup row said an absent DB "returns null and the caller
 warns, as today". `Services/Storage/SqliteConnectionFactory.cs:24-26` creates the
@@ -44,7 +44,7 @@ section 1 settled item, AC1/AC6/AC7/AC9, three section 4 rows, three tests.
 
 ## Files changed
 
-- `docs/SharedConfigDb-Plan.md` - section 1, AC1, AC6, AC7, AC9, section 4, section 6
+- `docs/history/SharedConfigDb-Plan.md` - section 1, AC1, AC6, AC7, AC9, section 4, section 6
   (S1 sketch, S3 sketch), section 8, section 10.
 
 ## Guard proof

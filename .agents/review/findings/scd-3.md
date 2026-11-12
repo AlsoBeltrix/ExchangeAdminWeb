@@ -10,7 +10,7 @@ from `git log -1 -- .agents/review/findings/scd-3.md`.
 
 ## Evidence
 
-`docs/SharedConfigDb-Plan.md` at `8bb46a4`, section 6 S1: `RequiredTables` "derived
+`docs/history/SharedConfigDb-Plan.md` at `8bb46a4`, section 6 S1: `RequiredTables` "derived
 by ... regexes `CREATE TABLE` names". `Services/Storage/ConfigStoreMigrator.cs:139-141`:
 v6 is `ALTER TABLE section_access ADD COLUMN group_display_name TEXT;`, creating no
 table. `Services/Storage/SectionAccessRepository.cs:141, :165, :239` read and write
@@ -36,7 +36,7 @@ second test drops the v6 column from a "newer" database and expects the named re
 
 ## Files changed
 
-- `docs/SharedConfigDb-Plan.md` - section 1, AC2, section 4, section 6 (S1 sketch),
+- `docs/history/SharedConfigDb-Plan.md` - section 1, AC2, section 4, section 6 (S1 sketch),
   section 8, section 10.
 
 ## Guard proof

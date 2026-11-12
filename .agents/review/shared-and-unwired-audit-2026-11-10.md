@@ -65,7 +65,7 @@ the whole-word count of hits in `ExchangeAdminWeb.Tests`.
 | 37 | `ADAttributeEditor.razor:11` `@inject OperationTraceService OperationTrace` | 75579543 2026-05-29 | `OperationTrace` occurs once in the file | Never used | REMOVE |
 | 38 | `AdminEventLog.razor:9` `@inject IConfiguration Config` | f00a1a64 2026-05-15 | `Config` occurs once in the file | Never used | REMOVE |
 | 39 | `Home.razor:8-9` `@inject IAuthorizationService AuthorizationService`, `@inject NavigationManager Navigation` | 7fa4dc96 2026-05-04 | Each occurs once in the file | Never used | REMOVE |
-| 40 | Legacy appsettings fallbacks with no sample entry and no README line: `Migration:HybridEndpoint`, `:CloudTargetDeliveryDomain`, `:OnPremTargetDeliveryDomain`, `:CloudQuotaGB`, `:ExcludedADGroups`, `:OnPremTargetDatabases` (`MigrationService.cs:24-47`, read only when no Migration module config exists); `Security:PreventSelfGrant` (`PermissionValidator.cs:162`); `Security:ProtectedPrincipalDirectoryReadSecretId` (`ProtectedPrincipalService.cs:1830`) | 2026-05 | `appsettings.json.sample` has none of them; `grep -c` in README.md = 0 for each | cde84d9a 2026-05-22 removed them from the README and generated config but kept the reads. `docs/RetireExcludedUsersAppsettingsFallback-Plan.md` (Implemented) retired the sibling fallback the same way | REMOVE, through a retirement like that plan's. Not verified: whether any deployment still relies on them |
+| 40 | Legacy appsettings fallbacks with no sample entry and no README line: `Migration:HybridEndpoint`, `:CloudTargetDeliveryDomain`, `:OnPremTargetDeliveryDomain`, `:CloudQuotaGB`, `:ExcludedADGroups`, `:OnPremTargetDatabases` (`MigrationService.cs:24-47`, read only when no Migration module config exists); `Security:PreventSelfGrant` (`PermissionValidator.cs:162`); `Security:ProtectedPrincipalDirectoryReadSecretId` (`ProtectedPrincipalService.cs:1830`) | 2026-05 | `appsettings.json.sample` has none of them; `grep -c` in README.md = 0 for each | cde84d9a 2026-05-22 removed them from the README and generated config but kept the reads. `docs/history/RetireExcludedUsersAppsettingsFallback-Plan.md` (Implemented) retired the sibling fallback the same way | REMOVE, through a retirement like that plan's. Not verified: whether any deployment still relies on them |
 | 41 | `deploy.ps1:31` parameter `-HybridEndpoint` (default `"hybrid1"`) | 385a4ef4 2026-05-12 | The PS AST shows its only variable reference is the declaration | cde84d9a 2026-05-22 removed its only use (`HybridEndpoint = $HybridEndpoint` in the generated config) and kept the parameter | REMOVE. Also listed as a live bug: it is accepted and silently ignored |
 | 42 | Unread function parameters: `Prompt-Value -Name` (`deploy.ps1:126`), `Read-Value -Name` (`tools/Install-ExchangeAdminWeb.ps1:149`) | 2026-05 | PS AST: the body never reads `$Name` | Callers pass it; the body ignores it | REMOVE |
 | 43 | `ModulePermission.Name` (`Modules/ModulePermission.cs:32`) | 2026-05-20 | No production read of a permission's `.Name` (`git grep "MainPermission\.Name\|gp\.Name"` finds nothing). Read only by `ModuleCatalogTests.cs:96-98` | Its own doc (:9-14) says it "is NOT a label" and that `DisplayName` is shown instead | REMOVE. Low value: it is a positional argument in every permission declaration |
@@ -90,7 +90,7 @@ From each plan's `Status:` line:
 - `docs/AdminUIRedesign-Plan.md`: In progress; slices 4-5 remain.
 - `docs/MessageTracePermissionSplit-Plan.md`: approved and in progress.
 - `docs/TrueLastLogon-Plan.md`: "NOT DONE - the mandatory live check has not been run".
-- `docs/MigrationRemoveCompleted-Plan.md`: "manual acceptance OUTSTANDING".
+- `docs/history/MigrationRemoveCompleted-Plan.md`: "manual acceptance OUTSTANDING".
 - `docs/TacticalAdminAccounts-Plan.md` and `docs/TestSuiteRemediation-Plan.md`: In progress.
 - `docs/BlockedSendersLoadTiming-Plan.md`, `docs/Comms10kReplaceUx-Plan.md`, `docs/ConferenceRooms-OnPremRoomListAdd-Plan.md`: completion unverified
   (already in `.agents/state.md:871-877`).
@@ -201,7 +201,7 @@ used everywhere, which is good. Everything around it is copied:
 
 ### B4 (high) - Authorization of a queued job when it runs
 
-- **The contract.** `docs/BulkJobRunner-Plan.md:289-303` and `:347-349`: a job carries a claims snapshot taken at submit and is
+- **The contract.** `docs/history/BulkJobRunner-Plan.md:289-303` and `:347-349`: a job carries a claims snapshot taken at submit and is
   re-checked per row; disabled modules fail closed.
   - `Comms10kReplaceProcessor.cs:221-229` and `ConferenceRoomBulkProcessor.cs:98` and `:125` do this.
   - `MessageTraceDetailJobProcessor.cs` and `MigrationReportExportProcessor.cs` do neither. Grepping them for

@@ -35,7 +35,7 @@ and keeps only a name, falling back to the **display** name. Owner, 2026-10-19: 
 though the GUI resolves groups on entry, it's still storing the arbitrary display name? yes,
 fix that."*
 
-**This is a store that `docs/SectionAccessSidStorage-Plan.md` already solved and simply
+**This is a store that `docs/history/SectionAccessSidStorage-Plan.md` already solved and simply
 missed.** `section_access` stores SIDs, compares exactly, and filters unmigrated rows out.
 `module_admins` was left on names. The fix is to apply the existing model, not to invent one.
 

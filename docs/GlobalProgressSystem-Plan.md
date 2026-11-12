@@ -135,7 +135,7 @@ a spinner inside `OnInitializedAsync` **can never paint on first navigation**. T
 Blazor enhanced navigation, so the previous page stays fully rendered and interactive for the
 whole load. The operator sees no change at all and clicks again.
 
-This is already diagnosed in `docs/ServiceHealthLoadFeedback-Plan.md:44-66`, which fixed it on
+This is already diagnosed in `docs/history/ServiceHealthLoadFeedback-Plan.md:44-66`, which fixed it on
 five pages by deferring the load to `OnAfterRenderAsync` behind a `loadStarted` one-shot guard -
 `AdminSettings`, `BlockedSenders`, `DefenderEndpointDevices`, `MessageTrace`, `ServiceHealth`.
 That plan explicitly declared the sweep out of scope (`:98-100`). **The other 31 pages load in
@@ -337,7 +337,7 @@ A single component rendered by `Components/Layout/MainLayout.razor` as the **las
 height chain in `MainLayout.razor.css` keeps working unchanged: `article` stays `flex: 1` and
 simply gets shorter. It must never be `position: fixed` or `absolute` - floating over the
 bottom of every page is exactly the defect queue item 22 fixed
-(`docs/AppLayoutAndScrolling-Plan.md`). Guarded by
+(`docs/history/AppLayoutAndScrolling-Plan.md`). Guarded by
 `GlobalProgressWiringTests.TheStatusFrameIsTheLastRowInsideMainAndNotAnOverlay`.
 
 **The frame is server-rendered, which makes it self-diagnosing.** Because the idle state comes

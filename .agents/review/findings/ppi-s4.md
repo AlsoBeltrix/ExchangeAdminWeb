@@ -3,7 +3,7 @@
 **Severity**: HIGH - `ConferenceRoomProtectionGate` ran the protected-principal check, and the servicer grant, on every room
 mailbox Conference Rooms wrote, against the owner's ruling of 2026-11-03 (`.agents/decisions.md`, "Conference Rooms runs no
 protected-principal check at all"): "protected principals does not apply to conference rooms." A room the rules named was
-refused, and a bulk row - which has no operator - could never be serviced. Plan `docs/ProtectedPrincipalIdentifiers-Plan.md`
+refused, and a bulk row - which has no operator - could never be serviced. Plan `docs/history/ProtectedPrincipalIdentifiers-Plan.md`
 (Approved 2026-11-03), sections D.2, D.3, H, slice S4.
 **Status**: Fixed on branch; awaiting review
 **Branch**: `fix/ppi-s4` (worktree `D:\source\ExchangeAdminWeb-wt\ppi-s4`, from master `3b7a946e`)

@@ -21,7 +21,7 @@ Two states out of three. A property that is ABSENT from the response, or present
 unexpected kind, produced `false`, and the refusal below it only fires on `true`. The target was
 then returned with `CloudOnly: true`.
 
-`docs/CloudPasswordReset-Plan.md`, "The synced-account rule": *"absent a definite
+`docs/history/CloudPasswordReset-Plan.md`, "The synced-account rule": *"absent a definite
 `onPremisesSyncEnabled: false`, the target is refused. An unreadable or missing property is a
 refusal, never an assumption of cloud-only (Known Failure Class 3)."* AC1 says the same.
 
@@ -53,7 +53,7 @@ permissive answer - is what the three states implement.
 - `Services/CloudPasswordResetService.cs` - `ClassifySyncState`, the `SyncState` enum, and the
   Unknown refusal branch.
 - `ExchangeAdminWeb.Tests/CloudPasswordResetDestinationTests.cs` - `CloudPasswordResetSyncStateTests`.
-- `docs/CloudPasswordReset-Plan.md` - the synced-account rule and AC1, corrected against the API.
+- `docs/history/CloudPasswordReset-Plan.md` - the synced-account rule and AC1, corrected against the API.
 
 ## Guard proof
 

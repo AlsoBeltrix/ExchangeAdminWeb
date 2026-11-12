@@ -7,7 +7,7 @@
 
 ## Evidence
 
-`docs/GroupMemberNesting-Plan.md` S5 specifies
+`docs/history/GroupMemberNesting-Plan.md` S5 specifies
 `ADIdentityAutocomplete ObjectKind="Any" ReturnValueKind="SAM"`.
 
 `Components/Shared/ADIdentityAutocomplete.razor:173` returns only `SamAccountName` for
@@ -49,7 +49,7 @@ group, since no test can reach a live global catalog.
 
 ## Files changed
 
-- `docs/GroupMemberNesting-Plan.md` — picker carries DN via `OnResultSelected`; typed
+- `docs/history/GroupMemberNesting-Plan.md` — picker carries DN via `OnResultSelected`; typed
   free-form input keeps an exact class-aware resolver with ambiguity refusal
 
 ## Guard proof

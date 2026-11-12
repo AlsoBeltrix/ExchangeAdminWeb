@@ -7,7 +7,7 @@ reach the write, or turns group removal into a one-click action.
 **Commit**: `d2b2a6e`
 
 Reviewer-raised (generation pass over `695e73f..3f2ab21`, S3+S4 of
-`docs/GroupMemberNesting-Plan.md`).
+`docs/history/GroupMemberNesting-Plan.md`).
 
 ## Evidence
 `ExchangeAdminWeb.Tests/GroupMemberNestingProtectionTests.cs` - the S4 tripwires searched the

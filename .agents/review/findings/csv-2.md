@@ -10,7 +10,7 @@ from `git log -1 -- .agents/review/findings/csv-2.md`.
 
 ## Evidence
 
-`docs/ModuleCsvExport-Plan.md` (pre-fix, at `533c1fe`), S1: "No version bump yet
+`docs/history/ModuleCsvExport-Plan.md` (pre-fix, at `533c1fe`), S1: "No version bump yet
 (nothing ships a behavior change until a consumer exists; the base bump lands in
 S7)". `docs/ProjectConstitution.md` Deployment And Versioning: "Shared
 infrastructure changes bump the base app version" - the rule binds to the change,
@@ -35,7 +35,7 @@ README-only; AC6 states the bump ships with the change.
 
 ## Files changed
 
-- `docs/ModuleCsvExport-Plan.md` - AC6, S1, S7, Review log.
+- `docs/history/ModuleCsvExport-Plan.md` - AC6, S1, S7, Review log.
 
 ## Guard proof
 
