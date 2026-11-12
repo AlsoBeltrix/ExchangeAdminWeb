@@ -8,6 +8,18 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - plan rows 3.11 and 3.13 merged (903adf6a): catalog defaults, one OData literal; base 2.37.1
+
+On master, not pushed, not deployed. 3.11: 15 reads take their fallback from `ModuleCatalog.DefaultValue/Int/Bool`
+(same values as before); not moved: `TicketValidationService` and the two Conference Rooms mail tips, which
+differ from the catalog. FINDING, unfixed: a stored blank Conference Rooms mail tip reads as blank though the field
+help says blank uses the built-in text. 3.13: Defender and Intune share `ODataLiteral.String` (request strings
+pinned whole); the four whole-filter escapers and all nine Graph user lookups differ and stay
+(`.agents/review/graph-lookup-survey.md`, with the weaker builders listed, unfixed). Row 3.11 alone adds more
+app lines than it deletes (+62/-43). 9383 xUnit, 19 warnings, format/diff-check/ASCII clean; Pester not run.
+Phase 3 remaining: 3.15 (UI components). QUEUE: four Delinea review repairs; blind reviews of 8b1aa6f0 (Send As
+repairs) and of the phase 3 merges since e359aa12.
+
 ### 2026-11-12 - OPEN, owner decision: no cross-family reviewer is left
 
 Owner: Portkey access is ended (no codex, no new API key possible); Gemini through agy is his personal account
