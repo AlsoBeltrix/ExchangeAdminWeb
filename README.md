@@ -184,10 +184,15 @@ per mailbox, at the time of the change.
 
 - **Cloud-only mailbox**: written in Exchange Online only, and no on-premises session is opened.
 - **Synced mailbox**: written in Exchange Online, then on the mailbox's on-premises account, which is found by the
-  Active Directory objectGUID the protection check bound - never by the address typed. The grantee is bound the same
-  way, to the account holding the on-premises SID Microsoft Graph reports for them.
+  Active Directory objectGUID the protection check bound - never by the address typed. Where that check binds no
+  account (no protected-principal configuration), the account is bound for the change: the one object holding the
+  on-premises SID Microsoft Graph reports for the mailbox. The grantee - a person or a group - is bound the same way.
+  Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
+  `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
-  Send As entries on-premises). A grant that does not show, or a removal that still shows, is not confirmed.
+  Send As entries on-premises). A read that does not yet show the write is repeated, up to three reads about two
+  seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
+  not confirmed.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
   in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
@@ -196,15 +201,17 @@ per mailbox, at the time of the change.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
   failure, so a mailbox that was put right by hand can be cleaned up.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
-  from the cloud, so only Exchange Online is written and the right is not failed for it. A synced grantee whose
-  on-premises account cannot be identified (a group, or Graph or the directory not answering) fails the right with
-  that reason, with Exchange Online written and nothing written on-premises.
-- **Refused before anything is written**: a mailbox whose sync state could not be read, and a synced mailbox whose
-  on-premises account was not identified by the protection check.
+  from the cloud, so only Exchange Online is written and the right is not failed for it.
+- **Refused before anything is written, on either side**: everything the on-premises half needs that can be known
+  beforehand. A mailbox whose sync state could not be read; a synced mailbox or a synced grantee that cannot be bound
+  to exactly one on-premises object of its kind (Graph or the directory not answering, no SID, no object or several);
+  a grantee Exchange Online could not be asked about; `OnPremExchange:ServerUri` not set; the module's on-premises
+  secret not set or not readable. Only what happens from the on-premises session on - it cannot be reached, it refuses
+  the write, the read-back does not confirm - can leave the Exchange Online half in place.
 - **Permission and credential**: the on-premises half runs under the operator's ordinary Mailbox Permissions
   permission, re-checked immediately before each side is written; the `MailboxPermissionsOnPrem` group and its
   confirmation still gate mailboxes that live on-premises. It uses the module's own on-premises Exchange secret and
-  `OnPremExchange:ServerUri`; with either unset the right fails with that reason and nothing is attempted on-premises.
+  `OnPremExchange:ServerUri`; with either unset the change is refused with that reason before anything is written.
 - **Records**: the change's audit row carries the Exchange Online side (`sendAsSide`, `sendAsSideState`), and the
   on-premises side has its own row (`OnPrem_AddSendAs` / `OnPrem_RemoveSendAs`; `BulkAdd_OnPrem_SendAs` /
   `BulkRemove_OnPrem_SendAs` for a CSV row) with its own result and `mutationAttempted: false` when nothing was sent.
