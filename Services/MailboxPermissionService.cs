@@ -20,6 +20,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string BulkRowNamesNoUser = "No user specified (the User column is empty)";
 
     /// <summary>aud-a59. The error a bulk row that names no target is refused with, in both permission loops.</summary>
+    /// <summary>What a failed write of a CSV row's own audit rows is logged as.</summary>
+    private const string BulkRowRecord = "the record of a CSV row's change";
+
     internal const string BulkRowNamesNoTarget = "No target specified (the Target column is empty)";
 
     public MailboxPermissionService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<MailboxPermissionService> logger, IConfiguration config, ModuleCredentialService moduleCredentials, OperationTraceService operationTrace)
@@ -1126,16 +1129,19 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
                 // is written as null on success, so the record of who permitted it would vanish.
                 // The identity written rides beside it; `target` stays the row as typed.
-                audit.LogMailboxPermission(
+                // In its own guard, as the single change's is: the row's writes are done, so a record the writer drops or
+                // that throws leaves the row's result standing and is said in the row's entry.
+                var recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogMailboxPermission(
                     currentUser, ipAddress, action, row.Target, row.User, permType,
                     result.Success, ticketNumber, isAdd && fullAccess ? autoMap : null,
                     errorDetail: result.Success ? null : result.Message,
                     extra: WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result),
-                    filedAs: PermissionChangeFailure.FiledAs(result)); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
+                    filedAs: PermissionChangeFailure.FiledAs(result)), _logger, row.Target, BulkRowRecord); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
 
                 // The on-premises side of a Send As row on a synced mailbox has a row of its own.
-                LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_SendAs", row.Target, row.User,
-                    ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote));
+                recorded &= SelfGrantRefusalRecord.Recorded(() => LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_SendAs", row.Target, row.User,
+                    ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
+                var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
 
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
@@ -1151,19 +1157,19 @@ public class MailboxPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "SUCCESS",
-                        Message = BulkRowMessage(result, row.User, row.Target, isAdd)
+                        Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded
                     });
                 }
                 else
                 {
-                    errors.Add($"{row.Target}/{row.User}: {result.Message}");
+                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = result.Message
+                        Message = result.Message + notRecorded
                     });
                 }
             }

@@ -1527,6 +1527,39 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
+    public async Task ACsvRowWhoseAuditRowsWereNotWritten_SaysSoInItsEntry_AndItsResultStands()
+    {
+        var validator = HybridValidator();
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
+        var csv = "Target,User,FullAccess,SendAs,AutoMapping\n"
+            + $"{SyncedBox},{SyncedGrantee},False,True,False\n"
+            + $"{BrokenBox},{OtherGrantee},False,True,False\n";
+
+        // The audit file of this minute and the next held with no sharing: the writer drops each row and says so.
+        var now = DateTime.Now;
+        var held = new[] { now, now.AddMinutes(1) }.Select(date => _h.Jsonl.GetAuditLogPaths(date).Last()).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(path => new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)).ToList();
+        BulkOperationResult bulk;
+        try
+        {
+            bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+                new MemoryStream(Encoding.UTF8.GetBytes(csv)), isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName,
+                _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+        }
+        finally
+        {
+            held.ForEach(stream => stream.Dispose());
+        }
+
+        Assert.Equal(["SUCCESS", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.All(bulk.Entries, entry => Assert.EndsWith(" " + SelfGrantRefusalRecord.AuditRowNotWritten, entry.Message, StringComparison.Ordinal));
+        Assert.EndsWith(" " + SelfGrantRefusalRecord.AuditRowNotWritten, Assert.Single(bulk.Errors), StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-ADPermission")); // the writes were made; only their record was not
+    }
+
+    [Fact]
     public async Task TheBulkLoop_GivenNoAuthorizationReCheck_RefusesASyncedSendAsRow_BeforeAnythingIsWritten()
     {
         var validator = HybridValidator();
