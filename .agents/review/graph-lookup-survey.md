@@ -44,7 +44,7 @@ Everything else found puts typed or returned text through `Uri.EscapeDataString`
 | L5 | `M365GroupManagementService.cs:316-320` | `/users?$filter={whole filter escaped}&$select=id&$count=true&$top=10`, ConsistencyLevel eventual | names the address | more than one refuses with the count |
 | L6 | `M365GroupManagementService.cs:183` | `/users/{escaped object id}?$select=id` | "not a user", proceeds | any other status blocks |
 | L7 | `RiskyUsersService.cs:186` | `/users/{escaped, trimmed}?$select=id` | `NoSuchUser` | throws the module's directory failure; a 200 with no id throws |
-| L8 | `CloudSignInService.cs:237` | `/users?$filter={whole filter escaped}&$select=userPrincipalName,signInActivity` (another client type) | not yet read | not yet read |
+| L8 | `CloudSignInService.cs:237` | `/users?$filter={whole filter escaped}&$select=userPrincipalName,signInActivity` (another client type) | not read | not read |
 | L9 | `MfaResetService.cs:24` | `/users/{escaped}/authentication/methods` (not a lookup of the user itself) | throws with the status | the same throw |
 
 L4 and L7 send the same request for the same text; nothing else matches, and no two copies handle not found or failure
