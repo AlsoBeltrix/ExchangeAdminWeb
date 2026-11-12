@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
@@ -161,7 +162,7 @@ public class PermissionValidator
     {
         var fallback = _config["Security:PreventSelfGrant"];
         if (string.IsNullOrWhiteSpace(fallback))
-            return true;
+            return ModuleCatalog.DefaultBool("MailboxPermissions", "PreventSelfGrant");
 
         if (bool.TryParse(fallback, out var result))
             return result;

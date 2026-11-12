@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Net;
 using System.Text.Json;
 
@@ -366,12 +367,11 @@ public sealed class RiskyUsersService
     internal static int ClampCeiling(string? rawMaxTotalRows)
     {
         if (!int.TryParse(rawMaxTotalRows, out var parsed) || parsed <= 0)
-            parsed = DefaultCeiling;
+            parsed = ModuleCatalog.DefaultInt("RiskyUsers", "MaxTotalRows");
 
         return Math.Clamp(parsed, 1, MaxCeiling);
     }
 
-    internal const int DefaultCeiling = 10000;
     internal const int MaxCeiling = 200000;
 
     /// <summary>

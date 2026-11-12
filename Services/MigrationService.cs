@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -21,20 +22,20 @@ public class MigrationService : ExchangeServiceBase
     private const string ServicerModuleId = "Migration";
     private readonly string[] _adminNotificationEmails;
 
-    private string MigrationConfig(string key, string fallbackConfigKey, string defaultValue = "")
+    private string MigrationConfig(string key, string fallbackConfigKey)
     {
         var val = _moduleConfig.GetValue("Migration", key);
         if (_moduleConfig.IsModuleCorrupt("Migration")) return "";
         if (val != null) return val;
         if (!_moduleConfig.HasModuleConfigFile("Migration"))
-            return _config[fallbackConfigKey] ?? defaultValue;
-        return defaultValue;
+            return _config[fallbackConfigKey] ?? ModuleCatalog.DefaultValue("Migration", key);
+        return ModuleCatalog.DefaultValue("Migration", key);
     }
 
-    private string _hybridEndpoint => MigrationConfig("HybridEndpoint", "Migration:HybridEndpoint", "hybrid1");
+    private string _hybridEndpoint => MigrationConfig("HybridEndpoint", "Migration:HybridEndpoint");
     private string _cloudTargetDomain => MigrationConfig("CloudTargetDeliveryDomain", "Migration:CloudTargetDeliveryDomain");
     private string _onPremTargetDomain => MigrationConfig("OnPremTargetDeliveryDomain", "Migration:OnPremTargetDeliveryDomain");
-    private long _cloudQuotaGB => long.TryParse(MigrationConfig("CloudQuotaGB", "Migration:CloudQuotaGB", "99"), out var v) ? v : 99;
+    private long _cloudQuotaGB => long.TryParse(MigrationConfig("CloudQuotaGB", "Migration:CloudQuotaGB"), out var v) ? v : ModuleCatalog.DefaultInt("Migration", "CloudQuotaGB");
     private string[] _excludedADGroups
     {
         get

@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Data.Common;
 using Microsoft.Data.Sqlite;
 
@@ -19,7 +20,6 @@ public sealed class BitLockerRecoveryService
     private const string ModuleId = "BitLockerRecovery";
     private const string ArchivePathKey = "ArchiveDatabasePath";
     private const string SearchLimitKey = "SearchResultLimit";
-    private const int DefaultSearchLimit = 50;
     private const int MaxSearchLimit = 500;
 
     private readonly ModuleConfigService _moduleConfig;
@@ -346,7 +346,7 @@ public sealed class BitLockerRecoveryService
         var configured = _moduleConfig.GetValue(ModuleId, SearchLimitKey);
         if (!int.TryParse(configured, out var limit) || limit <= 0)
         {
-            return DefaultSearchLimit;
+            return ModuleCatalog.DefaultInt(ModuleId, SearchLimitKey);
         }
 
         // A negative or zero LIMIT means "unlimited" to SQLite, and an

@@ -72,6 +72,22 @@ public sealed class ModuleCatalog
     public AdminModuleDescriptor? GetByRoute(string route) => _byRoute.GetValueOrDefault(route);
     public AdminModuleDescriptor? GetByPolicyAlias(string alias) => _byPolicyAlias.GetValueOrDefault(alias);
 
+    private static readonly Lazy<List<AdminModuleDescriptor>> Declared = new(RegisterAll);
+
+    /// <summary>
+    /// The default a module declares for one of its settings: what the setting reads as while it is unset, for the editor
+    /// and for the code that reads it alike. Throws for a module or a setting the catalog does not declare.
+    /// </summary>
+    public static string DefaultValue(string moduleId, string key) =>
+        Declared.Value.Single(m => m.Id == moduleId).ConfigFields.Single(f => f.Key == key).DefaultValue;
+
+    /// <summary><see cref="DefaultValue"/> for a setting that holds a whole number.</summary>
+    public static int DefaultInt(string moduleId, string key) =>
+        int.Parse(DefaultValue(moduleId, key), System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary><see cref="DefaultValue"/> for a setting that is on or off.</summary>
+    public static bool DefaultBool(string moduleId, string key) => bool.Parse(DefaultValue(moduleId, key));
+
     public IReadOnlyList<string> GetConfigurablePolicyAliases()
     {
         var result = new List<string>();
@@ -538,7 +554,7 @@ public sealed class ModuleCatalog
             // 1.27.3: a reported time of Kind Local (what the remoting deserializer makes of a time with an offset) is shown as the instant it names; only one that names no zone reads "(time zone not reported)" (sweep-f item 26).
             // 1.27.4: help sweep - its settings' and permissions' help cut to one sentence each, and four two-sentence button tips
             // to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.27.10",
+            Version = "1.27.11",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1106,7 +1122,7 @@ public sealed class ModuleCatalog
             // 1.2.1: the module card and the Access permission say one thing each again; the employee-ID detail
             // lives in the settings' own hints and the README (owner, 2026-10-30).
             // 1.2.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.2.7",
+            Version = "1.2.8",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -1139,7 +1155,7 @@ public sealed class ModuleCatalog
             IsSystemModule = false,
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
             // 1.3.5: rev-j1 - the execute buttons and the service gate judge the ticket sanitized (TicketPresence), so they agree.
-            Version = "1.3.8",
+            Version = "1.3.9",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
@@ -1432,7 +1448,7 @@ public sealed class ModuleCatalog
             // their yield, and a second submit during one is ignored (kd-72).
             // 1.6.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.6.3: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.7",
+            Version = "1.6.8",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -1508,7 +1524,7 @@ public sealed class ModuleCatalog
             // 1.3.2: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.3.3: help sweep - its settings' and permissions' help cut to one sentence each, and the export-date tip to one
             // (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.3.7",
+            Version = "1.3.8",
             // Fail-closed: a recovery key decrypts an entire disk.
             MainPermission = new(
                 "Access",
@@ -1609,7 +1625,7 @@ public sealed class ModuleCatalog
             // 1.2.0: device table paged at 50 rows. Rendering all of them killed the circuit.
             //        Paging bounds the DOM only - the CSV still carries the whole matching set.
             // 1.6.20: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.21",
+            Version = "1.6.22",
             // One permission, no granular tier: the module reads and exports and mutates nothing.
             MainPermission = new(
                 "Access",
@@ -1659,7 +1675,7 @@ public sealed class ModuleCatalog
             // 1.6.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.6.2: help sweep - its settings' and permissions' help cut to one sentence each, and the page's audit note to three
             // (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.6.7",
+            Version = "1.6.8",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -1736,7 +1752,7 @@ public sealed class ModuleCatalog
             // 1.1.7: a second click on Apply during an apply is ignored, so a double click no longer runs a second bulk
             // licence change over the same rows (kd-74).
             // 1.1.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.1.14",
+            Version = "1.1.15",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",

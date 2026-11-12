@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Net;
 using System.Text.Json;
 using ExchangeAdminWeb.Models;
@@ -559,7 +560,7 @@ public sealed class IntuneDeviceService
     internal static int ClampSearchResultLimit(string? rawLimit)
     {
         if (!int.TryParse(rawLimit, out var parsed) || parsed <= 0)
-            parsed = 50;
+            parsed = ModuleCatalog.DefaultInt("IntuneDevices", "SearchResultLimit");
 
         return Math.Clamp(parsed, 1, 500);
     }
@@ -586,11 +587,11 @@ public sealed class IntuneDeviceService
     /// managedDevices rejects it with a 400.
     /// </summary>
     internal static string BuildDeviceNameSearchUrl(string searchTerm, int top) =>
-        $"{DevicesEndpoint}?{SearchQuery(top)}&$filter=startswith(deviceName,{ODataStringLiteral(searchTerm)})";
+        $"{DevicesEndpoint}?{SearchQuery(top)}&$filter=startswith(deviceName,{ODataLiteral.String(searchTerm)})";
 
     /// <summary>Prefix match on userPrincipalName. See BuildDeviceNameSearchUrl.</summary>
     internal static string BuildUserPrincipalNameSearchUrl(string searchTerm, int top) =>
-        $"{DevicesEndpoint}?{SearchQuery(top)}&$filter=startswith(userPrincipalName,{ODataStringLiteral(searchTerm)})";
+        $"{DevicesEndpoint}?{SearchQuery(top)}&$filter=startswith(userPrincipalName,{ODataLiteral.String(searchTerm)})";
 
     /// <summary>
     /// Exact match on serialNumber - a serial is copied whole, never typed as a prefix. The spaces
@@ -599,23 +600,9 @@ public sealed class IntuneDeviceService
     /// builder whose output differs from the request is one a test cannot pin.
     /// </summary>
     internal static string BuildSerialNumberSearchUrl(string searchTerm, int top) =>
-        $"{DevicesEndpoint}?{SearchQuery(top)}&$filter=serialNumber%20eq%20{ODataStringLiteral(searchTerm)}";
+        $"{DevicesEndpoint}?{SearchQuery(top)}&$filter=serialNumber%20eq%20{ODataLiteral.String(searchTerm)}";
 
     private static string SearchQuery(int top) => $"$top={top}&$select={SelectFields}";
-
-    /// <summary>
-    /// One OData string literal: the quotes delimiting it are SYNTAX and stay literal, and only the
-    /// typed value is percent-escaped - after doubling any single quote it contains, per the OData
-    /// literal-escaping shape (M365GroupManagementService.cs:74, T4c).
-    /// </summary>
-    /// <remarks>
-    /// Narrowed on 2026-09-03. The previous form ran Uri.EscapeDataString over the WHOLE filter
-    /// expression, so `(`, `)`, `,` and the delimiting `'` reached Graph percent-encoded. That is
-    /// legal in a URL and Graph answered 200 - with an empty value array every time. The escaping
-    /// is now the value's alone, which is the shape Graph's own clients put on the wire.
-    /// </remarks>
-    private static string ODataStringLiteral(string value) =>
-        $"'{Uri.EscapeDataString(EscapeODataLiteral(value))}'";
 
     private static string EscapeODataLiteral(string value) => value.Replace("'", "''");
 

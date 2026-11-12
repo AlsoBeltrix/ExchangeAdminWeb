@@ -147,7 +147,7 @@ public class UsageTelemetryService
             // Absent or blank is not a mistype: the field was never configured, and the
             // documented default is on.
             if (string.IsNullOrWhiteSpace(configured))
-                return Readable(true);
+                return Readable(ModuleCatalog.DefaultBool(ConfigModuleId, ConfigKey));
 
             // A non-blank value that will not parse reads as OFF (review finding utei-2).
             // The module config page renders any unparseable Boolean as an UNCHECKED box, so

@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -249,14 +250,6 @@ public sealed class DefenderEndpointDeviceService
     internal const int MaxTop = 10000;
 
     /// <summary>
-    /// The MaxDevices default the descriptor declares. Raised from 20000 to 100000 in Revision 3:
-    /// the old default was below the size of a real tenant, so the very first load refused on the
-    /// ceiling. The ceiling is a runaway stop on how much this process will hold in memory for one
-    /// operator, not a statement about how many devices are allowed to exist.
-    /// </summary>
-    internal const int DefaultMaxDevices = 100000;
-
-    /// <summary>
     /// Hard stop on requests per run.
     /// </summary>
     /// <remarks>
@@ -407,7 +400,7 @@ public sealed class DefenderEndpointDeviceService
                 ?? _moduleConfig?.GetValue(ModuleId, IncludeDiscoverySourcesConfigKey);
 
             if (string.IsNullOrWhiteSpace(configured))
-                return true;
+                return ModuleCatalog.DefaultBool(ModuleId, IncludeDiscoverySourcesConfigKey);
 
             return bool.TryParse(configured, out var enabled) && enabled;
         }
@@ -1686,7 +1679,7 @@ public sealed class DefenderEndpointDeviceService
 
         var namePrefix = filters.DeviceNameStartsWith?.Trim() ?? "";
         if (namePrefix.Length > 0)
-            clauses.Add($"startswith(computerDnsName,{ODataStringLiteral(namePrefix)})");
+            clauses.Add($"startswith(computerDnsName,{ODataLiteral.String(namePrefix)})");
 
         if (range.IsNullBucket)
         {
@@ -1705,7 +1698,7 @@ public sealed class DefenderEndpointDeviceService
             return $"{MachinesEndpoint}?$top={top}";
 
         // Only SYNTAX spaces survive to this point - every operator-supplied value went through
-        // ODataStringLiteral, which percent-escapes its own contents - so replacing them wholesale
+        // ODataLiteral.String, which percent-escapes its own contents - so replacing them wholesale
         // cannot touch a value.
         var filter = string.Join(" and ", clauses).Replace(" ", "%20");
         return $"{MachinesEndpoint}?$filter={filter}&$top={top}";
@@ -1715,7 +1708,7 @@ public sealed class DefenderEndpointDeviceService
     {
         var trimmed = value?.Trim() ?? "";
         if (trimmed.Length > 0)
-            clauses.Add($"{property} eq {ODataStringLiteral(trimmed)}");
+            clauses.Add($"{property} eq {ODataLiteral.String(trimmed)}");
     }
 
     /// <summary>
@@ -1733,22 +1726,10 @@ public sealed class DefenderEndpointDeviceService
     internal static string ODataDateTimeLiteral(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// One OData string literal: the quotes delimiting it are SYNTAX and stay literal, and only the
-    /// value is percent-escaped - after doubling any single quote it contains (T6.1).
-    /// </summary>
-    /// <remarks>
-    /// Escaping the whole expression instead is a defect this repo has already shipped once, on a
-    /// different endpoint: the parentheses, commas and delimiting quotes reach the service
-    /// percent-encoded, the service answers 200, and the filter silently stops meaning what it says.
-    /// </remarks>
-    internal static string ODataStringLiteral(string value) =>
-        $"'{Uri.EscapeDataString(value.Replace("'", "''"))}'";
-
     internal static int ClampMaxDevices(string? configured)
     {
         if (!int.TryParse(configured, out var value) || value <= 0)
-            return DefaultMaxDevices;
+            return ModuleCatalog.DefaultInt(ModuleId, MaxDevicesConfigKey);
 
         // One below int.MaxValue so that ceiling + 1 (the decisive $top) cannot overflow.
         return Math.Min(value, int.MaxValue - 1);

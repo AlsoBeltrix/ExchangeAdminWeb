@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Modules;
 using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
@@ -320,7 +321,7 @@ public sealed class AccountLockoutRemediationService
         return LogoffDeniedMessage;
     }
 
-    public int GetDefaultThrottleLimit() => ClampThrottle(ReadIntConfig("DefaultThrottleLimit", 32));
+    public int GetDefaultThrottleLimit() => ClampThrottle(ReadIntConfig("DefaultThrottleLimit"));
 
     /// <remarks>
     /// Internal rather than private as a TEST SEAM: a test reaches the guard and the SID step here without a live
@@ -1151,10 +1152,10 @@ if (-not $found) {
             .OrderBy(x => x)
             .ToArray();
 
-    private int GetMaxSweepTargets() => ReadIntConfig("MaxSweepTargets", 10000);
+    private int GetMaxSweepTargets() => ReadIntConfig("MaxSweepTargets");
 
-    private int ReadIntConfig(string key, int defaultValue)
-        => int.TryParse(_moduleConfig.GetValue(ModuleId, key), out var value) ? value : defaultValue;
+    private int ReadIntConfig(string key)
+        => int.TryParse(_moduleConfig.GetValue(ModuleId, key), out var value) ? value : ModuleCatalog.DefaultInt(ModuleId, key);
 
     private static int ClampThrottle(int throttle) => Math.Clamp(throttle, 1, 256);
 
