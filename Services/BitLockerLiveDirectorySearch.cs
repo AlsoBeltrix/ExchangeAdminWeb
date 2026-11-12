@@ -55,7 +55,7 @@ public sealed class PowerShellBitLockerLiveDirectorySearch : IBitLockerLiveDirec
         return await RunDirectoryQueryAsync((credential, runspace) =>
         {
             var queryLimit = limit + 1;
-            var escaped = EscapeLdapFilterValue(computerName.Trim());
+            var escaped = ProtectedPrincipalService.EscapeLdapFilter(computerName.Trim());
             using var ps = CreatePowerShell(runspace);
             ps.AddCommand("Get-ADComputer")
                 .AddParameter("LDAPFilter", $"(name=*{escaped}*)")
@@ -135,7 +135,7 @@ public sealed class PowerShellBitLockerLiveDirectorySearch : IBitLockerLiveDirec
         {
             var queryLimit = limit + 1;
             using var ps = CreatePowerShell(runspace);
-            var escaped = EscapeLdapFilterValue(identifier.Value);
+            var escaped = ProtectedPrincipalService.EscapeLdapFilter(identifier.Value);
             var filter = identifier.Kind == BitLockerRecoveryIdentifierKind.RecoveryPassword
                 ? $"(&(objectClass=msFVE-RecoveryInformation)(msFVE-RecoveryPassword={escaped}))"
                 : $"(&(objectClass=msFVE-RecoveryInformation)(cn=*{{{escaped}*))";
@@ -395,16 +395,6 @@ public sealed class PowerShellBitLockerLiveDirectorySearch : IBitLockerLiveDirec
         return match.Success
             ? Regex.Replace(match.Groups[1].Value, @"\\(.)", "$1")
             : null;
-    }
-
-    private static string EscapeLdapFilterValue(string value)
-    {
-        return value
-            .Replace(@"\", @"\5c", StringComparison.Ordinal)
-            .Replace("*", @"\2a", StringComparison.Ordinal)
-            .Replace("(", @"\28", StringComparison.Ordinal)
-            .Replace(")", @"\29", StringComparison.Ordinal)
-            .Replace("\0", @"\00", StringComparison.Ordinal);
     }
 }
 
