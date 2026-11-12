@@ -79,6 +79,9 @@ public class BulkCsvRowLimitTests
 
     private static MemoryStream File(string text) => new(Encoding.UTF8.GetBytes(text));
 
+    // A letter outside ASCII, so the file is read as UTF-8 or the name does not come back.
+    private const char EAcute = (char)0xE9;
+
     private static string Rows(int count) =>
         string.Concat(Enumerable.Range(1, count).Select(n => $"room{n}@contoso.test,user{n}@contoso.test,Reviewer\n"));
 
@@ -119,11 +122,11 @@ public class BulkCsvRowLimitTests
     public async Task TheReader_KeepsAQuotedFieldWhole_SkipsABlankLine_AndDoesNotTrim()
     {
         var rows = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(
-            File("Target,User,AccessRight\n\"Room, North\", user@contoso.test ,Reviewer\n\nécole@contoso.test,b@contoso.test,Editor\n"));
+            File($"Target,User,AccessRight\n\"Room, North\", user@contoso.test ,Reviewer\n\n{EAcute}cole@contoso.test,b@contoso.test,Editor\n"));
 
         Assert.Equal(2, rows.Count);
         Assert.Equal("Room, North", rows[0].Target);
         Assert.Equal(" user@contoso.test ", rows[0].User);
-        Assert.Equal("école@contoso.test", rows[1].Target);
+        Assert.Equal($"{EAcute}cole@contoso.test", rows[1].Target);
     }
 }
