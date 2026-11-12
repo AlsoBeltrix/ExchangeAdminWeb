@@ -130,7 +130,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, notes, granted: true, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, notes, bothSides, granted: true, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Add-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -224,7 +224,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, notes, granted: false, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, notes, bothSides, granted: false, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Remove-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -405,26 +405,55 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// fails leaves the right not confirmed, which is a failed right - said as such, with what Exchange accepted.
     /// </remarks>
     internal static RightOutcome ConfirmSendAsInExchangeOnline(PowerShell ps, ConnectionErrorTracker operation, ValidatedMailbox mailbox,
-        string user, Action<TimeSpan> pause, List<string> notes, bool granted, RightOutcome written)
+        string user, Action<TimeSpan> pause, List<string> notes, bool bothSides, bool granted, RightOutcome written)
     {
-        if (!written.Succeeded)
+        // A write whose session failed before Exchange answered is already unknown, and is handed back as it is.
+        if (written.Unconfirmed)
             return written;
 
         var accepted = granted ? "grant" : "removal";
         var own = new ConnectionErrorTracker();
+        var last = default(SendAsReading);
+        bool Shown()
+        {
+            ps.AddCommand("Get-RecipientPermission")
+              .AddParameter("Identity", mailbox.Identity)
+              .AddParameter("Trustee", user)
+              .AddParameter("AccessRights", "SendAs")
+              .AddParameter("ErrorAction", "Stop");
+            last = SendAsReading.Of(Invoke(ps, own), IsDeny, _ => true);
+            return granted ? last.Grants : last.Allows;
+        }
+
+        // A write that threw is Exchange's refusal only if the mailbox bears it out: a timeout or a cancelled call can
+        // throw after the write was committed. So it is read once. The requested state showing, or a read that cannot be
+        // made, leaves the right unknown - never failed, and never a reason to write the other side.
+        if (!written.Succeeded)
+        {
+            var error = (written.Error ?? "the write failed").Trim().TrimEnd('.');
+            var onPremises = bothSides ? " Nothing was written on-premises." : "";
+            try
+            {
+                if (Shown() != granted)
+                    return written;
+
+                return RightOutcome.Unanswered("SendAs",
+                    $"Exchange Online reported an error for the {accepted} ({error}), but reading it back shows Send As {(granted ? "in place" : "gone")}, so the {accepted} may have taken.{onPremises}");
+            }
+            catch (Exception ex)
+            {
+                return RightOutcome.Unanswered("SendAs",
+                    $"Exchange Online reported an error for the {accepted} ({error}), and whether it took could not be read back: {Reason(ex)}.{onPremises}");
+            }
+            finally
+            {
+                operation.HasConnectionError |= own.HasConnectionError;
+                operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
+            }
+        }
+
         try
         {
-            var last = default(SendAsReading);
-            bool Shown()
-            {
-                ps.AddCommand("Get-RecipientPermission")
-                  .AddParameter("Identity", mailbox.Identity)
-                  .AddParameter("Trustee", user)
-                  .AddParameter("AccessRights", "SendAs")
-                  .AddParameter("ErrorAction", "Stop");
-                last = SendAsReading.Of(Invoke(ps, own), IsDeny, _ => true);
-                return granted ? last.Grants : last.Allows;
-            }
 
             // A Deny entry does not go away by waiting: it ends the read-back at once.
             if (ReadBackShows(granted, Shown, pause, hopeless: () => granted && last.Denies))
@@ -607,8 +636,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         SendAsSide onPremSide;
         if (!cloud.Succeeded)
         {
-            onPremSide = new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted,
-                "the Exchange Online half did not succeed, so the on-premises half was not attempted");
+            onPremSide = new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted, cloud.Unconfirmed
+                ? "whether the Exchange Online half took is unknown, so the on-premises half was not attempted"
+                : "the Exchange Online half did not succeed, so the on-premises half was not attempted");
         }
         else if (half.GranteeAccount is null)
         {

@@ -112,6 +112,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable SendAsEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Command name (<c>Add-</c>/<c>Remove-RecipientPermission</c>) to an error message: that write changes what a read
+    /// sees and then throws the message - a write that was committed and whose call still failed, as a timeout does.
+    /// </summary>
+    public Hashtable FailsAfterApplying { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers a Deny entry for the grantee. No write changes it.
     /// </summary>
     public Hashtable SendAsDenies { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
@@ -957,6 +963,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
         rs.SessionStateProxy.SetVariable("SendAsDenies", SendAsDenies);
+        rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
         rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
         rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
         rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
@@ -1074,11 +1081,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights, $Confirm)
             Write-StandInCall 'Add-RecipientPermission' $PSBoundParameters
             if (-not $global:LostWrites['Add-RecipientPermission']) { $global:SendAsEntries["EXO|$Identity|$Trustee"] = $true }
+            if ($global:FailsAfterApplying['Add-RecipientPermission']) { throw $global:FailsAfterApplying['Add-RecipientPermission'] }
         }
         function global:Remove-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights, $Confirm)
             Write-StandInCall 'Remove-RecipientPermission' $PSBoundParameters
             if (-not $global:LostWrites['Remove-RecipientPermission']) { $global:SendAsEntries.Remove("EXO|$Identity|$Trustee") }
+            if ($global:FailsAfterApplying['Remove-RecipientPermission']) { throw $global:FailsAfterApplying['Remove-RecipientPermission'] }
         }
         function global:Get-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights)

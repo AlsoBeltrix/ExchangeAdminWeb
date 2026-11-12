@@ -705,6 +705,68 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.DoesNotContain("inherited", result.Message, StringComparison.Ordinal);
     }
 
+    // ---- an Exchange Online write that threw may still have taken: it is read before it is called failed -----------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineWriteThatThrewAfterItTook_IsUnknown_NotFailed_AndOnPremisesIsNotWrittenOnItsStrength(bool grant)
+    {
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        var command = grant ? "Add-RecipientPermission" : "Remove-RecipientPermission";
+        _h.FailsAfterApplying[command] = "The stand-in gave up waiting for its answer.";
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Equal(["SendAs"], result.UnconfirmedRights);
+        Assert.Contains($"Exchange Online reported an error for the {(grant ? "grant" : "removal")} (The stand-in gave up waiting for its answer), but reading it back shows "
+            + $"Send As {(grant ? "in place" : "gone")}, so the {(grant ? "grant" : "removal")} may have taken. Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo(command));
+        Assert.Single(_h.CallsTo("Get-RecipientPermission"));
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(SendAsSideState.Unknown, Side(result, SendAsSide.ExchangeOnline).State);
+        var onPrem = Side(result, SendAsSide.OnPremises);
+        Assert.Equal(SendAsSideState.NotAttempted, onPrem.State);
+        Assert.Equal("whether the Exchange Online half took is unknown, so the on-premises half was not attempted", onPrem.Reason);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineWriteThatThrew_AndCannotBeReadBack_IsUnknown_NotFailed()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The stand-in gave up waiting for its answer.";
+        _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
+
+        var result = await Change(new Service(_h), grant: true, CloudOnly(), onPrem: null);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Contains("and whether it took could not be read back: The stand-in could not read the permissions.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("on-premises", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineWriteThatThrew_AndDidNotTake_IsStillAFailedRight_ReadOnce()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, CloudOnly(), onPrem: null);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Contains("The trustee is not valid for the stand-in", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Get-RecipientPermission"));
+        Assert.Empty(service.Pauses);
+    }
+
     [Fact]
     public void AReading_GrantsOnlyWithAnAllowAndNoDeny()
     {
