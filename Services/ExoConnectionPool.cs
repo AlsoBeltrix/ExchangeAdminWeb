@@ -174,17 +174,10 @@ public sealed class ExoConnectionPool : IDisposable
     /// test hands back one of stand-in cmdlets, so the step itself runs with no module and no tenant (the <c>connect</c> seam
     /// replaces the whole step).
     /// </summary>
-    internal Func<Runspace> ConnectRunspace { get; set; } = DefaultConnectRunspace;
+    internal Func<Runspace> ConnectRunspace { get; set; } = DirectorySessionPool.DefaultRunspace;
 
     /// <summary>psl-9. Test seam: the thumbprint of the certificate the connect step signs in with, for its subject.</summary>
     internal Func<string, string> CertificateThumbprint { get; set; } = subject => FindCertificate(subject).Thumbprint;
-
-    private static Runspace DefaultConnectRunspace()
-    {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
-    }
 
     /// <summary>Test seam: the current pool generation (incremented by every drain).</summary>
     internal long ConfigGeneration => Interlocked.Read(ref _configGeneration);

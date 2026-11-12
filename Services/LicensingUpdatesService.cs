@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Management.Automation;
-using System.Management.Automation.Runspaces;
 using System.Security.Claims;
 using CsvHelper;
 using CsvHelper.Configuration;
@@ -207,9 +206,7 @@ public class LicensingUpdatesService
 
     private List<LicensePreviewRow> ResolveUsers(List<string> identities, string licenseType, (string username, string password, string domain) creds)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
@@ -226,9 +223,7 @@ public class LicensingUpdatesService
     {
         var rows = new List<LicensePreviewRow>();
 
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        ps.Invoke();
-        ps.Commands.Clear();
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
@@ -281,8 +276,7 @@ public class LicensingUpdatesService
             }
             finally
             {
-                // psl-2: Commands.Clear() leaves error records behind. Nothing reads the stream
-                // here, so this also drops the module import's; no row inherits another's records.
+                // Commands.Clear() leaves error records behind; no row inherits another's records.
                 ps.Streams.Error.Clear();
             }
         }
@@ -296,9 +290,7 @@ public class LicensingUpdatesService
         Dictionary<string, ProtectedPrincipalResult> protectionResults,
         Dictionary<string, string> servicedNotes)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
@@ -319,12 +311,7 @@ public class LicensingUpdatesService
     {
         var results = new List<LicenseApplyRow>();
 
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        ps.Invoke();
-        ps.Commands.Clear();
-        // psl-2: HadErrors after a later invocation is true while ANY record remains, so a record
-        // the import left would fail the first row's clean write. Nothing consumes it.
-        ps.Streams.Error.Clear();
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 

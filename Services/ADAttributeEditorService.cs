@@ -989,9 +989,7 @@ public class ADAttributeEditorService
     /// </remarks>
     internal virtual Runspace CreateDirectoryRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
+        return DirectorySessionPool.DefaultRunspace();
     }
 
     /// <summary>

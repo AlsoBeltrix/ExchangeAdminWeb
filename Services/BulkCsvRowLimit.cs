@@ -1,16 +1,18 @@
+using System.Globalization;
+using System.Text;
+using CsvHelper;
+using CsvHelper.Configuration;
 using ExchangeAdminWeb.Models;
 
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>
-/// The cap on how many rows one bulk permission CSV may carry.
+/// The cap on how many rows one bulk permission CSV may carry, and the reader that applies it.
 /// </summary>
 /// <remarks>
 /// A safety control, not a performance tuning knob: each row is a permission grant against a real
-/// mailbox, so the cap bounds the blast radius of one mistaken upload. It is duplicated verbatim
-/// in <see cref="MailboxPermissionService"/> and <see cref="CalendarPermissionService"/>, where it
-/// sits inside an async CSV-reading method that no test could reach - both services were at 0%
-/// coverage.
+/// mailbox, so the cap bounds the blast radius of one mistaken upload. <see cref="MailboxPermissionService"/>
+/// and <see cref="CalendarPermissionService"/> read their upload through <see cref="ReadRowsAsync{T}"/>.
 ///
 /// The reading loop breaks once it has read one row PAST the cap, then rejects. That is
 /// deliberate: it detects "too many" without materializing an unbounded file into memory. The
@@ -44,6 +46,32 @@ public static class BulkCsvRowLimit
     /// next reads the condition.
     /// </remarks>
     public static bool Exceeds(int rowCount) => rowCount > MaxRows;
+
+    /// <summary>
+    /// Reads a UTF-8 CSV with a header row into rows bound by column name, stopping one row past the cap:
+    /// enough to know the file is oversized, without reading an unbounded file into memory. The caller
+    /// asks <see cref="Exceeds"/> of the count and returns <see cref="Rejected"/> before it touches a row.
+    /// </summary>
+    public static async Task<List<T>> ReadRowsAsync<T>(Stream csvStream)
+    {
+        var config = new CsvConfiguration(CultureInfo.InvariantCulture)
+        {
+            HeaderValidated = null,
+            MissingFieldFound = null
+        };
+
+        using var reader = new StreamReader(csvStream, Encoding.UTF8);
+        using var csv = new CsvReader(reader, config);
+
+        var records = new List<T>();
+        await foreach (var row in csv.GetRecordsAsync<T>())
+        {
+            records.Add(row);
+            if (ShouldStopReading(records.Count))
+                break;
+        }
+        return records;
+    }
 
     /// <summary>
     /// The result returned for an oversized file: every row counted as failed, nothing applied.

@@ -202,7 +202,7 @@ public sealed class ModuleCatalog
             // and the mailbox-GUID refusals no longer appear; until the Graph Directory Read Credential is set it is refused.
             // 1.6.10: a grant to a group the operator is in is still refused, but the refusal (and its audit row) names the
             // group and how they are in it - directly, through nested groups, or through their primary group (sweep-c item 18).
-            Version = "1.6.13",
+            Version = "1.6.14",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -278,7 +278,7 @@ public sealed class ModuleCatalog
             // folder read from the mailbox, then Set, then Add only on "no entry"; a language-mode refusal is not a dead
             // session (sweep-f item 23).
             // 1.4.13: the cloud Set falls back to Add on the no-entry error class (type, identifier, wordings), and any other refusal is said as the Set's or the Add's (sweep-f item 25).
-            Version = "1.4.15",
+            Version = "1.4.16",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -804,7 +804,7 @@ public sealed class ModuleCatalog
             // 2.16.1: the manager notice reaches the manager - objectClass is read as the string the AD
             // module returns, not as characters - and a group with no manager files no Failed row (kd-92).
             // 2.16.3: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
-            Version = "2.16.9",
+            Version = "2.16.10",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
@@ -910,7 +910,7 @@ public sealed class ModuleCatalog
             // manually identify the affected users". Owner ruling 2026-10-12: an address with no
             // exact match is not a match, so the fix is reporting, NOT widening the lookup keys.
             // 1.4.22: help sweep - the job-delete tip cut from two sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.4.26",
+            Version = "1.4.27",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -989,7 +989,7 @@ public sealed class ModuleCatalog
             // sees changes today - no await sits between the two - but one added there would have skipped the
             // refresh silently (kd-74).
             // 1.14.4: help sweep - the paste-list note cut from four sentences to three (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.14.5",
+            Version = "1.14.6",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
@@ -1227,7 +1227,7 @@ public sealed class ModuleCatalog
             // directory runspace for all its AD steps (the two preflights, the City/State/Country write, the on-prem room-list add).
             // 2.20.2: help sweep - its settings' help cut to one sentence each, and the job-removal tip to one (help is
             // behaviour: Constitution, Code Change Discipline).
-            Version = "2.20.8",
+            Version = "2.20.9",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -1311,7 +1311,7 @@ public sealed class ModuleCatalog
             // 1.7.3: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.7.4: help sweep - its settings' help cut to one sentence each, and the page warning's no-recipient branch from two
             // sentences to one (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.7.8",
+            Version = "1.7.9",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
@@ -1440,7 +1440,7 @@ public sealed class ModuleCatalog
             // it refused and that nothing was attempted, as authorize already did (kd-49).
             // 1.9.1: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal.
             // 1.9.2: help sweep - its settings' and permissions' help cut to one sentence each (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.9.6",
+            Version = "1.9.7",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -1703,7 +1703,7 @@ public sealed class ModuleCatalog
             // 1.1.7: a second click on Apply during an apply is ignored, so a double click no longer runs a second bulk
             // licence change over the same rows (kd-74).
             // 1.1.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.1.13",
+            Version = "1.1.14",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
@@ -1743,7 +1743,7 @@ public sealed class ModuleCatalog
             // nothing unless it had committed, and is recorded and shown as the page-moved refusal (kd-58 B3).
             // 1.7.6: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
             // 1.7.7: a save's re-read, write and read-back are pinned to the DC that answered the domain's RootDSE, and the read-back compares in the schema's syntax (Boolean and integer by value from any CLR type, DN by DN) (sweep-f item 27).
-            Version = "1.7.14",
+            Version = "1.7.15",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",

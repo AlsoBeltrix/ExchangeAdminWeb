@@ -37,14 +37,7 @@ public sealed class ADOrganizationalUnitService : IOrganizationalUnitDirectory
     /// <c>AdSiteDirectory.WorkerScheduler</c>): a test hands back a session whose Import-Module and
     /// Get-ADOrganizationalUnit are local functions. Production builds the session it always did.
     /// </remarks>
-    internal Func<Runspace> CreateDirectoryRunspace { get; init; } = DirectoryRunspace;
-
-    private static Runspace DirectoryRunspace()
-    {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
-    }
+    internal Func<Runspace> CreateDirectoryRunspace { get; init; } = DirectorySessionPool.DefaultRunspace;
 
     /// <summary>
     /// Returns all OUs sorted by DN depth then name, or an empty list when AD

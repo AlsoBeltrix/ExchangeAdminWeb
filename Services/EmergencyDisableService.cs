@@ -454,9 +454,7 @@ public class EmergencyDisableService
     /// </remarks>
     internal virtual Runspace CreateDirectoryRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
+        return DirectorySessionPool.DefaultRunspace();
     }
 
     internal async Task<bool> ReadAdEnabledState(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds)

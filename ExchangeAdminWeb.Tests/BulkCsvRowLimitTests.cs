@@ -1,3 +1,5 @@
+using System.Text;
+using ExchangeAdminWeb.Models;
 using ExchangeAdminWeb.Services;
 
 namespace ExchangeAdminWeb.Tests;
@@ -71,5 +73,60 @@ public class BulkCsvRowLimitTests
     public void ReadCeilingIsOnePastTheCap()
     {
         Assert.Equal(BulkCsvRowLimit.MaxRows + 1, BulkCsvRowLimit.ReadCeiling);
+    }
+
+    // ---- the reader the two permission services share ---------------------------------------------
+
+    private static MemoryStream File(string text) => new(Encoding.UTF8.GetBytes(text));
+
+    // A letter outside ASCII, so the file is read as UTF-8 or the name does not come back.
+    private const char EAcute = (char)0xE9;
+
+    private static string Rows(int count) =>
+        string.Concat(Enumerable.Range(1, count).Select(n => $"room{n}@contoso.test,user{n}@contoso.test,Reviewer\n"));
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(200, 200)]
+    [InlineData(201, 201)]
+    [InlineData(1000, 201)]
+    public async Task TheReader_ReadsEveryRowUpToOnePastTheCap_AndNoFurther(int inFile, int read)
+    {
+        var rows = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(File("Target,User,AccessRight\n" + Rows(inFile)));
+
+        Assert.Equal(read, rows.Count);
+        Assert.Equal(inFile > BulkCsvRowLimit.MaxRows, BulkCsvRowLimit.Exceeds(rows.Count));
+        if (read > 0)
+        {
+            Assert.Equal("room1@contoso.test", rows[0].Target);
+            Assert.Equal($"user{read}@contoso.test", rows[^1].User);
+        }
+    }
+
+    [Fact]
+    public async Task TheReader_BindsColumnsByHeaderName_InAnyOrder_AndLeavesAMissingColumnUnset()
+    {
+        var rows = await BulkCsvRowLimit.ReadRowsAsync<MailboxPermissionCsvRow>(
+            File("SendAs,User,Target,Extra\nTrue,user@contoso.test,shared@contoso.test,ignored\n"));
+
+        var row = Assert.Single(rows);
+        Assert.Equal("shared@contoso.test", row.Target);
+        Assert.Equal("user@contoso.test", row.User);
+        Assert.Equal("True", row.SendAs);
+        Assert.Null(row.FullAccess);
+        Assert.Null(row.AutoMapping);
+    }
+
+    [Fact]
+    public async Task TheReader_KeepsAQuotedFieldWhole_SkipsABlankLine_AndDoesNotTrim()
+    {
+        var rows = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(
+            File($"Target,User,AccessRight\n\"Room, North\", user@contoso.test ,Reviewer\n\n{EAcute}cole@contoso.test,b@contoso.test,Editor\n"));
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("Room, North", rows[0].Target);
+        Assert.Equal(" user@contoso.test ", rows[0].User);
+        Assert.Equal($"{EAcute}cole@contoso.test", rows[1].Target);
     }
 }

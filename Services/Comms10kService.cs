@@ -88,15 +88,12 @@ public class Comms10kService
     internal virtual IReadOnlyList<string> QueryMemberDns(
         (string username, string password, string domain) creds)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        InvokeAndClear(ps);
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
@@ -180,15 +177,12 @@ public class Comms10kService
         if (distinguishedNames.Count == 0)
             return details;
 
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        InvokeAndClear(ps);
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var props = new[] { "sAMAccountName", "mail", "DisplayName" };
@@ -314,15 +308,12 @@ public class Comms10kService
         if (addresses.Count == 0)
             return [];
 
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        InvokeAndClear(ps);
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         return ReadAddressCandidates(ps, credential, addresses);
@@ -464,8 +455,7 @@ public class Comms10kService
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
-            ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-            InvokeAndClear(ps);
+            ActiveDirectoryModuleImport.Import(ps);
 
             var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
@@ -521,9 +511,7 @@ public class Comms10kService
     // Separate creation from Open so local tests can exercise both preparation failure paths.
     internal virtual Runspace CreateReplaceRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
+        return DirectorySessionPool.DefaultRunspace();
     }
 
     /// <summary>
@@ -793,15 +781,12 @@ public class Comms10kService
     internal virtual Comms10kTarget QueryTargetGroup(
         (string username, string password, string domain) creds)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        InvokeAndClear(ps);
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 

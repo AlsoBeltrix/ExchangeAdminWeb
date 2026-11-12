@@ -1546,6 +1546,55 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         Assert.Equal(0, _h.Connects);
     }
 
+    // The 200-row cap, through each service. Every row names no target, so a row that is reached is refused there, before
+    // any check, lookup or write.
+
+    private static string NoTargetFile(bool calendar, int rows) =>
+        string.Concat(Enumerable.Repeat(RowFor(calendar, "", Other), rows));
+
+    [Theory]
+    [InlineData(false, true, 201)]
+    [InlineData(false, false, 201)]
+    [InlineData(true, true, 201)]
+    [InlineData(true, false, 201)]
+    [InlineData(false, true, 1000)]
+    [InlineData(true, true, 1000)]
+    public async Task ABulkFileOfMoreThan200Rows_IsRefusedWhole_AndNoRowIsTouched(bool calendar, bool grant, int rows)
+    {
+        var resolver = ExchangeKnowsTheTarget();
+
+        var bulk = await RunBulk(calendar, grant, NoTargetFile(calendar, rows), resolver);
+
+        Assert.Equal("CSV exceeds 200 row limit. Please split into smaller files.", Assert.Single(bulk.Errors));
+        Assert.Equal(201, bulk.TotalRows);
+        Assert.Equal(201, bulk.FailedCount);
+        Assert.Equal(0, bulk.SuccessCount);
+        Assert.Empty(bulk.Entries);
+        Assert.Empty(_h.AuditRows());
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Empty(_h.Forest.Calls);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _h.Connects);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ABulkFileOfExactly200Rows_IsAccepted_AndEveryRowIsAnswered(bool calendar, bool grant)
+    {
+        var bulk = await RunBulk(calendar, grant, NoTargetFile(calendar, 200), ExchangeKnowsTheTarget());
+
+        Assert.Equal(200, bulk.TotalRows);
+        Assert.Equal(200, bulk.FailedCount);
+        Assert.Equal(200, bulk.Entries.Count);
+        Assert.All(bulk.Entries, entry => Assert.Equal("No target specified", entry.Message));
+        Assert.Equal(200, _h.AuditRows().Count(row => Text(row, "action") == NoTargetAction(calendar, grant)));
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _h.Connects);
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(false, false)]
