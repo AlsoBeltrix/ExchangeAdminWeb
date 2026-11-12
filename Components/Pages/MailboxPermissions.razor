@@ -578,6 +578,10 @@
                     }
                 }
 
+                // A Send As that Exchange Online has and the on-premises side does not is still failed; the admins' follow-up
+                // and the mails telling its grantee and owner it works from cloud mailboxes only go here, each in its own guard.
+                await MailboxPermissionService.NotifyOnPremHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);
+
                 result = SelfGrantRefusalRecord.Said(opResult, rowWritten);
                 activity.Complete(opResult.Success, opResult.Success ? null : opResult.Message);
             }

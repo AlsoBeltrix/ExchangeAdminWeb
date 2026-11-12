@@ -612,6 +612,60 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
+    /// The mails owed for a Send As that Exchange Online has and the on-premises side does not (owner ruling 2026-11-12):
+    /// the change stays failed, and beside its ordinary notification the administrators get a follow-up of its own with
+    /// the mailbox, the grantee and the reason, and - when the right was confirmed in Exchange Online by this change and
+    /// the on-premises half is known not to be done - the grantee and the mailbox owner are told it works from cloud
+    /// mailboxes and not yet from on-premises ones. Sends nothing for any other result. Never throws for a failed send.
+    /// </summary>
+    /// <remarks>
+    /// An on-premises half whose outcome is unknown tells the administrators only: the people are told when it is known
+    /// (the rule for every unconfirmed change). An Exchange Online half that was already in place changed nothing for
+    /// the people, so they are not mailed again; the administrators still are, because the on-premises half is still owed.
+    /// </remarks>
+    internal static async Task NotifyOnPremHalfOwedAsync(EmailService email, PermissionResult result, string performedBy, string ipAddress,
+        string target, string user, bool grant, string ticket, ILogger logger)
+    {
+        if (result.SendAsSides is not { } sides
+            || sides.FirstOrDefault(side => side.Side == SendAsSide.ExchangeOnline) is not { Settled: true }
+            || sides.FirstOrDefault(side => side.Side == SendAsSide.OnPremises) is not { Settled: false } onPrem)
+        {
+            return;
+        }
+
+        try
+        {
+            await email.SendOnPremHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
+                onPrem.Describe(grant), ticket);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The administrators' follow-up for the on-premises half owed on {Target} could not be sent; the change's result stands", target);
+        }
+
+        if (result.HalfAppliedRights.Count == 0)
+            return;
+
+        try
+        {
+            await email.SendHalfAppliedUserNotificationAsync(user, target, performedBy, grant);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The notification to {User} of the half-applied change on {Target} could not be sent; the change's result stands", user, target);
+        }
+
+        try
+        {
+            await email.SendHalfAppliedOwnerNotificationAsync(target, user, performedBy, grant);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The notification to the owner of {Target} of the half-applied change could not be sent; the change's result stands", target);
+        }
+    }
+
+    /// <summary>
     /// The rights line of the administrator mail: <paramref name="rights"/>, and for a Send As on a synced mailbox what
     /// became of each side.
     /// </summary>
@@ -990,6 +1044,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // Sweep item 21. One mail per affected person, sent after the loop (owner ruling 2026-11-03).
         var digest = new PermissionChangeDigest();
+        var halfApplied = new List<(PermissionResult Result, string Target, string User)>();
 
         foreach (var row in records)
         {
@@ -1148,6 +1203,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // changing nothing (sweep item 21). Recorded here and sent once per person after the loop.
                 digest.Record(result.ChangedRights, row.Target, row.Target, row.User);
 
+                // A Send As row that Exchange Online has and the on-premises side does not is still a failed row; its own
+                // mails are owed all the same, and are sent after the loop with the digest.
+                halfApplied.Add((result, row.Target, row.User));
+
                 if (result.Success)
                 {
                     successCount++;
@@ -1193,6 +1252,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // Sweep item 21: after every row, one mail per trustee and one per owner. Never throws for a failed send.
         await digest.SendAsync(email, currentUser, isAdd, _logger);
+        foreach (var (rowResult, target, user) in halfApplied)
+            await NotifyOnPremHalfOwedAsync(email, rowResult, currentUser, ipAddress, target, user, isAdd, ticketNumber, _logger);
 
         return new BulkOperationResult
         {

@@ -223,7 +223,15 @@ per mailbox, at the time of the change.
   `BulkRemove_OnPrem_SendAs` for a CSV row) with its own result and `mutationAttempted: false` when nothing was sent.
   The rows also record who was written, beside the name typed: `writtenGrantee` (Exchange's GUID for the grantee) on
   the change's row and `writtenGranteeDirectoryObject` (the grantee's on-premises account) on the on-premises row.
-  The administrator email states both sides. The grantee and the owner are emailed only for a right that is applied.
+  The administrator email states both sides. The grantee and the owner get the ordinary email only for a right that
+  is applied.
+- **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
+  also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
+  owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
+  not work until IT completes it (for a removal: that an on-premises entry may still allow it until IT completes the
+  removal). A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
+  Exchange Online half was already in place, only the administrators' follow-up goes. Nothing is sent when the
+  Exchange Online half is not confirmed.
 
 Full Access lives in the mailbox and is written in Exchange Online only.
 

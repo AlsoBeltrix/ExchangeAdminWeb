@@ -71,6 +71,20 @@ public class PermissionResult
     public IReadOnlyList<SendAsSide>? SendAsSides { get; init; }
 
     /// <summary>
+    /// The rights this change confirmed in Exchange Online whose on-premises half is known not to be done - a list of its
+    /// own, read from <see cref="SendAsSides"/>: such a right is not in <see cref="AppliedRights"/>, the change is still
+    /// failed, and its grantee and the mailbox owner are told it works from cloud mailboxes only. Empty for every other
+    /// change, for an Exchange Online half that was already in place, and for an on-premises half whose outcome is unknown.
+    /// </summary>
+    public IReadOnlyList<string> HalfAppliedRights =>
+        SendAsSides is { } sides
+        && sides.Any(side => side.Side == SendAsSide.ExchangeOnline && side.State == SendAsSideState.Confirmed)
+        && sides.Any(side => side.Side == SendAsSide.OnPremises
+            && side.State is SendAsSideState.NotAttempted or SendAsSideState.Failed or SendAsSideState.NotConfirmed)
+            ? ["SendAs"]
+            : [];
+
+    /// <summary>
     /// False when the operation succeeded without changing anything. See
     /// <see cref="NoChange"/>.
     /// </summary>

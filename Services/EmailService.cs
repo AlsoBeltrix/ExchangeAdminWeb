@@ -1112,6 +1112,150 @@ public class EmailService
 </html>";
     }
 
+    // ---- a Send As applied in Exchange Online whose on-premises half is owed (owner ruling 2026-11-12) -------------
+
+    /// <summary>
+    /// The administrators' follow-up for a Send As that Exchange Online confirmed and whose on-premises half is not done:
+    /// a mail of its own, beside the change's ordinary notification, naming the mailbox, the grantee and the reason.
+    /// </summary>
+    public virtual async Task SendOnPremHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
+        string grantee, bool isGrant, string reason, string ticketNumber)
+    {
+        if (string.IsNullOrWhiteSpace(_adminEmail))
+        {
+            _logger.LogWarning("Admin notification email not configured, skipping the on-premises follow-up notification");
+            return;
+        }
+
+        var (subject, body) = OnPremHalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber);
+        foreach (var email in SplitAddresses(_adminEmail))
+            await SendEmailAsync(email, subject, body);
+    }
+
+    /// <summary>
+    /// Tells the grantee of a Send As that works from cloud mailboxes now and not yet from on-premises ones - or, for a
+    /// removal, that an on-premises entry may still allow it - until IT completes the on-premises half.
+    /// </summary>
+    public virtual async Task SendHalfAppliedUserNotificationAsync(string userEmail, string targetMailbox, string performedBy, bool isGrant)
+    {
+        if (!_notifyUsers)
+        {
+            _logger.LogDebug("User notifications disabled, skipping notification to {Email}", userEmail);
+            return;
+        }
+
+        var (subject, body) = HalfAppliedUserMail(targetMailbox, performedBy, isGrant);
+        await SendEmailAsync(userEmail, subject, body);
+    }
+
+    /// <summary>The mailbox owner's copy of <see cref="SendHalfAppliedUserNotificationAsync"/>, naming the grantee.</summary>
+    public virtual async Task SendHalfAppliedOwnerNotificationAsync(string ownerEmail, string grantedUser, string performedBy, bool isGrant)
+    {
+        if (!_notifyUsers)
+        {
+            _logger.LogDebug("User notifications disabled, skipping notification to {Email}", ownerEmail);
+            return;
+        }
+
+        var (subject, body) = HalfAppliedOwnerMail(grantedUser, performedBy, isGrant);
+        await SendEmailAsync(ownerEmail, subject, body);
+    }
+
+    internal static (string Subject, string Body) OnPremHalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
+        string grantee, bool isGrant, string reason, string ticketNumber)
+    {
+        var done = isGrant ? "granted" : "removed";
+        var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} in Exchange Online, on-premises half owed - {targetMailbox} - Ticket #{ticketNumber}";
+        var said = isGrant
+            ? $"Send As on {targetMailbox} for {grantee} was granted in Exchange Online and confirmed, but it was NOT completed on-premises. "
+              + $"{grantee} can send as the mailbox from a cloud mailbox now; sending from an on-premises mailbox will not work until the on-premises entry is added."
+            : $"Send As on {targetMailbox} for {grantee} was removed in Exchange Online and confirmed, but the removal was NOT completed on-premises. "
+              + $"An on-premises entry may still let {grantee} send as the mailbox from an on-premises mailbox until it is removed.";
+        return (subject, PlainMail("Follow-up needed: the on-premises half of a Send As is owed", "#dc3545",
+            [
+                said,
+                "The change is recorded as failed. Complete the on-premises half by hand, or run the change again once the cause is fixed. "
+                + "The grantee and the mailbox owner have been told that the on-premises part is pending.",
+            ],
+            [
+                ("Mailbox", targetMailbox), ("Grantee", grantee), ("Reason", reason), ("Ticket Number", ticketNumber),
+                ("Performed By", performedBy), ("IP Address", ipAddress), ("Timestamp (UTC)", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss")),
+            ]));
+    }
+
+    internal static (string Subject, string Body) HalfAppliedUserMail(string targetMailbox, string performedBy, bool isGrant)
+    {
+        var subject = isGrant
+            ? "Mailbox Access Granted - works from cloud mailboxes now, on-premises pending"
+            : "Mailbox Access Removed - on-premises removal pending";
+        var said = isGrant
+            ? "You have been granted Send As on the mailbox below. It works now when you send from a cloud (Exchange Online) mailbox. "
+              + "Sending as this mailbox from an on-premises mailbox will not work until IT completes the on-premises part. IT has been told; you do not need to do anything."
+            : "Your Send As access to the mailbox below has been removed in Exchange Online. An on-premises entry may still allow "
+              + "sending as this mailbox from an on-premises mailbox until IT completes the removal. IT has been told; you do not need to do anything.";
+        return (subject, PlainMail(isGrant ? "Mailbox Access Granted - on-premises part pending" : "Mailbox Access Removed - on-premises removal pending",
+            isGrant ? "#0078d4" : "#dc3545",
+            [
+                "Hello,", said,
+                $"If you were unaware of this change or did not request this {(isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.",
+            ],
+            [
+                ("Mailbox", targetMailbox), ("Permission", "SendAs"), (isGrant ? "Granted by" : "Removed by", performedBy),
+                ("Date", DateTime.Now.ToString("MMMM dd, yyyy 'at' h:mm tt")),
+            ]));
+    }
+
+    internal static (string Subject, string Body) HalfAppliedOwnerMail(string grantedUser, string performedBy, bool isGrant)
+    {
+        var subject = isGrant
+            ? "Access to Your Mailbox Has Been Granted - on-premises part pending"
+            : "Access to Your Mailbox Has Been Removed - on-premises removal pending";
+        var said = isGrant
+            ? $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from a cloud (Exchange Online) mailbox. "
+              + "Sending as your mailbox from an on-premises mailbox will not work until IT completes the on-premises part."
+            : $"Send As on your mailbox has been removed for {grantedUser} in Exchange Online. An on-premises entry may still let them "
+              + "send as your mailbox from an on-premises mailbox until IT completes the removal.";
+        return (subject, PlainMail(isGrant ? "Mailbox Access Granted - on-premises part pending" : "Mailbox Access Removed - on-premises removal pending",
+            isGrant ? "#ffc107" : "#28a745",
+            [
+                "Hello,", said,
+                "If you were unaware of this change, please contact the IT Service Desk immediately.",
+            ],
+            [
+                ("User", grantedUser), ("Permission", "SendAs"), (isGrant ? "Granted by" : "Removed by", performedBy),
+                ("Date", DateTime.Now.ToString("MMMM dd, yyyy 'at' h:mm tt")),
+            ]));
+    }
+
+    /// <summary>A plain mail: a heading, paragraphs, and a table of details. Every value is HTML-encoded.</summary>
+    private static string PlainMail(string heading, string headerColor, IReadOnlyList<string> paragraphs, IReadOnlyList<(string Label, string Value)> details)
+    {
+        var h = (string s) => WebUtility.HtmlEncode(s ?? "");
+        var said = string.Concat(paragraphs.Select(p => $"<p>{h(p)}</p>"));
+        var rows = string.Concat(details.Select(d => $"<tr><td>{h(d.Label)}</td><td>{h(d.Value)}</td></tr>"));
+        return $@"<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        body {{ font-family: Arial, sans-serif; color: #333; }}
+        .header {{ background: {headerColor}; color: white; padding: 10px; }}
+        .content {{ padding: 20px; }}
+        table {{ border-collapse: collapse; width: 100%; }}
+        td {{ padding: 8px; border-bottom: 1px solid #ddd; }}
+        td:first-child {{ font-weight: bold; width: 150px; }}
+    </style>
+</head>
+<body>
+    <div class=""header""><h2>{h(heading)}</h2></div>
+    <div class=""content"">
+        {said}
+        <table>{rows}</table>
+        <p>This is an automated notification from Exchange Admin. Please do not reply to this email.</p>
+    </div>
+</body>
+</html>";
+    }
+
     private async Task SendEmailAsync(
         string to,
         string subject,

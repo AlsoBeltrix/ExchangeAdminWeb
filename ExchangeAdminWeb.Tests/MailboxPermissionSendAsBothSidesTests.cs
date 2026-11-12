@@ -813,6 +813,157 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(service.Pauses);
     }
 
+    // ---- Exchange Online has the right and on-premises does not: who is mailed (owner ruling 2026-11-12) -----------
+
+    private static readonly string[] HalfAppliedMails =
+        ["SendOnPremHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"];
+
+    private async Task<(EmailService Email, PermissionResult Result)> Notified(Service service, bool grant, ValidatedMailbox mailbox, SendAsOnPrem? onPrem)
+    {
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var result = await Change(service, grant, mailbox, onPrem);
+        await MailboxPermissionService.NotifyOnPremHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
+            grant, "INC100", NullLogger.Instance);
+        return (email, result);
+    }
+
+    private static List<string> Sent(EmailService email) =>
+        email.ReceivedCalls().Select(call => call.GetMethodInfo().Name).Where(HalfAppliedMails.Contains).ToList();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExchangeOnlineConfirmed_AndOnPremisesNotDone_StaysFailed_AndMailsTheAdminsAFollowUp_TheGranteeAndTheOwner(bool grant)
+    {
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Empty(result.AppliedRights ?? []); // the record and the Partial wording are as they were
+        Assert.Equal(["SendAs"], result.HalfAppliedRights);
+        Assert.Equal(HalfAppliedMails, Sent(email));
+        await email.Received(1).SendOnPremHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, grant,
+            Arg.Is<string>(reason => reason.StartsWith("on-premises: FAILED (Access is denied for the stand-in", StringComparison.Ordinal)), "INC100");
+        await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, grant);
+        await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, grant);
+    }
+
+    [Fact]
+    public async Task BothSidesConfirmed_SendNoneOfTheHalfAppliedMails()
+    {
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Empty(Sent(email));
+    }
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("not read back")]
+    [InlineData("threw after it took")]
+    [InlineData("not shown")]
+    public async Task AnExchangeOnlineHalfThatIsNotConfirmed_MailsNobody(string how)
+    {
+        switch (how)
+        {
+            case "refused": _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in."; break;
+            case "not read back": _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions."; break;
+            case "threw after it took": _h.FailsAfterApplying["Add-RecipientPermission"] = "The stand-in gave up waiting for its answer."; break;
+            default: _h.LostWrites["Add-RecipientPermission"] = true; break;
+        }
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Empty(Sent(email));
+    }
+
+    [Fact]
+    public async Task AnOnPremisesHalfWhoseOutcomeIsUnknown_MailsTheAdminsTheFollowUp_AndNotThePeople()
+    {
+        _h.OnPremTransportFailures["Add-ADPermission"] = "Processing data from the stand-in server failed.";
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(result.Unconfirmed);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineHalfThatWasAlreadyInPlace_MailsTheAdminsTheFollowUp_AndNotThePeopleAgain()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        if (Side(result, SendAsSide.ExchangeOnline).State == SendAsSideState.Unchanged)
+        {
+            Assert.Empty(result.HalfAppliedRights);
+            Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        }
+        else
+        {
+            // The stand-in's warning is not one the module reads as "nothing changed": the half is then this change's.
+            Assert.Equal(HalfAppliedMails, Sent(email));
+        }
+    }
+
+    [Fact]
+    public async Task ACloudOnlyMailbox_AndACloudOnlyGrantee_SendNoneOfTheHalfAppliedMails()
+    {
+        var (cloudOnlyMailbox, _) = await Notified(new Service(_h), grant: true, CloudOnly(), onPrem: null);
+        Assert.Empty(Sent(cloudOnlyMailbox));
+
+        _h.SendAsEntries.Clear();
+        var (cloudOnlyGrantee, result) = await Notified(new Service(_h), grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(Sent(cloudOnlyGrantee));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheHalfAppliedMails_SayWhatWorksNow_AndWhatWaitsForIT(bool grant)
+    {
+        var (adminSubject, adminBody) = EmailService.OnPremHalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "on-premises: FAILED (Access is denied)", "INC100");
+        var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", grant);
+        var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", grant);
+
+        Assert.Equal($"[Exchange Admin] FOLLOW-UP - Send As {(grant ? "granted" : "removed")} in Exchange Online, on-premises half owed - shared@contoso.test - Ticket #INC100", adminSubject);
+        Assert.Contains(grant
+            ? "Send As on shared@contoso.test for jdoe@contoso.test was granted in Exchange Online and confirmed, but it was NOT completed on-premises. jdoe@contoso.test can send as the mailbox from a cloud mailbox now; sending from an on-premises mailbox will not work until the on-premises entry is added."
+            : "Send As on shared@contoso.test for jdoe@contoso.test was removed in Exchange Online and confirmed, but the removal was NOT completed on-premises. An on-premises entry may still let jdoe@contoso.test send as the mailbox from an on-premises mailbox until it is removed.",
+            adminBody, StringComparison.Ordinal);
+        Assert.Contains("<td>Reason</td><td>on-premises: FAILED (Access is denied)</td>", adminBody, StringComparison.Ordinal);
+        Assert.Contains("The change is recorded as failed.", adminBody, StringComparison.Ordinal);
+
+        Assert.Equal(grant ? "Mailbox Access Granted - works from cloud mailboxes now, on-premises pending" : "Mailbox Access Removed - on-premises removal pending", userSubject);
+        Assert.Contains(grant
+            ? "It works now when you send from a cloud (Exchange Online) mailbox. Sending as this mailbox from an on-premises mailbox will not work until IT completes the on-premises part."
+            : "An on-premises entry may still allow sending as this mailbox from an on-premises mailbox until IT completes the removal.",
+            userBody, StringComparison.Ordinal);
+
+        Assert.Equal(grant ? "Access to Your Mailbox Has Been Granted - on-premises part pending" : "Access to Your Mailbox Has Been Removed - on-premises removal pending", ownerSubject);
+        Assert.Contains(grant
+            ? "jdoe@contoso.test has been granted Send As on your mailbox. It works now when they send from a cloud (Exchange Online) mailbox. Sending as your mailbox from an on-premises mailbox will not work until IT completes the on-premises part."
+            : "Send As on your mailbox has been removed for jdoe@contoso.test in Exchange Online. An on-premises entry may still let them send as your mailbox from an on-premises mailbox until IT completes the removal.",
+            ownerBody, StringComparison.Ordinal);
+        Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the new mails are plain ASCII")));
+    }
+
     [Fact]
     public void AReading_GrantsOnlyWithAnAllowAndNoDeny()
     {
@@ -1446,7 +1597,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
-    public async Task TheBulkLoop_HoldsEachRowToBothSides_CountsARowMissingASideAsFailed_AndTellsNobodyOfIt()
+    public async Task TheBulkLoop_HoldsEachRowToBothSides_CountsARowMissingASideAsFailed_AndSendsItsOwnMails()
     {
         var validator = HybridValidator();
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
@@ -1496,7 +1647,15 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(sides[2].GetProperty("mutationAttempted").GetBoolean());
         Assert.Contains("has no on-premises account", sides[2].GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString(), StringComparison.Ordinal);
 
-        // The people of the three applied rows are told; nobody is told of the row that is missing its on-premises half.
+        // The row missing its on-premises half has mails of its own: the admins' follow-up, and its grantee and owner told
+        // it works from cloud mailboxes only. None goes for a row that is whole.
+        await email.Received(1).SendOnPremHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", BrokenBox, OtherGrantee, true,
+            Arg.Any<string>(), "INC100");
+        await email.Received(1).SendHalfAppliedUserNotificationAsync(OtherGrantee, BrokenBox, ExchangeWriteHarness.OperatorLogonName, true);
+        await email.Received(1).SendHalfAppliedOwnerNotificationAsync(BrokenBox, OtherGrantee, ExchangeWriteHarness.OperatorLogonName, true);
+        Assert.Equal(3, email.ReceivedCalls().Count(call => HalfAppliedMails.Contains(call.GetMethodInfo().Name)));
+
+        // The people of the three applied rows are told by the ordinary mails; the half-applied row gets none of those.
         var told = email.ReceivedCalls()
             .Where(call => call.GetMethodInfo().Name is "SendUserNotificationAsync" or "SendOwnerNotificationAsync"
                 or "SendUserDigestNotificationAsync" or "SendOwnerDigestNotificationAsync")
@@ -1509,7 +1668,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
-    public async Task ARowMissingItsOnPremisesHalf_SendsNoMailToTheGranteeOrTheOwner()
+    public async Task ARowMissingItsOnPremisesHalf_SendsNoneOfTheOrdinaryGrantMails()
     {
         var validator = HybridValidator();
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
@@ -1588,6 +1747,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem)", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", page, StringComparison.Ordinal);
+        Assert.Contains("await MailboxPermissionService.NotifyOnPremHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
         Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", page, StringComparison.Ordinal);
