@@ -8,6 +8,16 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: 28 Platform secret IDs filled in the shared config database (owner ran it)
+
+`C:\ProgramData\dp\fill.ps1`, elevated: backup `exchangeadmin.before-platform-ids.20261112-141511.db` beside the
+database, then 28 `Platform...SecretId` rows added from the owner's mapping, integrity check ok; existing IDs
+untouched. Current dev and prod builds ignore these rows. Left to switch dev after a deploy of 2.37.0 or later:
+in dev's `appsettings.json` under `Delinea` set `PlatformTokenUrl`, `SecretServerUrl` (new vault) and
+`CredentialTarget` = `Delinea_Platform_Client`, then recycle the dev app pool. The stored credential is already in
+place for `svc_scriptadm`. Clean-up owed: delete `C:\ProgramData\dp` and the `~\dp*.ps1`/`dp.sh` helper files once
+the owner is done testing; the backup file can go after cutover.
+
 ### 2026-11-12 - vault move: Platform login and secret read PROVEN from this server as the app pool account
 
 Run as `svc_scriptadm` with client ID `svc_iam_automation@analog` (stored as `Delinea_Platform_Client`, serves both
