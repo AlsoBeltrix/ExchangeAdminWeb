@@ -8,6 +8,22 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - phase 4 STOPPED at its own stop condition: the modules do not share one order. OWNER DECISIONS needed
+
+No runner was written. Survey merged (no code): `.agents/review/operation-flow-survey.md`. Out of Office and
+Blocked Senders differ in twelve ways; across five pages read there are three orders of the same checks. The four
+that block a runner: (D1) Out of Office does protection check then re-authorization then write (the Constitution's
+and the developer guide's order); Blocked Senders, MFA Reset and AD Attribute Editor re-authorize BEFORE the
+protection check, so an Exchange round trip sits between the re-check and the write; Mailbox Permissions
+re-authorizes before the ticket gate. (D5) a check that throws before the write is recorded under different action
+names. (D6) Out of Office sends no admin mail when its write throws; Blocked Senders does. (D8) a runner-opened
+trace scope changes both modules' traces. Supervisor's recommendation, NOT taken as an assumption because each
+changes audit rows or mails in production modules: fix D1 and D6 as Constitution defects first, module by module,
+as their own plan rows; then build the runner on the one order. Findings met, unfixed: Blocked Senders writes the
+`Reauthorized` trace step at the write though the re-check ran earlier, and never disposes its scope; MFA Reset's
+outcome audit write is unguarded, so a throw from it records a failed reset after the reset happened. Phase 5
+rows that do not depend on phase 4 (5.1, 5.2, 5.3) proceed meanwhile.
+
 ### 2026-11-12 - plan row 3.15 merged (32879c7e): phase 3 complete; base 2.37.4
 
 On master, not pushed, not deployed. `Components/Shared/ResultBanner.razor` serves AD Attribute Editor,
