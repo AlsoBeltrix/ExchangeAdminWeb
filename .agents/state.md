@@ -8,6 +8,16 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - hybrid slice 1 (P0) running; rows 3.12/3.14 parked on a branch
+
+Owner rulings recorded (`.agents/decisions.md` 2026-11-12); slice 1 of `docs/HybridCompleteness-Plan.md` (Send As
+on a synced cloud mailbox, both sides, failed unless both confirmed) is with one agent in worktree
+`ExchangeAdminWeb-wt/h1`, branch `fix/h1-sendas-both-sides`. Slices 2 to 8 are NOT yet approved by the owner.
+PARKED, not merged: branch `refactor/p3-12-tz-ldap` at 20361d90 (worktree `ExchangeAdminWeb-wt/p3-12`): row 3.14
+LDAP escaper code committed (three copies onto `ProtectedPrincipalService.EscapeLdapFilter`), no full gates, no
+guard proof, no records; row 3.12 survey only. It bumped base to 2.36.12 and so will slice 1: whichever merges
+second takes the next number. To resume: finish 3.12's one identical group, guard proofs, gates, ledger.
+
 ### 2026-11-12 - plan rows 3.9 and 3.10 merged (65faf7e5): shared AD import and default runspace; one capped CSV reader; base 2.36.11
 
 On master, not pushed, not deployed. 3.9: all 11 hand-written ActiveDirectory imports, 9 identical runspace factories
