@@ -599,7 +599,54 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         row.Properties.Add(new PSNoteProperty("Deny", deny));
         row.Properties.Add(new PSNoteProperty("IsInherited", inherited));
 
-        Assert.Equal(expected, MailboxPermissionService.ShowsSendAs(row, ownEntriesOnly));
+        var reading = MailboxPermissionService.OnPremReading([row]);
+
+        Assert.Equal(expected, ownEntriesOnly ? reading.Allows : reading.Allows || reading.InheritedAllows);
+        Assert.Equal(deny && right != "Receive-As", reading.Denies);
+    }
+
+    // ---- a Deny entry overrides a grant: the grant is not confirmed while one is there --------------------------------
+
+    [Fact]
+    public async Task AGrantExchangeOnlineAccepted_WithADenyEntryForTheGrantee_IsNotConfirmed_NamingTheDeny_AndIsReadOnce()
+    {
+        _h.SendAsDenies[ExoEntry] = true;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Contains("Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online",
+            result.Message, StringComparison.Ordinal);
+        Assert.Empty(result.AppliedRights ?? []);
+        Assert.Single(_h.CallsTo("Get-RecipientPermission")); // a Deny does not go away by waiting
+        Assert.Empty(service.Pauses);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    [Fact]
+    public async Task AGrantOnPremisesAccepted_WithADenyEntryForTheGrantee_IsNotConfirmed_NamingTheDeny()
+    {
+        _h.SendAsDenies[OnPremEntry] = true;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Contains("Send As was granted in Exchange Online but is NOT confirmed on-premises: on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Single(_h.CallsTo("Get-ADPermission"));
+        Assert.Empty(service.Pauses);
+    }
+
+    [Fact]
+    public void AReading_GrantsOnlyWithAnAllowAndNoDeny()
+    {
+        Assert.True(new MailboxPermissionService.SendAsReading(Allows: true, InheritedAllows: false, Denies: false).Grants);
+        Assert.True(new MailboxPermissionService.SendAsReading(Allows: false, InheritedAllows: true, Denies: false).Grants);
+        Assert.False(new MailboxPermissionService.SendAsReading(Allows: true, InheritedAllows: true, Denies: true).Grants);
+        Assert.False(new MailboxPermissionService.SendAsReading(Allows: false, InheritedAllows: false, Denies: false).Grants);
     }
 
     // ---- one grantee on both sides: Exchange Online is told the bound recipient, never the typed string ------------

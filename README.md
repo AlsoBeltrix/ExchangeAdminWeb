@@ -193,7 +193,8 @@ per mailbox, at the time of the change.
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
-  Send As entries on-premises). A read that does not yet show the write is repeated, up to three reads about two
+  Send As entries on-premises). A Deny entry for the grantee overrides a grant, so a grant with one is not
+  confirmed and the message names it. A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has

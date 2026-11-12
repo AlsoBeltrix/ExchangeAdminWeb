@@ -378,13 +378,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// Reads a side back until it shows what the write should have left - <paramref name="wanted"/> - or
     /// <see cref="ReadBackAttempts"/> reads have not: a pause between reads, never another write. A read that throws ends it.
     /// </summary>
-    internal static bool ReadBackShows(bool wanted, Func<bool> read, Action<TimeSpan> pause)
+    internal static bool ReadBackShows(bool wanted, Func<bool> read, Action<TimeSpan> pause, Func<bool>? hopeless = null)
     {
         for (var attempt = 1; ; attempt++)
         {
             if (read() == wanted)
                 return true;
-            if (attempt == ReadBackAttempts)
+            if (attempt == ReadBackAttempts || hopeless?.Invoke() == true)
                 return false;
             pause(ReadBackInterval);
         }
@@ -408,6 +408,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         var own = new ConnectionErrorTracker();
         try
         {
+            var last = default(SendAsReading);
             bool Shown()
             {
                 ps.AddCommand("Get-RecipientPermission")
@@ -415,15 +416,19 @@ public class MailboxPermissionService : ExchangeServiceBase
                   .AddParameter("Trustee", user)
                   .AddParameter("AccessRights", "SendAs")
                   .AddParameter("ErrorAction", "Stop");
-                return Invoke(ps, own).Any(row => !IsDeny(row) && (granted || !IsTrue(row.Properties["IsInherited"]?.Value)));
+                last = SendAsReading.Of(Invoke(ps, own), IsDeny, _ => true);
+                return granted ? last.Grants : last.Allows;
             }
 
-            if (ReadBackShows(granted, Shown, pause))
+            // A Deny entry does not go away by waiting: it ends the read-back at once.
+            if (ReadBackShows(granted, Shown, pause, hopeless: () => granted && last.Denies))
                 return written;
 
-            return RightOutcome.Failed("SendAs", granted
-                ? "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online"
-                : "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online");
+            return RightOutcome.Failed("SendAs", !granted
+                ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online"
+                : last.Denies
+                    ? "Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online"
+                    : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online");
         }
         catch (Exception ex)
         {
@@ -434,6 +439,32 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             operation.HasConnectionError |= own.HasConnectionError;
             operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
+        }
+    }
+
+    /// <summary>
+    /// What one read of a side's Send As entries for the grantee shows: an allowing entry of the grantee's own, an
+    /// inherited allowing entry, a Deny entry. A Deny overrides every allow, so a grant is in effect only without one.
+    /// </summary>
+    internal readonly record struct SendAsReading(bool Allows, bool InheritedAllows, bool Denies)
+    {
+        /// <summary>Whether the grantee can send as the mailbox on this side: an allowing entry, and no Deny.</summary>
+        public bool Grants => (Allows || InheritedAllows) && !Denies;
+
+        /// <summary>The reading of the rows that name Send As (<paramref name="namesSendAs"/>), each judged allow or deny.</summary>
+        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs)
+        {
+            bool allows = false, inherited = false, denies = false;
+            foreach (var row in rows.Where(namesSendAs))
+            {
+                if (isDeny(row))
+                    denies = true;
+                else if (IsTrue(row.Properties["IsInherited"]?.Value))
+                    inherited = true;
+                else
+                    allows = true;
+            }
+            return new SendAsReading(allows, inherited, denies);
         }
     }
 
@@ -687,10 +718,14 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            return ReadBackShows(true, () => OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: false), pause)
+            var last = default(SendAsReading);
+            bool Granted() => (last = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid)).Grants;
+
+            return ReadBackShows(true, Granted, pause, hopeless: () => last.Denies)
                 ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
-                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
-                    "on-premises Exchange accepted the write, but reading the account's Send As entries back does not show it");
+                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed, last.Denies
+                    ? "on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it"
+                    : "on-premises Exchange accepted the write, but reading the account's Send As entries back does not show it");
         }
         catch (Exception ex)
         {
@@ -705,7 +740,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // by hand on one side can still be cleaned up.
         try
         {
-            if (!OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: true))
+            if (!ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid).Allows)
                 return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged);
         }
         catch (Exception ex)
@@ -719,7 +754,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            return ReadBackShows(false, () => OnPremSendAsShown(ps, session, mailboxObjectGuid, granteeObjectGuid, ownEntriesOnly: true), pause)
+            return ReadBackShows(false, () => ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid).Allows, pause)
                 ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
                 : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
                     "on-premises Exchange accepted the removal, but reading the account's Send As entries back still shows it");
@@ -766,15 +801,15 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// Whether the on-premises account shows an allowing Send As entry for the grantee: one read, its rows judged here
-    /// because the endpoint runs no filter script.
+    /// What the on-premises account's entries for the grantee show of Send As: one read, its rows judged here because the
+    /// endpoint runs no filter script.
     /// </summary>
-    private static bool OnPremSendAsShown(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, bool ownEntriesOnly)
+    private static SendAsReading ReadOnPremSendAs(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid)
     {
         AddOnPremSendAsCommand(ps, session, OnPremSendAsReadScript, mailboxObjectGuid, granteeObjectGuid, read: true);
         try
         {
-            return Invoke(ps, new ConnectionErrorTracker()).Any(row => ShowsSendAs(row, ownEntriesOnly));
+            return OnPremReading(Invoke(ps, new ConnectionErrorTracker()));
         }
         catch
         {
@@ -785,16 +820,15 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// Whether one row of <c>Get-ADPermission</c> is an allowing Send As entry. The right is read whether Exchange writes
-    /// it "Send As" or "Send-As", and a deny entry never counts; <paramref name="ownEntriesOnly"/> leaves out an inherited one.
+    /// The reading of <c>Get-ADPermission</c>'s rows: those that name Send As, each an allow of the account's own, an
+    /// inherited allow, or a Deny.
     /// </summary>
-    internal static bool ShowsSendAs(PSObject row, bool ownEntriesOnly)
-    {
-        if (IsTrue(row.Properties["Deny"]?.Value))
-            return false;
-        if (ownEntriesOnly && IsTrue(row.Properties["IsInherited"]?.Value))
-            return false;
+    internal static SendAsReading OnPremReading(IEnumerable<PSObject> rows) =>
+        SendAsReading.Of(rows, row => IsTrue(row.Properties["Deny"]?.Value), NamesSendAs);
 
+    /// <summary>Whether one row of <c>Get-ADPermission</c> names Send As, read whether Exchange writes it "Send As" or "Send-As".</summary>
+    private static bool NamesSendAs(PSObject row)
+    {
         var rights = Unwrap(row.Properties["ExtendedRights"]?.Value);
         var names = rights switch
         {
