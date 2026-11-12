@@ -1204,7 +1204,7 @@
         _ => action.ToString(),
     };
 
-    private string VerifiedAt() => ppVerifyReport?.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "";
+    private string VerifiedAt() => ppVerifyReport?.LocalTime() ?? "";
 
     private VerifyItemResult? VerifyResultFor(string kind, string storedValue) =>
         ppVerifyReport?.Results.FirstOrDefault(r =>
@@ -1317,7 +1317,7 @@
                 ActivitySize.Items(items.Count));
             var report = await Verifier.VerifyAsync(items, workset.Ignores(Logger), CancellationToken.None);
             activity.Report(items.Count);
-            activity.Complete(true, report.Summary(report.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
+            activity.Complete(true, report.Summary(report.LocalTime()));
 
             // rev-c3, as Module Configuration does: the pane's controls stay live while Verify reads, so an edit made meanwhile
             // is the admin's - neither overwritten with the rows verified nor shown against a report of other rows.

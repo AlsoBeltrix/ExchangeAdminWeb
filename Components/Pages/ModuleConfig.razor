@@ -2569,7 +2569,7 @@
 
     private VerifyReport? GroupVerifyReportOf(string store) => store == AccessStore ? accessVerifyReport : adminsVerifyReport;
 
-    private string GroupVerifiedAt(string store) => GroupVerifyReportOf(store)?.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "";
+    private string GroupVerifiedAt(string store) => GroupVerifyReportOf(store)?.LocalTime() ?? "";
 
     private void ResetGroupVerify()
     {
@@ -2724,7 +2724,7 @@
                 ActivitySize.Items(items.Count));
             var report = await Verifier.VerifyAsync(items, workset.Ignores(Logger), CancellationToken.None);
             activity.Report(items.Count);
-            activity.Complete(true, report.Summary(report.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
+            activity.Complete(true, report.Summary(report.LocalTime()));
 
             // aud-a66: a page that moved to another module while the directory answered shows nothing of this one.
             if (!Holds(started))
@@ -2969,7 +2969,7 @@
 
     private ModuleConfigVerifyActions ConfigVerifyActions() => new(ModuleConfigSvc, ModuleAdmin, AuthorizationService, Audit, Logger);
 
-    private string ConfigVerifiedAt() => configVerifyReport?.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "";
+    private string ConfigVerifiedAt() => configVerifyReport?.LocalTime() ?? "";
 
     private void ResetConfigVerify()
     {
@@ -3077,7 +3077,7 @@
                 "Module Configuration", "Verifying this module's directory settings", ActivitySize.Items(items.Count));
             var report = await Verifier.VerifyAsync(items, workset.Ignores(Logger), CancellationToken.None);
             activity.Report(items.Count);
-            activity.Complete(true, report.Summary(report.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
+            activity.Complete(true, report.Summary(report.LocalTime()));
 
             // aud-a66: a page that moved to another module while the lookups answered shows nothing of this one.
             if (!Holds(started))

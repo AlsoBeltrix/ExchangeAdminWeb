@@ -1850,7 +1850,7 @@ public sealed class ModuleCatalog
             // Settings"; the pane note and the Ignore and missing tips say so (docs/DirectoryObjectVerify-Plan.md B.4, slice V2).
             // 1.3.3: help sweep - the Protected principals note, the Verify note, and the Verify button, badge and action tips cut to
             // what an operator acts on; the two credential fields' help to one sentence each.
-            Version = "1.3.5",
+            Version = "1.3.6",
             MainPermission = new(
                 "Access",
                 "AdminSettings",

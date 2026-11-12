@@ -279,6 +279,9 @@ internal sealed record VerifyReport(DateTimeOffset At, IReadOnlyList<VerifyItemR
     public int Unreadable => Results.Count(r => r.Finding.Kind == VerifyFindingKind.Unreadable);
     public int Findings => Total - Verified - Ignored - Unreadable;
 
+    /// <summary>When the press ran, on this server's clock, to the minute.</summary>
+    public string LocalTime() => At.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+
     /// <summary>"Verified N entries at &lt;time&gt;: M findings, K ignored, J could not be verified."</summary>
     public string Summary(string at) =>
         $"Verified {Total} {(Total == 1 ? "entry" : "entries")} at {at}: {Findings} {(Findings == 1 ? "finding" : "findings")}, "
