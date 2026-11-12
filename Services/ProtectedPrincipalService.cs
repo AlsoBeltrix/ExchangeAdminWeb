@@ -1001,6 +1001,56 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     /// <summary>
+    /// The objectGUID of the one on-premises object a directory-synced Exchange recipient is synced from - a user account,
+    /// or a group when Exchange names a group - bound by SID alone: the on-premises SID Microsoft Graph reports for the
+    /// recipient's directory object, held by exactly one object in the forest, of the kind the recipient is. No protection
+    /// rule is read, and nothing is matched by name or address.
+    /// </summary>
+    /// <remarks>
+    /// Stricter than the target check's binder on purpose: a source that reports no SID is not bound by address, and the
+    /// typed string is never read. Anything short of one object - the source not asked or not answering, no SID, no object
+    /// or several, an object of another kind, one read without its objectGUID or under another SID - binds nothing and
+    /// says why. Its directory reads share one directory-read credential fetch.
+    /// </remarks>
+    // virtual: the same test seam as BindSyncedRecipientAsync.
+    public virtual async Task<(string? objectGuid, string? problem)> BindOnPremObjectBySidAsync(ResolvedRecipient recipient)
+    {
+        ArgumentNullException.ThrowIfNull(recipient);
+        if (!recipient.ExistsOnPrem)
+            return (null, "Exchange Online does not report it as directory-synced");
+
+        using var operation = DirectoryReadOperation.Begin();
+
+        var group = recipient.IsGroup;
+        var sid = await ReadOnPremisesSidAsync(recipient.PrimarySmtpAddress, recipient.ExternalDirectoryObjectId, group: group);
+        if (sid.Outcome == OnPremisesSidOutcome.NotAnswered)
+            return (null, $"its on-premises SID could not be read from Microsoft Graph: {sid.Reason ?? "no reason given"}");
+        if (sid.Outcome == OnPremisesSidOutcome.NoneReported)
+            return (null, "Microsoft Graph reports no on-premises SID for it");
+
+        var (answered, found) = await FindObjectsBySidAsync(sid.Sid!);
+        if (!answered)
+            return (null, "the on-premises directory could not be read");
+        if (found.Count == 0)
+            return (null, "no on-premises object holds the SID Microsoft Graph reports for it");
+        if (found.Count > 1)
+            return (null, $"{found.Count} on-premises objects hold the SID Microsoft Graph reports for it");
+
+        var only = found[0];
+        var rightKind = group ? string.Equals(only.ObjectClass, "group", StringComparison.OrdinalIgnoreCase) : IsUserObject(only.ObjectClass);
+        if (!rightKind)
+            return (null, $"the on-premises object holding its SID is not a {(group ? "group" : "user account")} ({only.ObjectClass ?? "class not read"})");
+
+        var wanted = ProtectedPrincipalIdEntry.CanonicalSid(sid.Sid);
+        if (wanted is null || !string.Equals(ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid), wanted, StringComparison.Ordinal))
+            return (null, "the directory answered with an object under another SID");
+        if (string.IsNullOrWhiteSpace(only.ObjectGuid))
+            return (null, "the on-premises object holding its SID was read without its objectGUID");
+
+        return (only.ObjectGuid, null);
+    }
+
+    /// <summary>
     /// C.2 steps 3-6 and the aud-a2b agreement for a synced recipient, given Active Directory's reading of the typed string.
     /// Shared by <see cref="ResolveExchangeTargetAsync"/>, <see cref="BindSyncedRecipientAsync"/> and
     /// <see cref="ResolveWithExchangeFallbackAsync"/>, which reaches it only when Active Directory holds nothing under the string.
@@ -1212,7 +1262,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// from - or, <paramref name="byUserPrincipalName"/>, the Entra user <paramref name="identity"/> names - counted and timed
     /// for the check's timing line. No source - a service built without one - could not be asked.
     /// </summary>
-    private async Task<OnPremisesSidAnswer> ReadOnPremisesSidAsync(string identity, string? entraObjectId, bool byUserPrincipalName = false)
+    private async Task<OnPremisesSidAnswer> ReadOnPremisesSidAsync(string identity, string? entraObjectId, bool byUserPrincipalName = false,
+        bool group = false)
     {
         var source = OnPremisesSidSource;
         if (source is null)
@@ -1226,8 +1277,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         OnPremisesSidAnswer answer;
         try
         {
-            answer = byUserPrincipalName
-                ? await source.ReadByUserPrincipalNameAsync(identity)
+            answer = byUserPrincipalName ? await source.ReadByUserPrincipalNameAsync(identity)
+                : group ? await source.ReadGroupAsync(entraObjectId ?? "")
                 : await source.ReadAsync(entraObjectId ?? "");
         }
         catch (Exception ex)

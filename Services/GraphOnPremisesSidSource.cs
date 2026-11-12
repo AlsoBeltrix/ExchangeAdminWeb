@@ -60,6 +60,13 @@ public interface IOnPremisesSidSource
     /// (<see cref="OnPremisesSidAnswer.ObjectId"/>), for a write that names its user by UPN. Never throws.
     /// </summary>
     Task<OnPremisesSidAnswer> ReadByUserPrincipalNameAsync(string userPrincipalName);
+
+    /// <summary>
+    /// The on-premises SID of the group <paramref name="externalDirectoryObjectId"/> names. Never throws. A source that
+    /// does not read groups has not answered: the default is <see cref="OnPremisesSidOutcome.NotAnswered"/>, never "no SID".
+    /// </summary>
+    Task<OnPremisesSidAnswer> ReadGroupAsync(string externalDirectoryObjectId) =>
+        Task.FromResult(OnPremisesSidAnswer.NotAnswered("this source does not read groups"));
 }
 
 /// <summary>
@@ -125,6 +132,20 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
             $"/users/{objectId:D}?$select=onPremisesSecurityIdentifier,onPremisesSyncEnabled,userPrincipalName", byName: false);
     }
 
+    /// <summary>
+    /// <c>GET /groups/{id}</c>, which the credential's app registration must be allowed to read (<c>Group.Read.All</c>).
+    /// Without it Graph answers 403, which is not answered - and, being the permission's and not the credential's, does
+    /// not drop the client the user reads share.
+    /// </summary>
+    public Task<OnPremisesSidAnswer> ReadGroupAsync(string externalDirectoryObjectId)
+    {
+        if (!Guid.TryParse(externalDirectoryObjectId?.Trim(), out var objectId) || objectId == Guid.Empty)
+            return Task.FromResult(NotAnswered("Exchange reported no usable ExternalDirectoryObjectId for the recipient"));
+
+        return ReadUserAsync(
+            $"/groups/{objectId:D}?$select=onPremisesSecurityIdentifier,onPremisesSyncEnabled", byName: false, group: true);
+    }
+
     public Task<OnPremisesSidAnswer> ReadByUserPrincipalNameAsync(string userPrincipalName)
     {
         if (string.IsNullOrWhiteSpace(userPrincipalName))
@@ -135,7 +156,7 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
             byName: true);
     }
 
-    private async Task<OnPremisesSidAnswer> ReadUserAsync(string path, bool byName)
+    private async Task<OnPremisesSidAnswer> ReadUserAsync(string path, bool byName, bool group = false)
     {
         var (client, secretId, why) = await ClientAsync();
         if (client is null)
@@ -146,9 +167,11 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
             var (doc, status) = await client.GetWithStatusAsync(path);
             if (doc is null)
             {
-                if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                if (status == HttpStatusCode.Unauthorized || (status == HttpStatusCode.Forbidden && !group))
                     Drop(secretId);
-                return NotAnswered($"Graph answered {(int)status} for the recipient's directory object") with
+                return NotAnswered(group && status == HttpStatusCode.Forbidden
+                    ? "Graph answered 403 for the group: the Graph Directory Read Credential's app registration may not read groups (Group.Read.All)"
+                    : $"Graph answered {(int)status} for the recipient's directory object") with
                 {
                     UserNotFound = byName && status == HttpStatusCode.NotFound,
                 };
