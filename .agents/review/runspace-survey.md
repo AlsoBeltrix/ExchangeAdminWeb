@@ -105,3 +105,28 @@ built at all.** Not copies.
 
 `PowerShellWarmUp.Open` :108 opens a runspace from a session state handed to it, to warm the process; it sets no policy
 and is not a session any service uses. Not a copy.
+
+## What was moved (branch `refactor/p3-9-runspace-csv`)
+
+- **Imports.** All eleven hand-written imports of the ActiveDirectory module call `ActiveDirectoryModuleImport.Import`:
+  Comms-10k five, DHCP Authorization two, Licensing Updates two, Self-Service Groups two. No service adds
+  `Import-Module -Name ActiveDirectory` by hand any more. The imports of other modules (DhcpServer locally and in the
+  remote script, ExchangeOnlineManagement) and the three session-state imports stay, for the differences in the table.
+- **Factories.** The nine factories marked identical return `DirectorySessionPool.DefaultRunspace`; where the factory
+  was only the default of a delegate seam (the availability probe, the OU enumeration, the Exchange Online connect
+  step) the delegate now defaults to the shared piece and the private method is gone. The virtual test seams stay as
+  seams. `ConferenceRoomService.OpenDirectoryRunspace` builds through the shared piece and still opens the runspace
+  itself.
+- **Inline runspaces.** All sixteen are `using var runspace = DirectorySessionPool.DefaultRunspace();`.
+- **Not moved**, each for the difference in its row: `ADDirectorySearchService.SearchRunspace`,
+  `BitLockerLiveDirectorySearch.CreateRunspace`, `PowerShellDirectoryCommands.CreateRunspace` (the module is in the
+  session state; the last two also open the runspace and dispose it on a failed open), and the bare
+  `PowerShell.Create()` sites, which build no session state.
+
+Tests: `DefaultRunspaceTests` pins the shared session's shape (unopened, `Bypass`, no module) and runs five of the
+services' own factories against it. The moved imports that an executed test reaches are DHCP Authorization's two
+(`DhcpAuthorizationPowerShellLifecycleTests`), Licensing Updates' two (`LicensingUpdatesPowerShellLifecycleTests`) and
+Comms-10k's replace (`Comms10kRefusalTests` and its siblings, through `CreateReplaceRunspace`). **No executed test
+reaches the other six** - Comms-10k's four read methods and Self-Service Groups' `ResolveListedMemberByGuid` and
+`ResolveUserMember` - because each builds its own real runspace with no seam; their equivalence rests on the trace in
+the table above and on the shared import's own tests (`DirectoryModuleImportTests`).

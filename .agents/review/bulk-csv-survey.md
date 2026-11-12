@@ -38,3 +38,24 @@ There is no shared CSV reader.
 | Path | Limit and rules | Mark |
 |---|---|---|
 | **Group Management and Self-Service Groups bulk add/remove** - `BulkIdentityList.Parse` :84 | text split on CR, LF, comma and semicolon; trimmed; blanks dropped; a later line equal (ignoring case) to an earlier one is a Duplicate; lines past **200 kept lines** (`MaxBatch`) are OverCap and reported per line, not refused as a whole | **already one shared piece** for its five files. **Differs from `BulkCsvRowLimit`**: the cap counts kept lines after duplicates are removed and marks the overflow per line, where the CSV cap counts raw rows and refuses the whole file |
+
+## What was moved (branch `refactor/p3-9-runspace-csv`)
+
+- **Group P.** The reader setup and the read-one-past-the-cap loop that Mailbox Permissions and Calendar Permissions
+  each held now live once, beside the cap, as `BulkCsvRowLimit.ReadRowsAsync<T>(stream)`. Each service calls it, asks
+  `Exceeds` of the count and returns `Rejected` before it touches a row, as before. Same cap, same check point, same
+  message, same counts. One difference in timing only: the reader, and with it the upload stream, is closed when the
+  rows have been read, where it was closed when the whole run returned; neither service nor page reads the stream
+  after that point.
+- **Not moved**, each for the difference in its row: Migration eligibility (no row cap; a capped reader would refuse a
+  file accepted today), Licensing Updates (no header required, tolerant of bad data, reads by column index, no cap),
+  the two Conference Rooms parsers (no cap, field-by-field with skipped rows reported; they already share one reader
+  between them), Comms-10k (no cap by design, raw text kept, its own oversize message), and the pasted-list parser
+  `BulkIdentityList` (not a CSV; its cap counts kept lines and marks the overflow per line).
+- **Upload size caps** (5, 10, 16 and 50 MB) are four different values at eight call sites with three different
+  messages; none was moved. Whether there should be one size per kind of upload is a behaviour question, not a copy.
+
+Tests: `BulkCsvRowLimitTests` runs the reader on its own (0, 1, 200, 201 and 1,000 rows; columns by name in any order;
+a missing column; a quoted field, a blank line, no trimming). `PermissionValidatorSelfGrantTests` runs the cap through
+both services for grant and removal: 201 and 1,000 rows refused whole with no row touched and no audit row, exactly
+200 accepted and every row answered.
