@@ -217,7 +217,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     private readonly DelineaService _delineaService;
     private readonly ILogger<ProtectedPrincipalService> _logger;
 
-    // This service is a singleton; IIdentityResolver is scoped (Program.cs:167, :173), so the
+    // This service is a singleton; IIdentityResolver is scoped (its AddScoped in Program.cs), so the
     // Exchange fallback has to open its own scope per lookup. Optional because nine test files
     // construct this service directly; a null factory makes the fallback fail closed
     // (Unavailable), never NotFound. See ResolveWithExchangeFallbackAsync.
