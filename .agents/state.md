@@ -8,6 +8,14 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: the vault admin's definitive answer - Platform service user (the plan's route)
+
+Vault admin: use the Platform login, nothing from the SDK onboarding rule. Client ID `svc_iam_automation@analog`
+(note the `@analog` suffix); client secret is the password held in the secret for that account in the "API Service
+Users" folder of the new vault. The earlier refused test used the SDK onboarding rule name and key by mistake. The
+SDK-client route is dropped; `docs/DelineaPlatform-Plan.md` stands as approved. Pending: owner stores this
+credential for `svc_scriptadm` and re-runs the test (`C:\ProgramData\dp\go.cmd`).
+
 ### 2026-11-12 - vault move: first Platform login test from this server refused (not an app problem)
 
 Run as the app pool account `svc_scriptadm` (both pools, dev and prod, run as it; credential
