@@ -5,6 +5,17 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-12 - Owner ruling: a Send As applied in Exchange Online but not on-premises - who is mailed
+
+Owner: "that failure should get emailed to admins for follow-up separately, and to the user. the user side matters
+because most other users are also cloud mailboxes so that half of the grant is sufficient. the on-prem piece is for
+on-prem sources." So when the Exchange Online half is confirmed and the on-premises half is not: (1) the change is
+still reported and recorded as failed (ruling of the same day, unchanged); (2) the admins get a SEPARATE follow-up
+mail saying the on-premises half is owed, with the mailbox, the grantee and the reason; (3) the grantee and the
+mailbox owner ARE mailed, saying the right works from cloud mailboxes now and that sending from an on-premises
+mailbox will not work until IT completes it. Removals mirror it. Supersedes "the grantee and owner mails go out
+only for a right that is fully applied" in `docs/HybridCompleteness-Plan.md` A2 for this one case.
+
 ### 2026-11-12 - Owner ruling: the blind Claude review process is kept
 
 After the first controlled comparison (Delinea Platform range: Gemini found 1 of 4 real findings, blind Claude on

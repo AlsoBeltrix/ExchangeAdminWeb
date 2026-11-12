@@ -80,8 +80,10 @@ object keeps working with no on-premises server configured.
 - A1. Send As grant on a synced cloud mailbox runs the Exchange Online write and an on-premises write bound to the
   account's AD object GUID; result is Success only when both sides are confirmed by a read-back.
 - A2. Either side failing, unconfirmed, or not attempted (no on-premises secret or server set) makes that right a FAILURE (owner: a Send As missing its on-premises half is a failed operation):
-  page text, audit rows (one per side) and admin mail name the side. The grantee and owner mails are sent only for
-  a right that is complete.
+  page text, audit rows (one per side) and admin mail name the side. The grantee and owner mails are sent for a right
+  that is complete; and, when only the Exchange Online half is confirmed, they are mailed that it works from cloud
+  mailboxes and is not yet complete for on-premises senders, and the admins get a separate follow-up mail (owner
+  ruling 2026-11-12).
 - A3. Revoke mirrors A1 and A2; "was not there" on a side is unchanged, not failed.
 - A4. A cloud-only mailbox (not synced) behaves exactly as today and opens no on-premises session.
 - A5. If the synced state cannot be read, the write is refused before anything is written.
