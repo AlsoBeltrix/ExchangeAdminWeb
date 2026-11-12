@@ -269,7 +269,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | B9 | Importing the ActiveDirectory module | done merged 65faf7e5 - all eleven hand-written imports of the ActiveDirectory module call `ActiveDirectoryModuleImport`; the nine identical runspace factories and the sixteen inline default runspaces go through `DirectorySessionPool.DefaultRunspace`. Not consolidated, each differs: the three factories that load the module in the session state (directory search, BitLocker Recovery, `PowerShellDirectoryCommands`), Conference Rooms' factory (it opens the runspace; it builds through the shared piece), and the imports of other modules (DhcpServer, ExchangeOnlineManagement). Six of the moved imports have no executed test of their own. Survey in `.agents/review/runspace-survey.md` |
 | B10 | Bulk upload limits, CSV reading, results | partly done merged 65faf7e5 - moved: the reader and the capped read loop Mailbox Permissions and Calendar Permissions each held, onto `BulkCsvRowLimit.ReadRowsAsync`; cap, check point, message and counts unchanged. Not moved: Migration eligibility (no row cap), Licensing Updates (no header, bad data tolerated, by index, no cap), Conference Rooms x2 (no cap, skipped rows reported), Comms-10k (no cap by design, raw text kept), the pasted-list parser (another cap rule), and the upload size caps (four values at eight call sites). Differences in `.agents/review/bulk-csv-survey.md` |
 | B11 | Module config defaults written twice | open |
-| B12 | Typed date and time and its zone | open |
+| B12 | Typed date and time and its zone | partly done on branch 0a2727f8 - moved: the five places that show a stored time on the server clock to the minute (Bulk Jobs, Conference Rooms, BitLocker Recovery table and CSV, Message Trace reports list, Event Log rotation warning) onto `ServerLocalTime.ToMinute`; text unchanged. Not moved: the zone readers - Out of Office refuses a schedule when the browser zone cannot be resolved, Recipient Lookup falls back to UTC, Migration reads a typed time in the server zone, Conference Rooms validates a picked id; one failure rule for all is an owner decision. Not moved, format or absent-text differs: Defender, Intune and Risky Users (dash for no time), Comms-10k, True Last Logon and the Event Log rows (seconds), Service Health and Account Lockout (culture format), the date-only cells, and the verify-metadata times (row 3.15). Survey: `.agents/review/timezone-survey.md`. |
 | B13 | Looking up a Graph user by UPN | open |
 | B14 | Confirm before write | open |
 | B15 | Result banners, errors and "No change" | open |
@@ -288,6 +288,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | S11 | Docs and process | open |
 | S12 | User-facing text | open |
 | S13 | Version noise | open |
+| S5-ldap | LDAP filter escaper: four copies of one behaviour | done on branch 0a2727f8 - the three copies in AD Attribute Editor, BitLocker and Self-Service Groups deleted, every caller on `ProtectedPrincipalService.EscapeLdapFilter`; none left. Survey, with the filters built without the escaper: `.agents/review/ldap-escape-survey.md`. |
 
 ## 9. Versions
 
