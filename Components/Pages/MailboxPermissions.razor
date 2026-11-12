@@ -19,7 +19,7 @@
 
 <div class="container-fluid">
     <div class="alert alert-info py-2 mb-3">
-        <small>All permission changes are logged for audit purposes.@if (ConfigBoolean.Read(Config, "Email:NotifyUsersOnPermissionGrant", whenBlank: false, whenNotBoolean: false, Logger)){<text> Affected users will receive email notifications when permissions are granted or removed; a bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change.</text>}</small>
+        <small>All changes are logged. Send As on a mailbox with an on-premises account is written and confirmed in Exchange Online and on-premises, or reported as failed.@if (ConfigBoolean.Read(Config, "Email:NotifyUsersOnPermissionGrant", whenBlank: false, whenNotBoolean: false, Logger)){<text> Affected users will receive email notifications when a right is granted or removed; a bulk upload sends each person one email.</text>}</small>
     </div>
     <h1 class="mb-4">Mailbox Permissions<ModuleVersion /></h1>
 
@@ -508,10 +508,15 @@
                     onPremConfirmPending = true;
                     return;
                 }
+                // Send As on a directory-synced mailbox is written on-premises as well: the grantee's on-premises account is
+                // bound here, before anything is written, and the service re-checks authorization before each side.
+                var sendAsOnPrem = sendAs && validation.Mailbox?.Synced == true
+                    ? new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))
+                    : null;
                 step = PermissionChangeFailure.TheWrite;
                 var opResult = isAdd // kd-81: the activity's token, the one the navigation guard cancels - looked at as the change starts and once its connection is held, before its first write command
-                    ? await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken)
-                    : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken);
+                    ? await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem)
+                    : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem);
                 step = PermissionChangeFailure.AfterTheWrite;
                 var perms = new List<string>();
                 if (fullAccess) perms.Add("FullAccess");
@@ -528,12 +533,18 @@
                     opResult.Success, ticket,
                     autoMapping: isAdd && fullAccess ? autoMap : null,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
-                        validation.Mailbox)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
+                    extra: MailboxPermissionService.WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
+
+                // The on-premises side of a Send As on a synced mailbox has a row of its own, in the same guard.
+                rowWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,
+                    $"OnPrem_{(isAdd ? "Add" : "Remove")}SendAs", target, user, ticket, opResult, validation.Mailbox,
+                    ProtectedPrincipalServicing.Extra(servicedNote)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord);
 
                 // Send admin notification
                 try { await Email.SendAdminNotificationAsync(
-                    currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user, permType,
+                    currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
+                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd),
                     opResult.Success, ticket, opResult.Success ? null : opResult.Message);
                 }
                 catch (Exception notifyEx)
@@ -700,7 +711,7 @@
             // is exempt from the gate and can null bulkResult while this handler is suspended, and
             // every read below would then throw into the catch and report a bulk run that succeeded
             // as a failure.
-            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User);
+            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync);
             bulkResult = bulk;
             completedBulk = bulk;
 

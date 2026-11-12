@@ -1,6 +1,6 @@
 # Hybrid completeness: a change is done on both sides, or the page says which side is missing
 
-Status: Draft 2026-11-12 - awaiting owner approval. Priority P0 (owner, 2026-11-12).
+Status: In progress - slice 1 merged 390da741 2026-11-12 (owner: "fix this", P0), not deployed; slices 2 to 8 await the owner. Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
 Owner: Michael
 Last verified against code: `e359aa12` / 2026-11-12
 Evidence: `.agents/review/hybrid-gaps-survey.md` (13 gaps, each with file and line; what is proven from code and what
@@ -19,7 +19,7 @@ other places: 1 critical, 2 high, 6 medium, 4 low.
 
 1. Send As (grant and remove, single and CSV) is written on both sides whenever the mailbox has an on-premises
    account, and the app reads the right back on each side. If one side fails, the page, the audit record and the
-   mails say "partly done" and name the missing side. A mailbox that exists only in the cloud works as today.
+   mails say the change FAILED and name the side that is missing and the side that was written. A mailbox that exists only in the cloud works as today.
 2. The same in the other direction: Send As on an on-premises mailbox is also written in Exchange Online.
 3. CSV runs stop failing on on-premises mailboxes with a raw Exchange error: each row goes to the right side, or is
    refused in plain words.
@@ -62,7 +62,7 @@ unless you say otherwise.
 
 ## 1. Goal
 
-Every write the app makes in a hybrid environment is complete on both sides or is reported as partly done, naming
+Every write the app makes in a hybrid environment is complete on both sides or is reported as failed, naming
 the side that is missing. Whether a mailbox or account has an on-premises half is discovered per object at run time
 from what Exchange and the directory report, never configured or assumed (Architectural Invariant 7). A cloud-only
 object keeps working with no on-premises server configured.
@@ -79,7 +79,7 @@ object keeps working with no on-premises server configured.
 
 - A1. Send As grant on a synced cloud mailbox runs the Exchange Online write and an on-premises write bound to the
   account's AD object GUID; result is Success only when both sides are confirmed by a read-back.
-- A2. Either side failing, unconfirmed, or not attempted (no on-premises secret or server set) gives "Partial":
+- A2. Either side failing, unconfirmed, or not attempted (no on-premises secret or server set) makes that right a FAILURE (owner: a Send As missing its on-premises half is a failed operation):
   page text, audit rows (one per side) and admin mail name the side. The grantee and owner mails are sent only for
   a right that is complete.
 - A3. Revoke mirrors A1 and A2; "was not there" on a side is unchanged, not failed.
@@ -93,11 +93,11 @@ object keeps working with no on-premises server configured.
 
 ## 4. Failure behaviour
 
-- On-premises session cannot be opened, secret unset, server unset: the cloud half stands, result Partial, message
+- On-premises session cannot be opened, secret unset, server unset: the cloud half stands, that right is Failed, message
   "Granted in Exchange Online. The on-premises half was not written: <reason>."; audit row for the on-premises side
   with result Failed and `mutationAttempted=false` where nothing was sent.
 - Cloud half fails: the on-premises half is not attempted; result Failed as today.
-- Read-back does not show the right: that side is "unconfirmed", result Partial.
+- Read-back does not show the right: that side is "unconfirmed", that right is Failed.
 - No side effect (mail to the grantee, success banner) is reachable on a failure path (Known Failure Class 1); loops
   aggregate per row and per side (Class 2); an unreadable authorisation, protection or sync state refuses (Class 3).
 
@@ -114,7 +114,7 @@ entry is removed with the module's own revoke.
 - Mailbox Permissions gains an on-premises Send As step for a remote mailbox: one pipeline, bound by AD object
   GUID (the existing `Get-Mailbox | Add-ADPermission` line does not find a remote mailbox). It reuses the module's
   own on-premises secret, `OpenOnPremRunspace`/`ConnectOnPrem` and the two-at-a-time throttle.
-- Each side is its own `RightOutcome`; `MailboxPermissionOutcome` already turns a mix into Partial.
+- Each side is its own outcome; a Send As counts as applied only when both sides are confirmed. "Partial" keeps its existing meaning only: one right (say Full Access) applied and another (Send As) failed.
 - Read-back: `Get-RecipientPermission` in Exchange Online; the Send As entries of the AD object on-premises.
 - Reverse direction (slice 2): `Add-/Remove-RecipientPermission` in Exchange Online against the validated GUID,
   without the `Get-Mailbox` bind a mail user fails.
@@ -125,7 +125,7 @@ entry is removed with the module's own revoke.
 
 | # | Slice | Survey gaps | Module version |
 |---|---|---|---|
-| 1 | Send As grant and revoke on a synced cloud mailbox: both sides, read-back, Partial, audit per side, CSV included, help and README | 1, 2, 5 (cloud path) | Mailbox Permissions minor |
+| 1 | Send As grant and revoke on a synced cloud mailbox: both sides, read-back, failed unless both sides are confirmed, audit per side, CSV included, help and README | 1, 2, 5 (cloud path) | Mailbox Permissions minor |
 | 2 | Send As on an on-premises mailbox also written in Exchange Online; read-back; auto-mapping passed through or hidden | 3, 5 (on-prem path), 10 | Mailbox Permissions patch |
 | 3 | CSV rows by location, Mailbox and Calendar Permissions | 4 | both, patch |
 | 4 | Conference Rooms: room type on a synced room written on-premises; the "decommissioned" text removed | 6 | Conference Rooms minor |

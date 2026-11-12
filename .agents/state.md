@@ -8,6 +8,60 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: the Delinea team answered; a code change is needed, no plan yet
+
+Confirmed by the vault team (owner relayed): the app logs in as a Platform service user; token by POST to
+`https://analog.delinea.app/identity/api/oauth2/token/xpmplatform`; secrets read at
+`https://analog.secretservercloud.com/api/v2/secrets/<id>`; the service user already has view on the folders; new
+IDs are found by searching in the new vault (no mapping supplied); an IP allow-list is being arranged. So the app
+needs: a separate token address, the Platform grant (no `sdk-client-` prefix), and the v2 secrets call - all in
+`Services/DelineaService.cs`. Still unknown: grant type and scope exactly (they are in a screenshot the supervisor
+has not seen), the client ID format, and whether the v2 response has the same `items[].fieldName/itemValue` shape
+the app parses. Next: owner supplies those; then a plan (both logins selectable by setting, so dev moves first).
+
+### 2026-11-12 - hybrid slice 1 merged (390da741): Send As on a synced cloud mailbox, both sides; base 2.36.12
+
+On master, not pushed, not deployed. Mailbox Permissions 1.7.0. Grant and revoke, single and CSV: the mailbox and
+the grantee (user or group) are bound on-premises by SID to exactly one object before any write; anything knowable
+beforehand (sync state, bindings, `OnPremExchange:ServerUri`, the module's on-premises credential) refuses with
+nothing written; the on-premises write is `Get-User -Identity <AD GUID> | Add-ADPermission -User <AD GUID>
+-ExtendedRights 'Send As'` through the module's own on-premises secret; each side is read back (three reads at
+most, two seconds apart); a Send As not confirmed on every side it needs is FAILED and the message names the sides;
+one audit row per side; grantee and owner mails only for a fully applied right; no separate permission. A cloud-only
+mailbox opens no on-premises session but its Exchange Online write is now read back too. 9222 xUnit, 19 warnings,
+format/diff-check/ASCII clean; Pester not run. No independent review was run.
+OWNER DEV CHECKS before prod (Exchange behaviour, unprovable here): (1) grant Send As on a synced cloud mailbox to
+an on-premises user, send, revoke, both sides clean; (2) same to a synced mail-enabled security group; (3) the Graph
+Directory Read app can read `/groups/{id}` (needs Group.Read.All, else every Send As to a synced group is refused
+naming the permission); (4) the Mailbox Permissions on-premises secret and `OnPremExchange:ServerUri` are set, else
+every Send As on a synced mailbox is refused; (5) revoke a hand-added on-premises entry; (6) whether a read-back
+ever needs its second or third read. Seen twice by the agent, unrelated to the change, not investigated: timing
+flakes in `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp...` and
+`MessageTraceSubmittedValueTests.AKeystrokeLandingWhileADetailLoads...`.
+The parked branch `refactor/p3-12-tz-ldap` also bumped base to 2.36.12; on resume it takes 2.36.13.
+
+### 2026-11-12 - OPEN: vault moving from on-premises Secret Server to the Delinea Platform (weeks-long transition)
+
+No plan yet; waiting on answers from the new vault's owner. Known from the owner: new address is
+`https://analog.delinea.app/` (a Platform address); secret IDs will probably change; templates and field names stay;
+no checkout or approval on our secrets; old and new run in parallel for weeks. Unknown: whether an unattended app
+can still log in as a Secret Server SDK client or must use a Platform service user (token URL, grant, scope, client
+ID format), the REST API base URL for secrets, access restrictions, token lifetime. App side today: one class
+(`Services/DelineaService.cs`), one address (`Delinea:SecretServerUrl`) used for both `oauth2/token` and
+`api/v1/secrets/{id}`, client ID forced to `sdk-client-<name>`, numeric secret IDs stored per module with no bulk
+remap. ASSUMPTION (not verified against the tenant): a Platform address means Platform login, which the app cannot
+do yet - a small change in that one class, needing a plan.
+
+### 2026-11-12 - hybrid slice 1 (P0) running; rows 3.12/3.14 parked on a branch
+
+Owner rulings recorded (`.agents/decisions.md` 2026-11-12); slice 1 of `docs/HybridCompleteness-Plan.md` (Send As
+on a synced cloud mailbox, both sides, failed unless both confirmed) is with one agent in worktree
+`ExchangeAdminWeb-wt/h1`, branch `fix/h1-sendas-both-sides`. Slices 2 to 8 are NOT yet approved by the owner.
+PARKED, not merged: branch `refactor/p3-12-tz-ldap` at 20361d90 (worktree `ExchangeAdminWeb-wt/p3-12`): row 3.14
+LDAP escaper code committed (three copies onto `ProtectedPrincipalService.EscapeLdapFilter`), no full gates, no
+guard proof, no records; row 3.12 survey only. It bumped base to 2.36.12 and so will slice 1: whichever merges
+second takes the next number. To resume: finish 3.12's one identical group, guard proofs, gates, ledger.
+
 ### 2026-11-12 - plan rows 3.9 and 3.10 merged (65faf7e5): shared AD import and default runspace; one capped CSV reader; base 2.36.11
 
 On master, not pushed, not deployed. 3.9: all 11 hand-written ActiveDirectory imports, 9 identical runspace factories

@@ -26,10 +26,11 @@ public sealed record ValidatedMailbox
     /// <summary>The <c>extra</c> key for the Active Directory object written, when one was.</summary>
     public const string DirectoryAuditKey = "writtenDirectoryObject";
 
-    private ValidatedMailbox(Guid exchangeGuid, string? directoryObjectGuid)
+    private ValidatedMailbox(Guid exchangeGuid, string? directoryObjectGuid, bool? synced)
     {
         ExchangeGuid = exchangeGuid;
         DirectoryObjectGuid = directoryObjectGuid;
+        Synced = synced;
     }
 
     /// <summary>Exchange's mailbox GUID: the mailbox every Exchange write is bound to.</summary>
@@ -43,6 +44,13 @@ public sealed record ValidatedMailbox
     /// identity for writes Active Directory performs, never re-found from the typed string.
     /// </summary>
     public string? DirectoryObjectGuid { get; }
+
+    /// <summary>
+    /// Whether Exchange Online reported the recipient the check resolved as directory-synced, so the mailbox has an
+    /// on-premises account: true or false as Exchange answered, null when the check that produced this did not carry
+    /// Exchange's answer. Null is not "cloud-only": a write that must know which it is refuses on it.
+    /// </summary>
+    public bool? Synced { get; }
 
     /// <summary>
     /// The <c>-Identity</c> every Exchange write passes: the mailbox GUID in "D" form. Exchange
@@ -60,7 +68,8 @@ public sealed record ValidatedMailbox
     public static ValidatedMailbox? From(ResolvedDirectoryPrincipal? principal) =>
         principal?.ExchangeGuid is Guid guid && guid != Guid.Empty
             ? new ValidatedMailbox(guid,
-                string.IsNullOrWhiteSpace(principal.ObjectGuid) ? null : principal.ObjectGuid)
+                string.IsNullOrWhiteSpace(principal.ObjectGuid) ? null : principal.ObjectGuid,
+                principal.ExistsOnPrem)
             : null;
 
     /// <summary>
@@ -69,7 +78,7 @@ public sealed record ValidatedMailbox
     /// </summary>
     public static ValidatedMailbox? From(ResolvedRecipient? recipient) =>
         recipient?.ExchangeGuid is Guid guid && guid != Guid.Empty
-            ? new ValidatedMailbox(guid, null)
+            ? new ValidatedMailbox(guid, null, recipient.ExistsOnPrem)
             : null;
 
     /// <summary>

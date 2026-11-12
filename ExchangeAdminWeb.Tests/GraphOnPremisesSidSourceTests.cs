@@ -97,6 +97,58 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task AGroupsSid_IsReadFromTheGroupsEndpoint_NeverTheUsers()
+    {
+        SetGraphSecret("4242");
+        _graph.Answer = (HttpStatusCode.OK, $$"""{"onPremisesSecurityIdentifier":"{{Sid}}","onPremisesSyncEnabled":true}""");
+
+        var answer = await Source().ReadGroupAsync(ObjectId);
+
+        Assert.Equal(OnPremisesSidOutcome.Reported, answer.Outcome);
+        Assert.Equal(Sid, answer.Sid);
+        var asked = Assert.Single(_graph.Requests, r => r.Host == "graph.microsoft.com");
+        Assert.Contains($"/groups/{ObjectId}", asked.AbsolutePath, StringComparison.Ordinal);
+        Assert.DoesNotContain("/users/", asked.AbsolutePath, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AGroupReadGraphForbids_IsNotAnswered_NamingThePermission_AndKeepsTheClientTheUserReadsShare()
+    {
+        SetGraphSecret("4242");
+        _graph.Answer = (HttpStatusCode.Forbidden, "{}");
+        var source = Source();
+
+        var answer = await source.ReadGroupAsync(ObjectId);
+        var again = await source.ReadGroupAsync(ObjectId);
+
+        Assert.Equal(OnPremisesSidOutcome.NotAnswered, answer.Outcome);
+        Assert.Contains("Group.Read.All", answer.Reason, StringComparison.Ordinal);
+        Assert.Equal(OnPremisesSidOutcome.NotAnswered, again.Outcome);
+        Assert.Equal(1, _secretFetches);
+    }
+
+    [Fact]
+    public async Task AGroupWithNoSid_IsNoneReported_AndASourceThatReadsNoGroupsHasNotAnswered()
+    {
+        SetGraphSecret("4242");
+        _graph.Answer = (HttpStatusCode.OK, """{"onPremisesSecurityIdentifier":null,"onPremisesSyncEnabled":null}""");
+
+        Assert.Equal(OnPremisesSidOutcome.NoneReported, (await Source().ReadGroupAsync(ObjectId)).Outcome);
+        Assert.Equal(OnPremisesSidOutcome.NotAnswered, (await Source().ReadGroupAsync("not-an-id")).Outcome);
+
+        IOnPremisesSidSource usersOnly = new UsersOnlySource();
+        Assert.Equal(OnPremisesSidOutcome.NotAnswered, (await usersOnly.ReadGroupAsync(ObjectId)).Outcome);
+    }
+
+    /// <summary>A source written before groups were read: it takes the interface's own answer for a group.</summary>
+    private sealed class UsersOnlySource : IOnPremisesSidSource
+    {
+        public string Name => "users only";
+        public Task<OnPremisesSidAnswer> ReadAsync(string externalDirectoryObjectId) => throw new NotSupportedException();
+        public Task<OnPremisesSidAnswer> ReadByUserPrincipalNameAsync(string userPrincipalName) => throw new NotSupportedException();
+    }
+
+    [Fact]
     public async Task AReportedSid_IsReturnedCanonical_FromTheUsersEndpoint_AndTheFirstIsLoggedByItsDomainOnly()
     {
         SetGraphSecret("4242");
