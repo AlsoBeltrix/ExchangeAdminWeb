@@ -1,5 +1,4 @@
 using System.Management.Automation;
-using System.Management.Automation.Runspaces;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -26,9 +25,7 @@ public class DhcpAuthorizationService
     {
         return await Task.Run(() =>
         {
-            var iss = InitialSessionState.CreateDefault();
-            iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-            using var runspace = RunspaceFactory.CreateRunspace(iss);
+            using var runspace = DirectorySessionPool.DefaultRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
@@ -69,9 +66,7 @@ public class DhcpAuthorizationService
 
         return await Task.Run(() =>
         {
-            var iss = InitialSessionState.CreateDefault();
-            iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-            using var runspace = RunspaceFactory.CreateRunspace(iss);
+            using var runspace = DirectorySessionPool.DefaultRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
@@ -87,11 +82,7 @@ public class DhcpAuthorizationService
     /// </remarks>
     internal DhcpOperationResult AuthorizeServer(PowerShell ps, (string username, string password, string domain) creds, string dnsName, string ipAddress)
     {
-        ps.AddCommand("Import-Module")
-          .AddParameter("Name", "ActiveDirectory")
-          .AddParameter("ErrorAction", "Stop");
-        ps.Invoke();
-        ps.Commands.Clear();
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var dc = DiscoverDomainController(ps, credential);
@@ -140,9 +131,7 @@ public class DhcpAuthorizationService
 
         return await Task.Run(() =>
         {
-            var iss = InitialSessionState.CreateDefault();
-            iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-            using var runspace = RunspaceFactory.CreateRunspace(iss);
+            using var runspace = DirectorySessionPool.DefaultRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
@@ -156,11 +145,7 @@ public class DhcpAuthorizationService
     /// </remarks>
     internal DhcpOperationResult DeauthorizeServer(PowerShell ps, (string username, string password, string domain) creds, string dnsName, string ipAddress)
     {
-        ps.AddCommand("Import-Module")
-          .AddParameter("Name", "ActiveDirectory")
-          .AddParameter("ErrorAction", "Stop");
-        ps.Invoke();
-        ps.Commands.Clear();
+        ActiveDirectoryModuleImport.Import(ps);
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
         var dc = DiscoverDomainController(ps, credential);
