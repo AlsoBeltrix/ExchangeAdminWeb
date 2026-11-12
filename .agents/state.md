@@ -8,6 +8,18 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - plan rows 3.9 and 3.10 merged (65faf7e5): shared AD import and default runspace; one capped CSV reader; base 2.36.11
+
+On master, not pushed, not deployed. 3.9: all 11 hand-written ActiveDirectory imports, 9 identical runspace factories
+and 16 inline default runspaces go through the shared pieces; 4 factories differ and stay
+(`.agents/review/runspace-survey.md`). 3.10: Mailbox and Calendar Permissions read their CSV through
+`BulkCsvRowLimit.ReadRowsAsync`; the other five CSV paths and the upload size caps differ and stay
+(`.agents/review/bulk-csv-survey.md`). ASSUMPTIONS accepted by the supervisor: six moved imports (four in
+Comms-10k, two in Self-Service Groups) have no executed test of their own because they have no seam; "identical"
+for the imports means identical in effect (the helper also clears the error stream); the CSV upload stream is closed
+once rows are read rather than at the end of the run. 9149 xUnit, 19 warnings, format/diff-check/ASCII clean; Pester
+not run. Remaining phase 3 rows wait behind the P0 hybrid plan if the owner approves it.
+
 ### 2026-11-12 - P0 from the owner: hybrid completeness; plan drafted, awaiting approval
 
 Owner report: Send As granted through Mailbox Permissions on a cloud mailbox fails for on-premises senders; the app
