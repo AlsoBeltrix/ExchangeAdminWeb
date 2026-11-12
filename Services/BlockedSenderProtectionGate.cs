@@ -40,17 +40,7 @@ public readonly record struct BlockedSenderGateDecision(bool Denied, string? Rea
 /// </summary>
 /// <remarks>
 /// A dedicated gate rather than <see cref="PermissionValidator.ValidateTargetMailboxAsync"/>,
-/// which slice 1 of docs/ProtectedPrincipalGapFix-Plan.md used and which review showed to be the
-/// wrong helper here, on two counts:
-///
-/// **It does not always normalize an alias.** That method only takes the full-resolution path when
-/// the protection config contains group, OU, pattern or bare-name user rows
-/// (<c>requiresFullResolution</c>, `PermissionValidator.cs:116-118`). A config holding only
-/// address-form user rows takes the synthetic-principal branch, where the typed string is compared
-/// literally - so a protected principal addressed by a secondary SMTP alias is not matched. That is
-/// the very bypass class GAP 4 closed elsewhere, reintroduced by choosing the wrong helper.
-///
-/// **Its NotFound policy belongs to a different question.** For a mailbox-permission target,
+/// because that method's NotFound policy belongs to a different question. For a mailbox-permission target,
 /// "neither directory has this recipient" means a bad address and denying is right. A blocked
 /// sender is different: the row came from <c>Get-BlockedSenderAddress</c> and is frequently
 /// external, stale, or an address that no longer resolves - that is often WHY it was blocked.
