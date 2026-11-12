@@ -8,6 +8,14 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - vault move: plan drafted (`docs/DelineaPlatform-Plan.md`), awaiting owner approval
+
+The vault team's guide and screenshot settle the login: POST `.../identity/api/oauth2/token/xpmplatform`,
+`grant_type=client_credentials`, `scope=xpmheadless`, `client_id` as stored (no prefix), credential in Windows
+Password Vault as `Delinea_Platform_Client`; secrets at `<vault>/api/v2/secrets/<id>`, items carry `slug` and
+`itemValue` (whether `fieldName` is also there is a dev check). One owner decision in the plan: an optional second
+"Platform secret ID" per module secret so dev can move before prod (module config is one shared database).
+
 ### 2026-11-12 - vault move: the Delinea team answered; a code change is needed, no plan yet
 
 Confirmed by the vault team (owner relayed): the app logs in as a Platform service user; token by POST to
