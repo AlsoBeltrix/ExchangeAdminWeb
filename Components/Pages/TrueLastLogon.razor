@@ -449,7 +449,7 @@
         if (!CloudSignIn.IsAvailable)
         {
             return (null, "No Graph secret is set for this module, so the cloud half was not "
-                + "checked. Set Graph App Delinea Secret ID in Module Config.");
+                + $"checked. Set {CloudSignIn.SecretIdFieldLabel} in Module Config.");
         }
 
         // The Graph filter is an equality match on userPrincipalName, so a sAMAccountName matches

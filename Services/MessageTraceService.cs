@@ -546,7 +546,7 @@ public class MessageTraceService : ExchangeServiceBase, Jobs.IMessageTraceDetail
         var creds = await GetModuleCredentialsAsync("on-prem message tracking", cancellationToken); // the search's token, so a cancel stops the vault request
         if (creds is null)
         {
-            response.Error = "On-prem message tracking failed: Message Analysis DelineaSecretId is not configured or credentials are unavailable.";
+            response.Error = $"On-prem message tracking failed: Message Analysis {_moduleCredentials?.SecretIdFieldName ?? "DelineaSecretId"} is not configured or credentials are unavailable.";
             return response;
         }
 

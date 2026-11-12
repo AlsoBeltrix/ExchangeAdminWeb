@@ -92,7 +92,7 @@ public class LicensingUpdatesService
 
         var creds = await _moduleCredentials.GetCredentialsAsync("LicensingUpdates", "licensing preview");
         if (creds == null)
-            return new(false, "AD credentials unavailable. Configure the module's Delinea Secret ID.", licenseType, []);
+            return new(false, $"AD credentials unavailable. Configure the module's {_moduleConfig?.SecretIdFieldName("Delinea Secret ID") ?? "Delinea Secret ID"}.", licenseType, []);
 
         var identities = await ParseCsvAsync(csvStream);
         if (identities.Count == 0)

@@ -357,7 +357,7 @@ public sealed class DefenderEndpointDeviceService
 
         if (_moduleConfig.GetSecretId(ModuleId, SecretIdConfigKey) is not { } secretId)
             throw new InvalidOperationException(
-                "Defender for Endpoint Devices is not configured. Set Graph App Delinea Secret ID in Module Config.");
+                $"Defender for Endpoint Devices is not configured. Set {_moduleConfig.SecretIdFieldName(GraphClientFactory.SecretIdFieldLabelOnOldVault)} in Module Config.");
 
         var fields = await _delineaService.GetSecretFieldsAsync(secretId, cancellationToken);
         if (fields == null)

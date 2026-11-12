@@ -17,7 +17,10 @@ public enum GraphClientFailure
 }
 
 /// <summary>A module's Graph client, or why there is none. There is never a client and a failure together.</summary>
-public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphClientFailure Failure, int SecretId)
+/// <param name="SecretIdField">
+/// PlatformCutover: the label of the secret-ID field the instance reads, as the refusal names it; null is the old vault's.
+/// </param>
+public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphClientFailure Failure, int SecretId, string? SecretIdField = null)
 {
     /// <summary>
     /// The client, or the refusal as an exception whose message tells the administrator which of the three went wrong.
@@ -26,7 +29,7 @@ public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphC
     public GraphTokenClient ClientOrThrow(string moduleName) => Client ?? throw new InvalidOperationException(Failure switch
     {
         GraphClientFailure.SecretIdNotSet =>
-            $"{moduleName} module is not configured. Set Graph App Delinea Secret ID in Module Config.",
+            $"{moduleName} module is not configured. Set {SecretIdField ?? GraphClientFactory.SecretIdFieldLabelOnOldVault} in Module Config.",
         GraphClientFailure.SecretNotReturned =>
             $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
         _ => "Graph API credentials incomplete in Secret Server.",
@@ -41,6 +44,15 @@ public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphC
 public sealed class GraphClientFactory
 {
     private const string SecretIdConfigKey = "GraphDelineaSecretId";
+
+    /// <summary>The label Module Config gives a module's Graph secret-ID field.</summary>
+    public const string SecretIdFieldLabelOnOldVault = "Graph App Delinea Secret ID";
+
+    /// <summary>
+    /// PlatformCutover: the label of the Graph secret-ID field this instance reads, for a page that says which to set: the
+    /// label above, or its Platform counterpart's on the Delinea Platform.
+    /// </summary>
+    public string SecretIdFieldLabel => _moduleConfig?.SecretIdFieldName(SecretIdFieldLabelOnOldVault) ?? SecretIdFieldLabelOnOldVault;
 
     private readonly ModuleConfigService _moduleConfig;
     private readonly DelineaService _delineaService;
@@ -59,7 +71,7 @@ public sealed class GraphClientFactory
     public async Task<GraphClientLookup> GetClientAsync(string moduleId)
     {
         if (_moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not { } secretId)
-            return new GraphClientLookup(null, GraphClientFailure.SecretIdNotSet, 0);
+            return new GraphClientLookup(null, GraphClientFailure.SecretIdNotSet, 0, SecretIdFieldLabel);
 
         var fields = await _delineaService.GetSecretFieldsAsync(secretId);
         if (fields == null)

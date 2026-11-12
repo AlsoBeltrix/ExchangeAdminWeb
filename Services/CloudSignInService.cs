@@ -160,6 +160,9 @@ public sealed class CloudSignInService
     /// <summary>Whether a Graph secret has been pointed at this module at all.</summary>
     public bool IsAvailable => _moduleConfig?.GetSecretId(ModuleId, SecretIdConfigKey) is not null;
 
+    /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for a message that says which to set.</summary>
+    public string SecretIdFieldLabel => _moduleConfig?.SecretIdFieldName(GraphClientFactory.SecretIdFieldLabelOnOldVault) ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
+
     /// <summary>
     /// Asks the cloud when <paramref name="userPrincipalName"/> last signed in.
     /// </summary>
@@ -182,7 +185,7 @@ public sealed class CloudSignInService
         if (v1 == null || beta == null)
         {
             throw new InvalidOperationException(
-                "True Last Logon has no Graph credentials. Set Graph App Delinea Secret ID in Module Config.");
+                $"True Last Logon has no Graph credentials. Set {SecretIdFieldLabel} in Module Config.");
         }
 
         // Started together, awaited one at a time. Three sequential queries at roughly ten

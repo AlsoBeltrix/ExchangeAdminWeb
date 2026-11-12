@@ -831,8 +831,8 @@ public class SelfServiceGroupService
         => _moduleCredentials.LookupCredentialsAsync("SelfServiceGroups", purpose);
 
     /// <summary>The refusal for no credential, in the words for why (aud-a2y; Group Management's shared text).</summary>
-    private static string CredentialRefusal(ModuleCredentialFailure failure) =>
-        GroupManagementService.CredentialUnavailableRefusal("SelfServiceGroups", failure);
+    private string CredentialRefusal(ModuleCredentialFailure failure) =>
+        GroupManagementService.CredentialUnavailableRefusal("SelfServiceGroups", failure, _moduleCredentials?.SecretIdFieldName ?? "DelineaSecretId");
 
     /// <summary>
     /// The query half of the batch resolution: one Get-ADUser -LDAPFilter per chunk of at most

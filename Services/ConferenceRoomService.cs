@@ -1754,14 +1754,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // category, and points to the application log, where DelineaService (every null return of its secret lookup) or the
     // credential service (an unreadable module config) has written the precise reason; no secret or response body is in
     // either clause.
-    internal static string DirectoryCredentialRefusal(ModuleCredentialFailure failure) => failure switch
+    // PlatformCutover: secretIdField is the field's label as this instance's Module Config shows the one it reads; on the
+    // old vault it is "AD Delinea Secret ID" and each clause is what it was.
+    internal static string DirectoryCredentialRefusal(ModuleCredentialFailure failure, string secretIdField = "AD Delinea Secret ID") => failure switch
     {
         ModuleCredentialFailure.NotReturned =>
-            "The on-prem AD credential for Conference Rooms could not be read from Delinea: the AD Delinea Secret ID is set, but Delinea returned no credential for it (the application log has its reason)",
+            $"The on-prem AD credential for Conference Rooms could not be read from Delinea: the {secretIdField} is set, but Delinea returned no credential for it (the application log has its reason)",
         ModuleCredentialFailure.ConfigUnreadable =>
-            "The on-prem AD credential for Conference Rooms could not be read: the module's configuration could not be read, so neither could its AD Delinea Secret ID (the application log records it)",
-        _ => "On-prem AD credential is not configured for Conference Rooms (set the AD Delinea Secret ID in Module Config)",
+            $"The on-prem AD credential for Conference Rooms could not be read: the module's configuration could not be read, so neither could its {secretIdField} (the application log records it)",
+        _ => $"On-prem AD credential is not configured for Conference Rooms (set the {secretIdField} in Module Config)",
     };
+
+    private string DirectoryCredentialRefusal(ModuleCredentialLookup lookup) =>
+        DirectoryCredentialRefusal(lookup.Failure, _moduleConfig?.SecretIdFieldName("AD Delinea Secret ID") ?? "AD Delinea Secret ID");
 
     // Refusal for an AD step with no validated object to write. A cloud-only room has none: the
     // gate found no on-premises object behind it, so there is nothing City/State/Country or an
@@ -1852,7 +1857,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var creds = lookup.Credentials;
         if (creds is null)
         {
-            var refusal = $"{DirectoryCredentialRefusal(lookup.Failure)}. City/State/Country could not be written.";
+            var refusal = $"{DirectoryCredentialRefusal(lookup)}. City/State/Country could not be written.";
             _logger.LogWarning("Set-ADUser preflight for {Room} refused the row; nothing was written: no AD credential was returned for {Purpose}: {Refusal}", roomEmail, purpose, refusal);
             return ($"{refusal} Nothing was written.", null);
         }
@@ -1960,7 +1965,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var creds = lookup.Credentials;
         if (creds is null)
         {
-            var refusal = $"{DirectoryCredentialRefusal(lookup.Failure)}. City/State/Country could not be written.";
+            var refusal = $"{DirectoryCredentialRefusal(lookup)}. City/State/Country could not be written.";
             _logger.LogWarning("Set-ADUser City/State/Country write for {Room} refused before its write: no AD credential was returned for {Purpose}: {Refusal}", roomEmail, purpose, refusal);
             return (refusal, null, null);
         }
@@ -2159,7 +2164,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var creds = lookup.Credentials;
         if (creds is null)
         {
-            var refusal = $"{DirectoryCredentialRefusal(lookup.Failure)}, and room list '{list.Name}' is synchronized from on-premises, so the room cannot be added to it.";
+            var refusal = $"{DirectoryCredentialRefusal(lookup)}, and room list '{list.Name}' is synchronized from on-premises, so the room cannot be added to it.";
             _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: no AD credential was returned for {Purpose}: {Refusal}", roomEmail, list.Name, purpose, refusal);
             return $"{refusal} Nothing was written.";
         }
@@ -2276,7 +2281,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var creds = lookup.Credentials;
         if (creds is null)
         {
-            var refusal = $"{DirectoryCredentialRefusal(lookup.Failure)}. The room could not be added to the on-prem room list.";
+            var refusal = $"{DirectoryCredentialRefusal(lookup)}. The room could not be added to the on-prem room list.";
             _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: no AD credential was returned for {Purpose}: {Refusal}", roomEmail, roomListName, purpose, refusal);
             return (refusal, null, null);
         }

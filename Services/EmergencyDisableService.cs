@@ -238,7 +238,7 @@ public class EmergencyDisableService
         var adCreds = await _moduleCredentials.GetCredentialsAsync("EmergencyDisable", "disable compromised account");
         if (adCreds == null)
         {
-            const string msg = "AD credentials unavailable from Delinea. Configure EmergencyDisable module's DelineaSecretId.";
+            var msg = $"AD credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("DelineaSecretId") ?? "DelineaSecretId"}.";
             _operationTrace.Step("GetADCredentials", "Failed", backend: "Delinea");
             steps.Add(new DisableStepResult("GetADCredentials", "FAILED", msg));
             opScope.Complete(false, msg);
@@ -251,7 +251,7 @@ public class EmergencyDisableService
         var graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
         if (graphClient == null)
         {
-            const string msg = "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId.";
+            var msg = $"Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("GraphDelineaSecretId") ?? "GraphDelineaSecretId"}.";
             _operationTrace.Step("GetGraphCredentials", "Failed", backend: "Delinea");
             steps.Add(new DisableStepResult("GetGraphCredentials", "FAILED", msg));
             opScope.Complete(false, msg);

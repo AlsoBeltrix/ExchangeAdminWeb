@@ -294,7 +294,7 @@ public class CloudPasswordResetService
 
         if (_moduleConfig.GetSecretId(ModuleId, "GraphDelineaSecretId") is not { } secretId)
         {
-            _logger.LogWarning("CloudPasswordReset has no GraphDelineaSecretId configured");
+            _logger.LogWarning("CloudPasswordReset has no {SecretIdField} configured", _moduleConfig.SecretIdFieldName("GraphDelineaSecretId"));
             return null;
         }
 

@@ -1007,7 +1007,7 @@ public class ADAttributeEditorService
     {
         var creds = await GetCredentialsAsync("attribute lookup");
         if (creds == null)
-            return new(false, "AD credentials unavailable. Configure the module's Delinea Secret ID.", null, null, false, null, null);
+            return new(false, $"AD credentials unavailable. Configure the module's {_moduleConfig?.SecretIdFieldName("Delinea Secret ID") ?? "Delinea Secret ID"}.", null, null, false, null, null);
 
         var allowlist = GetAllowlist();
         if (allowlist == null)

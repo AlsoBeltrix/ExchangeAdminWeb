@@ -40,7 +40,7 @@
 
     @if (!RiskyUsersService.IsAvailable)
     {
-        <div class="alert alert-danger">Risky Users module is not configured. Set Graph App Delinea Secret ID in Module Config.</div>
+        <div class="alert alert-danger">Risky Users module is not configured. Set @RiskyUsersService.SecretIdFieldLabel in Module Config.</div>
         return;
     }
 

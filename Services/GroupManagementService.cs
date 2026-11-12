@@ -107,7 +107,7 @@ public class GroupManagementService
         var lookup = await LookupCredentialsAsync("on-prem AD group search");
         var creds = lookup.Credentials;
         if (creds is null)
-            throw new InvalidOperationException(CredentialUnavailableRefusal("GroupManagement", lookup.Failure));
+            throw new InvalidOperationException(CredentialUnavailableRefusal("GroupManagement", lookup.Failure, _moduleCredentials?.SecretIdFieldName ?? "DelineaSecretId"));
 
         return await ThrottledAdAsync(async () => await Task.Run(() =>
         {
@@ -1337,13 +1337,17 @@ public class GroupManagementService
     /// right. That text stays for no secret ID, to the byte. Each starts "AD credentials unavailable.", as before. Delinea's
     /// finer reason is in its own log line, which the text points to.
     /// </remarks>
-    internal static string CredentialUnavailableRefusal(string moduleId, ModuleCredentialFailure failure) => failure switch
+    /// <param name="secretIdField">
+    /// PlatformCutover: the setting the instance reads the ID from (<see cref="ModuleCredentialService.SecretIdFieldName"/>);
+    /// on the old vault it is DelineaSecretId and each text is what it was.
+    /// </param>
+    internal static string CredentialUnavailableRefusal(string moduleId, ModuleCredentialFailure failure, string secretIdField = "DelineaSecretId") => failure switch
     {
         ModuleCredentialFailure.NotReturned =>
-            $"AD credentials unavailable. The DelineaSecretId for {moduleId} is set, but Delinea returned no credential for it (the application log has its reason).",
+            $"AD credentials unavailable. The {secretIdField} for {moduleId} is set, but Delinea returned no credential for it (the application log has its reason).",
         ModuleCredentialFailure.ConfigUnreadable =>
-            $"AD credentials unavailable. The {moduleId} module configuration could not be read, so neither could its DelineaSecretId (the application log records it).",
-        _ => $"AD credentials unavailable. Check the DelineaSecretId configuration for {moduleId}.",
+            $"AD credentials unavailable. The {moduleId} module configuration could not be read, so neither could its {secretIdField} (the application log records it).",
+        _ => $"AD credentials unavailable. Check the {secretIdField} configuration for {moduleId}.",
     };
 
     /// <summary>

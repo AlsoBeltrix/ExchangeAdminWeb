@@ -46,7 +46,7 @@
 
     @if (!HealthService.IsAvailable)
     {
-        <div class="sh-error">Service Health module is not configured. Set Graph App Delinea Secret ID in Module Config.</div>
+        <div class="sh-error">Service Health module is not configured. Set @HealthService.SecretIdFieldLabel in Module Config.</div>
         return;
     }
 
