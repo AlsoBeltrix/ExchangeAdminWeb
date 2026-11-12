@@ -989,7 +989,7 @@ public sealed class ModuleCatalog
             // sees changes today - no await sits between the two - but one added there would have skipped the
             // refresh silently (kd-74).
             // 1.14.4: help sweep - the paste-list note cut from four sentences to three (help is behaviour: Constitution, Code Change Discipline).
-            Version = "1.14.5",
+            Version = "1.14.6",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
@@ -1703,7 +1703,7 @@ public sealed class ModuleCatalog
             // 1.1.7: a second click on Apply during an apply is ignored, so a double click no longer runs a second bulk
             // licence change over the same rows (kd-74).
             // 1.1.8: sweep-e item 40 - ticket buttons enabled by the rule of the check behind them (TicketPresence.IsPresentAsTyped), and an invisible character in a ticket said as that, beside the box and in the refusal. Sweep-e item 41: the ticket is checked behind the button too (presence, then ServiceNow where enabled), and a refusal recorded.
-            Version = "1.1.13",
+            Version = "1.1.14",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",

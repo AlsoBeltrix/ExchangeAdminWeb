@@ -230,9 +230,7 @@ public class SelfServiceGroupService
 
         return await ThrottledAdAsync(async () => await Task.Run(() =>
         {
-            var iss = InitialSessionState.CreateDefault();
-            iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-            using var runspace = RunspaceFactory.CreateRunspace(iss);
+            using var runspace = DirectorySessionPool.DefaultRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
@@ -538,9 +536,7 @@ public class SelfServiceGroupService
         {
             return await ThrottledAdAsync(async () => await Task.Run(() =>
             {
-                var iss = InitialSessionState.CreateDefault();
-                iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-                using var runspace = RunspaceFactory.CreateRunspace(iss);
+                using var runspace = DirectorySessionPool.DefaultRunspace();
                 runspace.Open();
                 using var ps = PowerShell.Create();
                 ps.Runspace = runspace;
@@ -849,9 +845,7 @@ public class SelfServiceGroupService
     internal virtual IReadOnlyList<BulkIdentityList.Candidate> QueryBatchCandidates(
         (string username, string password, string domain) creds, IReadOnlyList<BulkIdentityList.Line> kept)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
@@ -909,9 +903,7 @@ public class SelfServiceGroupService
     internal virtual IReadOnlyList<string> ProbeGroupIdentities(
         (string username, string password, string domain) creds, IReadOnlyList<BulkIdentityList.Line> misses)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
@@ -971,17 +963,13 @@ public class SelfServiceGroupService
     private static ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(
         (string username, string password, string domain) creds, string memberObjectGuid, string? memberDn)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        ps.Invoke();
-        ps.Commands.Clear();
+        ActiveDirectoryModuleImport.Import(ps);
 
         ps.AddCommand("Get-ADObject")
           .AddParameter("Identity", memberObjectGuid)
@@ -1130,17 +1118,13 @@ public class SelfServiceGroupService
     private static ResolvedDirectoryPrincipal? ResolveUserMember(
         (string username, string password, string domain) creds, string memberIdentity)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-        ps.AddCommand("Import-Module").AddParameter("Name", "ActiveDirectory").AddParameter("ErrorAction", "Stop");
-        ps.Invoke();
-        ps.Commands.Clear();
+        ActiveDirectoryModuleImport.Import(ps);
 
         var filter = AdOwnershipFilter.BuildUserByIdentityFilter(memberIdentity.Trim());
         ps.AddCommand("Get-ADUser")
@@ -1230,9 +1214,7 @@ public class SelfServiceGroupService
     private static bool GroupWithIdentityExists(
         (string username, string password, string domain) creds, string memberIdentity)
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        using var runspace = RunspaceFactory.CreateRunspace(iss);
+        using var runspace = DirectorySessionPool.DefaultRunspace();
         runspace.Open();
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
@@ -1293,9 +1275,7 @@ public class SelfServiceGroupService
     /// </remarks>
     internal virtual Runspace CreateDirectoryRunspace()
     {
-        var iss = InitialSessionState.CreateDefault();
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        return RunspaceFactory.CreateRunspace(iss);
+        return DirectorySessionPool.DefaultRunspace();
     }
 
     /// <summary>
