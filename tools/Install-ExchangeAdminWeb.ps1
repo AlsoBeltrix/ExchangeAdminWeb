@@ -365,11 +365,29 @@ function Write-JsonFileIfMissing {
     }
 }
 
+function Get-PlatformTokenUrlNotAppliedWarning {
+    # PlatformCutover: -DelineaPlatformTokenUrl only reaches a file this run writes. When the run
+    # keeps an existing appsettings.json that does not already carry the same address, this is the
+    # warning to print; otherwise nothing. A file that cannot be read is treated as not carrying it.
+    param([string]$SettingsPath, [string]$TokenUrl)
+    if ([string]::IsNullOrWhiteSpace($TokenUrl)) { return $null }
+    $existing = $null
+    try {
+        $existing = (Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json).Delinea.PlatformTokenUrl
+    } catch {
+        $existing = $null
+    }
+    if ("$existing".Trim() -eq $TokenUrl.Trim()) { return $null }
+    return "-DelineaPlatformTokenUrl was given, but this run keeps the existing $SettingsPath, so the setting was NOT applied and this instance still logs in to the vault the way that file says. To move it to the Delinea Platform, add Delinea:PlatformTokenUrl to that file by hand (README, 'Delinea Platform login') and recycle the app pool."
+}
+
 function Write-AppSettings {
     param([string]$Path, [hashtable]$Settings)
 
     if ((Test-Path -LiteralPath $Path -PathType Leaf) -and -not $RegenerateAppSettings) {
         Write-Ok "appsettings.json exists - preserving"
+        $platformWarning = Get-PlatformTokenUrlNotAppliedWarning -SettingsPath $Path -TokenUrl $DelineaPlatformTokenUrl
+        if ($platformWarning) { Write-Warn $platformWarning }
         return
     }
 
