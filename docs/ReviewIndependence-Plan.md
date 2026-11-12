@@ -1,6 +1,6 @@
 # Review without a second model family: blind Claude review, mutation testing, and a record of what each catches
 
-Status: Draft 2026-11-12 - awaiting owner approval. The review switch itself (section 7, slice 1 rules) is already
+Status: In progress - slice 1 (the review rule and the comparison record) done 2026-11-12 on the owner's rulings ("yes", then "we'll keep the new claude review process"); slices 2 and 3 (Stryker) await owner approval. The review switch itself was
 authorised by the owner ruling of 2026-11-12 in `.agents/decisions.md`; this plan adds the tooling and writes it down.
 Owner: Michael
 Last verified against code: `4c421115` / 2026-11-12

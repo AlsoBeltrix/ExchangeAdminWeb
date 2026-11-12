@@ -215,6 +215,15 @@ only the new module's own version is set (Constitution "Deployment And Versionin
 - Reviewer verification rounds are CRITICAL-only and each needs an explicit owner go
   (`.agents/decisions.md` 2026-08-31); all other findings close on the coder-side
   guard proof. Generation passes are unchanged.
+- **Review is blind, and says what it is** (owner rulings 2026-11-12, `.agents/decisions.md`). No cross-family
+  reviewer is available, so each merged range is reviewed by a fresh Claude agent on a different Claude model from
+  the author's, read-only, given only the commit range, the repository and the defect-hunt mandate. It must not
+  read `.agents/state.md`, the token log, any `docs/*-Plan.md`, or another reviewer's result. A range that writes
+  to AD, Exchange, Graph or the vault gets a second narrow pass that looks only for misreported success or
+  half-written state. The supervisor checks every finding against the code before anything is repaired. Record
+  each review as `same-family`; never present it as cross-family. While a cross-family harness still works (agy),
+  send it the same range and prompt and add both results to `.agents/review/reviewer-comparison.md`. A review that
+  could not run leaves the range recorded as unreviewed, never as clean.
 
 ## Token Budget
 
@@ -228,8 +237,8 @@ prints is an estimate at first-party list rates, scoped to this machine's transc
   session per slice. The owner may instead name implementation agents dispatched from a
   supervising session (as for Comms-10k Revision 6 on 2026-10-15 and ConfigDbToolInApp on
   2026-10-21); the supervisor stays thin - brief, wait, dispatch review, triage, record -
-  and never reviews its agents' code itself. Either way codex reviews at full strength and
-  Gemini is an owner-dispatched third harness for contested findings. Do not economise on
+  and never reviews its agents' code itself. Either way every merged change is reviewed blind (see Earned Practices, "Review is blind"); a cross-family
+  harness, when one exists, runs beside it on the same prompt. Do not economise on
   reasoning effort - output is a rounding error of cost; context size and request count
   are the cost. Log each slice's arrangement and cost in `.agents/token-log.md`. If cost
   pressure returns, the recorded fallback is D1's original Sonnet-implements assignment

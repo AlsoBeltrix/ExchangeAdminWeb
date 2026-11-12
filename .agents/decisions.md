@@ -5,6 +5,14 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-12 - Owner ruling: the blind Claude review process is kept
+
+After the first controlled comparison (Delinea Platform range: Gemini found 1 of 4 real findings, blind Claude on
+another model found all 4), owner: "okay, we'll keep the new claude review process". The rule is now in
+`.agents/repo-guidance.md` (Earned Practices, "Review is blind"). agy keeps running beside it while it works and
+the comparison record continues. Stryker set-up (`docs/ReviewIndependence-Plan.md` slices 2 and 3) is not yet
+approved.
+
 ### 2026-11-12 - Owner ruling: Claude-only blind review replaces the cross-family reviewer; agy kept for comparison while it lasts
 
 Context: Portkey access is ended (no codex), Bedrock is assumed unavailable, and Gemini through agy is the owner's
