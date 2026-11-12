@@ -60,7 +60,7 @@ that have not moved, and no address or tenant name in source.
 ## 2. Non-goals
 
 - No automatic mapping of old secret IDs to new ones.
-- No removal of the old login in this slice; it is removed in a later change once both instances have moved.
+- Nothing temporary outlives the cutover: slice 3 removes the old login, the switch and the second ID field.
 - No checkout, comment or approval handling (the vault team confirmed none is required).
 - No change to which module may read which secret, or to the five-minute credential window.
 
@@ -111,6 +111,13 @@ Slice 1: the shared secret-ID resolver and every reader moved onto it; no behavi
 login, v2 read and parser in `DelineaService`, the second ID field, both set-up scripts, the sample settings, the
 test tool, README, tests. Base app version bump from current master in each. One agent at a time. Dev check by the
 owner afterwards (below).
+
+Slice 3 (after both instances are on the Platform and the old vault is off; needs the owner to say so): remove the
+old login, the `sdk-client-` handling, the v1 call and the mode switch from `DelineaService`; move each Platform
+secret ID into the existing secret-ID field by a one-time step at start-up that then deletes the extra values;
+remove the second field from the catalog, the pages, the scripts and the README. After it the app has one login,
+one ID per secret, and the resolver from slice 1 stays as the single reader. Everything slice 2 adds that slice 3
+removes is marked in the code with one searchable word (`PlatformCutover`) so the removal is a search, not an audit.
 
 ## 8. Test plan and what tests cannot prove
 

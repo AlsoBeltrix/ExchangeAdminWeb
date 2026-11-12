@@ -5,6 +5,15 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-12 - Owner ruling: Delinea Platform cutover - a temporary second secret ID, removed after cutover
+
+Owner: "we can add a platform secret field, but once the cutover is complete we'll need to remove it. I want to
+minimize tech debt." So `docs/DelineaPlatform-Plan.md` decision 1 is taken as the optional Platform secret ID beside
+each module secret ID, and the plan carries a removal slice (slice 3): once both instances are on the Platform and
+the old vault is off, the old login, the mode switch and the second field are deleted and the Platform IDs move
+into the existing fields. Everything temporary is tagged `PlatformCutover` in code. The plan itself is not yet
+approved for implementation.
+
 ### 2026-11-12 - Owner rulings: hybrid completeness (plan `docs/HybridCompleteness-Plan.md`)
 
 1. **A change missing its on-premises half is a failed change.** Owner: "if the on-prem half isn't done, the whole op
