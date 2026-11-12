@@ -5,6 +5,25 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-12 - Owner rulings: hybrid completeness (plan `docs/HybridCompleteness-Plan.md`)
+
+1. **A change missing its on-premises half is a failed change.** Owner: "if the on-prem half isn't done, the whole op
+   is a fail from a prod perspective. no separate permission needed to actually do the thing we are reporting as
+   having been done. this is closing a gap, not adding new functionality." So: the on-premises half of a Send As on a
+   synced cloud mailbox is written under the ordinary Mailbox Permissions permission (the `MailboxPermissionsOnPrem`
+   gate stays for mailboxes that live on-premises); and a Send As that is not confirmed on both sides is reported as
+   failed, naming the side that was written and the side that was not.
+2. **On-premises Exchange is still here and must work while it is.** Owner: "it's not staying permanently, but it's
+   still here and needs to work. else we need to decom this tool." Supersedes the non-goal "No repair or extension of
+   on-prem Exchange code paths" (`docs/ProdReadiness-Plan.md`) and the decommission premise in the 2026-06-18 entry
+   below, for as long as on-premises Exchange exists. Whether an object has an on-premises half is still discovered
+   per object at run time (Architectural Invariant 7).
+3. **Anything the app does must work in the hybrid environment** (owner, same day: "we are in a hybrid environment,
+   so anything done needs to work in that environment"). Where the choice is between a plain refusal and making the
+   on-premises side work, make it work (Out of Office on an on-premises mailbox gets the on-premises write).
+4. Authorisation given: "fix this" - slice 1 of the plan (Send As on a cloud mailbox). Slices 2 to 8 are not yet
+   approved.
+
 ### 2026-11-11 - ASSUMPTIONS for plan row 3.1 (ticket box and gate), merged be63ea1c
 
 Not owner rulings; the supervisor accepted them under "go for all phases" and the owner may overturn each.
