@@ -454,6 +454,34 @@ public class DelineaService
         return "unavailable";
     }
 
+    /// <summary>What a read fails with when the token address answered with something that is not a token.</summary>
+    internal const string TokenResponseNotReadable =
+        "The vault's token response was not the JSON expected, so no token was taken. Check the token address in this instance's Delinea settings.";
+
+    // The token and its lifetime out of a token response. One that is not the JSON expected - a wrong token address
+    // answering with a page, a response with no token in it - fails here with its own plain message, so it is not
+    // reported as a secret that could not be read. The parser's message can quote the response, so it is neither logged
+    // nor kept as an inner exception.
+    private (string Token, int ExpiresIn) ReadTokenResponse(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var token = document.RootElement.GetProperty("access_token").GetString();
+            var expiresIn = document.RootElement.GetProperty("expires_in").GetInt32();
+            if (!string.IsNullOrEmpty(token))
+                return (token, expiresIn);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+        }
+
+        _logger.LogError("Delinea token response could not be read: it was not the JSON expected | CredentialTarget: {Target}", _credentialTarget);
+        _extLog.Write(LogEventLevel.Error, "Delinea token response not readable", "Delinea", () => $"Target={_credentialTarget}");
+        _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget, ["reason"] = "Token response not readable" });
+        throw new InvalidOperationException(TokenResponseNotReadable);
+    }
+
     private void InvalidateToken()
     {
         _accessToken = null;
@@ -501,9 +529,8 @@ public class DelineaService
                     if (retryResponse.IsSuccessStatusCode)
                     {
                         var retryContent = await retryResponse.Content.ReadAsStringAsync(cancellationToken);
-                        using var retryDoc = JsonDocument.Parse(retryContent);
-                        _accessToken = retryDoc.RootElement.GetProperty("access_token").GetString()!;
-                        var retryExpiresIn = retryDoc.RootElement.GetProperty("expires_in").GetInt32();
+                        var (retryToken, retryExpiresIn) = ReadTokenResponse(retryContent);
+                        _accessToken = retryToken;
                         _tokenExpiry = DateTime.UtcNow.AddSeconds(retryExpiresIn);
                         _logger.LogInformation("Delinea authentication succeeded after credential reload");
                         _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token (retry)", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget });
@@ -519,10 +546,9 @@ public class DelineaService
             }
 
             var tokenContent = await authResponse.Content.ReadAsStringAsync(cancellationToken);
-            using var tokenDoc = JsonDocument.Parse(tokenContent);
+            var (token, expiresIn) = ReadTokenResponse(tokenContent);
 
-            _accessToken = tokenDoc.RootElement.GetProperty("access_token").GetString()!;
-            var expiresIn = tokenDoc.RootElement.GetProperty("expires_in").GetInt32();
+            _accessToken = token;
             _tokenExpiry = DateTime.UtcNow.AddSeconds(expiresIn);
 
             _logger.LogInformation("Successfully authenticated to Delinea Secret Server");

@@ -546,6 +546,48 @@ public sealed class DelineaPlatformTests : IDisposable
         }
     }
 
+    // A token address that answers with something that is not a token - a page, JSON with no token in it - is reported
+    // as the token response, not as a secret that could not be read; and nothing of the response is logged.
+    [Theory]
+    [InlineData(true, "<html>" + BodyMarker + "</html>")]
+    [InlineData(false, "<html>" + BodyMarker + "</html>")]
+    [InlineData(true, "{\"error\":\"" + BodyMarker + "\"}")]
+    [InlineData(true, "{\"access_token\":17,\"expires_in\":\"" + BodyMarker + "\"}")]
+    [InlineData(true, "{\"access_token\":\"\",\"expires_in\":3600}")]
+    public async Task ATokenResponseThatIsNotAToken_IsReportedAsTheTokenResponse_NotAsAnUnreadableSecret(bool platform, string tokenBody)
+    {
+        _net.TokenBody = tokenBody;
+        var vault = Vault(Settings(platform));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Null(await vault.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal(2, _net.Requests.Count); // one token request for each read; no secret was asked for
+        Assert.All(_net.Requests, request => Assert.StartsWith("POST ", request, StringComparison.Ordinal));
+        Assert.Equal(2, _logger.Lines.Count(line => line.StartsWith("Delinea token response could not be read: it was not the JSON expected", StringComparison.Ordinal)));
+        Assert.Contains(_logger.Lines, line => line.Contains(DelineaService.TokenResponseNotReadable, StringComparison.Ordinal));
+        Assert.DoesNotContain(_logger.Lines, line => line.Contains("could not be read: the vault's response was not the JSON expected", StringComparison.Ordinal));
+        Assert.All(_logger.Lines, line => Assert.DoesNotContain(BodyMarker, line, StringComparison.Ordinal));
+    }
+
+    // And the other way: a good token and a secret body that is not JSON is the secret's own message, with no token message.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASecretBodyThatIsNotJson_IsReportedAsTheSecret_NotAsTheToken(bool platform)
+    {
+        _net.SecretBody = "<html>" + BodyMarker + "</html>";
+        var vault = Vault(Settings(platform));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Null(await vault.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Contains("Secret 31 could not be read: the vault's response was not the JSON expected", _logger.Lines);
+        Assert.Contains("Secret fields for secret 31 could not be read: the vault's response was not the JSON expected", _logger.Lines);
+        Assert.DoesNotContain(_logger.Lines, line => line.Contains("token response", StringComparison.Ordinal));
+        Assert.All(_logger.Lines, line => Assert.DoesNotContain(BodyMarker, line, StringComparison.Ordinal));
+    }
+
     // ---- A7: on the Platform a secret ID comes from the Platform counterpart only -------------------------
 
     [Theory]
@@ -749,6 +791,9 @@ public sealed class DelineaPlatformTests : IDisposable
 
         public int ExpiresIn { get; set; } = 3600;
 
+        /// <summary>What the token endpoint answers a successful request with, in place of a token.</summary>
+        public string? TokenBody { get; set; }
+
         public Func<string, HttpStatusCode> TokenStatus { get; set; } = _ => HttpStatusCode.OK;
 
         public Func<int, HttpStatusCode> SecretStatus { get; set; } = _ => HttpStatusCode.OK;
@@ -769,7 +814,7 @@ public sealed class DelineaPlatformTests : IDisposable
             {
                 var status = TokenStatus(body);
                 return Answer(status, status == HttpStatusCode.OK
-                    ? "{\"access_token\":\"" + Token + "\",\"expires_in\":" + ExpiresIn + "}"
+                    ? TokenBody ?? "{\"access_token\":\"" + Token + "\",\"expires_in\":" + ExpiresIn + "}"
                     : "{\"error\":\"invalid_client\",\"error_description\":\"" + BodyMarker + "\"}");
             }
 
