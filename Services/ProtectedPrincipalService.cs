@@ -381,6 +381,20 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// on-premises SID. Its own field, empty until an admin fills it, with no appsettings fallback (owner ruling 2026-11-03).
     /// </summary>
     public const string GraphDirectoryReadSecretConfigKey = "GraphDirectoryReadSecretId";
+
+    /// <summary>
+    /// PlatformCutover: the key this instance's Directory Read Credential ID is stored under -
+    /// <see cref="DirectoryReadSecretConfigKey"/>, or its Platform counterpart on an instance that is on the Delinea
+    /// Platform. The admin page shows and saves this one; the lookups read it through the resolver.
+    /// </summary>
+    public string DirectoryReadSecretKey => _moduleConfig.SecretIdKey(DirectoryReadSecretConfigKey);
+
+    /// <summary>PlatformCutover: the same, for the Graph Directory Read Credential.</summary>
+    public string GraphDirectoryReadSecretKey => _moduleConfig.SecretIdKey(GraphDirectoryReadSecretConfigKey);
+
+    // PlatformCutover: the appsettings fallback holds an old-vault ID, so an instance on the Platform does not use it.
+    private int? FallbackDirectoryReadSecretId() =>
+        _moduleConfig.UsesPlatformVault ? null : PositiveId(_config["Security:ProtectedPrincipalDirectoryReadSecretId"]);
     public const string ProtectedPrincipalsModuleKey = "ProtectedPrincipals";
 
     // True if a protected-principals config has been saved (presence marker). An unparseable
@@ -1985,8 +1999,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     public int? GetDirectoryReadSecretId() =>
-        PositiveId(_moduleConfig.GetValue(ProtectedPrincipalsModuleKey, DirectoryReadSecretConfigKey))
-        ?? PositiveId(_config["Security:ProtectedPrincipalDirectoryReadSecretId"]);
+        _moduleConfig.GetSecretId(ProtectedPrincipalsModuleKey, DirectoryReadSecretConfigKey)
+        ?? FallbackDirectoryReadSecretId();
 
     /// <summary>
     /// The directory-read secret as the admin page shows it: false when the ProtectedPrincipals module config cannot
@@ -2007,7 +2021,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return false;
         }
 
-        setting = DescribeDirectoryReadSecret(values.GetValueOrDefault(DirectoryReadSecretConfigKey));
+        setting = DescribeDirectoryReadSecret(values.GetValueOrDefault(DirectoryReadSecretKey));
         return true;
     }
 
@@ -2016,7 +2030,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// lookups no Secret ID - the rule <see cref="GetDirectoryReadSecretId"/> applies.
     /// </summary>
     public DirectoryReadSecretSetting DescribeDirectoryReadSecret(string? stored) =>
-        new(stored ?? "", PositiveId(stored) is null ? PositiveId(_config["Security:ProtectedPrincipalDirectoryReadSecretId"]) : null);
+        new(stored ?? "", PositiveId(stored) is null ? FallbackDirectoryReadSecretId() : null);
 
     /// <summary>
     /// Whether a value is a Secret ID as the admin page takes one: digits only, the first not zero, a number above zero that
@@ -2039,7 +2053,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     internal ModuleConfigUpdate SaveDirectoryReadSecretId(string value) =>
         _moduleConfig.UpdateModuleValues(
             ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretConfigKey] = value });
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretKey] = value });
 
     /// <summary>
     /// The admin page's write of the directory-read secret id (aud-a26n): written only while the stored value is
@@ -2050,8 +2064,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     public ModuleConfigSaveOutcome SaveDirectoryReadSecretId(string loaded, string wanted) =>
         _moduleConfig.SaveChangedValues(
             ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretConfigKey] = loaded },
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretConfigKey] = wanted });
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretKey] = loaded },
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretKey] = wanted });
 
     /// <summary>
     /// The decision <see cref="SaveDirectoryReadSecretId(string, string)"/> makes, under the same lock, writing nothing
@@ -2062,8 +2076,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     public ModuleConfigSaveOutcome CompareDirectoryReadSecretId(string loaded, string wanted) =>
         _moduleConfig.CompareChangedValues(
             ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretConfigKey] = loaded },
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretConfigKey] = wanted });
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretKey] = loaded },
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [DirectoryReadSecretKey] = wanted });
 
     /// <summary>
     /// The Graph Directory Read Credential's Secret ID as the database holds it (<see cref="GraphDirectoryReadSecretConfigKey"/>),
@@ -2078,7 +2092,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return false;
         }
 
-        stored = values.GetValueOrDefault(GraphDirectoryReadSecretConfigKey) ?? "";
+        stored = values.GetValueOrDefault(GraphDirectoryReadSecretKey) ?? "";
         return true;
     }
 
@@ -2090,8 +2104,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     public ModuleConfigSaveOutcome SaveGraphDirectoryReadSecretId(string loaded, string wanted) =>
         _moduleConfig.SaveChangedValues(
             ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretConfigKey] = loaded },
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretConfigKey] = wanted });
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretKey] = loaded },
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretKey] = wanted });
 
     /// <summary>
     /// The decision <see cref="SaveGraphDirectoryReadSecretId"/> makes, writing nothing - run before the protection rules
@@ -2100,8 +2114,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     public ModuleConfigSaveOutcome CompareGraphDirectoryReadSecretId(string loaded, string wanted) =>
         _moduleConfig.CompareChangedValues(
             ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretConfigKey] = loaded },
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretConfigKey] = wanted });
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretKey] = loaded },
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [GraphDirectoryReadSecretKey] = wanted });
 
     // Legacy exclusions come only from the MailboxPermissions/ExcludedUsers module
     // config. The appsettings Security:ExcludedUsers fallback was retired 2026-07-28:

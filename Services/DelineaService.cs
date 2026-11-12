@@ -67,13 +67,115 @@ public class DelineaService
         _extLog = extLog;
         _operationTrace = operationTrace;
         _readBootstrapCredentials = readBootstrapCredentials;
+        ValidatePlatformSettings(config);
         _secretServerUrl = config["Delinea:SecretServerUrl"] ?? throw new InvalidOperationException("Delinea:SecretServerUrl not configured");
+
+        // PlatformCutover: the login is chosen once, here, from this instance's settings, and never changes or falls back.
+        _platform = UsesPlatform(config);
+        _tokenUrl = _platform ? config[PlatformTokenUrlSetting]!.Trim() : $"{_secretServerUrl}/oauth2/token";
+        _secretUrlPrefix = _platform ? $"{_secretServerUrl.TrimEnd('/')}/api/v2/secrets/" : $"{_secretServerUrl}/api/v1/secrets/";
+        _secretCommand = _platform ? "GET /api/v2/secrets/{secretId}" : "GET /api/v1/secrets/{secretId}";
+        _fieldNames = _platform ? SecretFieldNameComparer.Instance : StringComparer.OrdinalIgnoreCase;
 
         _credentialTarget = config["Delinea:CredentialTarget"] ?? "Delinea_Client";
         LoadCredentials();
     }
 
     private readonly string _credentialTarget;
+
+    /// <summary>The setting that puts an instance on the Delinea Platform: the full address its token is asked for at.</summary>
+    internal const string PlatformTokenUrlSetting = "Delinea:PlatformTokenUrl"; // PlatformCutover
+
+    private readonly bool _platform; // PlatformCutover
+    private readonly string _tokenUrl;
+    private readonly string _secretUrlPrefix;
+    private readonly string _secretCommand;
+    private readonly IEqualityComparer<string> _fieldNames;
+
+    /// <summary>Whether this instance's settings put it on the Delinea Platform.</summary>
+    internal static bool UsesPlatform(IConfiguration config) => // PlatformCutover
+        !string.IsNullOrWhiteSpace(config[PlatformTokenUrlSetting]);
+
+    /// <summary>
+    /// Refuses settings that name the Delinea Platform but cannot work, naming the setting. Run at start-up and again
+    /// when the service is built. Settings that do not name the Platform are not looked at.
+    /// </summary>
+    internal static void ValidatePlatformSettings(IConfiguration config)
+    {
+        if (!UsesPlatform(config))
+            return;
+
+        if (!Uri.TryCreate(config[PlatformTokenUrlSetting]!.Trim(), UriKind.Absolute, out var tokenUrl) || tokenUrl.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException($"{PlatformTokenUrlSetting} must be an absolute https address. Correct it in appsettings.json, or remove it to use the Secret Server login.");
+
+        if (string.IsNullOrWhiteSpace(config["Delinea:SecretServerUrl"]))
+            throw new InvalidOperationException($"Delinea:SecretServerUrl is not set, and {PlatformTokenUrlSetting} is: the Delinea Platform login needs both. Set Delinea:SecretServerUrl in appsettings.json to the address secrets are read from.");
+    }
+
+    // The request for one secret. PlatformCutover: the Secret Server request carries no Accept header.
+    private HttpRequestMessage SecretRequest(int secretId, string token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"{_secretUrlPrefix}{secretId}");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        if (_platform)
+            request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
+    }
+
+    // The token request's form, from the stored bootstrap credential as it is now.
+    private FormUrlEncodedContent TokenRequestBody()
+    {
+        if (_platform)
+        {
+            return new FormUrlEncodedContent(new[]
+            {
+                new KeyValuePair<string, string>("grant_type", "client_credentials"),
+                new KeyValuePair<string, string>("scope", "xpmheadless"),
+                new KeyValuePair<string, string>("client_id", _apiUsername),
+                new KeyValuePair<string, string>("client_secret", _apiKey)
+            });
+        }
+
+        // PlatformCutover: the Secret Server login, with its sdk-client- prefix.
+        var clientId = _apiUsername.StartsWith("sdk-client-", StringComparison.OrdinalIgnoreCase)
+            ? _apiUsername
+            : $"sdk-client-{_apiUsername}";
+        return new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("grant_type", "client_credentials"),
+            new KeyValuePair<string, string>("client_id", clientId),
+            new KeyValuePair<string, string>("client_secret", _apiKey)
+        });
+    }
+
+    // The name a secret's item is found by: its display name; on the Platform, where an item may carry none, its slug.
+    private string? FieldNameOf(JsonElement item)
+    {
+        if (!_platform)
+            return item.GetProperty("fieldName").GetString(); // PlatformCutover
+
+        if (item.TryGetProperty("fieldName", out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
+            return name.GetString();
+
+        return item.TryGetProperty("slug", out var slug) && slug.ValueKind == JsonValueKind.String ? slug.GetString() : null;
+    }
+
+    /// <summary>
+    /// Field names compared ignoring case, spaces, hyphens and underscores, so the name "Tenant ID" finds the slug
+    /// "tenant-id".
+    /// </summary>
+    internal sealed class SecretFieldNameComparer : IEqualityComparer<string>
+    {
+        public static readonly SecretFieldNameComparer Instance = new();
+
+        public bool Equals(string? x, string? y) =>
+            string.Equals(Normalize(x), Normalize(y), StringComparison.Ordinal);
+
+        public int GetHashCode(string obj) => Normalize(obj)!.GetHashCode(StringComparison.Ordinal);
+
+        private static string? Normalize(string? name) =>
+            name is null ? null : string.Concat(name.Where(c => c is not (' ' or '-' or '_'))).ToUpperInvariant();
+    }
 
     private void LoadCredentials()
     {
@@ -106,15 +208,14 @@ public class DelineaService
 
         try
         {
-            _operationTrace.Step("VaultSecretFieldsRequested", backend: "Delinea", command: "GET /api/v1/secrets/{secretId}", details: new Dictionary<string, object?> { ["secretId"] = secretId });
+            _operationTrace.Step("VaultSecretFieldsRequested", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId });
             var token = await GetAccessTokenAsync(cancellationToken);
 
             // flake-1: acquiring a token is where this call can sit behind another caller, so
             // the request is not built until cancellation has been checked past that wait.
             cancellationToken.ThrowIfCancellationRequested();
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_secretServerUrl}/api/v1/secrets/{secretId}");
-            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var request = SecretRequest(secretId, token);
             var response = await _httpClient.SendAsync(request, cancellationToken);
 
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
@@ -124,8 +225,7 @@ public class DelineaService
                 InvalidateToken();
                 token = await GetAccessTokenAsync(cancellationToken);
 
-                using var retryRequest = new HttpRequestMessage(HttpMethod.Get, $"{_secretServerUrl}/api/v1/secrets/{secretId}");
-                retryRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                using var retryRequest = SecretRequest(secretId, token);
                 response = await _httpClient.SendAsync(retryRequest, cancellationToken);
             }
 
@@ -133,17 +233,17 @@ public class DelineaService
             {
                 _logger.LogError("Failed to retrieve secret fields for secret {SecretId}: {StatusCode}", secretId, response.StatusCode);
                 _extLog.Write(LogEventLevel.Error, "Delinea secret field request failed", "Delinea", () => $"SecretId={secretId}; Status={response.StatusCode}");
-                _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", command: "GET /api/v1/secrets/{secretId}", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
+                _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
                 return null;
             }
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             using var secret = JsonDocument.Parse(content);
 
-            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var fields = new Dictionary<string, string>(_fieldNames);
             foreach (var item in secret.RootElement.GetProperty("items").EnumerateArray())
             {
-                var fieldName = item.GetProperty("fieldName").GetString();
+                var fieldName = FieldNameOf(item);
                 var itemValue = item.GetProperty("itemValue").GetString();
 
                 if (fieldName != null && itemValue != null)
@@ -155,6 +255,13 @@ public class DelineaService
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (JsonException)
+        {
+            // The parser's message can quote the response it could not read, so it is not logged.
+            _logger.LogError("Secret fields for secret {SecretId} could not be read: the vault's response was not the JSON expected", secretId);
+            _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Response not readable" });
+            return null;
         }
         catch (Exception ex)
         {
@@ -189,11 +296,10 @@ public class DelineaService
 
         try
         {
-            _operationTrace.Step("VaultCredentialRequested", backend: "Delinea", command: "GET /api/v1/secrets/{secretId}", details: new Dictionary<string, object?> { ["secretId"] = secretId });
+            _operationTrace.Step("VaultCredentialRequested", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId });
             var token = await GetAccessTokenAsync(cancellationToken);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_secretServerUrl}/api/v1/secrets/{secretId}");
-            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var request = SecretRequest(secretId, token);
             var response = await _httpClient.SendAsync(request, cancellationToken);
 
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
@@ -203,8 +309,7 @@ public class DelineaService
                 InvalidateToken();
                 token = await GetAccessTokenAsync(cancellationToken);
 
-                using var retryRequest = new HttpRequestMessage(HttpMethod.Get, $"{_secretServerUrl}/api/v1/secrets/{secretId}");
-                retryRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                using var retryRequest = SecretRequest(secretId, token);
                 response = await _httpClient.SendAsync(retryRequest, cancellationToken);
             }
 
@@ -213,7 +318,7 @@ public class DelineaService
                 Forget(secretId);
                 _logger.LogError("Failed to retrieve secret {SecretId}: {StatusCode}", secretId, response.StatusCode);
                 _extLog.Write(LogEventLevel.Error, "Delinea credential request failed", "Delinea", () => $"SecretId={secretId}; Status={response.StatusCode}");
-                _operationTrace.Step("VaultCredentialRequested", "Failed", backend: "Delinea", command: "GET /api/v1/secrets/{secretId}", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
+                _operationTrace.Step("VaultCredentialRequested", "Failed", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
                 return null;
             }
 
@@ -227,14 +332,17 @@ public class DelineaService
 
             foreach (var item in items.EnumerateArray())
             {
-                var fieldName = item.GetProperty("fieldName").GetString();
+                var fieldName = FieldNameOf(item);
                 var itemValue = item.GetProperty("itemValue").GetString();
 
-                if (fieldName?.Equals("Username", StringComparison.OrdinalIgnoreCase) == true)
+                if (fieldName is null)
+                    continue;
+
+                if (_fieldNames.Equals(fieldName, "Username"))
                     username = itemValue;
-                else if (fieldName?.Equals("Password", StringComparison.OrdinalIgnoreCase) == true)
+                else if (_fieldNames.Equals(fieldName, "Password"))
                     password = itemValue;
-                else if (fieldName?.Equals("Domain", StringComparison.OrdinalIgnoreCase) == true)
+                else if (_fieldNames.Equals(fieldName, "Domain"))
                     domain = itemValue;
             }
 
@@ -264,6 +372,15 @@ public class DelineaService
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (JsonException)
+        {
+            // The parser's message can quote the response it could not read, so it is not logged.
+            Forget(secretId);
+            _logger.LogError("Secret {SecretId} could not be read: the vault's response was not the JSON expected", secretId);
+            _extLog.Write(LogEventLevel.Error, "Delinea credential response not readable", "Delinea", () => $"SecretId={secretId}");
+            _operationTrace.Step("VaultCredentialRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Response not readable" });
+            return null;
         }
         catch (Exception ex)
         {
@@ -370,17 +487,9 @@ public class DelineaService
             _extLog.Write(LogEventLevel.Debug, "Authenticating to Delinea Secret Server", "Delinea", () => $"Target={_credentialTarget}");
             _operationTrace.Step("VaultTokenRequested", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget });
 
-            var clientId = _apiUsername.StartsWith("sdk-client-", StringComparison.OrdinalIgnoreCase)
-                ? _apiUsername
-                : $"sdk-client-{_apiUsername}";
-            var authBody = new FormUrlEncodedContent(new[]
-            {
-                new KeyValuePair<string, string>("grant_type", "client_credentials"),
-                new KeyValuePair<string, string>("client_id", clientId),
-                new KeyValuePair<string, string>("client_secret", _apiKey)
-            });
+            var authBody = TokenRequestBody();
 
-            var authResponse = await _httpClient.PostAsync($"{_secretServerUrl}/oauth2/token", authBody, cancellationToken);
+            var authResponse = await _httpClient.PostAsync(_tokenUrl, authBody, cancellationToken);
 
             if (!authResponse.IsSuccessStatusCode)
             {
@@ -392,16 +501,8 @@ public class DelineaService
                 LoadCredentials();
                 if (!string.IsNullOrEmpty(_apiUsername) && !string.IsNullOrEmpty(_apiKey))
                 {
-                    var retryClientId = _apiUsername.StartsWith("sdk-client-", StringComparison.OrdinalIgnoreCase)
-                        ? _apiUsername
-                        : $"sdk-client-{_apiUsername}";
-                    var retryAuthBody = new FormUrlEncodedContent(new[]
-                    {
-                        new KeyValuePair<string, string>("grant_type", "client_credentials"),
-                        new KeyValuePair<string, string>("client_id", retryClientId),
-                        new KeyValuePair<string, string>("client_secret", _apiKey)
-                    });
-                    var retryResponse = await _httpClient.PostAsync($"{_secretServerUrl}/oauth2/token", retryAuthBody, cancellationToken);
+                    var retryAuthBody = TokenRequestBody();
+                    var retryResponse = await _httpClient.PostAsync(_tokenUrl, retryAuthBody, cancellationToken);
                     if (retryResponse.IsSuccessStatusCode)
                     {
                         var retryContent = await retryResponse.Content.ReadAsStringAsync(cancellationToken);

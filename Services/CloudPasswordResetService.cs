@@ -253,14 +253,7 @@ public class CloudPasswordResetService
     }
 
     /// <summary>True when a Graph secret id is configured. Not a claim that it works.</summary>
-    public bool IsAvailable
-    {
-        get
-        {
-            var secretIdStr = _moduleConfig.GetValue(ModuleId, "GraphDelineaSecretId");
-            return int.TryParse(secretIdStr, out var id) && id > 0;
-        }
-    }
+    public bool IsAvailable => _moduleConfig.GetSecretId(ModuleId, "GraphDelineaSecretId") is not null;
 
     // A TEST SEAM, in the psl-11 shape (ADDirectorySearchService.CreateSearchRunspace): a test hands the service a
     // Graph client over a stand-in handler, so the page's confirm flow runs end to end with no Secret Server and no
@@ -298,8 +291,7 @@ public class CloudPasswordResetService
         if (GraphClientForTests is { } standIn)
             return standIn();
 
-        var secretIdStr = _moduleConfig.GetValue(ModuleId, "GraphDelineaSecretId");
-        if (!int.TryParse(secretIdStr, out var secretId) || secretId <= 0)
+        if (_moduleConfig.GetSecretId(ModuleId, "GraphDelineaSecretId") is not { } secretId)
         {
             _logger.LogWarning("CloudPasswordReset has no GraphDelineaSecretId configured");
             return null;

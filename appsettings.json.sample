@@ -75,6 +75,7 @@
     "Username": "api_user",
     "Password": ""
   },
+  "_DelineaPlatformNote": "PlatformCutover: to log in through the Delinea Platform, add \"PlatformTokenUrl\" (the full https address of the Platform token endpoint) inside Delinea, set SecretServerUrl to the Platform vault's address and CredentialTarget to the name the Platform client ID and secret are stored under in Windows Credential Manager. Without PlatformTokenUrl the app uses the Secret Server login. See README, 'Delinea Secret Server'.",
   "Delinea": {
     "SecretServerUrl": "https://secretserver.yourcompany.com/secretserver",
     "CredentialTarget": "Delinea_Client"

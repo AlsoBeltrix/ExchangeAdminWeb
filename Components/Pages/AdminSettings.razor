@@ -387,6 +387,13 @@
                         <small class="text-muted">@GraphSecretHelpText</small>
                     }
                 </div>
+                @if (ModuleConfigSvc.UsesPlatformVault)
+                {
+                    @* PlatformCutover *@
+                    <div class="col-md-4">
+                        <small class="text-muted">@PlatformSecretNote</small>
+                    </div>
+                }
             </div>
         </div>
 
@@ -759,6 +766,10 @@
     private const string GraphSecretHelpText =
         "Secret Server secret (Tenant ID, Application ID, Client Secret) of an Entra app holding User.Read.All and "
         + "Group.Read.All; while it is empty, every protection-checked change to a synced mailbox or to an Entra user is refused.";
+
+    // PlatformCutover
+    private const string PlatformSecretNote =
+        "This instance is on the Delinea Platform, so these two IDs are its Platform ones, kept apart from the Secret Server IDs an instance on the old vault uses.";
 
     private string SecretUnreadableText =>
         "The directory-read credential's setting could not be read, so it is not shown and cannot be changed here. "
@@ -1914,7 +1925,7 @@
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the directory-read secret id change"); }
 
-            var stored = outcome.After.GetValueOrDefault(ProtectedPrincipalService.DirectoryReadSecretConfigKey) ?? "";
+            var stored = outcome.After.GetValueOrDefault(ProtectedPrincipalService.DirectoryReadSecretKey) ?? "";
             // aud-a41. The field takes the stored value only while it still holds what this save wrote; a value typed while the
             // write waited stays, counted unsaved against the new baseline.
             ppDirectoryReadSecretIdBaseline = stored;
@@ -1934,8 +1945,8 @@
         }
     }
 
-    private static string[] SecretValue(IReadOnlyDictionary<string, string> values) =>
-        SecretValueOf(values, ProtectedPrincipalService.DirectoryReadSecretConfigKey);
+    private string[] SecretValue(IReadOnlyDictionary<string, string> values) =>
+        SecretValueOf(values, ProtectedPrincipalService.DirectoryReadSecretKey);
 
     private static string[] SecretValueOf(IReadOnlyDictionary<string, string> values, string key) =>
         values.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
@@ -1968,15 +1979,15 @@
             try
             {
                 Audit.LogSettingsChange(currentUser, ip, GraphSecretSection,
-                    SecretValueOf(outcome.Before, ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey),
-                    SecretValueOf(outcome.After, ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey),
+                    SecretValueOf(outcome.Before, ProtectedPrincipalService.GraphDirectoryReadSecretKey),
+                    SecretValueOf(outcome.After, ProtectedPrincipalService.GraphDirectoryReadSecretKey),
                     outcome.AlreadyApplied.Count > 0
                         ? new Dictionary<string, object?> { ["alreadyApplied"] = outcome.AlreadyApplied.ToArray() }
                         : null);
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the Graph directory-read secret id change"); }
 
-            var stored = outcome.After.GetValueOrDefault(ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey) ?? "";
+            var stored = outcome.After.GetValueOrDefault(ProtectedPrincipalService.GraphDirectoryReadSecretKey) ?? "";
             // aud-a41: the field takes the stored value only while it still holds what this save wrote.
             ppGraphReadSecretIdBaseline = stored;
             if (string.Equals(ppGraphReadSecretId.Trim(), secretId, StringComparison.Ordinal))

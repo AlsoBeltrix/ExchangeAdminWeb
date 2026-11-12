@@ -69,8 +69,7 @@ public class ModuleCredentialService
             return new ModuleCredentialLookup(null, ModuleCredentialFailure.ConfigUnreadable);
         }
 
-        var secretIdValue = _moduleConfig.GetValue(moduleId, "DelineaSecretId");
-        if (!int.TryParse(secretIdValue, out var secretId) || secretId <= 0)
+        if (_moduleConfig.GetSecretId(moduleId, "DelineaSecretId") is not { } secretId)
         {
             cancellationToken.ThrowIfCancellationRequested(); // kd-69: the same, for the read above
             _logger.LogError("Cannot retrieve credentials for {Module}: DelineaSecretId is not configured. Purpose: {Purpose}", moduleId, purpose);

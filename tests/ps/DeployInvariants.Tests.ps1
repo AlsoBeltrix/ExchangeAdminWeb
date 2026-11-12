@@ -3202,6 +3202,175 @@ Describe 'tools/test-delinea.ps1' {
     }
 }
 
+# PlatformCutover: the Delinea Platform login in the test tool and in the two scripts that
+# generate appsettings.json. Every request here is a mock; nothing is sent anywhere.
+Describe 'Delinea Platform settings in the scripts' {
+    BeforeAll {
+        function Invoke-ToolWithMockedVault {
+            # Runs tools/test-delinea.ps1 with Invoke-RestMethod mocked: a token for a POST, a
+            # three-field secret for a GET. Returns what the tool printed.
+            param([hashtable]$Arguments)
+            Mock Invoke-RestMethod {
+                if ("$Method" -eq 'POST') {
+                    return [pscustomobject]@{ access_token = 'fixture-token-never-shown'; expires_in = 3600 }
+                }
+                return [pscustomobject]@{
+                    name  = 'fixture secret'
+                    items = @(
+                        [pscustomobject]@{ slug = 'tenant-id'; itemValue = 'fixture-value-never-shown' }
+                        [pscustomobject]@{ fieldName = 'Client Secret'; slug = 'client-secret'; itemValue = 'fixture-value-never-shown'; isPassword = $true }
+                        [pscustomobject]@{ fieldName = 'Notes'; slug = 'notes'; itemValue = '' }
+                    )
+                }
+            }
+            $secure = [securestring]::new()
+            foreach ($c in 'fixture-key'.ToCharArray()) { $secure.AppendChar($c) }
+            & (Get-ScriptUnderTest 'tools/test-delinea.ps1').Path @Arguments -Username 'fixture-client' -Password $secure 6>&1 | Out-String
+        }
+    }
+
+    It 'test tool, Platform login: asks the Platform for the token, as stored, and reads the v2 call' {
+        Invoke-ToolWithMockedVault @{
+            ServerUrl = 'https://vault.example.test/'; PlatformTokenUrl = 'https://platform.example.test/token'; SecretId = 7001
+        } | Out-Null
+        Should -Invoke Invoke-RestMethod -Times 2 -Exactly
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            "$Method" -eq 'POST' -and "$Uri" -eq 'https://platform.example.test/token' -and
+            $Body.grant_type -eq 'client_credentials' -and $Body.scope -eq 'xpmheadless' -and
+            $Body.client_id -eq 'fixture-client' -and $Body.client_secret -eq 'fixture-key' -and $Body.Count -eq 4
+        } -Because 'the Platform client ID carries no sdk-client- prefix'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            "$Uri" -eq 'https://vault.example.test/api/v2/secrets/7001' -and
+            $Headers.Authorization -eq 'Bearer fixture-token-never-shown' -and $Headers.Accept -eq 'application/json'
+        }
+    }
+
+    It 'test tool, Secret Server login: the token and the read are what they were' {
+        Invoke-ToolWithMockedVault @{
+            ServerUrl = 'https://vault.example.test/SecretServer'; GrantType = 'client_credentials'; SecretId = 31
+        } | Out-Null
+        Should -Invoke Invoke-RestMethod -Times 2 -Exactly
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            "$Method" -eq 'POST' -and "$Uri" -eq 'https://vault.example.test/SecretServer/oauth2/token' -and
+            $Body.grant_type -eq 'client_credentials' -and $Body.client_id -eq 'sdk-client-fixture-client' -and
+            $Body.client_secret -eq 'fixture-key' -and $Body.Count -eq 3
+        }
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            "$Uri" -eq 'https://vault.example.test/SecretServer/api/v1/secrets/31' -and
+            $Headers.Authorization -eq 'Bearer fixture-token-never-shown' -and $Headers.Count -eq 1
+        }
+    }
+
+    It 'test tool lists field names and slugs and never a value, a token or a response body (<Mode>)' -TestCases @(
+        @{ Mode = 'Platform'; Arguments = @{ ServerUrl = 'https://vault.example.test'; PlatformTokenUrl = 'https://platform.example.test/token' } }
+        @{ Mode = 'Secret Server'; Arguments = @{ ServerUrl = 'https://vault.example.test' } }
+    ) {
+        $out = Invoke-ToolWithMockedVault $Arguments
+        $out | Should -Match 'name: \(none\) \| slug: tenant-id \| has a value'
+        $out | Should -Match 'name: Client Secret \| slug: client-secret \| has a value'
+        $out | Should -Match 'name: Notes \| slug: notes \| empty'
+        $out | Should -Not -Match 'fixture-value-never-shown'
+        $out | Should -Not -Match 'fixture-token-never-shown'
+        $out | Should -Not -Match 'fixture-key'
+        $text = (Get-ScriptUnderTest 'tools/test-delinea.ps1').Text
+        $text | Should -Not -Match 'Write-Host[^\r\n]*itemValue|\$\(\$\w+\.itemValue\)' -Because 'no line may print a field value'
+        $text | Should -Not -Match 'ConvertTo-Json|Out-String|Format-List' -Because 'no response body is ever dumped'
+    }
+
+    It 'test tool -PlanOnly prints the two requests and sends nothing (<Mode>)' -TestCases @(
+        @{ Mode = 'Platform'; Arguments = @{ ServerUrl = 'https://vault.example.test'; PlatformTokenUrl = 'https://platform.example.test/token'; SecretId = 7001; PlanOnly = $true }
+           Token = 'https://platform.example.test/token'; Secret = 'https://vault.example.test/api/v2/secrets/7001' }
+        @{ Mode = 'Secret Server'; Arguments = @{ ServerUrl = 'https://vault.example.test'; SecretId = 31; PlanOnly = $true }
+           Token = 'https://vault.example.test/oauth2/token'; Secret = 'https://vault.example.test/api/v1/secrets/31' }
+    ) {
+        $out = Invoke-ToolWithMockedVault $Arguments
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+        $out | Should -Match ([regex]::Escape("[PLAN] POST $Token"))
+        $out | Should -Match ([regex]::Escape("[PLAN] GET  $Secret"))
+    }
+
+    It 'test tool refuses a Platform token address that is not absolute https (<Url>)' -TestCases @(
+        @{ Url = 'http://platform.example.test/token' }
+        @{ Url = 'platform.example.test/token' }
+    ) {
+        { Invoke-ToolWithMockedVault @{ ServerUrl = 'https://vault.example.test'; PlatformTokenUrl = $Url } } |
+            Should -Throw '*absolute https*'
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    }
+
+    It 'installer writes Delinea:PlatformTokenUrl only when -DelineaPlatformTokenUrl is given (byte-identical otherwise)' {
+        $fn = Find-FunctionDefinition (Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1') 'New-AppSettingsObject'
+        . ([scriptblock]::Create($fn.Extent.Text))
+        # The script variables the function reads, as the installer's parameters set them.
+        $ambient = @{
+            CertSubject = ''; SmtpHost = 'localhost'; SmtpPort = 25; SmtpUseSsl = $false; FromAddress = 'a@b'; FromName = 'x'
+            AdminNotificationEmail = 'a@b'; DelineaUrl = 'https://vault.example.test'; DelineaCredentialTarget = 'Delinea_Client'
+            OnPremExchangeServerUri = ''; ContactEmail = 'a@b'; PublicBaseUrl = ''; DelineaPlatformTokenUrl = $null
+        }
+        foreach ($name in $ambient.Keys) { Set-Variable -Name $name -Value $ambient[$name] }
+        $common = @{ Name = 'n'; BasePath = '/x'; LogPath = 'C:\logs'; SecurityAllowedGroups = @('g'); SecurityAdminGroups = @('g') }
+
+        $without = New-AppSettingsObject @common
+        $without.Delinea.Keys | Should -Be @('SecretServerUrl', 'CredentialTarget')
+
+        Set-Variable -Name DelineaPlatformTokenUrl -Value '   '
+        (New-AppSettingsObject @common | ConvertTo-Json -Depth 20) | Should -Be ($without | ConvertTo-Json -Depth 20)
+
+        Set-Variable -Name DelineaPlatformTokenUrl -Value ' https://platform.example.test/token '
+        Set-Variable -Name DelineaCredentialTarget -Value 'Delinea_Platform_Client'
+        $with = New-AppSettingsObject @common
+        $with.Delinea.PlatformTokenUrl | Should -Be 'https://platform.example.test/token'
+        $with.Delinea.SecretServerUrl | Should -Be 'https://vault.example.test'
+        $with.Delinea.CredentialTarget | Should -Be 'Delinea_Platform_Client'
+    }
+
+    It 'installer refuses Platform settings the app would not start on, before anything is written' {
+        $installer = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
+        $fn = Find-FunctionDefinition $installer 'Assert-DelineaPlatformSetting'
+        $fn | Should -Not -BeNullOrEmpty
+        function Write-Fail { param([string]$Message) throw $Message }
+        . ([scriptblock]::Create($fn.Extent.Text))
+
+        { Assert-DelineaPlatformSetting -TokenUrl '' -VaultUrl '' } | Should -Not -Throw
+        { Assert-DelineaPlatformSetting -TokenUrl $null -VaultUrl 'not-an-address' } | Should -Not -Throw
+        { Assert-DelineaPlatformSetting -TokenUrl 'https://platform.example.test/token' -VaultUrl 'https://vault.example.test' } | Should -Not -Throw
+        { Assert-DelineaPlatformSetting -TokenUrl 'http://platform.example.test/token' -VaultUrl 'https://vault.example.test' } | Should -Throw '*absolute https*'
+        { Assert-DelineaPlatformSetting -TokenUrl 'platform.example.test' -VaultUrl 'https://vault.example.test' } | Should -Throw '*absolute https*'
+        { Assert-DelineaPlatformSetting -TokenUrl 'https://platform.example.test/token' -VaultUrl '  ' } | Should -Throw '*-DelineaUrl*'
+
+        $call = $installer.Text.IndexOf('Assert-DelineaPlatformSetting -TokenUrl $DelineaPlatformTokenUrl -VaultUrl $DelineaUrl')
+        $call | Should -BeGreaterThan 0
+        $call | Should -BeLessThan $installer.Text.IndexOf('$PublishPath = Assert-SafeDirectoryPath') `
+            -Because 'the check runs with the other input checks, before any step acts'
+    }
+
+    It 'installer stays standalone: the Platform setting adds no reference to deploy.ps1' {
+        (Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1').Text |
+            Should -Not -Match '(?i)deploy\.ps1[^\r\n]*Platform|Platform[^\r\n]*deploy\.ps1'
+    }
+
+    It 'deploy.ps1 validates and writes the Platform settings only on a fresh install, only when given' {
+        $deploy = Get-ScriptUnderTest 'deploy.ps1'
+        $names = $deploy.Ast.ParamBlock.Parameters.Name.VariablePath.UserPath
+        $names | Should -Contain 'DelineaPlatformTokenUrl'
+        $names | Should -Contain 'DelineaTargetName'
+        ($deploy.Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'DelineaTargetName' }).DefaultValue.Value |
+            Should -Be 'Delinea_Client' -Because 'an install that names no target keeps the one it always had'
+        $deploy.Text | Should -Match 'if \(\$DelineaPlatformTokenUrl -and \(-not \[uri\]::TryCreate\(\$DelineaPlatformTokenUrl\.Trim\(\), \[System\.UriKind\]::Absolute, \[ref\]\$platformTokenUri\) -or \$platformTokenUri\.Scheme -ne ''https''\)\) \{ \$errors \+= "DelineaPlatformTokenUrl must be an absolute https address" \}'
+        $deploy.Text | Should -Match 'if \(\$DelineaPlatformTokenUrl\) \{ \$config\.Delinea\.PlatformTokenUrl = \$DelineaPlatformTokenUrl\.Trim\(\) \}\s+Write-AppSettingsFile -Settings \$config'
+        $deploy.Text | Should -Match 'CredentialTarget = \$DelineaTargetName'
+        ([regex]::Matches($deploy.Text, 'PlatformTokenUrl = ')).Count | Should -Be 1 `
+            -Because 'the only write is into the fresh-install settings object; an upgrade never rewrites appsettings.json'
+    }
+
+    It 'the sample settings explain the Platform login without switching it on' {
+        $sample = Get-Content -LiteralPath (Join-Path $RepoRoot 'appsettings.json.sample') -Raw | ConvertFrom-Json
+        $sample._DelineaPlatformNote | Should -Match 'PlatformTokenUrl'
+        $sample.Delinea.PSObject.Properties.Name | Should -Not -Contain 'PlatformTokenUrl' `
+            -Because 'a copied sample must not put an instance on the Platform'
+    }
+}
+
 Describe 'tools/Move-ConfigDbToShared.ps1 (static)' {
     BeforeAll { $script:s = Get-ScriptUnderTest 'tools/Move-ConfigDbToShared.ps1' }
 

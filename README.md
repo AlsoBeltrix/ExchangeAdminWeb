@@ -1574,6 +1574,46 @@ Modules that need privileged on-prem or AD access expose their own `DelineaSecre
 
 Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or another interactive Secret Server workflow. The web app cannot complete a checkout prompt during background API calls.
 
+#### Delinea Platform login (temporary, during the vault cutover)
+
+An instance logs in through the Delinea Platform when its own `appsettings.json` carries `Delinea:PlatformTokenUrl`; without that line it uses the Secret Server login above, unchanged. The choice is made once at start-up and there is no fallback either way. Everything this section describes is marked `PlatformCutover` in the source and is removed once every instance has moved (`docs/DelineaPlatform-Plan.md`, slice 3).
+
+```json
+"Delinea": {
+  "PlatformTokenUrl": "https://<platform host>/<token path>",
+  "SecretServerUrl": "https://<platform vault host>",
+  "CredentialTarget": "Delinea_Platform_Client"
+}
+```
+
+| Key | On the Platform |
+|-----|-----------------|
+| `PlatformTokenUrl` | The full https address the token is asked for at (client credentials, scope `xpmheadless`). Must be absolute https, or the app refuses to start and names the setting. |
+| `SecretServerUrl` | The address secrets are read from (`/api/v2/secrets/<id>`). Required. |
+| `CredentialTarget` | The Windows Credential Manager entry holding the Platform client ID (user name, sent exactly as stored) and client secret (password). |
+
+**Secret IDs.** The two vaults number secrets differently and the config database is shared between instances, so every secret-ID setting has a Platform counterpart, stored under the same key with `Platform` in front. An instance on the Platform reads only the counterpart; an instance on the old vault reads only the original. A missing counterpart means "not configured" for that module on that instance - the old ID is never sent to the new vault.
+
+| Setting | Where it is edited | Platform counterpart |
+|---------|--------------------|----------------------|
+| `DelineaSecretId` (each module) | Module Config, the field marked "(Delinea Platform)" beside it | `PlatformDelineaSecretId` |
+| `GraphDelineaSecretId` (each module) | Module Config, the field marked "(Delinea Platform)" beside it | `PlatformGraphDelineaSecretId` |
+| Directory Read Credential (`ProtectedPrincipals` / `DirectoryReadSecretId`) | Admin Settings, Protected principals, opened on the Platform instance: the field there shows and saves the counterpart | `PlatformDirectoryReadSecretId` |
+| Graph Directory Read Credential (`ProtectedPrincipals` / `GraphDirectoryReadSecretId`) | The same | `PlatformGraphDirectoryReadSecretId` |
+
+The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` holds an old-vault ID and is ignored on the Platform. On the Platform a secret's field is found by its display name or, where the response carries none, by its slug compared ignoring case, spaces, hyphens and underscores (`tenant-id` is `Tenant ID`).
+
+**To switch an instance:**
+
+1. On that server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name you will give `CredentialTarget`.
+2. Enter each secret's new ID: the "(Delinea Platform)" fields on Module Config (from any instance), and - after step 3 - the two Directory Read Credential fields on the Platform instance's Admin Settings.
+3. Edit that instance's `appsettings.json`: add `PlatformTokenUrl`, change `SecretServerUrl` and `CredentialTarget`. Recycle its app pool.
+4. Run `tools\test-delinea.ps1 -ServerUrl <vault> -PlatformTokenUrl <token address> -SecretId <id>` and check it lists the field names you expect. It prints names and slugs only, never a value; `-PlanOnly` prints the two requests and sends nothing.
+
+**To go back:** remove `PlatformTokenUrl`, restore the old `SecretServerUrl` and `CredentialTarget`, recycle the app pool. The old IDs and the old stored credential were never touched.
+
+`tools\Install-ExchangeAdminWeb.ps1` and `deploy.ps1` take `-DelineaPlatformTokenUrl` (with `-DelineaCredentialTarget` on the installer, `-DelineaTargetName` on `deploy.ps1`) when they generate a new `appsettings.json`; neither rewrites an existing one, so an instance already installed is switched by hand as above. The installer's `-RegenerateAppSettings` rebuilds the file from its parameters: pass `-DelineaPlatformTokenUrl` again or the instance returns to the Secret Server login.
+
 ### Application Settings
 
 ```json
