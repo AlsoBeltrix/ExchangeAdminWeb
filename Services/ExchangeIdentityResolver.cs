@@ -110,6 +110,7 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
             RecipientType: recipient.Properties["RecipientType"]?.Value?.ToString(),
             ExistsOnPrem: synced,
             ExchangeGuid: ReadExchangeGuid(recipient),
+            RecipientGuid: ReadGuid(recipient, "Guid"),
             RecipientTypeDetails: recipient.Properties["RecipientTypeDetails"]?.Value?.ToString());
     }
 
@@ -122,9 +123,15 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
     /// Shared with <see cref="ExchangeServiceBase"/>'s read-back of a validated mailbox (aud-a2d),
     /// so the GUID a write is checked against is parsed exactly as the GUID the check carried.
     /// </summary>
-    internal static Guid? ReadExchangeGuid(PSObject recipient)
+    internal static Guid? ReadExchangeGuid(PSObject recipient) => ReadGuid(recipient, "ExchangeGuid");
+
+    /// <summary>
+    /// A GUID property of a recipient as Exchange returned it, or null when it is absent, unparseable or all zeros. The
+    /// recipient's own <c>Guid</c> names the recipient itself - a mailbox, a mail user or a group alike.
+    /// </summary>
+    internal static Guid? ReadGuid(PSObject recipient, string property)
     {
-        var value = recipient.Properties["ExchangeGuid"]?.Value;
+        var value = recipient.Properties[property]?.Value;
         if (value is PSObject wrapped)
             value = wrapped.BaseObject;
 

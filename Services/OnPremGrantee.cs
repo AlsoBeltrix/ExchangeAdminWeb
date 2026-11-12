@@ -28,6 +28,12 @@ public sealed record OnPremGrantee
     /// <summary>Why no account was bound, when none was and the grantee is not cloud-only.</summary>
     public string? Problem { get; }
 
+    /// <summary>
+    /// Exchange Online's own GUID for the recipient this binding was made from: who the Exchange Online half of the change
+    /// names, so both halves are for one grantee. Null when the binding was not made from a recipient.
+    /// </summary>
+    public Guid? ExchangeRecipient { get; init; }
+
     public static OnPremGrantee Bound(string directoryObjectGuid) => new(directoryObjectGuid, false, null);
 
     public static OnPremGrantee NoOnPremAccount { get; } = new(null, true, null);

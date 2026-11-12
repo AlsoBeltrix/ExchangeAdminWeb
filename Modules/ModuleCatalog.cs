@@ -202,7 +202,7 @@ public sealed class ModuleCatalog
             // and the mailbox-GUID refusals no longer appear; until the Graph Directory Read Credential is set it is refused.
             // 1.6.10: a grant to a group the operator is in is still refused, but the refusal (and its audit row) names the
             // group and how they are in it - directly, through nested groups, or through their primary group (sweep-c item 18).
-            Version = "1.7.0",
+            Version = "1.7.1",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",

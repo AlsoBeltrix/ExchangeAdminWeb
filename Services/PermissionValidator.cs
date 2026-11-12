@@ -280,10 +280,12 @@ public class PermissionValidator
             return OnPremGrantee.Unbound($"Exchange Online could not be asked who '{grantee}' is");
         if (recipient is null)
             return OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{grantee}'");
+        if (recipient.RecipientGuid is not { } exchangeRecipient)
+            return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{grantee}' to write the right for");
         if (!recipient.ExistsOnPrem)
-            return OnPremGrantee.NoOnPremAccount;
+            return OnPremGrantee.NoOnPremAccount with { ExchangeRecipient = exchangeRecipient };
 
-        return await BindBySidAsync(grantee, recipient, recipient.IsGroup ? "group" : "account");
+        return await BindBySidAsync(grantee, recipient, recipient.IsGroup ? "group" : "account") with { ExchangeRecipient = exchangeRecipient };
     }
 
     /// <summary>

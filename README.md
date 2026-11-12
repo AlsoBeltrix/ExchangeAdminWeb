@@ -187,6 +187,9 @@ per mailbox, at the time of the change.
   Active Directory objectGUID the protection check bound - never by the address typed. Where that check binds no
   account (no protected-principal configuration), the account is bound for the change: the one object holding the
   on-premises SID Microsoft Graph reports for the mailbox. The grantee - a person or a group - is bound the same way.
+  Exchange Online is told the grantee by the GUID of that same recipient, read back by it immediately before the
+  write and refused if it no longer answers as that recipient - never by the name typed, so both sides are always
+  for one grantee.
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's

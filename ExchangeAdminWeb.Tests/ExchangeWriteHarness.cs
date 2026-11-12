@@ -139,6 +139,20 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// </summary>
     public Hashtable OnPremAccounts { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Registers a recipient that is not a mailbox the tests write to - a grantee - under Exchange's own GUID for it, its
+    /// primary address and every alias given, so the stand-in <c>Get-Recipient</c> answers any of them with its <c>Guid</c>.
+    /// An alias registered later on a different recipient is how a test makes a typed name come to mean someone else.
+    /// </summary>
+    public void AddRecipient(string primary, Guid recipientGuid, params string[] aliases)
+    {
+        var entry = new Hashtable { ["PrimarySmtpAddress"] = primary, ["Guid"] = recipientGuid, ["Identity"] = "OBJ:" + primary };
+        Mailboxes[recipientGuid.ToString("D")] = entry;
+        Mailboxes[primary] = entry;
+        foreach (var alias in aliases)
+            Mailboxes[alias] = entry;
+    }
+
     /// <summary>Registers an on-premises account under <paramref name="objectGuid"/>; returns the identity its entries are keyed by.</summary>
     public string AddOnPremAccount(string objectGuid)
     {

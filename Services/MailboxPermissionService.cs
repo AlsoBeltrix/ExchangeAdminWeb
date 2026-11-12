@@ -68,6 +68,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         List<RightOutcome>? written = null;
 
+        // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
+        // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
+        // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
+        var trustee = user;
+
         // Each right is granted in its own try/catch and the successes/failures are
         // aggregated, mirroring the on-prem methods below. The previous RunAsync shape
         // reported the whole operation as a single Fail if SendAs threw after FullAccess
@@ -87,7 +92,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                 try
                 {
                     BindValidatedMailbox(ps, tracker, mailbox);
-                    ValidateRecipient(ps, user);
+                    if (bothSides)
+                        trustee = BindGrantee(ps, tracker, onPrem!.Grantee.ExchangeRecipient!.Value);
+                    else
+                        ValidateRecipient(ps, user);
                 }
                 catch (Exception ex)
                 {
@@ -120,11 +128,11 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, user, ReadBackPause, granted: true, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, granted: true, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Add-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
-                          .AddParameter("Trustee", user)
+                          .AddParameter("Trustee", trustee)
                           .AddParameter("AccessRights", "SendAs")
                           .AddParameter("Confirm", false);
                         Invoke(ps, own);
@@ -166,6 +174,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         List<RightOutcome>? written = null;
 
+        // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
+        // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
+        // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
+        var trustee = user;
+
         // Per-right try/catch with aggregation - see AddMailboxPermissionsAsync for why
         // the previous single-Fail RunAsync shape lost partial-success information, and for
         // the mark (aud-a76) and the two looks at the operator's cancel (kd-81).
@@ -178,7 +191,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                 try
                 {
                     BindValidatedMailbox(ps, tracker, mailbox);
-                    ValidateRecipient(ps, user);
+                    if (bothSides)
+                        trustee = BindGrantee(ps, tracker, onPrem!.Grantee.ExchangeRecipient!.Value);
+                    else
+                        ValidateRecipient(ps, user);
                 }
                 catch (Exception ex)
                 {
@@ -204,11 +220,11 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, user, ReadBackPause, granted: false, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox, trustee, ReadBackPause, granted: false, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Remove-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
-                          .AddParameter("Trustee", user)
+                          .AddParameter("Trustee", trustee)
                           .AddParameter("AccessRights", "SendAs")
                           .AddParameter("Confirm", false);
                         Invoke(ps, own);
@@ -270,8 +286,38 @@ public class MailboxPermissionService : ExchangeServiceBase
         true when MailboxAccount(mailbox, onPrem) is null => SendAsNoDirectoryObject(target, onPrem.MailboxAccount?.Problem),
         true when !onPrem.Grantee.CloudOnly && string.IsNullOrWhiteSpace(onPrem.Grantee.DirectoryObjectGuid) =>
             SendAsGranteeNotBound(target, onPrem.Grantee.Problem ?? $"the on-premises account of '{user}' could not be identified"),
+        true when onPrem.Grantee.ExchangeRecipient is null =>
+            SendAsGranteeNotBound(target, $"Exchange Online gave no object GUID for '{user}' to write the right for"),
         true => null,
     };
+
+    /// <summary>
+    /// Reads the grantee back in Exchange Online by the GUID its on-premises account was bound from, immediately before
+    /// the write, and refuses unless Exchange returns exactly that recipient. Returns the identity every Exchange Online
+    /// Send As command of the change names the grantee by: that GUID.
+    /// </summary>
+    internal static string BindGrantee(PowerShell ps, ConnectionErrorTracker tracker, Guid bound)
+    {
+        var identity = bound.ToString("D");
+        ps.AddCommand("Get-Recipient")
+          .AddParameter("Identity", identity)
+          .AddParameter("ErrorAction", "Stop");
+        var found = Invoke(ps, tracker);
+
+        if (found.Count != 1)
+        {
+            throw new InvalidOperationException(
+                $"Exchange Online returned {found.Count} recipients for the grantee that was bound ({identity}) - nothing was written.");
+        }
+
+        if (ExchangeIdentityResolver.ReadGuid(found[0], "Guid") != bound)
+        {
+            throw new InvalidOperationException(
+                $"Exchange Online resolved the grantee that was bound ({identity}) to a different recipient - nothing was written.");
+        }
+
+        return identity;
+    }
 
     /// <summary>
     /// The objectGUID of the mailbox's on-premises account: the one the target check bound, or - where that check binds
