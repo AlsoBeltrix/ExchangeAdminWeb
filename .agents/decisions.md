@@ -5,6 +5,14 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-12 - Owner ruling: no further effort on old-vault / Platform coexistence
+
+Owner: "we don't need to spend too many cycles on secret coexistence. if the platform works, we can drop on-prem."
+So: no more work to polish running the two vaults side by side. Once dev is proven on the Platform, prod is
+switched and slice 3 of `docs/DelineaPlatform-Plan.md` (remove the old login, the switch and the second ID fields;
+everything tagged `PlatformCutover`) follows at once on the owner's word, rather than after a weeks-long overlap.
+Coexistence findings from reviews are repaired only if they can cause a wrong secret to be read or a wrong record.
+
 ### 2026-11-12 - Owner ruling: a Send As applied in Exchange Online but not on-premises - who is mailed
 
 Owner: "that failure should get emailed to admins for follow-up separately, and to the user. the user side matters
