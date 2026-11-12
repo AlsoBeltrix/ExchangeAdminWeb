@@ -943,23 +943,22 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task AnExchangeOnlineHalfThatWasAlreadyInPlace_MailsTheAdminsTheFollowUp_AndNotThePeopleAgain()
     {
+        // Exchange answers a grant already in place with a warning and no error. The module reads a warning that names the
+        // access control entry and says it is already present as "nothing changed" (ExchangeNoChangeWarning); this is one.
+        const string alreadyThere = "The appropriate access control entry is already present on the object.";
+        Assert.True(ExchangeNoChangeWarning.SaysNothingChanged([alreadyThere]));
         _h.SendAsEntries[ExoEntry] = true;
-        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+        _h.Warnings["Add-RecipientPermission"] = alreadyThere;
         _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
 
         var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
 
         Assert.False(result.Success);
-        if (Side(result, SendAsSide.ExchangeOnline).State == SendAsSideState.Unchanged)
-        {
-            Assert.Empty(result.HalfAppliedRights);
-            Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
-        }
-        else
-        {
-            // The stand-in's warning is not one the module reads as "nothing changed": the half is then this change's.
-            Assert.Equal(HalfAppliedMails, Sent(email));
-        }
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldAlreadyInPlace, FollowUpSaidOfThePeople(email));
     }
 
     [Fact]
