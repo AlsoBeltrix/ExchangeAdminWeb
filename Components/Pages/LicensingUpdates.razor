@@ -33,10 +33,7 @@
 
     @if (operationResult != null)
     {
-        <div class="alert @(operationResult.Value.success ? "alert-success" : "alert-danger") alert-dismissible">
-            @operationResult.Value.message
-            <button type="button" class="btn-close" @onclick="() => operationResult = null"></button>
-        </div>
+        <ResultBanner Success="operationResult.Value.success" Message="@operationResult.Value.message" OnDismiss="() => operationResult = null" />
     }
 
     <div class="row g-3">
