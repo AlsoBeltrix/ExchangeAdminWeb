@@ -1,5 +1,4 @@
 using System.Text;
-using ExchangeAdminWeb.Services.SelfServiceGroups;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -133,7 +132,7 @@ public static class Comms10kAddressResolver
     /// subscribers. Widening the keys here changes who receives the mail.
     /// </para>
     /// <para>
-    /// Every value goes through <see cref="AdOwnershipFilter.EscapeLdapFilterValue"/>. Note what
+    /// Every value goes through <see cref="ProtectedPrincipalService.EscapeLdapFilter"/>. Note what
     /// that does NOT need to escape: <c>$</c>. The old code interpolated the address into
     /// <c>-Filter</c>, where PowerShell expands <c>$</c> as a variable and an address containing
     /// one silently queried something else (the lesson recorded at
@@ -162,7 +161,7 @@ public static class Comms10kAddressResolver
                     nameof(batch));
             }
 
-            var v = AdOwnershipFilter.EscapeLdapFilterValue(address);
+            var v = ProtectedPrincipalService.EscapeLdapFilter(address);
             sb.Append("(&(objectCategory=person)(objectClass=user)(|(userPrincipalName=").Append(v)
               .Append(")(mail=").Append(v).Append(")))");
         }
