@@ -532,15 +532,61 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
-    public async Task AnExchangeOnlineReadBackThatFails_FailsTheRight_SayingTheGrantWasAccepted()
+    public async Task AnExchangeOnlineReadBackThatFails_LeavesTheRightUnknown_NotFailed_SayingTheGrantWasAccepted()
     {
         _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
 
         var result = await Change(new Service(_h), grant: true, CloudOnly(), onPrem: null);
 
         Assert.False(result.Success);
-        Assert.Contains("Exchange Online accepted the grant, but it could not be read back", result.Message, StringComparison.Ordinal);
-        Assert.Contains("The stand-in could not read the permissions", result.Message, StringComparison.Ordinal);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Equal(["SendAs"], result.UnconfirmedRights);
+        Assert.Contains("Exchange Online accepted the grant, but it could not be read back: The stand-in could not read the permissions.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("on-premises", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnASyncedMailbox_AnExchangeOnlineReadBackThatFails_IsUnknown_AndOnPremisesIsNotWrittenOnItsStrength()
+    {
+        _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Contains("it could not be read back: The stand-in could not read the permissions. Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(0, service.Connects);
+        Assert.Equal(SendAsSideState.Unknown, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesReadBackThatFails_LeavesThatSideUnknown_NotFailed_AndItsRowUndetermined()
+    {
+        _h.Failures["Get-ADPermission"] = "The stand-in could not read the entries.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Contains("Send As was granted in Exchange Online, and whether it was granted on-premises is unknown: on-premises Exchange accepted the write, but the account's Send As entries could not be read back: The stand-in could not read the entries.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.Unknown, Side(result, SendAsSide.OnPremises).State);
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        var onPrem = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal("Undetermined", onPrem.GetProperty("result").GetString());
+    }
+
+    [Fact]
+    public async Task AReadBackThatAnswersThreeTimesWithoutTheWrite_IsStillAFailedRight_NotAnUnknownOne()
+    {
+        _h.LostWrites["Add-ADPermission"] = true;
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
     }
 
     [Theory]

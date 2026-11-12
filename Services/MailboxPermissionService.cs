@@ -428,10 +428,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         // A write that threw is Exchange's refusal only if the mailbox bears it out: a timeout or a cancelled call can
         // throw after the write was committed. So it is read once. The requested state showing, or a read that cannot be
         // made, leaves the right unknown - never failed, and never a reason to write the other side.
+        var onPremises = bothSides ? " Nothing was written on-premises." : "";
         if (!written.Succeeded)
         {
             var error = (written.Error ?? "the write failed").Trim().TrimEnd('.');
-            var onPremises = bothSides ? " Nothing was written on-premises." : "";
             try
             {
                 if (Shown() != granted)
@@ -472,8 +472,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         catch (Exception ex)
         {
-            return RightOutcome.Failed("SendAs",
-                $"Exchange Online accepted the {accepted}, but it could not be read back, so Send As is NOT confirmed in Exchange Online: {Reason(ex)}");
+            // Accepted, and its state not read: unknown, as a write whose answer never came back is - not a failed right.
+            return RightOutcome.Unanswered("SendAs",
+                $"Exchange Online accepted the {accepted}, but it could not be read back: {Reason(ex)}.{onPremises}");
         }
         finally
         {
@@ -778,7 +779,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         catch (Exception ex)
         {
-            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
+            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unknown,
                 $"on-premises Exchange accepted the write, but the account's Send As entries could not be read back: {Reason(ex)}");
         }
     }
@@ -812,7 +813,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         catch (Exception ex)
         {
-            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
+            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unknown,
                 $"on-premises Exchange accepted the removal, but the account's Send As entries could not be read back: {Reason(ex)}");
         }
     }
