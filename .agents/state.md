@@ -8,6 +8,17 @@ the latest sweep is Archived 2026-10-23).
 
 ## Now
 ### 2026-11-07 00:25 - weekend run paused: two blockers only the owner can clear
+### 2026-11-12 - plan row 3.15 merged (32879c7e): phase 3 complete; base 2.37.4
+
+On master, not pushed, not deployed. `Components/Shared/ResultBanner.razor` serves AD Attribute Editor,
+Emergency Disable, Licensing Updates and Account Lockout (rendered HTML byte-identical); `VerifyReport.LocalTime`
+and `VerifyLastEntry.Summary` hold the verify time and "Last verified" sentence once. Confirm bars (22 on 19
+pages) and identity entry (12 on 11 pages): surveyed, nothing moved - no group of three identical pages; the
+differences are in `.agents/review/ui-*-survey.md`. OWNER QUESTIONS from the surveys (not blocking): one rule for
+typed confirmations (Account Lockout exact phrase vs Intune device name); whether one-line banners are worth a
+component. 9500 xUnit, 19 warnings, format/diff-check/ASCII clean; Pester not run. Next: phase 4 (4.1 the
+operation runner), then phase 5. Blind review of the phase 3 merges since e359aa12 dispatched.
+
 ### 2026-11-12 - Send As second review repairs merged (f72be1a0); Mailbox Permissions 1.8.0; base 2.37.3
 
 On master, not pushed, not deployed. Nine items, one commit each (two from the blind review, six from the narrow

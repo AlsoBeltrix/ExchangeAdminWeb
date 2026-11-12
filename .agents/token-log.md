@@ -513,3 +513,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 2026-11-12 | plan 3.11+3.13 (merged 903adf6a) | one Fable 5.2 agent, paused once (275K subagent tokens, 46 tool uses in the second leg); blind Opus review of the Delinea range 128K, 32 tool uses; agy review beside it
 2026-11-12 | Delinea review repairs (merged 01edfb18) | resumed Fable 5.2 agent (61 tool uses); blind Opus general review 80K + narrow pass 147K on Send As; agy beside (owner-launched)
 2026-11-12 | Send As second repairs (merged f72be1a0) | resumed Fable 5.2 agent, two legs (597K subagent tokens cumulative, 212 tool uses cumulative)
+2026-11-12 | plan 3.15 (merged 32879c7e) | one Fable 5.2 agent (294K subagent tokens, 106 tool uses)
