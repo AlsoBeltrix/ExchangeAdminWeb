@@ -796,6 +796,24 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
+    public async Task ARowMissingItsOnPremisesHalf_SendsNoMailToTheGranteeOrTheOwner()
+    {
+        var validator = HybridValidator();
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+
+        // The broken mailbox's account is not one on-premises Exchange holds: Exchange Online is written, on-premises is not.
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{BrokenBox},{OtherGrantee},False,True,False\n")),
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name is "SendUserNotificationAsync"
+            or "SendOwnerNotificationAsync" or "SendUserDigestNotificationAsync" or "SendOwnerDigestNotificationAsync");
+        Assert.Equal(1, bulk.FailedCount);
+    }
+
+    [Fact]
     public async Task TheBulkLoop_GivenNoAuthorizationReCheck_RefusesASyncedSendAsRow_BeforeAnythingIsWritten()
     {
         var validator = HybridValidator();
