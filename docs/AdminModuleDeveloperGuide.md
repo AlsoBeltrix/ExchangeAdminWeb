@@ -1,8 +1,8 @@
 # ExchangeAdminWeb Module Developer Guide
 
 Version: 2.0
-Host baseline: ExchangeAdminWeb 2.3.22
-Last verified against code: commit c63eb20 (2026-06-25)
+Host baseline: ExchangeAdminWeb 2.37.4
+Last verified against code: commit 71f5ede5 (2026-11-13)
 
 ## Purpose
 
@@ -69,6 +69,37 @@ stand-ins. In particular:
 - `ClientInfoService` is the source for the UI/audit IP address.
 - Authorization policies are generated from the real `ModuleCatalog`; do not
   add always-allow policies for a module.
+
+## Shared Pieces
+
+A new module uses the shared pieces; a copy is a defect. Each behaviour below is
+held in one place. A page or service that writes its own version of one fails
+`SharedPieceTripwireTests`, and the failure names the piece to use.
+
+| Behaviour | Shared piece | Where it lives |
+| --- | --- | --- |
+| The ticket input | `<TicketBox @bind-Value="..." />` | `Components/Shared/TicketBox.razor` |
+| The ticket check before a write, the missing-ticket wording, the presence rule | `TicketGate.CheckAsync`, `TicketGate.RequiredMessage`, `TicketGate.IsPresent`, `TicketGate.Problem` | `Services/TicketGate.cs` |
+| The two audit fields of a refusal (`refusedAt`, `mutationAttempted`) | `SelfGrantRefusalRecord.RefusalExtra(step)` | `Services/SelfGrantRefusalRecord.cs` |
+| A Graph client from the module's own secret | `GraphClientFactory.GetClientAsync(moduleId)`, `IsConfigured(moduleId)` | `Services/GraphClientFactory.cs` |
+| Reading a stored secret ID | `ModuleConfigService.GetSecretId(moduleId, key)` | `Services/ModuleConfigService.cs` |
+| A `PSCredential` from a vault secret | `VaultCredential.ToPSCredential(username, password, domain)` | `Services/ModuleCredentialService.cs` |
+| Importing the ActiveDirectory module into a session | `ActiveDirectoryModuleImport.Import(ps)` | `Services/ActiveDirectoryModuleImport.cs` |
+| A PowerShell runspace with the default session state | `DirectorySessionPool.DefaultRunspace()` | `Services/DirectorySessionPool.cs` |
+| Reading a bulk CSV upload under the row cap | `BulkCsvRowLimit.ReadRowsAsync<T>(stream)` | `Services/BulkCsvRowLimit.cs` |
+| Escaping a value for an LDAP filter | `ProtectedPrincipalService.EscapeLdapFilter(value)` | `Services/ProtectedPrincipalService.cs` |
+| Quoting a value for an OData filter | `ODataLiteral.String(value)` | `Services/ODataLiteral.cs` |
+| A stored time shown on the server's clock, to the minute | `ServerLocalTime.ToMinute(utc)` | `Services/ServerLocalTime.cs` |
+| The default of a setting the catalog declares | `ModuleCatalog.DefaultValue(moduleId, key)`, `DefaultInt`, `DefaultBool` | `Modules/ModuleCatalog.cs` |
+| The dismissible success-or-failure banner of the last write | `<ResultBanner Success="..." Message="..." OnDismiss="..." />` | `Components/Shared/ResultBanner.razor` |
+| The time of a Verify report, and the "Last verified ..." line of a stored one | `VerifyReport.LocalTime()`, `VerifyLastEntry.Summary()` | `Services/DirectoryObjectVerifier.cs`, `Services/ProtectedPrincipalVerifyActions.cs` |
+| The protected-principal check for a write to an Entra user | `ProtectedPrincipalServicing.ForCloudUserAsync(...)` | `Services/ProtectedPrincipalServicing.cs` |
+| Whether a queued job may still run | `JobAuthorization.Check(job)`; the job runner asks it before every row | `Services/Jobs/JobAuthorization.cs` |
+| The double-click guard of a control that starts a write | an entry in `ClickGateRegistry`, keyed by page and by the control's identity | `ExchangeAdminWeb.Tests/ClickGateRegistry.cs` |
+
+Some existing pages and services still hold a copy that differs from the shared
+piece in what an administrator sees or what is sent. Each is listed, with its
+reason, in the tripwire test. They are not a pattern for a new module.
 
 ## Required Files
 
@@ -229,8 +260,12 @@ public sealed record ModulePermission(
     string Name,
     string PolicyAlias,
     string Description,
-    bool FailClosed = false);
+    bool FailClosed = false,
+    string? DisplayName = null);
 ```
+
+`DisplayName` is the optional heading the permission has on the Module Config Access
+tab; without one the heading is the alias.
 
 `Description` is required and has no default. It is the sentence rendered under the
 permission's heading on the Module Config Access tab, so it must say what a member of
@@ -248,11 +283,15 @@ public sealed record ModuleConfigField(
     bool Required = true,
     bool IsSecret = false,
     string DefaultValue = "",
-    ConfigFieldType FieldType = ConfigFieldType.Text);
+    ConfigFieldType FieldType = ConfigFieldType.Text,
+    char? ListSeparator = null);
 ```
 
 `ConfigFieldType` selects the Module Config control: `Text` (default),
-`AdGroup`/`OU` (directory pickers), and `Boolean` (checkbox). A
+`AdGroup` (the group search; a text box when the field is a list), `OU` and
+`SearchBase` (a text box with the OU browser), `RecipientGroup` (a text box) and
+`Boolean` (checkbox). `ListSeparator` marks a list field: the character the module
+splits the value at. `docs/AdminModuleSpec.md` (Config Field Types) has the table. A
 true/false setting MUST declare `Boolean` - never `Text`. Boolean settings
 rendered as free text can be mistyped, and a mistyped security switch silently
 does the wrong thing (owner ruling 2026-09-01, "no compromise"; a catalog test
@@ -347,8 +386,9 @@ The category is what decides where in the sidebar the module lands:
   headings, in the fixed order Exchange, Directory & Groups, Identity & Access,
   Infrastructure (`PrimaryCategoryOrder`).
 - `ModuleCategories.Administration` puts the module in the Administration block at
-  the bottom of the sidebar instead (`NavMenu.IsAdministrationModule`). That
-  category is the only thing that does it - there is no flag and no number.
+  the bottom of the sidebar instead (`NavMenu.IsAdministrationModule`). A system
+  module (`IsSystemModule`) is listed in that block as well, whatever its category.
+  There is no number.
 
 Within a section, and in every other catalog-driven list - home page cards, Admin
 Settings, the Module Config tree - modules are listed alphabetically by
@@ -385,10 +425,14 @@ Granular policy:
 4. User must belong to the configured section access groups for the granular
    policy alias.
 
+A system module's policy is different: the user must be authenticated and in
+`Security:AdminGroups`. It has no enablement check and no section access.
+
 `Security:AllowedGroups` is only a backward-compatibility fallback when no
-section access configuration exists and the permission is not fail-closed. Once
-section access exists, the section's groups are authoritative. There is no
-separate base gate.
+section access configuration exists - none in the database and no legacy
+`Security:SectionAccess` block in appsettings, which is read first - and the
+permission is not fail-closed. Once section access exists, the section's groups
+are authoritative. There is no separate base gate.
 
 ### Page-Level Authorization
 
@@ -478,8 +522,10 @@ page that omits the version display is non-conformant and is rejected at validat
 ## Module Enablement
 
 Module enablement is stored in the `module_enablement` table (columns: `module_id`,
-`enabled`, `updated_at`) in `config/exchangeadmin.db`, accessed via
-`ModuleEnablementRepository`.
+`enabled`, `updated_at`) in the config database, accessed via
+`ModuleEnablementRepository`. The config database is the file `ConfigStore:Path`
+names in the instance's `appsettings.json` (one file shared by both instances), or
+the instance's own `config/exchangeadmin.db` when that key is not set.
 
 Row semantics:
 
@@ -488,7 +534,7 @@ Row semantics:
 - System modules are always enabled regardless of the store.
 
 At startup, `SeedMissingModules()` performs a non-destructive pass that inserts a row
-for every catalog module that has no row yet, using its `EnabledByDefault` value. It
+for every catalog module that is not a system module and has no row yet, using its `EnabledByDefault` value. It
 uses `INSERT ... ON CONFLICT DO NOTHING`, so existing rows are never overwritten. Reads
 at startup do not write; seeding is an explicit call, not a side-effect of reading.
 
@@ -498,14 +544,15 @@ pool restart.
 ## Section Access
 
 Section access is stored in the `section_access` table (columns: `policy_alias`,
-`group_value`) in `config/exchangeadmin.db`, accessed via `SectionAccessRepository`.
+`group_value`, `group_display_name`) in the config database, accessed via `SectionAccessRepository`.
 A `section_access_present` marker row distinguishes "configured-but-empty" from
 "never configured".
 
 Semantics:
 
-- No rows and no marker: fail-closed permissions deny access; non-fail-closed permissions
-  fall back to `Security:AllowedGroups`.
+- No rows and no marker: a legacy `Security:SectionAccess` block in appsettings is used
+  when there is one. Otherwise fail-closed permissions deny access; non-fail-closed
+  permissions fall back to `Security:AllowedGroups`.
 - Configured-but-empty (marker present, no rows): all access is denied. This is
   intentionally different from unconfigured — an operator who saves an empty group list
   is making an explicit deny-all decision.
@@ -517,30 +564,44 @@ the module descriptor appears in that UI.
 ## Module Configuration
 
 Module configuration is stored in the `module_config` table in
-`config/exchangeadmin.db`, accessed via `ModuleConfigRepository`. There are no
+the config database, accessed via `ModuleConfigRepository`. There are no
 per-module JSON files. Access it through `ModuleConfigService`:
 
 ```csharp
 public string? GetValue(string moduleId, string key);
+public int? GetSecretId(string moduleId, string key);
+public string SecretIdFieldName(string name);
 public Dictionary<string, string> GetModuleConfig(string moduleId);
 public bool TryGetModuleConfig(string moduleId, out Dictionary<string, string> config);
 public bool IsModuleConfigured(string moduleId);
 public ModuleConfigUpdate UpdateModuleValues(string moduleId, IReadOnlyDictionary<string, string> values);
-public ModuleConfigSaveOutcome SaveChangedValues(string moduleId, IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted);
+public ModuleConfigSaveOutcome SaveChangedValues(string moduleId, IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted, CancellationToken cancellationToken = default);
 public ModuleConfigSaveOutcome CompareChangedValues(string moduleId, IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted);
 public bool HasConfigFile { get; }
 public bool IsCorrupt { get; }
-public bool HasModuleConfigFile(string moduleId);
-public bool IsModuleCorrupt(string moduleId);
+public bool HasModuleConfigFile(string? moduleId);
+public bool IsModuleCorrupt(string? moduleId);
 public event Action<string>? ConfigSaved;
 ```
 
 Rules:
 
-- `HasConfigFile` and `IsCorrupt` are aggregate views across all modules (aliases for
-  the parameterless overload). For a specific module's state, use the per-module
-  overloads `IsModuleCorrupt(moduleId)` and `HasModuleConfigFile(moduleId)`. Treat
+- `HasConfigFile` and `IsCorrupt` are aggregate views across all modules (they call
+  the per-module methods with a null module id). For a specific module's state, use
+  `IsModuleCorrupt(moduleId)` and `HasModuleConfigFile(moduleId)`. Treat
   corrupt state as fail-closed for privileged operations.
+- `GetValue` and `GetModuleConfig` answer an unreadable store as they answer an unset
+  key (null, an empty dictionary). Where the two must be told apart, use
+  `TryGetModuleConfig` or `IsModuleCorrupt`.
+- A secret ID is read with `GetSecretId(moduleId, key)` and nowhere else: it answers the
+  whole number above zero the setting holds, or null. A message that names the field
+  takes the name from `SecretIdFieldName(name)`.
+- Temporary: beside each `DelineaSecretId` and `GraphDelineaSecretId` field the catalog
+  adds an optional Delinea Platform counterpart (`PlatformDelineaSecretId`,
+  `PlatformGraphDelineaSecretId`, label ending "(Delinea Platform)"). An instance that
+  is on the Delinea Platform reads its secret IDs from those fields only. A module does
+  not declare or read them itself; `GetSecretId` and `SecretIdFieldName` choose the
+  field. The Platform fields are removed after the cutover.
 - Required config missing means the operation must not proceed.
 - Writes name their keys. `UpdateModuleValues` upserts only the keys given;
   `SaveChangedValues` (the settings pages' saves: Module Configuration, the Exchange Online
