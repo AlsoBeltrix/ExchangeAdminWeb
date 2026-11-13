@@ -275,13 +275,18 @@ public class MailboxPermissionService : ExchangeServiceBase
           + "as well when it has one. Nothing was written.";
 
     /// <summary>The refusal for a Send As on a synced mailbox whose on-premises account could not be bound. Nothing is written.</summary>
+    /// <remarks>
+    /// For a mailbox that lives on-premises one binding finds both its account and the recipient that stands for it in
+    /// Exchange Online, so its problem is said as it is: it may be about either.
+    /// </remarks>
     internal static string SendAsNoDirectoryObject(string target, string? problem = null, bool livesOnPrem = false)
     {
+        if (livesOnPrem)
+            return $"{OwedOnTheOtherSide(target, livesOnPrem)} {(problem ?? "its on-premises account could not be identified").Trim().TrimEnd('.')}. Nothing was written.";
+
         var why = string.IsNullOrWhiteSpace(problem) ? "" : $" ({problem.Trim().TrimEnd('.')})";
-        return livesOnPrem
-            ? $"{OwedOnTheOtherSide(target, livesOnPrem)} its on-premises account could not be identified{why}. Nothing was written."
-            : $"Refused: '{target}' is directory-synced, so Send As has to be written on its on-premises account as well, and that "
-              + $"account could not be identified{why}. Nothing was written.";
+        return $"Refused: '{target}' is directory-synced, so Send As has to be written on its on-premises account as well, and that "
+            + $"account could not be identified{why}. Nothing was written.";
     }
 
     /// <summary>
