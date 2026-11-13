@@ -296,6 +296,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   against the new-module checklist; F7 `tools/validate-module-package.ps1` rule gaps (unverified); F8 the guide's
   advisory row-status names match no type; F9 the guide's "run before submitting" block omits CI's other gates;
   F10 the Constitution's verification baseline names the csproj where guidance and CI use the `.slnx`.
+- Hybrid slice 2 merged 767d77ef (2026-11-13; Mailbox Permissions 1.8.1, app 2.37.5; 9616 xUnit, 19 warnings, format,
+  diff-check and ASCII clean on master; Pester not run, no scripts changed). Send As on a synced mailbox living
+  on-premises: on-premises first, then Exchange Online, both read back; failed unless both confirmed; a grantee
+  Exchange Online does not hold is written on-premises alone (supervisor sent the first hand-back back: it refused
+  that grantee, a removed capability). Blind review with the write-path pass: dispatched, not back - unreviewed.
+  Agent-stated residuals, unverified: `ExchangeIdentityResolver` reads any error containing "couldn't be found" as
+  not found (not tied to the identity asked); a lookup that answers several takes the first row; whether an
+  on-premises group kept out of sync resolves as a grantee. Dev checks to add to section 2: Exchange Online accepts
+  Add-/Remove-/Get-RecipientPermission on the mail user of an on-premises mailbox and a cloud sender is let
+  through; on-premises Add-MailboxPermission -AutoMapping through the restricted endpoint; removing an absent
+  entry answers with a warning not an error. Spec and guide headers still say 2.37.4 (verified-against value).
+- Hybrid slice 3 (CSV rows by location, Mailbox and Calendar Permissions) in progress.
 - Queue under the owner's correct-thing ruling (2026-11-13, `.agents/decisions.md`), one implementation agent at a
   time: hybrid slices 2 to 8 (P0); then the D1 and D6 repairs and the phase 4 runner; then the other go items of
   section 3; Stryker trial; plan row 5.5 guidance text. Delinea slice 3 after the dev deploy and prod switch.
