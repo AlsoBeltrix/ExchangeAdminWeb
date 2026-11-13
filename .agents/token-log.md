@@ -518,3 +518,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 2026-11-12 | plan 5.1+5.2 (merged ed8304d2) | one Fable 5.2 agent (136K subagent tokens, 51 tool uses)
 2026-11-12 | plan 5.3 (merged 671b3118) | one Fable 5.2 records agent (260K subagent tokens, 48 tool uses)
 2026-11-13 | plan 5.6+5.4 (merged 5c6788cf) | one Fable 5.2 agent restarted after a server reboot killed the first (321K subagent tokens, 136 tool uses; it ran four read-only fact-check agents); DC-selection survey by one Explore agent (72K)
+2026-11-13 | blind same-family review of phase 5 range 7eb0b91f..5c6788cf | one Opus read-only agent (173K subagent tokens, 79 tool uses)

@@ -286,7 +286,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `.agents/decisions.md` (224 KB) is uncut.
 - Phase 5 rows 5.6 and 5.4 merged 5c6788cf (2026-11-13; 9518 xUnit on master, format, diff-check and ASCII clean;
   tests and documents only, no version). 18 tripwires in `SharedPieceTripwireTests`, each bite-proven by the agent
-  (not re-run by the supervisor). Blind same-family review of the phase 5 range: not yet run - unreviewed. Left
+  (not re-run by the supervisor). Blind same-family review of the phase 5 range (Opus, 2026-11-13): no CRITICAL or HIGH; one MEDIUM (tripwires match one exact spelling; the two documents overclaim) and four LOW, all to repair in one tests-and-docs slice after hybrid slice 2 - `.agents/review/reviewer-comparison.md`. Left
   open by the hand-back, none fixed, agent-reported unless marked: F1 the re-check sits before the protection
   check in seven modules, not three (Blocked Senders, MFA Reset, AD Attribute Editor, Risky Users, Intune Devices,
   Mailbox Permissions, Calendar Permissions - by handler line order; Emergency Disable and M365 Groups reported,

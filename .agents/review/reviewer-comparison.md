@@ -64,3 +64,27 @@ excluded record by accident (`archive/findings/psl-7.md`, about an earlier chang
 `DefaultRunspaceTests` pins five of the moved factories, not all; `VerifySummaryTests` builds its expected time
 with the invariant culture while the code uses the current one (would only matter on a host whose time separator
 is not a colon). Not part of the like-for-like tally: no cross-family reviewer ran on these ranges.
+
+## Phase 5 merges ed8304d2, 671b3118, 5c6788cf - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over 7eb0b91f..5c6788cf, 2026-11-13: no CRITICAL or HIGH.
+The comments-only claim holds (950 deleted lines in the catalog, all comment lines); every tripwire's allowed
+count matches the source; nothing resolves a moved document by path. Findings, triaged by the supervisor:
+
+- MEDIUM, real (banner case checked against `AdminSettings.razor`; the rest taken from the reviewer's quoted
+  evidence): several tripwires match one exact spelling, so a reworded copy passes - a target-typed or fully
+  qualified `new`, a lower-case `import-module`, a missing-ticket message written in markup, an `<InputText>`
+  ticket box, a banner with a reversed ternary or an extra class (four such banners exist today, neither caught
+  nor listed: Admin Settings, Exchange Online Config, DHCP Authorization, M365 Groups), `PowerShell.Create()`
+  beside `InitialSessionState.CreateDefault`, an LDAP escaper that does not write `\5c`. The spec and the guide
+  say the test fails any copy, and the guide's table has rows with no scan. To repair: widen each scan where it
+  can be done without false hits, list what cannot be seen, and make both documents say what is covered.
+- LOW: two tripwires with no allowed entry cannot tell when their scope matches no file. To repair with the above.
+- LOW: the test's remark "comments are not read" is not true of HTML comments and comments inside markup blocks
+  (can only fail loudly). To repair with the above.
+- LOW: 543 references to moved plan paths remain in code comments, test messages and script comments (known,
+  recorded at 5.3). To repair: its own records slice.
+- LOW: the guide says every `GraphTokenClient` method has a `...WithStatusAsync` form; `PostAsync` has none.
+
+Not reviewed by it: half of the guide's added lines; the seven-module re-check order beyond two pages; the moved
+records themselves (excluded by the blind rule). Not part of the like-for-like tally.
