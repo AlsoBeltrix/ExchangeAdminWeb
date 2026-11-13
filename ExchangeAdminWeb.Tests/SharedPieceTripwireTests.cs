@@ -34,7 +34,7 @@ public sealed class SharedPieceTripwireTests
             .ToList();
     });
 
-    private static bool InComponents(string path) => path.StartsWith("Components/", StringComparison.Ordinal);
+    private static bool InComponents(string path, string code) => path.StartsWith("Components/", StringComparison.Ordinal);
 
     /// <summary>
     /// Fails when <paramref name="construct"/> stands anywhere but in <paramref name="homes"/> and the
@@ -43,6 +43,8 @@ public sealed class SharedPieceTripwireTests
     /// <param name="found">What a match is, in plain words.</param>
     /// <param name="useInstead">The shared piece to use, and where it lives.</param>
     /// <param name="homeHoldsIt">True when the piece's own file holds the construct, so its absence there means the scan is stale.</param>
+    /// <param name="scope">Which files are read, by path and text; every file when null. The piece's own files are always read.</param>
+    /// <param name="counts">Which matches count; every match when null.</param>
     private static void AssertNoCopy(
         Regex construct,
         string found,
@@ -50,7 +52,7 @@ public sealed class SharedPieceTripwireTests
         string[] homes,
         Allowed[] allowed,
         bool homeHoldsIt = true,
-        Func<string, bool>? scope = null,
+        Func<string, string, bool>? scope = null,
         Func<Match, bool>? counts = null)
     {
         var hits = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
@@ -63,7 +65,7 @@ public sealed class SharedPieceTripwireTests
                 .ToList();
             if (homes.Contains(path, StringComparer.Ordinal))
                 inHome += lines.Count;
-            else if (lines.Count > 0 && (scope is null || scope(path)))
+            else if (lines.Count > 0 && (scope is null || scope(path, code)))
                 hits[path] = lines;
         }
 
@@ -307,36 +309,40 @@ public sealed class SharedPieceTripwireTests
     [Fact]
     public void NoService_QuotesAnODataValueItself()
     {
+        // Doubling an apostrophe is also how a PowerShell or SQL literal is quoted, so only a file that builds an
+        // OData "$filter" is read.
         const string whole = "its caller percent-encodes the whole filter; moving it changes the request, and waits on the check on dev";
 
         AssertNoCopy(
-            new Regex(@"\.Replace\(\s*""'""\s*,\s*""''""\s*\)"),
-            "a value quoted by doubling its apostrophes by hand",
-            "ODataLiteral.String(value) (Services/ODataLiteral.cs) for a value in an OData filter",
+            new Regex(@"\.Replace\(\s*""'""\s*,\s*""''""\s*[,)]"),
+            "a value quoted by doubling its apostrophes by hand, in a file that builds an OData filter",
+            "ODataLiteral.String(value) (Services/ODataLiteral.cs)",
             homes: ["Services/ODataLiteral.cs"],
             allowed:
             [
-                new("Components/Shared/RecipientAutocomplete.razor", 1, $"not OData: it builds an Exchange -Filter ({GraphLookupSurvey})"),
                 new("Services/CloudSignInService.cs", 1, $"{whole} ({GraphLookupSurvey} E6; {Plan} ledger B13)"),
                 new("Services/IntuneDeviceService.cs", 1,
                     $"quote doubling only, in a URL path key that only a GUID reaches; listed as a weaker builder, unfixed ({GraphLookupSurvey} E3; {Plan} ledger B13)"),
-                new("Services/M365GroupManagementService.cs", 1, $"{whole} ({GraphLookupSurvey} E5; {Plan} ledger B13)"),
+                new("Services/M365GroupManagementService.cs", 2,
+                    $"the group search and the address lookup: {whole} ({GraphLookupSurvey} E5; {Plan} ledger B13)"),
                 new("Services/RiskyUsersService.cs", 1, $"{whole} ({GraphLookupSurvey} E4; {Plan} ledger B13)"),
-            ]);
+            ],
+            scope: (_, code) => code.Contains("$filter", StringComparison.Ordinal));
     }
 
     [Fact]
     public void NoReader_ReadsASecretIdSettingItself()
     {
-        // A copy of the resolver is a read of such a setting followed by the parse; a read that only shows the stored
-        // text in a settings field parses nothing and is not one. An appsettings read is one by itself.
+        // What is seen: a settings read whose arguments name a secret-ID setting by its key or by a constant named for
+        // one, and an appsettings read of such a key. The settings page reads the stored text of the two
+        // protected-principal secrets through a property, to show it, and that is not seen.
         var read = new Regex(
-            @"(?:\b(?:GetValue|TryGetValue|GetValueOrDefault)\s*\((?:[^()]|\([^()]*\))*?(?:SecretId""|Secret\w*Key\b)[\s\S]{0,400}?\bint\.TryParse\s*\("
-            + @"|\[\s*""[^""\r\n]*SecretId""\s*\])");
+            @"\b(?:GetValue|TryGetValue|GetValueOrDefault)\s*\((?:[^()]|\([^()]*\))*?(?:""\w*SecretId""|\b(?:\w*Secret\w*ConfigKey|SecretIdKey)\b)"
+            + @"|\[\s*""[^""\r\n]*SecretId""\s*\]");
 
         AssertNoCopy(
             read,
-            "a secret-ID setting read out of configuration and parsed by hand",
+            "a secret-ID setting read out of configuration by hand",
             "ModuleConfigService.GetSecretId(moduleId, key) (Services/ModuleConfigService.cs), the one place a stored secret ID is read",
             homes: ["Services/ModuleConfigService.cs"],
             allowed:
@@ -406,6 +412,17 @@ public sealed class SharedPieceTripwireTests
             "a cloud user resolved for the protection check by hand",
             "ProtectedPrincipalServicing.ForCloudUserAsync(...) (Services/ProtectedPrincipalServicing.cs), the one protected-principal gate for a write to an Entra user",
             homes: ["Services/ProtectedPrincipalService.cs", "Services/ProtectedPrincipalServicing.cs"],
+            allowed: []);
+    }
+
+    [Fact]
+    public void NoProcessor_ReadsAJobsAuthorizationSnapshotItself()
+    {
+        AssertNoCopy(
+            new Regex(@"\bJobAuthorizationSnapshot\s*\.\s*FromJson\s*\(|\bDeserialize\s*<\s*JobAuthorizationSnapshot\s*>"),
+            "a queued job's saved authorization read back by hand",
+            "JobAuthorization.Check (Services/Jobs/JobAuthorization.cs), which the job runner asks before every row; a processor that has to ask again asks it through IJobAuthorization",
+            homes: ["Services/Jobs/JobAuthorization.cs", "Services/Jobs/JobAuthorizationSnapshot.cs"],
             allowed: []);
     }
 }
