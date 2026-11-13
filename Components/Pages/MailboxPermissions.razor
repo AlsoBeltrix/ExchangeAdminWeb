@@ -349,6 +349,12 @@
         return onPremCheck.Succeeded ? null : SelfGrantRefusalRecord.OnPremNotAuthorized;
     }
 
+    // Whether the operator holds the on-premises permission now: asked by a CSV run for each row whose mailbox lives
+    // on-premises, before that row is written.
+    private async Task<bool> HoldsOnPremPermissionAsync() =>
+        (await AuthorizationService.AuthorizeAsync(
+            (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem")).Succeeded;
+
     /// <summary>Module id for the servicer grant. Must match the catalog descriptor.</summary>
     private const string ServicerModuleId = "MailboxPermissions";
 
@@ -728,7 +734,7 @@
             // is exempt from the gate and can null bulkResult while this handler is suspended, and
             // every read below would then throw into the catch and report a bulk run that succeeded
             // as a failure.
-            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync);
+            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync, HoldsOnPremPermissionAsync, ReauthorizeOnPremAsync);
             bulkResult = bulk;
             completedBulk = bulk;
 

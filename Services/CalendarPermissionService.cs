@@ -303,7 +303,12 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// aud-a43: the self-grant check is handed it too, and finds the operator in the directory by it;
     /// null refuses every set row there as a check that could not be completed.
     /// </param>
-    public async Task<BulkOperationResult> ProcessCalendarPermissionsCsvAsync(Stream csvStream, bool isSet, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser)
+    /// <param name="onPremPermission">
+    /// Whether the operator holds the on-premises permission, asked for each row whose mailbox lives on-premises, before
+    /// anything of that row is written. A run given none, and an answer that cannot be read, refuse those rows.
+    /// </param>
+    public async Task<BulkOperationResult> ProcessCalendarPermissionsCsvAsync(Stream csvStream, bool isSet, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser,
+        Func<Task<bool>>? onPremPermission = null)
     {
         var records = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
@@ -416,13 +421,51 @@ public class CalendarPermissionService : ExchangeServiceBase
                 }
 
                 var permType = isSet ? row.AccessRight : "Remove";
-
-                // aud-a2d: this ROW's validated mailbox, never row.Target.
-                var result = isSet
-                    ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, Enum.Parse<CalendarAccessRight>(row.AccessRight))
-                    : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User);
-
                 var action = $"Bulk{(isSet ? "Set" : "Remove")}Calendar";
+
+                // A level that is not one is the row's own error, before anything is asked of Exchange for it.
+                var access = isSet ? Enum.Parse<CalendarAccessRight>(row.AccessRight) : default;
+
+                // Where this row's mailbox lives decides which side it is written on, as it does for a single change:
+                // read per row, and a mailbox that lives on-premises needs the on-premises permission. A location or a
+                // permission that could not be read refuses the row with nothing written; the next row still runs.
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
+                if (route.Refusal is { } notRouted)
+                {
+                    audit.LogCalendarPermission(
+                        currentUser, ipAddress, action, row.Target, row.User,
+                        isSet ? row.AccessRight : null, false, ticketNumber,
+                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!),
+                        errorDetail: notRouted);
+                    errors.Add($"{row.Target}/{row.User}: {notRouted}");
+                    entries.Add(new BulkOperationEntry
+                    {
+                        Target = row.Target,
+                        User = row.User,
+                        Permission = permType,
+                        Status = "FAILED",
+                        Message = notRouted
+                    });
+                    continue;
+                }
+
+                // aud-a2d: this ROW's validated mailbox, never row.Target. A mailbox that lives on-premises is written by
+                // the single on-premises change's own write, and recorded as an on-premises row.
+                PermissionResult result;
+                if (route.OnPrem)
+                {
+                    action += "_OnPrem";
+                    result = isSet
+                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, access.ToString())
+                        : await RemoveCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User);
+                }
+                else
+                {
+                    result = isSet
+                        ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, access)
+                        : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User);
+                }
+
                 // Per row, because servicing is decided per row: a batch can mix serviced and
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
                 // is written as null on success, so the record of who permitted it would vanish.
