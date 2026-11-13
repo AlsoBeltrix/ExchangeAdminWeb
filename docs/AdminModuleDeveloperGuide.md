@@ -1013,7 +1013,9 @@ If the module accepts uploaded files:
 - Do not store uploads in the publish folder, config folder, audit folder, or
   source tree.
 - Validate headers exactly and report missing/ambiguous headers clearly.
-- Enforce row limits for bulk operations.
+- Enforce row limits for bulk operations. A bulk CSV is read with
+  `BulkCsvRowLimit.ReadRowsAsync<T>(stream)`, which stops one row past the cap of
+  200 (`BulkCsvRowLimit.MaxRows`).
 
 ## UI Standards
 
@@ -1029,7 +1031,14 @@ Rules:
 - Keep long result tables scrollable.
 - Use sticky action panels for long workflows.
 - Avoid explanatory architecture text in the UI.
-- Use clear success/failure banners.
+- Use clear success/failure banners. The dismissible banner of the last write is
+  `<ResultBanner Success="..." Message="..." OnDismiss="..." />`.
+- Every control that starts a write is disabled while the page is busy and has an
+  entry in `ClickGateRegistry` (`ExchangeAdminWeb.Tests/`). An entry is keyed by the
+  page and the control's identity - the text of the control's own tag, or a
+  `data-gate` attribute where two controls share that text - so editing the page
+  around a control moves no entry. `ClickGateTests` fails a write control with no
+  entry and an entry with no control.
 - Show partial success explicitly.
 - Keep buttons disabled until required fields are present, but still validate
   server-side.
@@ -1136,7 +1145,7 @@ Run before submitting:
 .\tools\validate-module-package.ps1 -PackagePath D:\source\isolated_module_test\MyModule -HostPath D:\source\ExchangeAdminWeb
 dotnet build ExchangeAdminWeb.slnx -c Release
 dotnet test ExchangeAdminWeb.slnx
-dotnet format ExchangeAdminWeb.csproj --verify-no-changes --no-restore
+dotnet format ExchangeAdminWeb.slnx --verify-no-changes --no-restore
 git diff --check HEAD
 ```
 
@@ -1152,7 +1161,9 @@ Runtime changes that do not require restart:
 - Simple module config changes, if the service reads config at operation time or
   invalidates caches on save.
 
-All runtime config lives in `config/exchangeadmin.db`. The entire `config/` directory
+Runtime operational config lives in the config database: the file `ConfigStore:Path`
+names in the instance's `appsettings.json`, or the instance's own
+`config/exchangeadmin.db` when that key is not set. The entire `config/` directory
 is excluded from robocopy mirroring, so deploys never overwrite it. The ops scripts
 perform a verified online backup of the database before each deploy.
 
@@ -1208,9 +1219,9 @@ Before a module is accepted, review these points:
 - Using another module's Delinea secret.
 - Adding a global credential config.
 - Falling back to app pool identity for privileged operations.
-- Adding ServiceNow validation when it is not required. ServiceNow integration
-  is a planned feature, gated by ServiceNow API access and dormant when
-  `ServiceNow:Enabled=false`.
+- Adding ServiceNow validation when it is not required. The ServiceNow lookup is
+  built and registered behind the ticket gate, and passes every ticket while
+  `ServiceNow:Enabled` is false.
 - Logging raw token failures, raw API payloads, passwords, or secrets.
 - Re-resolving a free-form identity string at write time instead of writing to a
   bound object.
