@@ -284,11 +284,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Left for a later pass: 552 comment references in code and tests still name the old plan paths (prose only; no
   test or script resolves them); the live review index has about 100 rows whose status text is stale;
   `.agents/decisions.md` (224 KB) is uncut.
-- Phase 5 remaining: 5.6 (a tripwire test per shared piece) and 5.4 (re-verify the spec and the developer
-  guide) as far as they do not depend on phase 4; 5.5 waits on decision 14.
-- Phase 4 (the operation runner) is STOPPED at its own stop condition; nothing was written. It waits on
-  decision 1.
-- Not started and awaiting the owner: hybrid slices 2 to 8; Stryker; Delinea slice 3.
+- Phase 5 rows 5.6 and 5.4 merged 5c6788cf (2026-11-13; 9518 xUnit on master, format, diff-check and ASCII clean;
+  tests and documents only, no version). 18 tripwires in `SharedPieceTripwireTests`, each bite-proven by the agent
+  (not re-run by the supervisor). Blind same-family review of the phase 5 range: not yet run - unreviewed. Left
+  open by the hand-back, none fixed, agent-reported unless marked: F1 the re-check sits before the protection
+  check in seven modules, not three (Blocked Senders, MFA Reset, AD Attribute Editor, Risky Users, Intune Devices,
+  Mailbox Permissions, Calendar Permissions - by handler line order; Emergency Disable and M365 Groups reported,
+  unverified) - this widens decision 1's D1 repair; F2 `ServiceNowService` holds its own "Ticket number is
+  required" text; F3 = ledger B11; F4 PowerShell-using services registered as singletons against the guide's
+  rule (unverified); F5 pages put `ex.Message` into a banner (unverified); F6 three modules enabled by default
+  against the new-module checklist; F7 `tools/validate-module-package.ps1` rule gaps (unverified); F8 the guide's
+  advisory row-status names match no type; F9 the guide's "run before submitting" block omits CI's other gates;
+  F10 the Constitution's verification baseline names the csproj where guidance and CI use the `.slnx`.
+- Queue under the owner's correct-thing ruling (2026-11-13, `.agents/decisions.md`), one implementation agent at a
+  time: hybrid slices 2 to 8 (P0); then the D1 and D6 repairs and the phase 4 runner; then the other go items of
+  section 3; Stryker trial; plan row 5.5 guidance text. Delinea slice 3 after the dev deploy and prod switch.
 - Then the owner's one dev deploy and the list in section 2.
 
 ## Carried forward
