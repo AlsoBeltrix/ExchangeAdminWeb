@@ -112,6 +112,11 @@ One line each; the recommendation is the supervisor's where one was recorded. TR
 "the correct thing, regardless of time or effort" (`.agents/decisions.md` 2026-11-13): go = 1, 2, 3, 4, 5, 6, 8 (A25
 only), 13, 14, 15, 16, 20, 23; closed with no change = 9, 12, 18; still the owner's = 7, 10, 11, 17, 19, 21, 22,
 24, 25, 26. Order of work: the phase 5 agent in flight, then hybrid slices 2 to 8 (P0), then the rest.
+Owner answers 2026-11-13: 10 = one rule (a time zone that cannot be read is refused in plain words, never silently
+replaced - supervisor wording, owner said "one rule"); 11 = any case, trimmed, on both pages; 24 = after the dev
+deploy, which happens only when all code is complete and reviewed clean. 7 checked by the supervisor: both deployed
+`appsettings.json` files still carry seven of the eight legacy keys (not `ProtectedPrincipalDirectoryReadSecretId`),
+so the fallbacks are removed only after the config database is shown to hold each value.
 
 1. Phase 4 order. The modules do not share one order of checks (`.agents/review/operation-flow-survey.md`): D1
    re-authorization before or after the protection check (the Constitution and developer guide say after); D5 a
