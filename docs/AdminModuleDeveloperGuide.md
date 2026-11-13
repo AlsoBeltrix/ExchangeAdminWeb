@@ -1,8 +1,8 @@
 # ExchangeAdminWeb Module Developer Guide
 
 Version: 2.0
-Host baseline: ExchangeAdminWeb 2.3.22
-Last verified against code: commit c63eb20 (2026-06-25)
+Host baseline: ExchangeAdminWeb 2.37.4
+Last verified against code: commit 71f5ede5 (2026-11-13)
 
 ## Purpose
 
@@ -69,6 +69,37 @@ stand-ins. In particular:
 - `ClientInfoService` is the source for the UI/audit IP address.
 - Authorization policies are generated from the real `ModuleCatalog`; do not
   add always-allow policies for a module.
+
+## Shared Pieces
+
+A new module uses the shared pieces; a copy is a defect. Each behaviour below is
+held in one place. A page or service that writes its own version of one fails
+`SharedPieceTripwireTests`, and the failure names the piece to use.
+
+| Behaviour | Shared piece | Where it lives |
+| --- | --- | --- |
+| The ticket input | `<TicketBox @bind-Value="..." />` | `Components/Shared/TicketBox.razor` |
+| The ticket check before a write, the missing-ticket wording, the presence rule | `TicketGate.CheckAsync`, `TicketGate.RequiredMessage`, `TicketGate.IsPresent`, `TicketGate.Problem` | `Services/TicketGate.cs` |
+| The two audit fields of a refusal (`refusedAt`, `mutationAttempted`) | `SelfGrantRefusalRecord.RefusalExtra(step)` | `Services/SelfGrantRefusalRecord.cs` |
+| A Graph client from the module's own secret | `GraphClientFactory.GetClientAsync(moduleId)`, `IsConfigured(moduleId)` | `Services/GraphClientFactory.cs` |
+| Reading a stored secret ID | `ModuleConfigService.GetSecretId(moduleId, key)` | `Services/ModuleConfigService.cs` |
+| A `PSCredential` from a vault secret | `VaultCredential.ToPSCredential(username, password, domain)` | `Services/ModuleCredentialService.cs` |
+| Importing the ActiveDirectory module into a session | `ActiveDirectoryModuleImport.Import(ps)` | `Services/ActiveDirectoryModuleImport.cs` |
+| A PowerShell runspace with the default session state | `DirectorySessionPool.DefaultRunspace()` | `Services/DirectorySessionPool.cs` |
+| Reading a bulk CSV upload under the row cap | `BulkCsvRowLimit.ReadRowsAsync<T>(stream)` | `Services/BulkCsvRowLimit.cs` |
+| Escaping a value for an LDAP filter | `ProtectedPrincipalService.EscapeLdapFilter(value)` | `Services/ProtectedPrincipalService.cs` |
+| Quoting a value for an OData filter | `ODataLiteral.String(value)` | `Services/ODataLiteral.cs` |
+| A stored time shown on the server's clock, to the minute | `ServerLocalTime.ToMinute(utc)` | `Services/ServerLocalTime.cs` |
+| The default of a setting the catalog declares | `ModuleCatalog.DefaultValue(moduleId, key)`, `DefaultInt`, `DefaultBool` | `Modules/ModuleCatalog.cs` |
+| The dismissible success-or-failure banner of the last write | `<ResultBanner Success="..." Message="..." OnDismiss="..." />` | `Components/Shared/ResultBanner.razor` |
+| The time of a Verify report, and the "Last verified ..." line of a stored one | `VerifyReport.LocalTime()`, `VerifyLastEntry.Summary()` | `Services/DirectoryObjectVerifier.cs`, `Services/ProtectedPrincipalVerifyActions.cs` |
+| The protected-principal check for a write to an Entra user | `ProtectedPrincipalServicing.ForCloudUserAsync(...)` | `Services/ProtectedPrincipalServicing.cs` |
+| Whether a queued job may still run | `JobAuthorization.Check(job)`; the job runner asks it before every row | `Services/Jobs/JobAuthorization.cs` |
+| The double-click guard of a control that starts a write | an entry in `ClickGateRegistry`, keyed by page and by the control's identity | `ExchangeAdminWeb.Tests/ClickGateRegistry.cs` |
+
+Some existing pages and services still hold a copy that differs from the shared
+piece in what an administrator sees or what is sent. Each is listed, with its
+reason, in the tripwire test. They are not a pattern for a new module.
 
 ## Required Files
 
@@ -229,8 +260,12 @@ public sealed record ModulePermission(
     string Name,
     string PolicyAlias,
     string Description,
-    bool FailClosed = false);
+    bool FailClosed = false,
+    string? DisplayName = null);
 ```
+
+`DisplayName` is the optional heading the permission has on the Module Config Access
+tab; without one the heading is the alias.
 
 `Description` is required and has no default. It is the sentence rendered under the
 permission's heading on the Module Config Access tab, so it must say what a member of
@@ -248,11 +283,15 @@ public sealed record ModuleConfigField(
     bool Required = true,
     bool IsSecret = false,
     string DefaultValue = "",
-    ConfigFieldType FieldType = ConfigFieldType.Text);
+    ConfigFieldType FieldType = ConfigFieldType.Text,
+    char? ListSeparator = null);
 ```
 
 `ConfigFieldType` selects the Module Config control: `Text` (default),
-`AdGroup`/`OU` (directory pickers), and `Boolean` (checkbox). A
+`AdGroup` (the group search; a text box when the field is a list), `OU` and
+`SearchBase` (a text box with the OU browser), `RecipientGroup` (a text box) and
+`Boolean` (checkbox). `ListSeparator` marks a list field: the character the module
+splits the value at. `docs/AdminModuleSpec.md` (Config Field Types) has the table. A
 true/false setting MUST declare `Boolean` - never `Text`. Boolean settings
 rendered as free text can be mistyped, and a mistyped security switch silently
 does the wrong thing (owner ruling 2026-09-01, "no compromise"; a catalog test
@@ -347,8 +386,9 @@ The category is what decides where in the sidebar the module lands:
   headings, in the fixed order Exchange, Directory & Groups, Identity & Access,
   Infrastructure (`PrimaryCategoryOrder`).
 - `ModuleCategories.Administration` puts the module in the Administration block at
-  the bottom of the sidebar instead (`NavMenu.IsAdministrationModule`). That
-  category is the only thing that does it - there is no flag and no number.
+  the bottom of the sidebar instead (`NavMenu.IsAdministrationModule`). A system
+  module (`IsSystemModule`) is listed in that block as well, whatever its category.
+  There is no number.
 
 Within a section, and in every other catalog-driven list - home page cards, Admin
 Settings, the Module Config tree - modules are listed alphabetically by
@@ -385,10 +425,14 @@ Granular policy:
 4. User must belong to the configured section access groups for the granular
    policy alias.
 
+A system module's policy is different: the user must be authenticated and in
+`Security:AdminGroups`. It has no enablement check and no section access.
+
 `Security:AllowedGroups` is only a backward-compatibility fallback when no
-section access configuration exists and the permission is not fail-closed. Once
-section access exists, the section's groups are authoritative. There is no
-separate base gate.
+section access configuration exists - none in the database and no legacy
+`Security:SectionAccess` block in appsettings, which is read first - and the
+permission is not fail-closed. Once section access exists, the section's groups
+are authoritative. There is no separate base gate.
 
 ### Page-Level Authorization
 
@@ -478,8 +522,10 @@ page that omits the version display is non-conformant and is rejected at validat
 ## Module Enablement
 
 Module enablement is stored in the `module_enablement` table (columns: `module_id`,
-`enabled`, `updated_at`) in `config/exchangeadmin.db`, accessed via
-`ModuleEnablementRepository`.
+`enabled`, `updated_at`) in the config database, accessed via
+`ModuleEnablementRepository`. The config database is the file `ConfigStore:Path`
+names in the instance's `appsettings.json` (one file shared by both instances), or
+the instance's own `config/exchangeadmin.db` when that key is not set.
 
 Row semantics:
 
@@ -488,7 +534,7 @@ Row semantics:
 - System modules are always enabled regardless of the store.
 
 At startup, `SeedMissingModules()` performs a non-destructive pass that inserts a row
-for every catalog module that has no row yet, using its `EnabledByDefault` value. It
+for every catalog module that is not a system module and has no row yet, using its `EnabledByDefault` value. It
 uses `INSERT ... ON CONFLICT DO NOTHING`, so existing rows are never overwritten. Reads
 at startup do not write; seeding is an explicit call, not a side-effect of reading.
 
@@ -498,14 +544,15 @@ pool restart.
 ## Section Access
 
 Section access is stored in the `section_access` table (columns: `policy_alias`,
-`group_value`) in `config/exchangeadmin.db`, accessed via `SectionAccessRepository`.
+`group_value`, `group_display_name`) in the config database, accessed via `SectionAccessRepository`.
 A `section_access_present` marker row distinguishes "configured-but-empty" from
 "never configured".
 
 Semantics:
 
-- No rows and no marker: fail-closed permissions deny access; non-fail-closed permissions
-  fall back to `Security:AllowedGroups`.
+- No rows and no marker: a legacy `Security:SectionAccess` block in appsettings is used
+  when there is one. Otherwise fail-closed permissions deny access; non-fail-closed
+  permissions fall back to `Security:AllowedGroups`.
 - Configured-but-empty (marker present, no rows): all access is denied. This is
   intentionally different from unconfigured — an operator who saves an empty group list
   is making an explicit deny-all decision.
@@ -517,30 +564,44 @@ the module descriptor appears in that UI.
 ## Module Configuration
 
 Module configuration is stored in the `module_config` table in
-`config/exchangeadmin.db`, accessed via `ModuleConfigRepository`. There are no
+the config database, accessed via `ModuleConfigRepository`. There are no
 per-module JSON files. Access it through `ModuleConfigService`:
 
 ```csharp
 public string? GetValue(string moduleId, string key);
+public int? GetSecretId(string moduleId, string key);
+public string SecretIdFieldName(string name);
 public Dictionary<string, string> GetModuleConfig(string moduleId);
 public bool TryGetModuleConfig(string moduleId, out Dictionary<string, string> config);
 public bool IsModuleConfigured(string moduleId);
 public ModuleConfigUpdate UpdateModuleValues(string moduleId, IReadOnlyDictionary<string, string> values);
-public ModuleConfigSaveOutcome SaveChangedValues(string moduleId, IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted);
+public ModuleConfigSaveOutcome SaveChangedValues(string moduleId, IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted, CancellationToken cancellationToken = default);
 public ModuleConfigSaveOutcome CompareChangedValues(string moduleId, IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted);
 public bool HasConfigFile { get; }
 public bool IsCorrupt { get; }
-public bool HasModuleConfigFile(string moduleId);
-public bool IsModuleCorrupt(string moduleId);
+public bool HasModuleConfigFile(string? moduleId);
+public bool IsModuleCorrupt(string? moduleId);
 public event Action<string>? ConfigSaved;
 ```
 
 Rules:
 
-- `HasConfigFile` and `IsCorrupt` are aggregate views across all modules (aliases for
-  the parameterless overload). For a specific module's state, use the per-module
-  overloads `IsModuleCorrupt(moduleId)` and `HasModuleConfigFile(moduleId)`. Treat
+- `HasConfigFile` and `IsCorrupt` are aggregate views across all modules (they call
+  the per-module methods with a null module id). For a specific module's state, use
+  `IsModuleCorrupt(moduleId)` and `HasModuleConfigFile(moduleId)`. Treat
   corrupt state as fail-closed for privileged operations.
+- `GetValue` and `GetModuleConfig` answer an unreadable store as they answer an unset
+  key (null, an empty dictionary). Where the two must be told apart, use
+  `TryGetModuleConfig` or `IsModuleCorrupt`.
+- A secret ID is read with `GetSecretId(moduleId, key)` and nowhere else: it answers the
+  whole number above zero the setting holds, or null. A message that names the field
+  takes the name from `SecretIdFieldName(name)`.
+- Temporary: beside each `DelineaSecretId` and `GraphDelineaSecretId` field the catalog
+  adds an optional Delinea Platform counterpart (`PlatformDelineaSecretId`,
+  `PlatformGraphDelineaSecretId`, label ending "(Delinea Platform)"). An instance that
+  is on the Delinea Platform reads its secret IDs from those fields only. A module does
+  not declare or read them itself; `GetSecretId` and `SecretIdFieldName` choose the
+  field. The Platform fields are removed after the cutover.
 - Required config missing means the operation must not proceed.
 - Writes name their keys. `UpdateModuleValues` upserts only the keys given;
   `SaveChangedValues` (the settings pages' saves: Module Configuration, the Exchange Online
@@ -566,16 +627,20 @@ Use `ModuleCredentialService` for username/password/domain credentials:
 
 ```csharp
 public Task<(string username, string password, string domain)?>
-    GetCredentialsAsync(string moduleId, string purpose);
+    GetCredentialsAsync(string moduleId, string purpose, CancellationToken cancellationToken = default);
 ```
+
+`LookupCredentialsAsync` answers the same credentials with the reason when there
+are none (`ModuleCredentialFailure`: the config is unreadable, the Secret ID is not
+set, the secret was not returned).
 
 Example:
 
 ```csharp
-var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP authorize");
+var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP authorization");
 if (creds is null)
 {
-    return OperationResult.Fail("Module credentials are not configured or unavailable.");
+    return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };
 }
 ```
 
@@ -608,13 +673,18 @@ public sealed class GraphTokenClient
 {
     public bool IsConfigured { get; }
     public GraphTokenClient(string tenantId, string clientId, string clientSecret, HttpClient httpClient);
-    public Task<JsonDocument?> GetAsync(string endpoint);
-    public Task<JsonDocument?> PostAsync(string endpoint, object? body = null);
-    public Task<bool> PostNoContentAsync(string endpoint, object? body = null);
-    public Task<bool> PatchAsync(string endpoint, object body);
-    public Task<bool> DeleteAsync(string endpoint);
+    public Task<JsonDocument?> GetAsync(string endpoint, CancellationToken cancellationToken = default);
+    public Task<JsonDocument?> PostAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default);
+    public Task<bool> PostNoContentAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default);
+    public Task<bool> PatchAsync(string endpoint, object body, CancellationToken cancellationToken = default);
+    public Task<bool> DeleteAsync(string endpoint, CancellationToken cancellationToken = default);
 }
 ```
+
+Each has a `...WithStatusAsync` form (`GetWithStatusAsync`, `PostNoContentWithStatusAsync`,
+`PatchWithStatusAsync`, `DeleteWithStatusAsync`) that also returns the HTTP status. Use
+it wherever the result is reported to a user: the plain forms answer a failure and
+"no content" alike.
 
 Required construction pattern - the shared `GraphClientFactory`, never a copy of the secret read in the module:
 
@@ -627,9 +697,15 @@ private async Task<GraphTokenClient> GetGraphClientAsync() =>
     (await _graphClients.GetClientAsync("MyModule")).ClientOrThrow("My Module");
 ```
 
-`GetClientAsync` takes the module's own id and reads that module's `GraphDelineaSecretId`. It returns the client, or
+`GetClientAsync` takes the module's own id and reads that module's `GraphDelineaSecretId` through
+`ModuleConfigService.GetSecretId`. It returns the client, or
 no client and the reason (Secret ID not set, secret not returned, secret short of a field). `ClientOrThrow` turns the
-reason into the message the page shows; a service that reports a refusal another way reads `Client` and `Failure`.
+reason into the message the page shows; a service that reports a refusal another way reads `Client` (the reason is in
+`Failure`; the services that do this today read `Client` only and refuse in one sentence for every reason).
+
+Four existing services do not use the factory, each for a difference of its own: Cloud Password Reset keeps its client
+five minutes; the protected-principal Graph SID source reads another setting and keeps its client; the True Last Logon
+cloud half and Defender for Endpoint Devices build another client type. They are not a pattern for a new module.
 
 Rules:
 
@@ -648,7 +724,7 @@ Rules:
   token. Do not re-encode a continuation token before passing it: a re-escaped
   skiptoken is not the token the service issued.
 - OData filter values must be escaped and the final query string must be
-  URI-encoded.
+  URI-encoded. `ODataLiteral.String(value)` gives a value quoted and encoded.
 - Follow `@odata.nextLink` for list operations that can return more than one
   page. **These two rules used to contradict each other** -- a nextLink is
   absolute, so no module could obey both -- which is why
@@ -661,8 +737,8 @@ Any module that modifies a user, mailbox, group membership, identity state,
 access state, password, token/session state, or directory attribute must check
 protected principals before writing.
 
-**Two modules are named scoped exceptions, and they are near-opposites. Do not
-conflate them, and do not read a new module into either** -- both come from owner
+**Three modules are named scoped exceptions. Do not
+conflate them, and do not read a new module into any** -- all come from owner
 rulings recorded in `.agents/decisions.md` and carried by
 `docs/ProjectConstitution.md`, which is the authority:
 
@@ -675,8 +751,13 @@ rulings recorded in `.agents/decisions.md` and carried by
   the member check cost a runspace and an AD-module import per member. It is
   correspondingly absent from `ModuleConfig.razor`'s servicer opt-in set, because
   there is no gate for a servicer grant to override.
+- **Conference Rooms** runs no protected-principal check of any kind -- not on the
+  room mailbox it writes, not on the room-list group it adds a room to, not on any
+  member (2026-10-26 and 2026-11-03). Its writes stay bound to the room mailbox and
+  the room's AD account; that binding is not a protection check. It is absent from
+  the servicer opt-in set as well.
 
-A new module gets neither exemption by resemblance. If you believe yours should
+A new module gets no exemption by resemblance. If you believe yours should
 be exempt, that is an owner decision and a new `.agents/decisions.md` entry.
 
 Relevant types:
@@ -690,7 +771,10 @@ public sealed record ResolvedDirectoryPrincipal(
     string? PrimarySmtpAddress,
     string? DistinguishedName,
     string? ObjectGuid,
-    string? EntraObjectId);
+    string? EntraObjectId,
+    Guid? ExchangeGuid = null,
+    string? ObjectSid = null,
+    bool? ExistsOnPrem = null);
 
 public sealed record ProtectedPrincipalResult(
     bool IsProtected,
@@ -701,6 +785,14 @@ public sealed record ProtectedPrincipalResult(
 public Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target);
 ```
 
+A write to an Entra user goes through the one gate for it,
+`ProtectedPrincipalServicing.ForCloudUserAsync(protection, servicers, entraObjectId,
+userPrincipalName, actingUser, moduleId)`: it resolves the user, runs the check and
+answers a `CloudUserDecision` whose `Refusal` is `None` only when the write may
+proceed. Do not resolve the user and call `CheckAsync` by hand. A write to a mailbox
+takes the `ValidatedMailbox` the check returns and binds to it
+(`ExchangeServiceBase.BindValidatedMailbox` / `ReadValidatedMailbox`).
+
 Required pattern for identity writes:
 
 1. Resolve the user or object.
@@ -708,11 +800,19 @@ Required pattern for identity writes:
    Graph object ID.
 3. Check `ProtectedPrincipalService.CheckAsync`.
 4. If `CheckFailed`, stop and report a fail-closed error.
-5. If `IsProtected`, stop and audit the blocked attempt.
+5. If `IsProtected`, stop and audit the blocked attempt. The one exception: in a
+   module on the servicer list (`ModuleConfig.razor`), an operator who holds that
+   module's servicer grant proceeds, and the audit row carries the servicer note.
 6. Re-check authorization immediately before the write.
 7. Re-read the object by the bound immutable identity.
 8. Verify the immutable ID still matches.
 9. Apply the write.
+
+Step 6 is the Constitution's rule. The code differs in seven modules, where the
+re-check runs before the protection check of step 3: Blocked Senders, MFA Reset,
+AD Attribute Editor, Risky Users, Intune Devices, Mailbox Permissions and Calendar
+Permissions. Out of Office runs the steps in the order above. A new module follows
+the order above.
 
 Ambiguous lookup results must fail closed.
 
@@ -727,10 +827,19 @@ Important helpers:
 ```csharp
 protected Task<PermissionResult> RunAsync(
     Action<PowerShell, ConnectionErrorTracker> operation,
-    Func<(string message, string? detail)>? successFormatter = null);
+    Func<(string message, string? detail)>? successFormatter = null,
+    bool allowRetry = false,
+    CancellationToken cancellationToken = default);
 
 protected Task<T> RunPooledQueryAsync<T>(
-    Func<PowerShell, ConnectionErrorTracker, T> query);
+    Func<PowerShell, ConnectionErrorTracker, T> query,
+    bool allowRetry = false,
+    CancellationToken cancellationToken = default);
+
+protected Task<T> RunPooledReadAsync<T>(
+    Func<PowerShell, ConnectionErrorTracker, T> read,
+    CancellationToken cancellationToken,
+    bool allowRetry = false);
 
 protected static Collection<PSObject> Invoke(
     PowerShell ps,
@@ -743,8 +852,10 @@ protected static Collection<PSObject> InvokeOptional(
 
 Rules:
 
-- Use `RunPooledQueryAsync` for Exchange Online reads.
-- Use `RunAsync` for Exchange Online writes.
+- Use `RunPooledReadAsync` for an Exchange Online read that writes nothing; it may
+  be cancelled between its commands.
+- Use `RunAsync` for Exchange Online writes, or `RunPooledQueryAsync` for a call
+  that returns a value and may write.
 - Pass the `ConnectionErrorTracker` to `Invoke`/`InvokeOptional`.
 - Do not reintroduce thread-static connection-error tracking.
 - For on-prem operations, use the module's Delinea credential path.
@@ -756,11 +867,16 @@ Rules:
 AD modules should follow the explicit credential pattern already used by
 module-scoped AD services:
 
-- Import the `ActiveDirectory` module inside the PowerShell runspace.
-- Construct a `PSCredential` from the module's Delinea secret.
+- Take the runspace from `DirectorySessionPool.DefaultRunspace()`; do not build a
+  session state by hand.
+- Import the `ActiveDirectory` module into it with
+  `ActiveDirectoryModuleImport.Import(ps)`; do not add `Import-Module` by hand.
+- Build the `PSCredential` from the module's Delinea secret with
+  `VaultCredential.ToPSCredential(username, password, domain)`.
 - Pass `-Credential` to AD cmdlets.
 - Prefer `-Identity` for bound-object operations.
-- Escape LDAP filter values when a filter is required.
+- Escape LDAP filter values with `ProtectedPrincipalService.EscapeLdapFilter(value)`
+  when a filter is required.
 - Treat multiple matches as ambiguous and fail closed.
 
 AD write rules:
@@ -790,9 +906,21 @@ UI rules:
 - Use the captured ticket for execution and audit.
 - Do not execute against mutable form fields after a confirmation dialog.
 
-ServiceNow validation is not part of the default module contract, and a module
+ServiceNow validation is not part of the default module contract, and a page
 never calls ServiceNow itself. The gate asks the one registered `ITicketLookup`
 (today ServiceNow, which passes every ticket unless `ServiceNow:Enabled` is on).
+
+Existing modules that differ, none a pattern for a new module:
+
+- Comms-10k writes its own optional ticket `<input>`, bound to a property that locks
+  while a confirmation stands; its check is the gate's.
+- BitLocker Recovery and Cloud Password Reset check the ticket in their services
+  through `ITicketValidator`, which applies the gate's presence rule and then the
+  module's own `ValidateTickets` setting.
+- Account Lockout Remediation, Emergency Disable, the Message Trace report
+  download, Migration create and the Conference Rooms bulk job row check presence
+  only (`TicketGate.Problem` / `IsPresent`) in their services; the lookup is not
+  asked on those paths.
 
 UI labels should say `Ticket Number` unless ServiceNow validation is explicitly
 part of the request. Do not label the field `ServiceNow` just because tickets
@@ -829,8 +957,13 @@ public void LogLookupAction(
     string target,
     bool success,
     string? errorDetail = null,
-    string ticketNumber = "");
+    string ticketNumber = "",
+    Dictionary<string, object?>? extra = null);
 ```
+
+A refusal's row carries the step that refused and that nothing was attempted. Those
+two fields come from `SelfGrantRefusalRecord.RefusalExtra(step)`, passed as `extra`;
+do not write the `refusedAt` and `mutationAttempted` keys by hand.
 
 Audit rules:
 
@@ -878,7 +1011,12 @@ public sealed class OperationScope : IDisposable
 
 `OperationScope` only owns operation lifetime and completion. It does not have a
 `Step` method. Always call `_operationTrace.Step(...)` on the injected
-`OperationTraceService`.
+`OperationTraceService`. A scope disposed without `Complete` is recorded as failed.
+
+Opening a scope is for a module that wants a multi-step transcript. Few do today
+(Blocked Senders, Conference Rooms, the AD Attribute Editor undo, Account Lockout
+Remediation, Emergency Disable, Licensing Updates). Every other module's trace is
+the operation `AuditService` opens for each audit row it writes when none is open.
 
 Pattern:
 
@@ -917,7 +1055,7 @@ Trace rules:
 ## Notifications
 
 Notification is mandatory. The policy (when a module must notify, and whom) lives
-in one place: `docs/ProjectConstitution.md` §Auditing And Tracing → Notifications.
+in one place: `docs/ProjectConstitution.md` §Notifications.
 Read it before adding or changing notification behavior.
 
 Use the existing shared `Services/EmailService.cs` — inject it and call its
@@ -927,9 +1065,13 @@ sanitization stay in a single place.
 
 - Admin notification / security-read alert: `EmailService.SendAdminNotificationAsync(...)`.
   Use the `IReadOnlyDictionary<string,string> details` overload for arbitrary
-  module data.
-- Affected-user notification on a permission/access change:
-  `EmailService.SendUserNotificationAsync(...)`.
+  module data. The other overload takes a mailbox, an affected user and a
+  permission type; only Mailbox Permissions, Calendar Permissions and
+  `PermissionChangeNotifier` call it.
+- Affected-user notification on a mailbox permission change:
+  `EmailService.SendUserNotificationAsync(...)`. Other changes have their own
+  methods (`SendGroupMembershipUserNotificationAsync`,
+  `SendDeviceActionUserNotificationAsync`, `SendOofNotificationAsync`).
 
 If `EmailService` lacks a shape a new module needs, the module cannot ship that feature
 as written: an isolated module may use only what the host exposes today, and adding an
@@ -952,7 +1094,9 @@ If the module accepts uploaded files:
 - Do not store uploads in the publish folder, config folder, audit folder, or
   source tree.
 - Validate headers exactly and report missing/ambiguous headers clearly.
-- Enforce row limits for bulk operations.
+- Enforce row limits for bulk operations. A bulk CSV is read with
+  `BulkCsvRowLimit.ReadRowsAsync<T>(stream)`, which stops one row past the cap of
+  200 (`BulkCsvRowLimit.MaxRows`).
 
 ## UI Standards
 
@@ -968,7 +1112,14 @@ Rules:
 - Keep long result tables scrollable.
 - Use sticky action panels for long workflows.
 - Avoid explanatory architecture text in the UI.
-- Use clear success/failure banners.
+- Use clear success/failure banners. The dismissible banner of the last write is
+  `<ResultBanner Success="..." Message="..." OnDismiss="..." />`.
+- Every control that starts a write is disabled while the page is busy and has an
+  entry in `ClickGateRegistry` (`ExchangeAdminWeb.Tests/`). An entry is keyed by the
+  page and the control's identity - the text of the control's own tag, or a
+  `data-gate` attribute where two controls share that text - so editing the page
+  around a control moves no entry. `ClickGateTests` fails a write control with no
+  entry and an entry with no control.
 - Show partial success explicitly.
 - Keep buttons disabled until required fields are present, but still validate
   server-side.
@@ -1075,7 +1226,7 @@ Run before submitting:
 .\tools\validate-module-package.ps1 -PackagePath D:\source\isolated_module_test\MyModule -HostPath D:\source\ExchangeAdminWeb
 dotnet build ExchangeAdminWeb.slnx -c Release
 dotnet test ExchangeAdminWeb.slnx
-dotnet format ExchangeAdminWeb.csproj --verify-no-changes --no-restore
+dotnet format ExchangeAdminWeb.slnx --verify-no-changes --no-restore
 git diff --check HEAD
 ```
 
@@ -1091,7 +1242,9 @@ Runtime changes that do not require restart:
 - Simple module config changes, if the service reads config at operation time or
   invalidates caches on save.
 
-All runtime config lives in `config/exchangeadmin.db`. The entire `config/` directory
+Runtime operational config lives in the config database: the file `ConfigStore:Path`
+names in the instance's `appsettings.json`, or the instance's own
+`config/exchangeadmin.db` when that key is not set. The entire `config/` directory
 is excluded from robocopy mirroring, so deploys never overwrite it. The ops scripts
 perform a verified online backup of the database before each deploy.
 
@@ -1147,9 +1300,9 @@ Before a module is accepted, review these points:
 - Using another module's Delinea secret.
 - Adding a global credential config.
 - Falling back to app pool identity for privileged operations.
-- Adding ServiceNow validation when it is not required. ServiceNow integration
-  is a planned feature, gated by ServiceNow API access and dormant when
-  `ServiceNow:Enabled=false`.
+- Adding ServiceNow validation when it is not required. The ServiceNow lookup is
+  built and registered behind the ticket gate, and passes every ticket while
+  `ServiceNow:Enabled` is false.
 - Logging raw token failures, raw API payloads, passwords, or secrets.
 - Re-resolving a free-form identity string at write time instead of writing to a
   bound object.
