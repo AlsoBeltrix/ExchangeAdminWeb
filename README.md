@@ -247,8 +247,8 @@ the confirmation):
   never through `Get-Mailbox`, which holds no mail user. On-premises goes first because that is where the mailbox and
   its Full Access are, and where the change was written before this; a failure there leaves Exchange Online untouched.
 - **Refused before anything is written, on either side**: a sync state that could not be read; a mailbox whose
-  on-premises account or Exchange Online recipient could not be bound; a grantee that could not be bound on either
-  side. Both recipients are also read back in Exchange Online by their GUIDs before the first on-premises command: one
+  on-premises account or Exchange Online recipient could not be bound; a grantee whose Exchange Online state could
+  not be read, or who answers there as several or as a different object. Both recipients are also read back in Exchange Online by their GUIDs before the first on-premises command: one
   that is gone, answers as several or as another refuses the change, and an Exchange Online connection that cannot be
   had ends it with nothing written.
 - **Result**: applied only when both sides are confirmed. On-premises not settled: failed (or not confirmed), and
@@ -257,6 +257,14 @@ the confirmation):
   fixed."; the on-premises half is left in place. An outcome that could not be read is unknown, never success.
   Removal mirrors it; an entry that was not there on a side is "nothing changed" for that side.
 - **Grantee with no on-premises account**: no on-premises entry can name them, so only Exchange Online is written.
+- **Grantee Exchange Online does not hold** (an on-premises account kept out of directory sync): no Exchange Online
+  entry can name them and they can only send from on-premises, so only on-premises is written and read back, the
+  Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not
+  written. This takes Exchange Online's own "no such recipient" answer, never a failed read: the name typed must
+  resolve to exactly one on-premises account, and Exchange Online must answer "no such recipient" for the name typed
+  and for that account's user principal name, mail address and sAMAccountName. A recipient found under one of those
+  names is used as the grantee only when it is synced from that same account (by the on-premises SID Microsoft Graph
+  reports); otherwise the change is refused.
 - **Permission**: the `MailboxPermissionsOnPrem` gate and the protection check run where they did; both permissions
   are re-checked before the Exchange Online side. No separate permission is needed for it.
 - **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and
