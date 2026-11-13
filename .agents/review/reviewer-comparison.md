@@ -88,3 +88,32 @@ count matches the source; nothing resolves a moved document by path. Findings, t
 
 Not reviewed by it: half of the guide's added lines; the seven-module re-check order beyond two pages; the moved
 records themselves (excluded by the blind rule). Not part of the like-for-like tally.
+
+## Hybrid slice 2, range 8bd56407..dfc3eecf (merged 767d77ef) - same-family only (no agy run)
+
+Two Claude Opus passes, blind and read-only, 2026-11-13: the general pass and the narrow write-path pass
+(misreported success, half-written state). No CRITICAL or HIGH from either. Triage by the supervisor:
+
+- MEDIUM, real (both passes; `SecondSideOutcome` and `Settled` read by the supervisor): a grantee with no
+  on-premises account whose Exchange Online write fails or is unknown gets "Send As was granted on-premises but
+  NOT in Exchange Online ... The on-premises grant was left in place", though nothing was written on-premises
+  (the on-premises side is NotNeeded, which counts as settled). Flags, audit rows and people mails are right;
+  the page and the admin mail's error text are wrong. No test asserts the message.
+- MEDIUM, real (general pass only; `Get-ADUser` filter read by the supervisor): a grantee Exchange Online does
+  not hold is looked up on-premises with `Get-ADUser` in one domain, so an on-premises group, or a user in
+  another domain of the forest, is refused with "neither Exchange Online nor the on-premises directory holds"
+  and nothing is written - a change that went through before the range. Also weakens "exactly one account" to
+  one domain (Invariant 7).
+- LOW, taken as real from the quoted evidence: an on-premises side already in place is worded "was granted" and
+  "confirmed" in the message and the follow-up mail; "(on-premises)" tag beside "on-premises: not needed"; a
+  re-run after a half-applied grant mails the people again as if new; the cancel token is not checked before
+  the first write on the cloud-only-grantee shortcut; "not in Exchange Online" rests on absence under four names,
+  not an anchored identity; the confirmation note's sentence is no longer true for a grantee Exchange Online
+  does not hold; the Exchange Online audit row's `writtenIdentity` is the mailbox ExchangeGuid while the write
+  named the mail user's GUID; page tests are source pins.
+- LOW, belongs to the D1 repair: no re-authorization immediately before the on-premises write; the range puts
+  more lookups between the entry check and that write.
+
+Overlap: the first MEDIUM, the cancel token, the four-names inference and the re-authorization gap were found by
+both passes; the group refusal by the general pass only; the already-in-place wording and the repeat mail by the
+narrow pass only. Not part of the like-for-like tally.

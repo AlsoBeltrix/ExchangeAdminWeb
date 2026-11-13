@@ -300,7 +300,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   diff-check and ASCII clean on master; Pester not run, no scripts changed). Send As on a synced mailbox living
   on-premises: on-premises first, then Exchange Online, both read back; failed unless both confirmed; a grantee
   Exchange Online does not hold is written on-premises alone (supervisor sent the first hand-back back: it refused
-  that grantee, a removed capability). Blind review with the write-path pass: dispatched, not back - unreviewed.
+  that grantee, a removed capability). Blind review with the write-path pass (two Opus passes, 2026-11-13): no CRITICAL or HIGH; two MEDIUM (a false "granted on-premises" message when the on-premises side was not needed; an on-premises group or other-domain user Exchange Online does not hold is now refused) and LOW items, all to repair in one round after slice 3 lands, since slice 3 is in the same files - `.agents/review/reviewer-comparison.md`.
   Agent-stated residuals, unverified: `ExchangeIdentityResolver` reads any error containing "couldn't be found" as
   not found (not tied to the identity asked); a lookup that answers several takes the first row; whether an
   on-premises group kept out of sync resolves as a grantee. Dev checks to add to section 2: Exchange Online accepts
