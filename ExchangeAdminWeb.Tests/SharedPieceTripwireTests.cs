@@ -1,0 +1,411 @@
+using System.Text.RegularExpressions;
+using ExchangeAdminWeb.Modules;
+using ExchangeAdminWeb.Services;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// One source scan per shared piece: a page or service that grows its own copy of a behaviour the app holds in one
+/// place fails here. "Holds no copy" is a rule about the source and cannot be executed, so these read the source as text.
+/// </summary>
+/// <remarks>
+/// Each scan looks for the construct its shared piece replaced, outside the file that holds the piece. A copy that is
+/// left in place on purpose is named in the scan's own list, with the file, how many it holds and why; the list must
+/// match the source exactly, so an entry whose copy is gone fails the scan as well. Comments are not read.
+/// </remarks>
+public sealed class SharedPieceTripwireTests
+{
+    /// <summary>A copy left in place on purpose: the file, how many it holds, and the recorded reason.</summary>
+    private sealed record Allowed(string Path, int Count, string Reason);
+
+    private static readonly string[] ProductionRoots = ["Services", "Components", "Modules", "Authorization", "Middleware", "Models"];
+
+    private static readonly Lazy<IReadOnlyList<(string Path, string Code)>> Production = new(() =>
+    {
+        var root = Path.GetDirectoryName(AuditCategoryFilingTests.FindRepoFile("ExchangeAdminWeb.csproj"))!;
+        return ProductionRoots
+            .Select(r => Path.Combine(root, r))
+            .Where(Directory.Exists)
+            .SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories))
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".razor", StringComparison.Ordinal))
+            .Concat(Directory.EnumerateFiles(root, "*.cs", SearchOption.TopDirectoryOnly))
+            .Select(f => (Path.GetRelativePath(root, f).Replace('\\', '/'), RazorSyntax.CommentsBlanked(File.ReadAllText(f))))
+            .OrderBy(s => s.Item1, StringComparer.Ordinal)
+            .ToList();
+    });
+
+    private static bool InComponents(string path) => path.StartsWith("Components/", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Fails when <paramref name="construct"/> stands anywhere but in <paramref name="homes"/> and the
+    /// <paramref name="allowed"/> list, or when that list no longer matches the source.
+    /// </summary>
+    /// <param name="found">What a match is, in plain words.</param>
+    /// <param name="useInstead">The shared piece to use, and where it lives.</param>
+    /// <param name="homeHoldsIt">True when the piece's own file holds the construct, so its absence there means the scan is stale.</param>
+    private static void AssertNoCopy(
+        Regex construct,
+        string found,
+        string useInstead,
+        string[] homes,
+        Allowed[] allowed,
+        bool homeHoldsIt = true,
+        Func<string, bool>? scope = null,
+        Func<Match, bool>? counts = null)
+    {
+        var hits = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
+        var inHome = 0;
+        foreach (var (path, code) in Production.Value)
+        {
+            var lines = construct.Matches(code)
+                .Where(m => counts is null || counts(m))
+                .Select(m => RazorSyntax.LineOf(code, m.Index))
+                .ToList();
+            if (homes.Contains(path, StringComparer.Ordinal))
+                inHome += lines.Count;
+            else if (lines.Count > 0 && (scope is null || scope(path)))
+                hits[path] = lines;
+        }
+
+        var problems = new List<string>();
+        if (homeHoldsIt && inHome == 0)
+            problems.Add($"This scan is stale: {string.Join(" and ", homes)} no longer holds what it looks for ({found}).");
+
+        foreach (var (path, lines) in hits)
+        {
+            var at = "line " + string.Join(", ", lines);
+            var entry = allowed.SingleOrDefault(a => a.Path == path);
+            if (entry is null)
+                problems.Add($"{path}, {at}: {found}. Use {useInstead}.");
+            else if (lines.Count > entry.Count)
+                problems.Add($"{path}, {at}: {found}, {lines.Count} where {entry.Count} stood (allowed there: {entry.Reason}). Use {useInstead} for the new one.");
+            else if (lines.Count < entry.Count)
+                problems.Add($"{path} is allowed {entry.Count} and now holds {lines.Count} ({found}): lower the number in this test's list.");
+        }
+
+        foreach (var entry in allowed.Where(a => !hits.ContainsKey(a.Path)))
+            problems.Add($"{entry.Path} is listed as an allowed exception and no longer holds one ({found}): take it off this test's list.");
+
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    private const string TicketSurvey = ".agents/review/ticket-copies-survey.md";
+    private const string RefusalSurvey = ".agents/review/refusal-rows-survey.md";
+    private const string GraphSetupSurvey = ".agents/review/graph-setup-survey.md";
+    private const string GraphLookupSurvey = ".agents/review/graph-lookup-survey.md";
+    private const string RunspaceSurvey = ".agents/review/runspace-survey.md";
+    private const string TimeSurvey = ".agents/review/timezone-survey.md";
+    private const string Plan = "docs/SharedPiecesAndSlop-Plan.md";
+
+    [Fact]
+    public void NoPage_WritesItsOwnTicketBox()
+    {
+        var input = new Regex(@"<input\b(?:[^>""]|""[^""]*"")*>", RegexOptions.Singleline);
+
+        AssertNoCopy(
+            input,
+            "an <input> for a ticket written on the page",
+            "<TicketBox @bind-Value=\"...\" /> (Components/Shared/TicketBox.razor), which binds on input and hands the page the ticket sanitized",
+            homes: ["Components/Shared/TicketBox.razor"],
+            allowed:
+            [
+                new("Components/Pages/Comms10k.razor", 1,
+                    $"bound to a property that locks while a confirmation stands; the handler writes the cleaned ticket back into it ({TicketSurvey}; {Plan} ledger B1)"),
+            ],
+            homeHoldsIt: false,
+            scope: InComponents,
+            counts: tag => tag.Value.Contains("ticket", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void NoPage_WordsItsOwnMissingTicketRefusal()
+    {
+        var wording = new Regex(@"""[^""\r\n]*ticket( number)? is required[^""\r\n]*""", RegexOptions.IgnoreCase);
+        Assert.Matches(wording, $"\"{TicketGate.RequiredMessage}\"");
+
+        AssertNoCopy(
+            wording,
+            "the page's own words for a missing ticket",
+            "the refusal TicketGate.CheckAsync returns, or TicketGate.RequiredMessage (Services/TicketGate.cs)",
+            homes: [],
+            allowed: [],
+            homeHoldsIt: false,
+            scope: InComponents);
+    }
+
+    [Fact]
+    public void NoPage_AsksTheTicketSystemItself()
+    {
+        AssertNoCopy(
+            new Regex(@"\b(?:ServiceNowService|ITicketLookup|ITicketValidator)\b"),
+            "a page that names the ticket lookup or a ticket validator",
+            "TicketGate.CheckAsync (Services/TicketGate.cs), the one place a ticket is put to the registered lookup; a module with its own ValidateTickets switch asks through its service",
+            homes: [],
+            allowed: [],
+            homeHoldsIt: false,
+            scope: InComponents);
+    }
+
+    [Fact]
+    public void NoRefusalRow_IsBuiltByHand()
+    {
+        AssertNoCopy(
+            new Regex(@"""refusedAt"""),
+            "a refusal's audit fields written by hand (the \"refusedAt\" key)",
+            "SelfGrantRefusalRecord.RefusalExtra(step) (Services/SelfGrantRefusalRecord.cs)",
+            homes: ["Services/SelfGrantRefusalRecord.cs"],
+            allowed:
+            [
+                new("Components/Pages/AdminBulkJobs.razor", 1,
+                    $"the two fields are added to a dictionary that already holds six job fields; waits on the owner's ruling on the audit convention ({RefusalSurvey} row 15)"),
+                new("Components/Pages/AdminEventLog.razor", 1,
+                    $"an extra key first, the two fields in the other order, and no step on some rows; waits on the same ruling ({RefusalSurvey} row 16)"),
+                new("Components/Pages/GroupManagement.razor", 3,
+                    $"member keys or the batch's own keys precede the two fields in the same dictionary; waits on the same ruling ({RefusalSurvey} rows 17 to 19)"),
+                new("Services/ADAttributeEditorUndoService.cs", 1,
+                    $"the two fields are added to the undo's own dictionary; waits on the same ruling ({RefusalSurvey} row 21)"),
+                new("Services/ConferenceRoomService.cs", 1,
+                    $"WithRefusal adds the two fields to a dictionary handed in; waits on the same ruling ({RefusalSurvey} row 22)"),
+                new("Services/MigrationService.cs", 1,
+                    $"the two keys are in the other order and target keys follow; waits on the same ruling ({RefusalSurvey} row 24)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoService_BuildsItsOwnGraphClient()
+    {
+        AssertNoCopy(
+            new Regex(@"\bnew\s+GraphTokenClient\s*\("),
+            "a Graph client built from a secret read by hand",
+            "GraphClientFactory.GetClientAsync(moduleId) (Services/GraphClientFactory.cs)",
+            homes: ["Services/GraphClientFactory.cs"],
+            allowed:
+            [
+                new("Services/CloudPasswordResetService.cs", 1,
+                    $"keeps its client five minutes, with its own vault-read test seam and log lines ({GraphSetupSurvey}; {Plan} ledger B7)"),
+                new("Services/GraphOnPremisesSidSource.cs", 1,
+                    $"another setting (the Graph Directory Read Credential), read fail-closed; the client is kept and dropped on an authorisation failure ({GraphSetupSurvey}; {Plan} ledger B7)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoService_BuildsItsOwnPowerShellCredential()
+    {
+        AssertNoCopy(
+            new Regex(@"\bnew\s+PSCredential\s*\("),
+            "a PSCredential built by hand",
+            "VaultCredential.ToPSCredential(username, password, domain) (Services/ModuleCredentialService.cs)",
+            homes: ["Services/ModuleCredentialService.cs"],
+            allowed:
+            [
+                new("Services/DelineaService.cs", 1,
+                    $"not a copy: Keep stores the raw user name with no domain rule, as a container for the password ({".agents/review/pscredential-survey.md"}; {Plan} ledger B8)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoService_ImportsTheActiveDirectoryModuleByHand()
+    {
+        AssertNoCopy(
+            new Regex(@"(?:Import-Module|ImportPSModule)[^;]{0,200}?ActiveDirectory", RegexOptions.Singleline),
+            "the ActiveDirectory module imported by hand",
+            "ActiveDirectoryModuleImport.Import(ps) (Services/ActiveDirectoryModuleImport.cs)",
+            homes: ["Services/ActiveDirectoryModuleImport.cs"],
+            allowed:
+            [
+                new("Services/ADDirectorySearchService.cs", 1,
+                    $"no Import-Module command: the module is loaded by the session state when the runspace opens ({RunspaceSurvey}; {Plan} ledger B9)"),
+                new("Services/BitLockerLiveDirectorySearch.cs", 1,
+                    $"no Import-Module command: the module is loaded by the session state when the runspace opens ({RunspaceSurvey}; {Plan} ledger B9)"),
+                new("Services/PowerShellDirectoryCommands.cs", 1,
+                    $"no Import-Module command: the module is loaded by the session state when the runspace opens ({RunspaceSurvey}; {Plan} ledger B9)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoService_BuildsItsOwnDefaultRunspace()
+    {
+        AssertNoCopy(
+            new Regex(@"\bInitialSessionState\s*\.\s*CreateDefault\b"),
+            "a session state built by hand",
+            "DirectorySessionPool.DefaultRunspace() (Services/DirectorySessionPool.cs)",
+            homes: ["Services/DirectorySessionPool.cs"],
+            allowed:
+            [
+                new("Services/ADDirectorySearchService.cs", 1,
+                    $"the ActiveDirectory module is in the session state ({RunspaceSurvey}; {Plan} ledger B9)"),
+                new("Services/BitLockerLiveDirectorySearch.cs", 1,
+                    $"the module is in the session state, and the runspace is opened and disposed on a failed open ({RunspaceSurvey}; {Plan} ledger B9)"),
+                new("Services/PowerShellDirectoryCommands.cs", 1,
+                    $"the module is in the session state, and the runspace is opened and disposed on a failed open ({RunspaceSurvey}; {Plan} ledger B9)"),
+                new("Services/PowerShellWarmUp.cs", 1,
+                    $"not a copy: it opens a session to warm the process, sets no policy, and is not a session any service uses ({RunspaceSurvey})"),
+            ]);
+    }
+
+    [Fact]
+    public void NoBulkUpload_ReadsItsCsvByHand()
+    {
+        AssertNoCopy(
+            new Regex(@"\bnew\s+CsvReader\s*\("),
+            "a CSV reader built by hand",
+            "BulkCsvRowLimit.ReadRowsAsync<T>(stream) (Services/BulkCsvRowLimit.cs), which reads the upload under the row cap",
+            homes: ["Services/BulkCsvRowLimit.cs"],
+            allowed:
+            [
+                new("Components/Pages/Comms10k.razor", 1, $"no row cap by design, and the raw text is kept ({".agents/review/bulk-csv-survey.md"}; {Plan} ledger B10)"),
+                new("Services/ConferenceRoomService.cs", 1, $"no row cap, and skipped rows are reported ({".agents/review/bulk-csv-survey.md"}; {Plan} ledger B10)"),
+                new("Services/LicensingUpdatesService.cs", 1, $"no header, bad data tolerated, read by index, no row cap ({".agents/review/bulk-csv-survey.md"}; {Plan} ledger B10)"),
+                new("Services/MigrationService.cs", 1, $"the eligibility upload has no row cap ({".agents/review/bulk-csv-survey.md"}; {Plan} ledger B10)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoService_EscapesAnLdapFilterValueItself()
+    {
+        AssertNoCopy(
+            new Regex(@"\\{1,2}5c", RegexOptions.IgnoreCase),
+            "an LDAP filter value escaped by hand (the backslash written as \\5c)",
+            "ProtectedPrincipalService.EscapeLdapFilter(value) (Services/ProtectedPrincipalService.cs)",
+            homes: ["Services/ProtectedPrincipalService.cs"],
+            allowed: []);
+    }
+
+    [Fact]
+    public void NoPage_FormatsAStoredTimeToTheMinuteItself()
+    {
+        const string dash = "shows a dash for no time, where the shared piece shows a blank";
+
+        AssertNoCopy(
+            new Regex(@"\bToLocalTime\(\)\s*\.\s*ToString\(\s*""yyyy-MM-dd HH:mm""\s*\)"),
+            "a time put on the server's clock and formatted to the minute by hand",
+            "ServerLocalTime.ToMinute(utc) (Services/ServerLocalTime.cs); for a Verify report's time, VerifyReport.LocalTime() and VerifyLastEntry.Summary()",
+            homes: ["Services/ServerLocalTime.cs"],
+            allowed:
+            [
+                new("Components/Pages/DefenderEndpointDevices.razor", 1, $"{dash} ({TimeSurvey}; {Plan} ledger B12)"),
+                new("Components/Pages/IntuneDevices.razor", 3, $"{dash} ({TimeSurvey}; {Plan} ledger B12)"),
+                new("Components/Pages/RiskyUsers.razor", 2, $"{dash} ({TimeSurvey}; {Plan} ledger B12)"),
+                new("Services/DirectoryObjectVerifier.cs", 1,
+                    $"VerifyReport.LocalTime, the one place a Verify report's time is formatted ({".agents/review/ui-verify-metadata-survey.md"}; {Plan} ledger B17)"),
+                new("Services/ProtectedPrincipalVerifyActions.cs", 1,
+                    $"VerifyLastEntry.Summary, the one place a stored Verify's line is built; it shows the stored text when the time cannot be read ({".agents/review/ui-verify-metadata-survey.md"}; {Plan} ledger B17)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoPage_BuildsTheLastVerifiedLineItself()
+    {
+        AssertNoCopy(
+            new Regex(@"Last verified\b"),
+            "the \"Last verified ...\" line of a stored Verify built by hand",
+            "VerifyLastEntry.Summary() (Services/ProtectedPrincipalVerifyActions.cs)",
+            homes: ["Services/ProtectedPrincipalVerifyActions.cs"],
+            allowed: []);
+    }
+
+    [Fact]
+    public void NoService_QuotesAnODataValueItself()
+    {
+        const string whole = "its caller percent-encodes the whole filter; moving it changes the request, and waits on the check on dev";
+
+        AssertNoCopy(
+            new Regex(@"\.Replace\(\s*""'""\s*,\s*""''""\s*\)"),
+            "a value quoted by doubling its apostrophes by hand",
+            "ODataLiteral.String(value) (Services/ODataLiteral.cs) for a value in an OData filter",
+            homes: ["Services/ODataLiteral.cs"],
+            allowed:
+            [
+                new("Components/Shared/RecipientAutocomplete.razor", 1, $"not OData: it builds an Exchange -Filter ({GraphLookupSurvey})"),
+                new("Services/CloudSignInService.cs", 1, $"{whole} ({GraphLookupSurvey} E6; {Plan} ledger B13)"),
+                new("Services/IntuneDeviceService.cs", 1,
+                    $"quote doubling only, in a URL path key that only a GUID reaches; listed as a weaker builder, unfixed ({GraphLookupSurvey} E3; {Plan} ledger B13)"),
+                new("Services/M365GroupManagementService.cs", 1, $"{whole} ({GraphLookupSurvey} E5; {Plan} ledger B13)"),
+                new("Services/RiskyUsersService.cs", 1, $"{whole} ({GraphLookupSurvey} E4; {Plan} ledger B13)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoReader_ReadsASecretIdSettingItself()
+    {
+        // A copy of the resolver is a read of such a setting followed by the parse; a read that only shows the stored
+        // text in a settings field parses nothing and is not one. An appsettings read is one by itself.
+        var read = new Regex(
+            @"(?:\b(?:GetValue|TryGetValue|GetValueOrDefault)\s*\((?:[^()]|\([^()]*\))*?(?:SecretId""|Secret\w*Key\b)[\s\S]{0,400}?\bint\.TryParse\s*\("
+            + @"|\[\s*""[^""\r\n]*SecretId""\s*\])");
+
+        AssertNoCopy(
+            read,
+            "a secret-ID setting read out of configuration and parsed by hand",
+            "ModuleConfigService.GetSecretId(moduleId, key) (Services/ModuleConfigService.cs), the one place a stored secret ID is read",
+            homes: ["Services/ModuleConfigService.cs"],
+            allowed:
+            [
+                new("Services/ProtectedPrincipalService.cs", 1,
+                    $"the appsettings fallback of the directory-read secret, kept beside the resolver, which answers the stored value only ({".agents/review/secret-id-readers-survey.md"} section C)"),
+            ]);
+    }
+
+    [Fact]
+    public void NoReader_WritesADeclaredDefaultBesideTheCatalog()
+    {
+        // What a scan can tie to a setting: the default's own text, when it is no ordinary number or switch, and a
+        // literal fallback on the line that names the setting. A fallback held in a constant elsewhere is not seen.
+        var declared = new ModuleCatalog().GetAll()
+            .SelectMany(m => m.ConfigFields.Select(f => (Module: m.Id, f.Key, f.DefaultValue)))
+            .Where(f => !string.IsNullOrWhiteSpace(f.DefaultValue))
+            .ToList();
+        var texts = declared
+            .Where(f => !int.TryParse(f.DefaultValue, out _) && !bool.TryParse(f.DefaultValue, out _))
+            .Select(f => f.DefaultValue)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.True(texts.Count > 0 && declared.Count > texts.Count, "the catalog declares no text default or no other default - this scan is stale");
+
+        var literal = @"(?:""[^""\r\n]*""|\d+|true|false)";
+        var keys = string.Join("|", declared.Select(f => Regex.Escape(f.Key)).Distinct(StringComparer.Ordinal));
+        var construct = new Regex(
+            "(?:" + string.Join("|", texts.Select(t => "\"" + Regex.Escape(t) + "\"")) + ")"
+            + @"|""(?:" + keys + @")""[^\r\n]*?(?:\?\?|\s:)\s*" + literal + @"\s*[;,)]");
+
+        AssertNoCopy(
+            construct,
+            "a setting's default written again beside the catalog (the default's own text, or a literal fallback on the line that names the setting)",
+            "ModuleCatalog.DefaultValue(moduleId, key), DefaultInt or DefaultBool (Modules/ModuleCatalog.cs), which read the default the module declares",
+            homes: ["Modules/ModuleCatalog.cs"],
+            allowed: []);
+    }
+
+    [Fact]
+    public void NoPage_DrawsTheResultBannerItself()
+    {
+        var banner = new Regex(
+            @"<div\s+class=""alert @\([^""\r\n]+\? ""alert-success"" : ""alert-danger""\) alert-dismissible"">\s*"
+            + @"@[\w.?!]+\s*"
+            + @"<button\s+type=""button""\s+class=""btn-close""\s+@onclick=""[^""\r\n]*""\s*>\s*</button>\s*"
+            + @"</div>");
+
+        AssertNoCopy(
+            banner,
+            "the dismissible success-or-failure banner drawn on the page",
+            "<ResultBanner Success=\"...\" Message=\"...\" OnDismiss=\"...\" /> (Components/Shared/ResultBanner.razor)",
+            homes: ["Components/Shared/ResultBanner.razor"],
+            allowed:
+            [
+                new("Components/Pages/MfaReset.razor", 1,
+                    $"the same element eight columns deeper, inside a row: the white space the page draws differs, so the bytes differ ({".agents/review/ui-banner-survey.md"} R1 sibling; {Plan} ledger B15)"),
+            ],
+            scope: InComponents);
+    }
+
+    [Fact]
+    public void NoCaller_ResolvesACloudUserForProtectionItself()
+    {
+        AssertNoCopy(
+            new Regex(@"\bResolveCloudUserAsync\s*\("),
+            "a cloud user resolved for the protection check by hand",
+            "ProtectedPrincipalServicing.ForCloudUserAsync(...) (Services/ProtectedPrincipalServicing.cs), the one protected-principal gate for a write to an Entra user",
+            homes: ["Services/ProtectedPrincipalService.cs", "Services/ProtectedPrincipalServicing.cs"],
+            allowed: []);
+    }
+}
