@@ -627,16 +627,20 @@ Use `ModuleCredentialService` for username/password/domain credentials:
 
 ```csharp
 public Task<(string username, string password, string domain)?>
-    GetCredentialsAsync(string moduleId, string purpose);
+    GetCredentialsAsync(string moduleId, string purpose, CancellationToken cancellationToken = default);
 ```
+
+`LookupCredentialsAsync` answers the same credentials with the reason when there
+are none (`ModuleCredentialFailure`: the config is unreadable, the Secret ID is not
+set, the secret was not returned).
 
 Example:
 
 ```csharp
-var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP authorize");
+var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP authorization");
 if (creds is null)
 {
-    return OperationResult.Fail("Module credentials are not configured or unavailable.");
+    return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };
 }
 ```
 
@@ -669,13 +673,18 @@ public sealed class GraphTokenClient
 {
     public bool IsConfigured { get; }
     public GraphTokenClient(string tenantId, string clientId, string clientSecret, HttpClient httpClient);
-    public Task<JsonDocument?> GetAsync(string endpoint);
-    public Task<JsonDocument?> PostAsync(string endpoint, object? body = null);
-    public Task<bool> PostNoContentAsync(string endpoint, object? body = null);
-    public Task<bool> PatchAsync(string endpoint, object body);
-    public Task<bool> DeleteAsync(string endpoint);
+    public Task<JsonDocument?> GetAsync(string endpoint, CancellationToken cancellationToken = default);
+    public Task<JsonDocument?> PostAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default);
+    public Task<bool> PostNoContentAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default);
+    public Task<bool> PatchAsync(string endpoint, object body, CancellationToken cancellationToken = default);
+    public Task<bool> DeleteAsync(string endpoint, CancellationToken cancellationToken = default);
 }
 ```
+
+Each has a `...WithStatusAsync` form (`GetWithStatusAsync`, `PostNoContentWithStatusAsync`,
+`PatchWithStatusAsync`, `DeleteWithStatusAsync`) that also returns the HTTP status. Use
+it wherever the result is reported to a user: the plain forms answer a failure and
+"no content" alike.
 
 Required construction pattern - the shared `GraphClientFactory`, never a copy of the secret read in the module:
 
@@ -688,9 +697,15 @@ private async Task<GraphTokenClient> GetGraphClientAsync() =>
     (await _graphClients.GetClientAsync("MyModule")).ClientOrThrow("My Module");
 ```
 
-`GetClientAsync` takes the module's own id and reads that module's `GraphDelineaSecretId`. It returns the client, or
+`GetClientAsync` takes the module's own id and reads that module's `GraphDelineaSecretId` through
+`ModuleConfigService.GetSecretId`. It returns the client, or
 no client and the reason (Secret ID not set, secret not returned, secret short of a field). `ClientOrThrow` turns the
-reason into the message the page shows; a service that reports a refusal another way reads `Client` and `Failure`.
+reason into the message the page shows; a service that reports a refusal another way reads `Client` (the reason is in
+`Failure`; the services that do this today read `Client` only and refuse in one sentence for every reason).
+
+Four existing services do not use the factory, each for a difference of its own: Cloud Password Reset keeps its client
+five minutes; the protected-principal Graph SID source reads another setting and keeps its client; the True Last Logon
+cloud half and Defender for Endpoint Devices build another client type. They are not a pattern for a new module.
 
 Rules:
 
@@ -709,7 +724,7 @@ Rules:
   token. Do not re-encode a continuation token before passing it: a re-escaped
   skiptoken is not the token the service issued.
 - OData filter values must be escaped and the final query string must be
-  URI-encoded.
+  URI-encoded. `ODataLiteral.String(value)` gives a value quoted and encoded.
 - Follow `@odata.nextLink` for list operations that can return more than one
   page. **These two rules used to contradict each other** -- a nextLink is
   absolute, so no module could obey both -- which is why
@@ -722,8 +737,8 @@ Any module that modifies a user, mailbox, group membership, identity state,
 access state, password, token/session state, or directory attribute must check
 protected principals before writing.
 
-**Two modules are named scoped exceptions, and they are near-opposites. Do not
-conflate them, and do not read a new module into either** -- both come from owner
+**Three modules are named scoped exceptions. Do not
+conflate them, and do not read a new module into any** -- all come from owner
 rulings recorded in `.agents/decisions.md` and carried by
 `docs/ProjectConstitution.md`, which is the authority:
 
@@ -736,8 +751,13 @@ rulings recorded in `.agents/decisions.md` and carried by
   the member check cost a runspace and an AD-module import per member. It is
   correspondingly absent from `ModuleConfig.razor`'s servicer opt-in set, because
   there is no gate for a servicer grant to override.
+- **Conference Rooms** runs no protected-principal check of any kind -- not on the
+  room mailbox it writes, not on the room-list group it adds a room to, not on any
+  member (2026-10-26 and 2026-11-03). Its writes stay bound to the room mailbox and
+  the room's AD account; that binding is not a protection check. It is absent from
+  the servicer opt-in set as well.
 
-A new module gets neither exemption by resemblance. If you believe yours should
+A new module gets no exemption by resemblance. If you believe yours should
 be exempt, that is an owner decision and a new `.agents/decisions.md` entry.
 
 Relevant types:
@@ -751,7 +771,10 @@ public sealed record ResolvedDirectoryPrincipal(
     string? PrimarySmtpAddress,
     string? DistinguishedName,
     string? ObjectGuid,
-    string? EntraObjectId);
+    string? EntraObjectId,
+    Guid? ExchangeGuid = null,
+    string? ObjectSid = null,
+    bool? ExistsOnPrem = null);
 
 public sealed record ProtectedPrincipalResult(
     bool IsProtected,
@@ -762,6 +785,14 @@ public sealed record ProtectedPrincipalResult(
 public Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target);
 ```
 
+A write to an Entra user goes through the one gate for it,
+`ProtectedPrincipalServicing.ForCloudUserAsync(protection, servicers, entraObjectId,
+userPrincipalName, actingUser, moduleId)`: it resolves the user, runs the check and
+answers a `CloudUserDecision` whose `Refusal` is `None` only when the write may
+proceed. Do not resolve the user and call `CheckAsync` by hand. A write to a mailbox
+takes the `ValidatedMailbox` the check returns and binds to it
+(`ExchangeServiceBase.BindValidatedMailbox` / `ReadValidatedMailbox`).
+
 Required pattern for identity writes:
 
 1. Resolve the user or object.
@@ -769,11 +800,19 @@ Required pattern for identity writes:
    Graph object ID.
 3. Check `ProtectedPrincipalService.CheckAsync`.
 4. If `CheckFailed`, stop and report a fail-closed error.
-5. If `IsProtected`, stop and audit the blocked attempt.
+5. If `IsProtected`, stop and audit the blocked attempt. The one exception: in a
+   module on the servicer list (`ModuleConfig.razor`), an operator who holds that
+   module's servicer grant proceeds, and the audit row carries the servicer note.
 6. Re-check authorization immediately before the write.
 7. Re-read the object by the bound immutable identity.
 8. Verify the immutable ID still matches.
 9. Apply the write.
+
+Step 6 is the Constitution's rule. The code differs in seven modules, where the
+re-check runs before the protection check of step 3: Blocked Senders, MFA Reset,
+AD Attribute Editor, Risky Users, Intune Devices, Mailbox Permissions and Calendar
+Permissions. Out of Office runs the steps in the order above. A new module follows
+the order above.
 
 Ambiguous lookup results must fail closed.
 
@@ -788,10 +827,19 @@ Important helpers:
 ```csharp
 protected Task<PermissionResult> RunAsync(
     Action<PowerShell, ConnectionErrorTracker> operation,
-    Func<(string message, string? detail)>? successFormatter = null);
+    Func<(string message, string? detail)>? successFormatter = null,
+    bool allowRetry = false,
+    CancellationToken cancellationToken = default);
 
 protected Task<T> RunPooledQueryAsync<T>(
-    Func<PowerShell, ConnectionErrorTracker, T> query);
+    Func<PowerShell, ConnectionErrorTracker, T> query,
+    bool allowRetry = false,
+    CancellationToken cancellationToken = default);
+
+protected Task<T> RunPooledReadAsync<T>(
+    Func<PowerShell, ConnectionErrorTracker, T> read,
+    CancellationToken cancellationToken,
+    bool allowRetry = false);
 
 protected static Collection<PSObject> Invoke(
     PowerShell ps,
@@ -804,8 +852,10 @@ protected static Collection<PSObject> InvokeOptional(
 
 Rules:
 
-- Use `RunPooledQueryAsync` for Exchange Online reads.
-- Use `RunAsync` for Exchange Online writes.
+- Use `RunPooledReadAsync` for an Exchange Online read that writes nothing; it may
+  be cancelled between its commands.
+- Use `RunAsync` for Exchange Online writes, or `RunPooledQueryAsync` for a call
+  that returns a value and may write.
 - Pass the `ConnectionErrorTracker` to `Invoke`/`InvokeOptional`.
 - Do not reintroduce thread-static connection-error tracking.
 - For on-prem operations, use the module's Delinea credential path.
@@ -817,11 +867,16 @@ Rules:
 AD modules should follow the explicit credential pattern already used by
 module-scoped AD services:
 
-- Import the `ActiveDirectory` module inside the PowerShell runspace.
-- Construct a `PSCredential` from the module's Delinea secret.
+- Take the runspace from `DirectorySessionPool.DefaultRunspace()`; do not build a
+  session state by hand.
+- Import the `ActiveDirectory` module into it with
+  `ActiveDirectoryModuleImport.Import(ps)`; do not add `Import-Module` by hand.
+- Build the `PSCredential` from the module's Delinea secret with
+  `VaultCredential.ToPSCredential(username, password, domain)`.
 - Pass `-Credential` to AD cmdlets.
 - Prefer `-Identity` for bound-object operations.
-- Escape LDAP filter values when a filter is required.
+- Escape LDAP filter values with `ProtectedPrincipalService.EscapeLdapFilter(value)`
+  when a filter is required.
 - Treat multiple matches as ambiguous and fail closed.
 
 AD write rules:
@@ -851,9 +906,21 @@ UI rules:
 - Use the captured ticket for execution and audit.
 - Do not execute against mutable form fields after a confirmation dialog.
 
-ServiceNow validation is not part of the default module contract, and a module
+ServiceNow validation is not part of the default module contract, and a page
 never calls ServiceNow itself. The gate asks the one registered `ITicketLookup`
 (today ServiceNow, which passes every ticket unless `ServiceNow:Enabled` is on).
+
+Existing modules that differ, none a pattern for a new module:
+
+- Comms-10k writes its own optional ticket `<input>`, bound to a property that locks
+  while a confirmation stands; its check is the gate's.
+- BitLocker Recovery and Cloud Password Reset check the ticket in their services
+  through `ITicketValidator`, which applies the gate's presence rule and then the
+  module's own `ValidateTickets` setting.
+- Account Lockout Remediation, Emergency Disable, the Message Trace report
+  download, Migration create and the Conference Rooms bulk job row check presence
+  only (`TicketGate.Problem` / `IsPresent`) in their services; the lookup is not
+  asked on those paths.
 
 UI labels should say `Ticket Number` unless ServiceNow validation is explicitly
 part of the request. Do not label the field `ServiceNow` just because tickets
@@ -890,8 +957,13 @@ public void LogLookupAction(
     string target,
     bool success,
     string? errorDetail = null,
-    string ticketNumber = "");
+    string ticketNumber = "",
+    Dictionary<string, object?>? extra = null);
 ```
+
+A refusal's row carries the step that refused and that nothing was attempted. Those
+two fields come from `SelfGrantRefusalRecord.RefusalExtra(step)`, passed as `extra`;
+do not write the `refusedAt` and `mutationAttempted` keys by hand.
 
 Audit rules:
 
@@ -939,7 +1011,12 @@ public sealed class OperationScope : IDisposable
 
 `OperationScope` only owns operation lifetime and completion. It does not have a
 `Step` method. Always call `_operationTrace.Step(...)` on the injected
-`OperationTraceService`.
+`OperationTraceService`. A scope disposed without `Complete` is recorded as failed.
+
+Opening a scope is for a module that wants a multi-step transcript. Few do today
+(Blocked Senders, Conference Rooms, the AD Attribute Editor undo, Account Lockout
+Remediation, Emergency Disable, Licensing Updates). Every other module's trace is
+the operation `AuditService` opens for each audit row it writes when none is open.
 
 Pattern:
 
@@ -978,7 +1055,7 @@ Trace rules:
 ## Notifications
 
 Notification is mandatory. The policy (when a module must notify, and whom) lives
-in one place: `docs/ProjectConstitution.md` §Auditing And Tracing → Notifications.
+in one place: `docs/ProjectConstitution.md` §Notifications.
 Read it before adding or changing notification behavior.
 
 Use the existing shared `Services/EmailService.cs` — inject it and call its
@@ -988,9 +1065,13 @@ sanitization stay in a single place.
 
 - Admin notification / security-read alert: `EmailService.SendAdminNotificationAsync(...)`.
   Use the `IReadOnlyDictionary<string,string> details` overload for arbitrary
-  module data.
-- Affected-user notification on a permission/access change:
-  `EmailService.SendUserNotificationAsync(...)`.
+  module data. The other overload takes a mailbox, an affected user and a
+  permission type; only Mailbox Permissions, Calendar Permissions and
+  `PermissionChangeNotifier` call it.
+- Affected-user notification on a mailbox permission change:
+  `EmailService.SendUserNotificationAsync(...)`. Other changes have their own
+  methods (`SendGroupMembershipUserNotificationAsync`,
+  `SendDeviceActionUserNotificationAsync`, `SendOofNotificationAsync`).
 
 If `EmailService` lacks a shape a new module needs, the module cannot ship that feature
 as written: an isolated module may use only what the host exposes today, and adding an
