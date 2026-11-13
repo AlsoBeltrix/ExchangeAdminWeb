@@ -1,0 +1,469 @@
+using System.Collections;
+using System.Management.Automation;
+using System.Text;
+using System.Text.Json;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// A CSV run of Mailbox Permissions and of Calendar Permissions handles each row as the same single change would be
+/// handled: the row's mailbox location is read, a mailbox that lives on-premises is written by the single on-premises
+/// write under the on-premises permission, and a location, a permission or a credential that cannot be had refuses
+/// that row alone.
+/// </summary>
+/// <remarks>
+/// Both services run for real against the harness's stand-in cmdlets (<see cref="ExchangeWriteHarness"/>): the Exchange
+/// Online connection is the pool's connect seam, and the on-premises session, its credential and its connect are this
+/// file's overrides. Nothing reaches Exchange, a directory, a vault or a mail relay. Send As on a directory-synced
+/// mailbox that lives on-premises - both sides, per row - is in <see cref="MailboxPermissionSendAsOnPremMailboxTests"/>.
+/// </remarks>
+public sealed class PermissionCsvRowsByLocationTests : IDisposable
+{
+    private const string CloudBox = "cloudbox@contoso.test";
+    private const string OtherCloudBox = "othercloudbox@contoso.test";
+    private const string OnPremBox = "onprembox@contoso.test";
+    private const string OtherOnPremBox = "otheronprembox@contoso.test";
+    private const string NowhereBox = "nowherebox@contoso.test";
+    private const string Trustee = "jdoe@contoso.test";
+    private const string Ip = "10.0.0.5";
+    private const string Ticket = "INC100";
+
+    private static readonly Guid CloudGuid = Guid.Parse("1a1a1a1a-1111-4222-8333-444444444444");
+    private static readonly Guid OtherCloudGuid = Guid.Parse("1b1b1b1b-1111-4222-8333-444444444444");
+    private static readonly Guid OnPremGuid = Guid.Parse("2a2a2a2a-1111-4222-8333-444444444444");
+    private static readonly Guid OtherOnPremGuid = Guid.Parse("2b2b2b2b-1111-4222-8333-444444444444");
+    private static readonly Guid NowhereGuid = Guid.Parse("3a3a3a3a-1111-4222-8333-444444444444");
+
+    private readonly ExchangeWriteHarness _h = new();
+    private readonly PermissionValidator _validator;
+    private readonly EmailService _email;
+    private readonly Rig _rig = new();
+
+    public PermissionCsvRowsByLocationTests()
+    {
+        _h.AddMailbox(CloudBox, CloudGuid);
+        _h.AddMailbox(OtherCloudBox, OtherCloudGuid);
+        _h.AddOnPremMailbox(OnPremBox, OnPremGuid);
+        _h.AddOnPremMailbox(OtherOnPremBox, OtherOnPremGuid);
+
+        var resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudGuid);
+        resolver.ResolveRecipientAsync(OtherCloudBox).Returns(
+            new ResolvedRecipient(OtherCloudBox, "ext-" + OtherCloudBox, "UserMailbox", ExistsOnPrem: false, ExchangeGuid: OtherCloudGuid));
+        // Exchange Online names a mailbox that lives on-premises as a mail user carrying the mailbox's GUID.
+        foreach (var (address, guid) in new[] { (OnPremBox, OnPremGuid), (OtherOnPremBox, OtherOnPremGuid), (NowhereBox, NowhereGuid) })
+        {
+            resolver.ResolveRecipientAsync(address).Returns(
+                new ResolvedRecipient(address, "ext-" + address, "MailUser", ExistsOnPrem: true, ExchangeGuid: guid, RecipientTypeDetails: "MailUser"));
+        }
+        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        _validator = _h.NothingProtectedValidator(resolver);
+        _email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _email.UserNotificationsEnabled.Returns(true);
+    }
+
+    public void Dispose() => _h.Dispose();
+
+    /// <summary>What a test sets of the on-premises side, and what the services did with it.</summary>
+    private sealed class Rig
+    {
+        /// <summary>The purposes the module's on-premises credential cannot be had for; every purpose when it holds "*".</summary>
+        public HashSet<string> NoCredentialFor { get; } = [];
+
+        /// <summary>The location read replaced, for a mailbox it answers for; null for one it leaves to the real read.</summary>
+        public Func<ValidatedMailbox?, Task<string>?>? Location { get; set; }
+
+        public bool ServerSet { get; set; } = true;
+        public int Connects;
+        public List<string> CredentialRequests { get; } = [];
+
+        public IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OnPremExchange:ServerUri"] = ServerSet ? "http://onprem.invalid/PowerShell" : "",
+        }).Build();
+
+        public (string username, string password, string domain)? Credentials(string purpose)
+        {
+            CredentialRequests.Add(purpose);
+            return NoCredentialFor.Contains("*") || NoCredentialFor.Contains(purpose) ? null : ("svc", "secret", "CONTOSO");
+        }
+    }
+
+    private sealed class MailboxService(ExchangeWriteHarness h, Rig rig, ExoConnectionPool? pool = null)
+        : MailboxPermissionService(pool ?? h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, rig.Config(), null!, h.Trace)
+    {
+        protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken) =>
+            Task.FromResult(rig.Credentials(purpose));
+
+        protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref rig.Connects);
+            h.DefineOnPremSession(ps);
+        }
+
+        public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
+            rig.Location?.Invoke(mailbox) ?? base.GetMailboxLocationAsync(mailbox, cancellationToken);
+    }
+
+    private sealed class CalendarService(ExchangeWriteHarness h, Rig rig, ExoConnectionPool? pool = null)
+        : CalendarPermissionService(pool ?? h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, rig.Config(), null!, h.Trace)
+    {
+        protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken) =>
+            Task.FromResult(rig.Credentials(purpose));
+
+        protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref rig.Connects);
+            h.DefineOnPremSession(ps);
+        }
+
+        public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
+            rig.Location?.Invoke(mailbox) ?? base.GetMailboxLocationAsync(mailbox, cancellationToken);
+    }
+
+    private static Task<bool> Held() => Task.FromResult(true);
+
+    private static Task<bool> NotHeld() => Task.FromResult(false);
+
+    /// <summary>One CSV run: Full Access rows for Mailbox Permissions, Reviewer rows for Calendar Permissions.</summary>
+    private Task<BulkOperationResult> Run(bool mailbox, bool grant, Func<Task<bool>>? onPremPermission, params string[] targets)
+    {
+        var csv = new StringBuilder(mailbox ? "Target,User,FullAccess,SendAs,AutoMapping\n" : "Target,User,AccessRight\n");
+        foreach (var target in targets)
+            csv.Append(mailbox ? $"{target},{Trustee},True,False,False\n" : $"{target},{Trustee},Reviewer\n");
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv.ToString()));
+
+        return mailbox
+            ? new MailboxService(_h, _rig).ProcessMailboxPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
+                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null), onPremPermission: onPremPermission,
+                reauthorizeOnPrem: () => Task.FromResult<string?>(null))
+            : new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
+                _email, Ip, Ticket, actingUser: _h.Operator, onPremPermission: onPremPermission);
+    }
+
+    /// <summary>The write command of the module and direction, as Exchange is sent it on either side.</summary>
+    private static string Write(bool mailbox, bool grant) => mailbox
+        ? (grant ? "Add-MailboxPermission" : "Remove-MailboxPermission")
+        : (grant ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission");
+
+    /// <summary>The script the single on-premises write of the module and direction sends through the on-premises session.</summary>
+    private static string OnPremWriteScript(bool mailbox, bool grant) => mailbox
+        ? (grant ? MailboxPermissionService.OnPremFullAccessGrantScript
+            : "param($Identity, $User) Remove-MailboxPermission -Identity $Identity -User $User -AccessRights FullAccess -Confirm:$false -ErrorAction Stop")
+        : (grant ? CalendarPermissionService.OnPremSetScript : CalendarPermissionService.OnPremRemoveScript);
+
+    /// <summary>The scripts the on-premises session ran that are not reads: the on-premises writes, in order.</summary>
+    private List<Hashtable> OnPremWrites() => _h.CallsTo("Invoke-Command")
+        .Where(call => !((string)call["Script"]!).Contains("Get-", StringComparison.Ordinal)).ToList();
+
+    private static string Action(bool mailbox, bool grant, bool onPrem = false) => mailbox
+        ? $"Bulk{(grant ? "Add" : "Remove")}_{(onPrem ? "OnPrem_" : "")}FullAccess"
+        : $"Bulk{(grant ? "Set" : "Remove")}Calendar{(onPrem ? "_OnPrem" : "")}";
+
+    private List<JsonElement> Rows(string action) => _h.AuditRows().Where(row => row.GetProperty("action").GetString() == action).ToList();
+
+    private List<string> PeopleTold() => _email.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name is "SendUserNotificationAsync" or "SendOwnerNotificationAsync"
+            or "SendUserDigestNotificationAsync" or "SendOwnerDigestNotificationAsync")
+        .SelectMany(call => call.GetArguments())
+        .SelectMany(argument => argument switch
+        {
+            string text => [text],
+            IEnumerable many => many.Cast<object?>().Select(item => item?.ToString() ?? ""),
+            _ => Array.Empty<string>(),
+        }).ToList();
+
+    public static TheoryData<bool, bool> EveryModuleAndDirection => new()
+    {
+        { true, true }, { true, false }, { false, true }, { false, false },
+    };
+
+    // ---- each row goes to the side its mailbox lives on --------------------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ARowForAMailboxThatLivesOnPremises_IsWrittenByTheSingleOnPremisesWrite_AndACloudRowInExchangeOnline_AsBefore(bool mailbox, bool grant)
+    {
+        var asked = 0;
+
+        var bulk = await Run(mailbox, grant, () => { asked++; return Held(); }, CloudBox, OnPremBox);
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(2, bulk.SuccessCount);
+        Assert.Equal(0, bulk.FailedCount);
+        Assert.Contains("(on-premises)", bulk.Entries[1].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("(on-premises)", bulk.Entries[0].Message, StringComparison.Ordinal);
+
+        // The on-premises row: the single on-premises write's own script, bound to the validated mailbox's GUID.
+        var onPrem = Assert.Single(OnPremWrites());
+        Assert.Equal(OnPremWriteScript(mailbox, grant), onPrem["Script"]);
+        var identity = ExchangeWriteHarness.Argument(onPrem, 0)!;
+        Assert.Contains(OnPremGuid.ToString("D"), identity, StringComparison.Ordinal);
+        Assert.Equal(Trustee, ExchangeWriteHarness.Argument(onPrem, 1));
+        if (mailbox && grant)
+            Assert.Equal("False", ExchangeWriteHarness.Argument(onPrem, 2)); // the row's auto-mapping choice, passed through
+
+        // One write on each side: the cloud row's in Exchange Online, the on-premises row's in the on-premises session.
+        var writes = _h.CallsTo(Write(mailbox, grant));
+        Assert.Equal(2, writes.Count);
+        Assert.Contains(CloudGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[0], "Identity")!.ToString(), StringComparison.Ordinal);
+        Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[1], "Identity")!.ToString(), StringComparison.Ordinal);
+
+        // The permission is asked for the on-premises row alone; the cloud row opens no on-premises session.
+        Assert.Equal(1, asked);
+        Assert.Equal(2, _rig.Connects); // the on-premises row's location read and its write
+
+        var cloudRow = Assert.Single(Rows(Action(mailbox, grant)));
+        Assert.Equal("Success", cloudRow.GetProperty("result").GetString());
+        Assert.Equal(CloudGuid.ToString("D"), cloudRow.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        var onPremRow = Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
+        Assert.Equal("Success", onPremRow.GetProperty("result").GetString());
+        Assert.Equal(OnPremBox, onPremRow.GetProperty("target").GetString());
+        Assert.Equal(OnPremGuid.ToString("D"), onPremRow.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(Ticket, onPremRow.GetProperty("ticket").GetString());
+
+        // Both rows' people are told, by the run's one mail per person.
+        var told = PeopleTold();
+        Assert.Contains(told, text => text.Contains(OnPremBox, StringComparison.Ordinal));
+        Assert.Contains(told, text => text.Contains(CloudBox, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOperatorWithoutTheOnPremisesPermission_HasThatRowRefused_InTheSingleChangesWords_AndTheOtherRowsStillRun(bool mailbox, bool grant)
+    {
+        var bulk = await Run(mailbox, grant, NotHeld, OnPremBox, CloudBox, OtherOnPremBox, OtherCloudBox);
+
+        Assert.Equal(["FAILED", "SUCCESS", "FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(4, bulk.TotalRows);
+        Assert.Equal(2, bulk.SuccessCount);
+        Assert.Equal(2, bulk.FailedCount);
+        Assert.Equal("Processed 4 rows: 2 succeeded, 2 failed", bulk.Summary);
+
+        var refusal = $"{OnPremBox} is an on-premises mailbox. Please escalate this ticket to the Exchange team. Nothing was written.";
+        Assert.Equal(refusal, ExchangeServiceBase.OnPremEscalation(OnPremBox));
+        Assert.Equal(refusal, bulk.Entries[0].Message);
+        Assert.Equal(ExchangeServiceBase.OnPremEscalation(OtherOnPremBox), bulk.Entries[2].Message);
+        Assert.Equal([$"{OnPremBox}/{Trustee}: {refusal}", $"{OtherOnPremBox}/{Trustee}: {ExchangeServiceBase.OnPremEscalation(OtherOnPremBox)}"], bulk.Errors);
+
+        // Nothing of the refused rows was sent to either side; the cloud rows were written.
+        Assert.Empty(OnPremWrites());
+        var writes = _h.CallsTo(Write(mailbox, grant));
+        Assert.Equal(2, writes.Count);
+        Assert.DoesNotContain(writes, call => ExchangeWriteHarness.Bound(call, "Identity")!.ToString()!.Contains(OnPremGuid.ToString("D"), StringComparison.Ordinal));
+
+        // Each refused row is recorded as the row's own change, failed, nothing attempted.
+        var rows = Rows(Action(mailbox, grant));
+        Assert.Equal(["Failed", "Success", "Failed", "Success"], rows.Select(row => row.GetProperty("result").GetString()));
+        Assert.Equal(refusal, rows[0].GetProperty("error").GetString());
+        Assert.Equal(ExchangeServiceBase.OnPremPermissionRefusalStep, rows[0].GetProperty("refusedAt").GetString());
+        Assert.False(rows[0].GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Rows(Action(mailbox, grant, onPrem: true)));
+
+        // The refused rows' people are told nothing.
+        Assert.DoesNotContain(PeopleTold(), text => text.Contains(OnPremBox, StringComparison.Ordinal) || text.Contains(OtherOnPremBox, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task AnOnPremisesPermissionThatCannotBeRead_RefusesTheRow_AndIsNeverTakenAsHeld(bool mailbox, bool grant, bool throws)
+    {
+        Func<Task<bool>>? permission = throws ? () => Task.FromException<bool>(new InvalidOperationException("the stand-in policy store is unreadable")) : null;
+
+        var bulk = await Run(mailbox, grant, permission, OnPremBox, CloudBox);
+
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal($"{OnPremBox} is an on-premises mailbox, and whether you may change on-premises mailboxes could not be checked. Nothing was written.",
+            bulk.Entries[0].Message);
+        Assert.Empty(OnPremWrites());
+        Assert.Single(_h.CallsTo(Write(mailbox, grant)));
+        Assert.Equal(1, bulk.FailedCount);
+    }
+
+    // ---- a location that cannot be read refuses the row; it is never taken for a cloud mailbox ------------------------
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ALocationThatCannotBeRead_RefusesThatRow_WithNothingWritten_AndIsNeverTakenForACloudMailbox(bool mailbox, bool grant)
+    {
+        // Exchange Online holds this mailbox: a row taken for a cloud mailbox would be written there.
+        _rig.Location = checkedMailbox => checkedMailbox!.ExchangeGuid == CloudGuid
+            ? Task.FromException<string>(new InvalidOperationException("Exchange Online could not be asked: the stand-in session timed out."))
+            : null;
+
+        var bulk = await Run(mailbox, grant, Held, CloudBox, OtherCloudBox);
+
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        var refusal = $"Could not determine mailbox location for {CloudBox}: Exchange Online could not be asked: the stand-in session timed out. Nothing was written.";
+        Assert.Equal(refusal, bulk.Entries[0].Message);
+        Assert.Equal(1, bulk.FailedCount);
+        Assert.Equal(1, bulk.SuccessCount);
+
+        // Only the second row was written, and nothing was asked of Exchange Online for the first after its check.
+        var write = Assert.Single(_h.CallsTo(Write(mailbox, grant)));
+        Assert.Contains(OtherCloudGuid.ToString("D"), ExchangeWriteHarness.Bound(write, "Identity")!.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => ExchangeWriteHarness.Bound(call, "Identity")?.ToString()?.Contains(CloudGuid.ToString("D"), StringComparison.Ordinal) == true);
+        Assert.Empty(OnPremWrites());
+
+        var rows = Rows(Action(mailbox, grant));
+        Assert.Equal(["Failed", "Success"], rows.Select(row => row.GetProperty("result").GetString()));
+        Assert.Equal(refusal, rows[0].GetProperty("error").GetString());
+        Assert.Equal(ExchangeServiceBase.LocationRefusalStep, rows[0].GetProperty("refusedAt").GetString());
+        Assert.False(rows[0].GetProperty("mutationAttempted").GetBoolean());
+        Assert.DoesNotContain(PeopleTold(), text => text == CloudBox || text.StartsWith(CloudBox + " ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineThatFailsTheLocationRead_RefusesTheRow_ThroughTheRealRead(bool mailbox)
+    {
+        _h.Failures["Get-Mailbox"] = "The stand-in could not read the mailbox.";
+
+        var bulk = await Run(mailbox, grant: true, Held, CloudBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Equal($"Could not determine mailbox location for {CloudBox}: Exchange Online could not be asked: The stand-in could not read the mailbox. Nothing was written.", entry.Message);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _rig.Connects); // on-premises is not asked about a mailbox Exchange Online did not answer for
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMailboxNeitherSideHolds_IsRefused_InTheSingleChangesWords(bool mailbox)
+    {
+        var bulk = await Run(mailbox, grant: true, Held, NowhereBox, CloudBox);
+
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal($"Could not determine mailbox location for {NowhereBox}. No cloud mailbox, on-prem mailbox, or on-prem remote mailbox was found. Nothing was written.",
+            bulk.Entries[0].Message);
+        Assert.Equal(["Get-Mailbox", "Get-RemoteMailbox"], _h.CallsTo("Invoke-Command").Select(call => ((string)call["Script"]!).Split(' ')[1]));
+        Assert.Empty(OnPremWrites());
+        Assert.Single(_h.CallsTo(Write(mailbox, grant: true)));
+    }
+
+    // ---- what the on-premises side needs and the run does not have ---------------------------------------------------
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task WithNoOnPremisesCredentialOrServer_EveryOnPremisesRowIsRefused_WithThePlainReason_AndTheCloudRowsAreUnaffected(bool mailbox, bool grant, bool credential)
+    {
+        if (credential)
+            _rig.NoCredentialFor.Add("*");
+        else
+            _rig.ServerSet = false;
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox, CloudBox, OtherOnPremBox);
+
+        Assert.Equal(["FAILED", "SUCCESS", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        var reason = credential
+            ? "the module's on-premises Exchange credentials could not be retrieved"
+            : "on-premises Exchange is not configured (OnPremExchange:ServerUri is not set)";
+        Assert.Equal($"Could not determine mailbox location for {OnPremBox}: on-premises Exchange could not be asked: {reason}. Nothing was written.", bulk.Entries[0].Message);
+        Assert.Equal($"Could not determine mailbox location for {OtherOnPremBox}: on-premises Exchange could not be asked: {reason}. Nothing was written.", bulk.Entries[2].Message);
+        Assert.Equal(0, _rig.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Single(_h.CallsTo(Write(mailbox, grant)));
+        Assert.Equal(2, bulk.FailedCount);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOnPremisesCredentialThatIsGoneByTheWrite_RefusesTheRow_AsTheSingleOnPremisesWriteDoes_WithNothingWritten(bool mailbox, bool grant)
+    {
+        _rig.NoCredentialFor.Add(mailbox ? "on-prem mailbox permission operation" : "on-prem calendar permission operation");
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox, CloudBox);
+
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal("Cannot connect to on-prem Exchange: credentials unavailable.", bulk.Entries[0].Message);
+        Assert.Empty(OnPremWrites());
+        Assert.Equal(1, _rig.Connects); // the location read's session; none for a write that has no credential
+        Assert.Single(_h.CallsTo(Write(mailbox, grant)));
+        var row = Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("Cannot connect to on-prem Exchange: credentials unavailable.", row.GetProperty("error").GetString());
+    }
+
+    // ---- a failed on-premises row fails the run's count, and the rows after it still run -----------------------------
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOnPremisesRowThatExchangeRefuses_IsAFailedRow_TheRunIsNotReportedClean_AndTheNextRowStillRuns(bool mailbox, bool grant)
+    {
+        // The stand-in refuses the write for every mailbox, on either side: the on-premises row fails where it is written.
+        _rig.Location = checkedMailbox => checkedMailbox!.ExchangeGuid == OnPremGuid ? null : Task.FromResult("Unknown");
+        _h.Failures[Write(mailbox, grant)] = "Access is denied for the stand-in.";
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox, CloudBox);
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(0, bulk.SuccessCount);
+        Assert.Equal(2, bulk.FailedCount);
+        Assert.Contains("Access is denied for the stand-in", bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Contains("(on-premises)", bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Single(OnPremWrites());
+        var row = Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Contains("Access is denied for the stand-in", row.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Empty(PeopleTold());
+
+        // The row after it ran: it was looked at, and refused for its own reason.
+        Assert.Equal(ExchangeServiceBase.LocationUnknown(CloudBox), bulk.Entries[1].Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesRowWhoseSessionBreaksOnceSent_IsRecordedAsUndetermined_NeverAsApplied(bool mailbox)
+    {
+        _h.OnPremTransportFailures[Write(mailbox, grant: true)] = "The stand-in session was lost.";
+
+        var bulk = await Run(mailbox, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Equal(0, bulk.SuccessCount);
+        Assert.Contains("could not be confirmed", entry.Message, StringComparison.Ordinal);
+        var row = Assert.Single(Rows(Action(mailbox, grant: true, onPrem: true)));
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Empty(PeopleTold());
+    }
+
+    // ---- the pages hand the run what an on-premises row needs, and say the single change's words -----------------------
+
+    [Theory]
+    [InlineData("MailboxPermissions.razor", "MailboxPermissionsOnPrem", ", bulkAuthState.User, ReauthorizeAsync, HoldsOnPremPermissionAsync, ReauthorizeOnPremAsync);")]
+    [InlineData("CalendarPermissions.razor", "CalendarPermissionsOnPrem", ", bulkAuthState.User, HoldsOnPremPermissionAsync);")]
+    public void ThePage_HandsTheRunItsOwnOnPremisesPermission_AndRefusesASingleChangeInTheWordsARowIsRefusedIn(string file, string policy, string handed)
+    {
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file));
+
+        var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
+        bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
+        Assert.Contains(handed, bulk, StringComparison.Ordinal);
+
+        var holds = page[page.IndexOf("private async Task<bool> HoldsOnPremPermissionAsync()", StringComparison.Ordinal)..];
+        holds = holds[..holds.IndexOf(";", StringComparison.Ordinal)];
+        Assert.Contains("AuthorizationService.AuthorizeAsync(", holds, StringComparison.Ordinal);
+        Assert.Contains("(await AuthStateProvider.GetAuthenticationStateAsync()).User", holds, StringComparison.Ordinal);
+        Assert.Contains($"\"{policy}\")).Succeeded", holds, StringComparison.Ordinal);
+
+        // The single change's two refusals are the sentences a CSV row is refused with.
+        Assert.Contains("$\"" + ExchangeServiceBase.OnPremEscalation("{target}") + "\"", page, StringComparison.Ordinal);
+        Assert.Contains("$\"" + ExchangeServiceBase.LocationUnknown("{target}") + "\"", page, StringComparison.Ordinal);
+    }
+}

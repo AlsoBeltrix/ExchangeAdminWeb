@@ -1361,31 +1361,225 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(recipientGuid, both.ExchangeRecipient);
     }
 
-    // ---- the CSV loop does not take the on-premises path ------------------------------------------------------------------
+    // ---- a CSV row for a mailbox that lives on-premises takes the single on-premises change's path ------------------------
+
+    private const string SyncedGrantee = "syncedgrantee@contoso.test";
+    private const string CsvCloudBox = "csvcloudbox@contoso.test";
+    private static readonly Guid SyncedGranteeGuid = Guid.Parse("5c5c5c5c-1111-4222-8333-444444444444");
+    private static readonly Guid CsvCloudBoxGuid = Guid.Parse("6d6d6d6d-1111-4222-8333-444444444444");
+
+    /// <summary>
+    /// The stand-in world of a CSV run over an on-premises mailbox: on-premises Exchange holds the mailbox and its
+    /// account, Exchange Online the mail user that stands for it and a synced grantee, and - for a second row - a cloud
+    /// mailbox. Returns the validator and the Send As entries the two sides are written with.
+    /// </summary>
+    private async Task<(PermissionValidator Validator, string ExoEntry, string OnPremEntry)> CsvWorld()
+    {
+        var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        _h.AddOnPremMailbox(OnPremBox, OnPremBoxGuid);
+        _h.Mailboxes[OnPremBoxCloudObject.ToString("D")] = new Hashtable
+        {
+            ["PrimarySmtpAddress"] = OnPremBox,
+            ["Guid"] = OnPremBoxCloudObject,
+            ["ExchangeGuid"] = OnPremBoxGuid,
+            ["RecipientTypeDetails"] = "MailUser",
+            ["Identity"] = "OBJ:" + OnPremBox,
+        };
+
+        var grantee = _h.Forest.AddUser("syncedgrantee", upn: SyncedGrantee, mail: SyncedGrantee, proxies: [$"SMTP:{SyncedGrantee}"]);
+        _h.GraphSids["ext-" + SyncedGrantee] = grantee.Sid;
+        _h.AddRecipient(SyncedGrantee, SyncedGranteeGuid);
+        resolver.ResolveRecipientAsync(SyncedGrantee).Returns(
+            new ResolvedRecipient(SyncedGrantee, "ext-" + SyncedGrantee, "UserMailbox", ExistsOnPrem: true, RecipientGuid: SyncedGranteeGuid));
+
+        _h.AddMailbox(CsvCloudBox, CsvCloudBoxGuid);
+        resolver.ResolveRecipientAsync(CsvCloudBox).Returns(
+            new ResolvedRecipient(CsvCloudBox, "ext-" + CsvCloudBox, "UserMailbox", ExistsOnPrem: false, ExchangeGuid: CsvCloudBoxGuid));
+
+        var mailboxAccount = (await validator.ValidateTargetMailboxAsync(OnPremBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!;
+        var onPremIdentity = _h.AddOnPremAccount(mailboxAccount);
+        var granteeAccount = (await validator.BindGranteeOnBothSidesAsync(SyncedGrantee)).DirectoryObjectGuid!;
+        Assert.Equal(grantee.Guid, Guid.Parse(granteeAccount));
+        _h.Calls.Clear();
+        return (validator, $"EXO|{OnPremBoxCloudObject:D}|{SyncedGranteeGuid:D}", $"AD|{onPremIdentity}|{granteeAccount}");
+    }
+
+    private static MemoryStream MailboxCsv(params string[] rows) =>
+        new(System.Text.Encoding.UTF8.GetBytes("Target,User,FullAccess,SendAs,AutoMapping\n" + string.Join("\n", rows) + "\n"));
+
+    private Task<BulkOperationResult> RunCsv(Service service, PermissionValidator validator, EmailService email, bool isAdd, MemoryStream csv,
+        Func<Task<bool>>? onPremPermission, Func<Task<string?>>? reauthorizeOnPrem) =>
+        service.ProcessMailboxPermissionsCsvAsync(csv, isAdd, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100",
+            actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null), onPremPermission: onPremPermission, reauthorizeOnPrem: reauthorizeOnPrem);
+
+    /// <summary>The scripts the on-premises session ran that are not the location read's.</summary>
+    private List<string> OnPremScripts() => _h.CallsTo("Invoke-Command").Select(call => (string)call["Script"]!)
+        .Where(script => !script.Contains("Select-Object -First 1 Identity", StringComparison.Ordinal)).ToList();
+
+    private List<System.Text.Json.JsonElement> RowsOf(string action) =>
+        _h.AuditRows().Where(row => row.GetProperty("action").GetString() == action).ToList();
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ACsvRowNamingAMailboxThatLivesOnPremises_IsNotWritten_OnEitherSide(bool isAdd)
+    public async Task ACsvRowNamingAMailboxThatLivesOnPremises_IsWrittenAndReadBackOnBothSides_AsTheSingleOnPremisesChangeIs(bool isAdd)
     {
-        const string grantee = "cloudgrantee@contoso.test";
-        var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
-        var granteeGuid = Guid.NewGuid();
-        _h.AddRecipient(grantee, granteeGuid);
-        resolver.ResolveRecipientAsync(grantee).Returns(
-            new ResolvedRecipient(grantee, "ext-" + grantee, "UserMailbox", ExistsOnPrem: false, RecipientGuid: granteeGuid));
+        var (validator, exoEntry, onPremEntry) = await CsvWorld();
+        if (!isAdd)
+        {
+            _h.SendAsEntries[exoEntry] = true;
+            _h.SendAsEntries[onPremEntry] = true;
+        }
+        var email = Mail();
+        var service = new Service(_h);
+        var (gateAsked, recheckAsked) = (0, 0);
+
+        var bulk = await RunCsv(service, validator, email, isAdd, MailboxCsv($"{OnPremBox},{SyncedGrantee},True,True,False"),
+            () => { gateAsked++; return Task.FromResult(true); }, () => { recheckAsked++; return Task.FromResult<string?>(null); });
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.True(entry.Status == "SUCCESS", entry.Message);
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Equal(0, bulk.FailedCount);
+        Assert.Contains("(on-premises)", entry.Message, StringComparison.Ordinal);
+        Assert.Contains($"Send As - on-premises: {(isAdd ? "granted" : "removed")} and confirmed; Exchange Online: {(isAdd ? "granted" : "removed")} and confirmed.", entry.Message, StringComparison.Ordinal);
+
+        // The single on-premises change's own commands: Full Access with the row's auto-mapping choice, Send As on the
+        // account by objectGUID and read back; then Exchange Online, on the recipient that stands for the mailbox.
+        var scripts = OnPremScripts();
+        if (isAdd)
+        {
+            Assert.Equal([MailboxPermissionService.OnPremFullAccessGrantScript, MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript], scripts);
+            var fullAccess = Assert.Single(_h.CallsTo("Invoke-Command"), call => (string)call["Script"]! == MailboxPermissionService.OnPremFullAccessGrantScript);
+            Assert.Equal(OnPremBoxGuid.ToString("D"), ExchangeWriteHarness.Argument(fullAccess, 0));
+            Assert.Equal("False", ExchangeWriteHarness.Argument(fullAccess, 2));
+        }
+        else
+        {
+            Assert.Equal(4, scripts.Count);
+            Assert.Equal([MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsRevokeScript, MailboxPermissionService.OnPremSendAsReadScript], scripts.Skip(1));
+        }
+        var cloudWrite = Assert.Single(_h.CallsTo(Write(isAdd, cloud: true)));
+        Assert.Equal(OnPremBoxCloudObject.ToString("D"), ExchangeWriteHarness.Bound(cloudWrite, "Identity")?.ToString());
+        Assert.Equal(SyncedGranteeGuid.ToString("D"), ExchangeWriteHarness.Bound(cloudWrite, "Trustee")?.ToString());
+        Assert.Equal(isAdd, _h.SendAsEntries.ContainsKey(exoEntry));
+        Assert.Equal(isAdd, _h.SendAsEntries.ContainsKey(onPremEntry));
+
+        // The on-premises permission is asked for the row before it is written, and both permissions before the Exchange Online side.
+        Assert.Equal(1, gateAsked);
+        Assert.True(recheckAsked >= 1);
+
+        // One row per right and, for Send As, per side - each with its own result.
+        var verb = isAdd ? "Add" : "Remove";
+        Assert.Equal("Success", Assert.Single(RowsOf($"Bulk{verb}_OnPrem_FullAccess")).GetProperty("result").GetString());
+        var onPremSide = Assert.Single(RowsOf($"Bulk{verb}_OnPrem_SendAs"));
+        Assert.Equal("Success", onPremSide.GetProperty("result").GetString());
+        Assert.Equal(SendAsSide.OnPremises, onPremSide.GetProperty(MailboxPermissionService.SendAsSideAuditKey).GetString());
+        Assert.Equal("Confirmed", onPremSide.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        var cloudSide = Assert.Single(RowsOf($"Bulk{verb}_SendAs"));
+        Assert.Equal("Success", cloudSide.GetProperty("result").GetString());
+        Assert.Equal(SendAsSide.ExchangeOnline, cloudSide.GetProperty(MailboxPermissionService.SendAsSideAuditKey).GetString());
+        Assert.Equal(OnPremBoxCloudObject.ToString("D"), cloudSide.GetProperty(MailboxPermissionService.RecipientAuditKey).GetString());
+        Assert.Empty(RowsOf($"Bulk{verb}_FullAccess+SendAs"));
+
+        // A whole row sends none of the half-applied mails; its people get the run's ordinary mail.
+        Assert.Empty(Sent(email));
+        Assert.Contains(email.ReceivedCalls(), call => call.GetMethodInfo().Name is "SendUserNotificationAsync" or "SendUserDigestNotificationAsync");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACsvRowWhoseExchangeOnlineHalfFails_IsAFailedRow_NamingTheSideMissing_WithItsOwnMails_AndTheNextRowStillRuns(bool isAdd)
+    {
+        var (validator, exoEntry, onPremEntry) = await CsvWorld();
+        if (!isAdd)
+        {
+            _h.SendAsEntries[exoEntry] = true;
+            _h.SendAsEntries[onPremEntry] = true;
+        }
+        _h.Failures[Write(isAdd, cloud: true)] = "Access is denied for the stand-in.";
+        var email = Mail();
+
+        var bulk = await RunCsv(new Service(_h), validator, email, isAdd,
+            MailboxCsv($"{OnPremBox},{SyncedGrantee},False,True,False", $"{CsvCloudBox},{SyncedGrantee},True,False,False"),
+            () => Task.FromResult(true), () => Task.FromResult<string?>(null));
+
+        // The half-applied row is a failed row and the run is not clean; the row after it still ran.
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Equal(1, bulk.FailedCount);
+        Assert.Equal("Processed 2 rows: 1 succeeded, 1 failed", bulk.Summary);
+        var said = $"Send As was {(isAdd ? "granted" : "removed")} on-premises but NOT in Exchange Online";
+        Assert.Contains(said, bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Contains(said, Assert.Single(bulk.Errors), StringComparison.Ordinal);
+        Assert.StartsWith($"{OnPremBox}/{SyncedGrantee}: ", bulk.Errors[0], StringComparison.Ordinal);
+        Assert.Equal(isAdd, _h.SendAsEntries.ContainsKey(onPremEntry)); // the on-premises half was written and left in place
+        Assert.Equal(!isAdd, _h.SendAsEntries.ContainsKey(exoEntry));
+
+        // Each side has its own row, with its own result.
+        var verb = isAdd ? "Add" : "Remove";
+        var onPremSide = Assert.Single(RowsOf($"Bulk{verb}_OnPrem_SendAs"));
+        Assert.Equal("Success", onPremSide.GetProperty("result").GetString());
+        Assert.Equal("Confirmed", onPremSide.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        var cloudSide = Assert.Single(RowsOf($"Bulk{verb}_SendAs"));
+        Assert.Equal("Failed", cloudSide.GetProperty("result").GetString());
+        Assert.Equal("Failed", cloudSide.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.Contains("Access is denied for the stand-in", cloudSide.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Success", Assert.Single(RowsOf($"Bulk{verb}_FullAccess")).GetProperty("result").GetString());
+
+        // The row's own mails: the administrators' follow-up, and its grantee and owner told which senders it works for.
+        Assert.Equal(HalfAppliedMails.Order(), Sent(email).Order());
+        Assert.Equal(OnPremBox, FollowUp(email)[2]);
+        Assert.Equal(SyncedGrantee, FollowUp(email)[3]);
+
+        // The ordinary mails go for the second row alone.
+        var told = email.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name is "SendUserNotificationAsync" or "SendOwnerNotificationAsync"
+                or "SendUserDigestNotificationAsync" or "SendOwnerDigestNotificationAsync")
+            .SelectMany(call => call.GetArguments()).OfType<string>().ToList();
+        Assert.Contains(CsvCloudBox, told);
+        Assert.DoesNotContain(OnPremBox, told);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACsvRowForAnOnPremisesMailbox_FromAnOperatorWithoutTheOnPremisesPermission_IsRefused_AndNothingIsWrittenOnEitherSide(bool isAdd)
+    {
+        var (validator, _, _) = await CsvWorld();
+        var email = Mail();
         var service = new Service(_h);
 
-        var bulk = await service.ProcessMailboxPermissionsCsvAsync(
-            new MemoryStream(System.Text.Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{OnPremBox},{grantee},False,True,False\n")),
-            isAdd, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+        var bulk = await RunCsv(service, validator, email, isAdd, MailboxCsv($"{OnPremBox},{SyncedGrantee},True,True,False"),
+            () => Task.FromResult(false), () => Task.FromResult<string?>(null));
 
-        Assert.Equal("FAILED", Assert.Single(bulk.Entries).Status);
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Equal($"{OnPremBox} is an on-premises mailbox. Please escalate this ticket to the Exchange team. Nothing was written.", entry.Message);
         Assert.Equal(0, bulk.SuccessCount);
         Assert.Empty(_h.Writes);
-        Assert.Empty(_h.CallsTo("Invoke-Command"));
-        Assert.Equal(0, service.Connects);
+        Assert.Empty(OnPremScripts());
+        Assert.Empty(SentToExchangeOnline());
+        Assert.Equal(1, service.Connects); // the location read's session alone
+        Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name.StartsWith("Send", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ACsvRunGivenNoReCheckForTheExchangeOnlineSide_RefusesASyncedSendAsRowOnAnOnPremisesMailbox_BeforeAnythingIsWritten()
+    {
+        var (validator, _, _) = await CsvWorld();
+
+        var bulk = await RunCsv(new Service(_h), validator, Mail(), isAdd: true, MailboxCsv($"{OnPremBox},{SyncedGrantee},False,True,False"),
+            () => Task.FromResult(true), reauthorizeOnPrem: null);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Equal(MailboxPermissionService.SendAsOnPremHalfNotPrepared(OnPremBox, livesOnPrem: true), entry.Message);
+        Assert.Empty(_h.Writes);
+        Assert.Empty(OnPremScripts());
+        var row = Assert.Single(RowsOf("BulkAdd_OnPrem_SendAs"));
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
     }
 
     // ---- the page hands the service what the Exchange Online half needs --------------------------------------------------
