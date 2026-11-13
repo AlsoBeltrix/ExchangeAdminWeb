@@ -5,6 +5,38 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-13 - Owner ruling: open decisions are triaged by "the correct thing, regardless of time or effort"
+
+Owner, asked about the open decisions list: "first, let's triage this way: do the correct thing, regardless of time
+or effort. then give me what's still open". Applied by the supervisor to `.agents/state.md` section 3 as it stood
+at 71f5ede5 (numbers are that list's). Where one option is the correct one and the other only cheaper, the correct
+one is taken and is a go; each still gets its plan and the usual gates, and a real choice found while planning goes
+back to the owner. The sorting is the supervisor's reading of the ruling, not the owner's word item by item; he may
+overturn any line.
+
+Taken as go:
+- 1: phase 4 goes ahead. The Constitution mismatches (D1 re-authorization immediately before the write; D6 Out of
+  Office admin mail when its write throws) are fixed first, module by module; then one order, one action name for
+  a check that throws before the write (D5), one trace scope (D8); then the runner.
+- 2: hybrid slices 2 to 8. 3: the Stryker trial and, if it runs, the set-up.
+- 4: one audit convention for refusals and results, the rule in `.agents/review/refusal-rows-survey.md`; the ten
+  hand-built rows move to it.
+- 5: one admin-mail shape: subject `[Admin]`, heading the action name, for the seven permission-mail callers; the
+  old overload is deleted and its tripwire added.
+- 6: the four Graph modules name the cause of unavailable credentials.
+- 8, A25 only: `PermissionValidator.IsUserExcludedAsync` exists for tests; the tests are re-driven through the
+  public path and it is removed. A43 and A45 stay (a guard reads the one; the other is a reachable address).
+- 13: the verified-settings table reads its separator from the catalog.
+- 14: the three guidance changes of plan row 5.5.
+- 15: `deploy.ps1` takes a binaries backup before the mirror so a failed dev mirror rolls back.
+- 16: an unreadable IIS application list keeps refusing. 20: catalog searches outside the protection checks get a
+  SearchBase. 23: the leave prompt's untrue sentence is corrected.
+
+Closed with no change: 9 (the five 3.1 assumptions stand); 12 (a component for a one-line banner is not more
+correct); 18 (the 2026-09-25 decision stands: exactly Synced).
+
+Still the owner's (correctness does not pick): 7, 10, 11, 17, 19, 21, 22, 24, 25, 26.
+
 ### 2026-11-12 - Owner ruling: no further effort on old-vault / Platform coexistence
 
 Owner: "we don't need to spend too many cycles on secret coexistence. if the platform works, we can drop on-prem."
