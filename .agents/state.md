@@ -117,6 +117,15 @@ replaced - supervisor wording, owner said "one rule"); 11 = any case, trimmed, o
 deploy, which happens only when all code is complete and reviewed clean. 7 checked by the supervisor: both deployed
 `appsettings.json` files still carry seven of the eight legacy keys (not `ProtectedPrincipalDirectoryReadSecretId`),
 so the fallbacks are removed only after the config database is shown to hold each value.
+Owner answers 2026-11-13 (second round): 19 = confirmed ("fine"); 21 = no; 25 = the stash was an old agent's, deleted
+on his word (0d8fd7a2); Blockers "unsettled": keep mde-9 as built; finish `docs/MessageTracePermissionSplit-Plan.md`;
+the other three are bookkeeping the supervisor settles under the correct-thing rule (the 2026-10-01 no-deploy line
+recorded as lapsed; the 2026-07-31 rationale re-examined against Invariant 7 and repaired if it does not hold; the
+aud-a26l dev check carried on the end dev check list). 22 = supervisor adds one dev install with `-NarrowPublishAcl`
+to the end dev check list, default flipped only if the app runs clean. Still awaiting the owner: 17 (stalled reads;
+he asked whether a failed read retries another domain controller - being read from the code) and 10 (he asked where
+a zone matters; proposed rule: a typed clock time that becomes a write uses the operator's browser zone and refuses
+when unknown, which changes Migration scheduling from the server's zone; display-only falls back to UTC, labelled).
 
 1. Phase 4 order. The modules do not share one order of checks (`.agents/review/operation-flow-survey.md`): D1
    re-authorization before or after the protection check (the Constitution and developer guide say after); D5 a
