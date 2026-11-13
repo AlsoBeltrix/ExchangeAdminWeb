@@ -208,6 +208,14 @@ row 3.1 (2026-11-11). The rest are recorded only in the archived entries of 2026
 
 ### 5. Unfixed FINDINGS recorded in state entries
 
+- Session re-check and domain controllers (read 2026-11-13 by a survey agent, key lines spot-checked by the
+  supervisor): `OperatorMembershipDirectory` passes the domain's DNS name as `-Server` and lets Windows pick the
+  controller; a failed read is not retried in the same check and nothing asks for a different controller; the
+  route lookups (`Get-ADRootDSE`, `Get-ADObject` in `SectionAccessGroupDirectory`) use the non-cancellable call, so
+  a hung one outlives the 60 s timeout and holds one of the four lookup slots. Proposed to the owner: retry a failed
+  read against another controller before it counts; make the route lookups cancellable; keep the counting rule
+  (decision 17). Not approved yet.
+
 - Conference Rooms: a stored blank mail tip reads as blank though the field help says blank uses the built-in
   text (ledger B11; `.agents/review/config-defaults-survey.md`). `unverified` at the tip.
 - Blocked Senders writes the `Reauthorized` trace step at the write though the re-check ran earlier, and never
