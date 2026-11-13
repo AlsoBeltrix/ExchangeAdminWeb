@@ -1103,7 +1103,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var page = Page();
         var onPrem = page[page.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)..];
 
-        var bind = onPrem.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))", StringComparison.Ordinal);
+        var bind = onPrem.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))", StringComparison.Ordinal);
         var write = onPrem.IndexOf("await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap)", StringComparison.Ordinal);
         Assert.True(bind > 0 && write > bind, "both objects of the mailbox and the grantee are bound before the grant is written");
         Assert.Contains("sendAs && onPremValidation.Mailbox?.Synced == true", onPrem, StringComparison.Ordinal);

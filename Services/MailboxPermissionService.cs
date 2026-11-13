@@ -329,7 +329,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// Why a Send As may not start, or null when it may: the mailbox's sync state must be known, and a synced mailbox must
     /// carry the objectGUID of its on-premises account and be handed what its other side needs - for a mailbox that lives
     /// on-premises, the recipient that stands for it in Exchange Online as well. Never a guess, and asked before anything
-    /// is written. A mailbox Exchange Online reports as not synced needs none of it.
+    /// is written. A mailbox Exchange Online reports as not synced needs none of it. Nor does a mailbox that lives
+    /// on-premises need anything of Exchange Online for a grantee Exchange Online answered it does not hold
+    /// (<see cref="OnPremGrantee.NotInExchangeOnline"/>): no entry there could name them, so only on-premises is written.
     /// </summary>
     internal static string? SendAsRefusal(string target, ValidatedMailbox mailbox, string user, SendAsOnPrem? onPrem, bool livesOnPrem = false) => mailbox.Synced switch
     {
@@ -337,6 +339,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         false => null,
         true when onPrem is null => SendAsOnPremHalfNotPrepared(target, livesOnPrem),
         true when MailboxAccount(mailbox, onPrem) is null => SendAsNoDirectoryObject(target, onPrem.MailboxAccount?.Problem, livesOnPrem),
+        true when livesOnPrem && GranteeOnPremOnly(onPrem) => null,
         true when livesOnPrem && onPrem.MailboxAccount?.ExchangeRecipient is null => SendAsNoCloudObject(target, onPrem.MailboxAccount?.Problem),
         true when !onPrem.Grantee.CloudOnly && string.IsNullOrWhiteSpace(onPrem.Grantee.DirectoryObjectGuid) =>
             SendAsGranteeNotBound(target, onPrem.Grantee.Problem ?? $"the on-premises account of '{user}' could not be identified", livesOnPrem),
@@ -1426,6 +1429,18 @@ public class MailboxPermissionService : ExchangeServiceBase
     private sealed record ExchangeOnlineHalf(Guid Mailbox, Guid Grantee);
 
     /// <summary>
+    /// Whether the grantee was bound to an on-premises account and Exchange Online answered that it holds no recipient
+    /// for them: the Exchange Online side of their right is not needed. Only the binding's own determinate answer says
+    /// so - a grantee Exchange Online could not be asked about is unbound, and refused.
+    /// </summary>
+    private static bool GranteeOnPremOnly(SendAsOnPrem sides) =>
+        sides.Grantee.NotInExchangeOnline && !string.IsNullOrWhiteSpace(sides.Grantee.DirectoryObjectGuid);
+
+    /// <summary>The Exchange Online side of a grantee Exchange Online does not hold: no entry there could name them.</summary>
+    private static SendAsSide ExchangeOnlineNotNeeded(string user) => new(SendAsSide.ExchangeOnline, SendAsSideState.NotNeeded,
+        $"{user} does not exist in Exchange Online, so nothing can send as this mailbox from there on their behalf");
+
+    /// <summary>
     /// Both recipients of the Exchange Online half read back in Exchange Online before the first write: null when each
     /// answers as the one the change was checked for, otherwise the refusal - and nothing is written on either side. A
     /// connection the pool cannot give leaves as its own throw, which the caller's mark reads as a write never sent.
@@ -1525,14 +1540,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// looked at here - a change whose first write was sent runs on.
     /// </remarks>
     private async Task<PermissionResult> WithExchangeOnlineSendAsAsync(bool grant, string targetMailbox, string user, ValidatedMailbox mailbox,
-        List<RightOutcome> outcomes, SendAsOnPrem sides, ExchangeOnlineHalf half, SendAsSide onPremSide)
+        List<RightOutcome> outcomes, SendAsOnPrem sides, ExchangeOnlineHalf? half, SendAsSide onPremSide)
     {
-        var cloudSide = onPremSide.Settled
-            ? await ExchangeOnlineSendAsAsync(grant, targetMailbox, user, mailbox, half, sides.Reauthorize)
+        // No Exchange Online half: the grantee does not exist there, so that side is not needed whatever became of the
+        // on-premises one, and Exchange Online is not called.
+        var cloudSide = half is null ? ExchangeOnlineNotNeeded(user)
+            : onPremSide.Settled ? await ExchangeOnlineSendAsAsync(grant, targetMailbox, user, mailbox, half, sides.Reauthorize)
             : NotAttemptedAfter(onPremSide, SendAsSide.ExchangeOnline);
 
         _operationTrace?.Step(grant ? "SendAsGrantExchangeOnline" : "SendAsRevokeExchangeOnline", cloudSide.Settled ? "Success" : "Warning",
-            backend: "ExchangeOnline", command: grant ? "Add-RecipientPermission" : "Remove-RecipientPermission", target: half.Mailbox.ToString("D"),
+            backend: "ExchangeOnline", command: grant ? "Add-RecipientPermission" : "Remove-RecipientPermission", target: half?.Mailbox.ToString("D") ?? mailbox.Identity,
             details: new Dictionary<string, object?> { ["state"] = cloudSide.State.ToString() });
 
         outcomes.Add(onPremSide.Settled ? SecondSideOutcome(grant, user, onPremSide, cloudSide) : FirstSideOutcome(onPremSide, cloudSide));
@@ -1548,12 +1565,13 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// What a Send As on a synced mailbox that lives on-premises runs with, or null for any other change: the two
-    /// accounts on-premises and the two recipients in Exchange Online. Asked only once <see cref="SendAsRefusal"/> passed.
+    /// accounts on-premises and the two recipients in Exchange Online - none there for a grantee Exchange Online does not
+    /// hold (<see cref="GranteeOnPremOnly"/>). Asked only once <see cref="SendAsRefusal"/> passed.
     /// </summary>
-    private static (OnPremHalf OnPrem, ExchangeOnlineHalf Cloud)? BothSidesOf(ValidatedMailbox mailbox, bool sendAs, SendAsOnPrem? sides) =>
+    private static (OnPremHalf OnPrem, ExchangeOnlineHalf? Cloud)? BothSidesOf(ValidatedMailbox mailbox, bool sendAs, SendAsOnPrem? sides) =>
         sendAs && mailbox.Synced == true && sides is not null
             ? (new OnPremHalf(MailboxAccount(mailbox, sides)!, sides.Grantee.DirectoryObjectGuid, null),
-               new ExchangeOnlineHalf(sides.MailboxAccount!.ExchangeRecipient!.Value, sides.Grantee.ExchangeRecipient!.Value))
+               GranteeOnPremOnly(sides) ? null : new ExchangeOnlineHalf(sides.MailboxAccount!.ExchangeRecipient!.Value, sides.Grantee.ExchangeRecipient!.Value))
             : null;
 
     // One pipeline, parameters only, as every on-premises command here. The operator's auto-mapping choice is passed
@@ -1607,8 +1625,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // A synced mailbox: the Exchange Online half's two recipients are read back first, before the mark as well.
         var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
-        if (both is { } checkedFirst
-            && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst.Cloud, cancellationToken)) is { } notReady)
+        if (both is { Cloud: { } checkedFirst }
+            && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
             return PermissionResult.Fail(notReady);
         }
@@ -1708,8 +1726,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // As the grant: a synced mailbox's Exchange Online recipients are read back before anything is written.
         var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
-        if (both is { } checkedFirst
-            && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst.Cloud, cancellationToken)) is { } notReady)
+        if (both is { Cloud: { } checkedFirst }
+            && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
             return PermissionResult.Fail(notReady);
         }

@@ -34,7 +34,17 @@ public sealed record OnPremGrantee
     /// </summary>
     public Guid? ExchangeRecipient { get; init; }
 
+    /// <summary>
+    /// True when the account was bound on-premises and Exchange Online answered that it holds no recipient for it: the
+    /// grantee exists on-premises only, so no Exchange Online entry could name them. Never set for a lookup that could
+    /// not be made.
+    /// </summary>
+    public bool NotInExchangeOnline { get; private init; }
+
     public static OnPremGrantee Bound(string directoryObjectGuid) => new(directoryObjectGuid, false, null);
+
+    /// <summary>An account bound on-premises that Exchange Online holds no recipient for (<see cref="NotInExchangeOnline"/>).</summary>
+    public static OnPremGrantee OnPremOnly(string directoryObjectGuid) => new(directoryObjectGuid, false, null) { NotInExchangeOnline = true };
 
     public static OnPremGrantee NoOnPremAccount { get; } = new(null, true, null);
 
