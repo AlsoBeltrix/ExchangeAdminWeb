@@ -1,7 +1,7 @@
 # Admin Module Specification
 
-Version: 2.0
-Last verified against code: commit cd83823 (2026-06-25)
+Version: 2.37.4 (the app version this was verified against)
+Last verified against code: commit 71f5ede5 (2026-11-13)
 
 ## Overview
 
@@ -82,11 +82,11 @@ position follows from them.
 ### ModulePermission
 
 ```csharp
-public sealed record ModulePermission(string Name, string PolicyAlias, string Description, bool FailClosed = false);
+public sealed record ModulePermission(string Name, string PolicyAlias, string Description, bool FailClosed = false, string? DisplayName = null);
 ```
 
 - **Name**: Logical permission name (e.g., "Access", "OnPrem", "Create", "Manage")
-- **PolicyAlias**: The string used in `[Authorize(Policy = "...")]` and the `section_access` table in `config/exchangeadmin.db`
+- **PolicyAlias**: The string used in `[Authorize(Policy = "...")]` and the `section_access` table in the config database
 - **Description**: REQUIRED, no default. The operator-facing sentence rendered under this
   permission's heading on the Module Config Access tab. One sentence saying what a member of
   the groups listed there can DO - verbs and objects, and the blast radius where the action is
@@ -96,6 +96,7 @@ public sealed record ModulePermission(string Name, string PolicyAlias, string De
   Where a permission grants nothing - an inert alias, or a system module gated by
   `Security:AdminGroups` - say so plainly instead of inventing a capability.
 - **FailClosed**: If true, this permission denies all users when no section access is configured (instead of falling back to AllowedGroups)
+- **DisplayName**: Optional. The heading the permission has on the Module Config Access tab; the alias when it is not given.
 
 ### Authorization Layering
 
@@ -110,7 +111,9 @@ public sealed record ModulePermission(string Name, string PolicyAlias, string De
 3. User must be in the parent module's main permission groups
 4. User must be in the dynamic section groups for the granular `PolicyAlias`
 
-`Security:AllowedGroups` is only a backward-compatibility fallback when no section access configuration exists and the permission is not marked `FailClosed`. Once section access is configured, the section's groups are authoritative; there is no separate base gate.
+The policy itself holds the authenticated-user requirement and one group requirement per alias; the enablement check runs inside each group requirement (`Authorization/GroupAuthorizationHandler.cs`). A module whose `DependsOn` parent is disabled counts as disabled.
+
+`Security:AllowedGroups` is only a backward-compatibility fallback when no section access configuration exists - none in the database and no legacy `Security:SectionAccess` block in appsettings, which is read first - and the permission is not marked `FailClosed`. Only an entry that is a SID grants anything through it. Once section access is configured, the section's groups are authoritative; there is no separate base gate.
 
 **System module policy** (AdminSettings):
 1. RequireAuthenticatedUser
@@ -133,23 +136,27 @@ Admin Event Log is not an AdminGroups system module. It uses the `EventLog` sect
 
 ### Section Access (permissions)
 
-Table: `section_access` in `config/exchangeadmin.db`
+The config database is the file `ConfigStore:Path` names in the instance's `appsettings.json` (one file, shared by both instances), or the instance's own `config/exchangeadmin.db` when that key is not set.
 
-| policy_alias | group_value |
-|---|---|
-| `MyModule` | `DOMAIN\MyModuleUsers` |
-| `MyModuleAdmin` | `DOMAIN\MyModuleAdmins` |
+Table: `section_access` in the config database
+
+| policy_alias | group_value | group_display_name |
+|---|---|---|
+| `MyModule` | `S-1-5-21-...-1105` | `DOMAIN\MyModuleUsers` |
+| `MyModuleAdmin` | `S-1-5-21-...-1106` | `DOMAIN\MyModuleAdmins` |
+
+A group is stored as its SID; a value that is not a SID is ignored by authorization.
 
 Managed on each module's config page (`/module-config/{ModuleId}`). Each PolicyAlias appears
 there, with its `Description` rendered underneath so an admin granting the group can see what
 the grant does.
 
-- No rows for alias: fail-closed (deny)
-- Store unreadable: fail-closed (deny all)
+- Section access configured, no rows for alias: fail-closed (deny)
+- Store unreadable: every section policy denies (the Admin Settings policy reads `Security:AdminGroups` and does not depend on the store)
 
 ### Module Enablement
 
-Table: `module_enablement` in `config/exchangeadmin.db`
+Table: `module_enablement` in the config database
 
 | module_id | enabled |
 |---|---|
@@ -176,7 +183,14 @@ new()
 The catalog validates at startup:
 - No duplicate module IDs
 - No duplicate routes
-- No duplicate policy aliases (except system modules sharing a policy)
+- No duplicate policy aliases (except system modules sharing a main policy)
+- No `DependsOn` that names the module itself, an unknown module, or a module in a cycle
+
+Beside each `DelineaSecretId` and `GraphDelineaSecretId` field the catalog adds, by itself, an optional Delinea Platform counterpart (`PlatformDelineaSecretId`, `PlatformGraphDelineaSecretId`). An instance that is on the Delinea Platform reads its secret IDs from those fields only. They are temporary and are removed after the cutover; a descriptor does not declare them.
+
+## Shared Pieces
+
+A new module uses the shared pieces; a copy is a defect. A behaviour several modules need - the ticket box and its gate, the refusal audit fields, the Graph client, the secret-ID read, the PowerShell credential, the ActiveDirectory import and the default runspace, the bulk CSV read, LDAP and OData escaping, the server-clock time, a setting's default, the result banner, the cloud-user protection check, the click-gate registry - is held in one place, and a module calls it. The list, with where each piece lives, is in the Developer Guide (Shared Pieces). `SharedPieceTripwireTests` fails a page or service that writes its own.
 
 ## Credential Isolation
 
@@ -185,9 +199,9 @@ The catalog validates at startup:
 ### Rules
 
 1. Declare a `DelineaSecretId` config field in the module descriptor. The operator sets the secret ID via the module's config page.
-2. Retrieve credentials through `ModuleCredentialService.GetCredentialsAsync(moduleId, purpose)` or call `DelineaService.GetCredentialsBySecretIdAsync(secretId)` only after reading the secret ID from the same module's config. Never use a global or another module's credential.
+2. Retrieve credentials through `ModuleCredentialService.GetCredentialsAsync(moduleId, purpose)` or call `DelineaService.GetCredentialsBySecretIdAsync(secretId)` only after reading the secret ID from the same module's config with `ModuleConfigService.GetSecretId(moduleId, key)`, the one place a stored secret ID is read. Never use a global or another module's credential.
 3. If the secret ID is not configured or credentials are unavailable, **fail closed** — return an error, do not fall back to the app pool identity or another module's secret.
-4. The Delinea API bootstrap credential (PasswordVault target `Delinea_Client`) is shared infrastructure. Individual module secrets retrieved through it are isolated.
+4. The Delinea API bootstrap credential (the PasswordVault target `Delinea:CredentialTarget` names, `Delinea_Client` when unset) is shared infrastructure. Individual module secrets retrieved through it are isolated.
 5. Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or other interactive workflows. Noninteractive module calls cannot complete a Secret Server checkout flow.
 
 ### For Graph API modules
@@ -195,20 +209,20 @@ The catalog validates at startup:
 1. Declare a module-specific `GraphDelineaSecretId` config field that points to a Secret Server record containing the Graph app fields. (On-prem AD/Exchange modules use `DelineaSecretId`; Graph app credentials use `GraphDelineaSecretId` — see `docs/ProjectConstitution.md` §Credential Isolation.)
 2. The Graph app secret must contain `Tenant ID`, `Application ID`, and `Client Secret` fields.
 3. Each module uses its own Entra app registration with minimal permissions.
-4. Create a `GraphTokenClient` from the module's own Delinea secret on each operation. Do not fall back to another module's config or credential.
+4. Get the `GraphTokenClient` from the shared `GraphClientFactory.GetClientAsync(moduleId)` (`Services/GraphClientFactory.cs`), which reads the module's own secret and builds a client on each call. Do not read the secret or build the client in the module, and do not fall back to another module's config or credential. Four existing services build their own client, each for a difference of its own, and are not a pattern: Cloud Password Reset (keeps its client five minutes), the protected-principal Graph SID source (another setting; keeps its client), and the True Last Logon cloud half and Defender for Endpoint Devices (another client type).
 5. Reusing an app registration across modules is allowed ONLY if the operator explicitly enters the same Secret ID in each module's config.
 
 ### Example (DHCP Authorization)
 
 ```csharp
 ConfigFields = [
-    new("DelineaSecretId", "Delinea Secret ID", "Secret Server ID for Enterprise Admin credential")
+    new("DelineaSecretId", "Enterprise Admin Delinea Secret ID", "Secret Server ID for the Enterprise Admin credential used for DHCP operations")
 ]
 ```
 
 ```csharp
 var creds = await _moduleCredentials.GetCredentialsAsync("DhcpAuthorization", "DHCP authorization");
-if (creds is null) return Fail("Credentials unavailable.");
+if (creds is null) return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };
 ```
 
 ## Page Authorization
@@ -234,6 +248,10 @@ var auth = await AuthorizationService.AuthorizeAsync(user, "MyModuleAdmin");
 if (!auth.Succeeded) { /* deny */ }
 ```
 
+The rule is the Constitution's: every mutating operation re-checks authorization immediately before the write. The code differs in seven modules, where the re-check runs before the protected-principal check, so that check stands between the re-check and the write: Blocked Senders, MFA Reset, AD Attribute Editor, Risky Users, Intune Devices, Mailbox Permissions and Calendar Permissions. Out of Office runs the protection check first and the re-check after it. A new module follows the rule, not those pages.
+
+Admin Bulk Jobs does not redirect on a failed re-check in `OnInitializedAsync`; it renders nothing in place.
+
 ## Audit And Operation Trace Requirements
 
 All mutating actions must call `AuditService` with:
@@ -242,11 +260,12 @@ All mutating actions must call `AuditService` with:
 - Action name (verb + target)
 - Category (module name)
 - Result (Success/Failed)
+- Ticket number, when the workflow asks for one
 - Relevant context (target, error detail)
 
 Mutating actions, security-sensitive reads, and permission/access changes must also send notifications via the shared `EmailService` (never a module-specific mailer). The notification policy is canonical in `docs/ProjectConstitution.md` §Auditing And Tracing → Notifications; see the Developer Guide §Notifications for the methods to call.
 
-`AuditService` writes the business audit record to the audit JSONL file. Correlated operation trace records (`operation.start`, `operation.step`, `operation.complete`) use the same `operationId` but are written to the separate trace JSONL file. Module code that needs a multi-step transaction transcript should begin an `OperationTraceService` scope before the first backend call, then write sanitized `Step(...)` records for important milestones such as authorization checks, vault credential retrieval, Graph/Exchange/AD writes, notifications, or cleanup. Shared backend services emit standalone trace records when no operation scope is active. Never place secrets, tokens, raw exception messages, raw PowerShell output, or raw API payloads in trace details.
+`AuditService` writes the business audit record to the audit JSONL file. Correlated operation trace records (`operation.start`, `operation.step`, `operation.complete`) use the same `operationId` but are written to the separate trace JSONL file. Module code that needs a multi-step transaction transcript should begin an `OperationTraceService` scope before the first backend call, then write sanitized `Step(...)` records for important milestones such as authorization checks, vault credential retrieval, Graph/Exchange/AD writes, notifications, or cleanup. Shared backend services emit standalone trace records when no operation scope is active. Few modules open a scope by hand today (Blocked Senders, Conference Rooms, the AD Attribute Editor undo, Account Lockout Remediation, Emergency Disable, Licensing Updates); every other module's trace is the operation `AuditService` opens for each audit row it writes when none is open. Never place secrets, tokens, raw exception messages, raw PowerShell output, or raw API payloads in trace details.
 
 ## Service Pattern
 
@@ -255,12 +274,13 @@ Module-specific business logic goes in a dedicated service class:
 ```csharp
 public class MyModuleService : ExchangeServiceBase
 {
-    public MyModuleService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<MyModuleService> logger)
-        : base(exoPool, delineaService, logger) { }
+    public MyModuleService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<MyModuleService> logger,
+        IConfiguration config, ModuleCredentialService moduleCredentials, OperationTraceService operationTrace)
+        : base(exoPool, delineaService, logger, config["OnPremExchange:ServerUri"] ?? "", moduleCredentials, "MyModule", operationTrace) { }
 
     public async Task<SomeResult> DoSomethingAsync(string target)
     {
-        return await RunPooledQueryAsync(ps =>
+        return await RunPooledQueryAsync((ps, tracker) =>
         {
             // PowerShell commands here
         });
@@ -270,8 +290,9 @@ public class MyModuleService : ExchangeServiceBase
 
 Shared infrastructure in `ExchangeServiceBase`:
 - `RunAsync` — write operations (borrow pool, execute, return)
-- `RunPooledQueryAsync` — read operations
-- `ThrottledAsync` — on-prem throttle (2 concurrent)
+- `RunPooledQueryAsync` — a pooled query that returns a value; it may write
+- `RunPooledReadAsync` — a read that writes nothing and may be cancelled between its commands
+- `ThrottledAsync` — on-prem throttle (2 concurrent) when the caller passes the throttle; unthrottled otherwise
 - `Invoke` / `InvokeOptional` — PowerShell invocation wrappers
 - `ConnectOnPrem` — Kerberos PSSession via Delinea credentials
 - `BindValidatedMailbox` / `ReadValidatedMailbox` — read back the mailbox a protected-principal
@@ -309,7 +330,9 @@ placed inside the page's heading element:
 ```
 
 The component resolves the current module from the route via `ModuleCatalog.GetByRoute`
-and renders ` v{Version}` in a smaller, muted-but-visible font. Do **not** hand-roll the
+and renders `v{Version}` in a smaller, muted-but-visible font. The route must be the
+descriptor's own: on a sub-route or an alias route the component renders nothing
+(Message Trace Reports, and Message Analysis reached as `/message-trace`). Do **not** hand-roll the
 version lookup inline — use the component so the format stays uniform across all modules.
 
 ## Deployment
@@ -317,9 +340,10 @@ version lookup inline — use the component so the format stays uniform across a
 New modules require an application publish and app pool restart. Module enablement (on/off) is controlled at runtime via the admin UI without restart.
 
 The deploy script (`deploy.ps1`):
-- Preserves `config/` (including `exchangeadmin.db`) across upgrades via robocopy exclusion
+- Preserves `config/`, `logs/` and `appsettings*.json` across upgrades via robocopy exclusion; a config database named by `ConfigStore:Path` lives outside the publish folder and is not copied at all
+- Takes a verified online backup of the config database before it deploys
 - Creates the `config/` directory with write ACL for the app pool identity
-- Sets IIS auth (Windows Auth, NTLM only, kernel mode off)
+- Sets IIS auth (Windows Auth, NTLM only, kernel mode off, app pool credentials, anonymous off)
 
 ## Adding a New Module — Checklist
 
@@ -343,4 +367,4 @@ The deploy script (`deploy.ps1`):
    - Audit entries created for actions
    - Notifications sent (admin for changes/security reads; affected user for
      permission/access changes)
-8. Deploy to prod
+9. Deploy to prod
