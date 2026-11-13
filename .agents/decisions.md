@@ -5,6 +5,18 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-13 - Owner rulings: session re-check retries another domain controller; one time-zone rule, shown on the page
+
+1. Session re-check (owner: "go"). A failed membership read is retried at once against a different domain
+   controller and counts as a failure only if that fails too; the route lookups are made to respect the timeout; the
+   counting rule (overlapping failed reads in one stall count once) stays. Controllers are discovered at runtime,
+   never named (Invariant 7). Needs its own plan. Closes open decision 17.
+2. Time zones (owner: "as long as the timezone choice is clear in the gui. users might assume a different time zone
+   than their own."). One rule: a typed clock time that becomes a write is read in the operator's browser zone and
+   refused when the zone is unknown; display-only pages fall back to UTC, labelled. Condition: wherever a time is
+   typed, the page names the zone it will be read in, beside the field, before the operator commits. Migration
+   moves from the server's zone to the operator's. Closes open decision 10.
+
 ### 2026-11-13 - Owner ruling: open decisions are triaged by "the correct thing, regardless of time or effort"
 
 Owner, asked about the open decisions list: "first, let's triage this way: do the correct thing, regardless of time

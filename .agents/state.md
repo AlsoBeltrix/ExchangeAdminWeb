@@ -122,7 +122,7 @@ on his word (0d8fd7a2); Blockers "unsettled": keep mde-9 as built; finish `docs/
 the other three are bookkeeping the supervisor settles under the correct-thing rule (the 2026-10-01 no-deploy line
 recorded as lapsed; the 2026-07-31 rationale re-examined against Invariant 7 and repaired if it does not hold; the
 aud-a26l dev check carried on the end dev check list). 22 = supervisor adds one dev install with `-NarrowPublishAcl`
-to the end dev check list, default flipped only if the app runs clean. Still awaiting the owner: 17 (stalled reads;
+to the end dev check list, default flipped only if the app runs clean. Answered 2026-11-13, third round (`.agents/decisions.md`): 17 = go on the retry-another-controller fix, counting rule kept; 10 = the one rule, with the zone named beside every typed time. Earlier note, superseded: 17 (stalled reads;
 he asked whether a failed read retries another domain controller - being read from the code) and 10 (he asked where
 a zone matters; proposed rule: a typed clock time that becomes a write uses the operator's browser zone and refuses
 when unknown, which changes Migration scheduling from the server's zone; display-only falls back to UTC, labelled).
@@ -214,7 +214,7 @@ row 3.1 (2026-11-11). The rest are recorded only in the archived entries of 2026
   route lookups (`Get-ADRootDSE`, `Get-ADObject` in `SectionAccessGroupDirectory`) use the non-cancellable call, so
   a hung one outlives the 60 s timeout and holds one of the four lookup slots. Proposed to the owner: retry a failed
   read against another controller before it counts; make the route lookups cancellable; keep the counting rule
-  (decision 17). Not approved yet.
+  (decision 17). Approved by the owner 2026-11-13 ("go"); needs its plan; queued.
 
 - Conference Rooms: a stored blank mail tip reads as blank though the field help says blank uses the built-in
   text (ledger B11; `.agents/review/config-defaults-survey.md`). `unverified` at the tip.
