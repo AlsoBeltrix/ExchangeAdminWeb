@@ -1112,31 +1112,58 @@ public class EmailService
 </html>";
     }
 
-    // ---- a Send As applied in Exchange Online whose on-premises half is owed (owner ruling 2026-11-12) -------------
+    // ---- a Send As applied on one side of a synced mailbox whose other half is owed (owner ruling 2026-11-12) ------
 
     /// <summary>
-    /// The administrators' follow-up for a Send As that Exchange Online confirmed and whose on-premises half is not done:
-    /// a mail of its own, beside the change's ordinary notification, naming the mailbox, the grantee and the reason.
+    /// The words the half-applied mails are written in, for whichever half is owed: the side that has the right, the
+    /// side that does not, and a sender's mailbox on each.
     /// </summary>
-    public virtual async Task SendOnPremHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
-        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null)
+    /// <param name="Owed">The side still owed, as an adjective: "on-premises", "Exchange Online".</param>
+    /// <param name="DoneWhere">Where the right was written: "in Exchange Online", "on-premises".</param>
+    /// <param name="OwedWhere">Where it was not: "on-premises", "in Exchange Online".</param>
+    /// <param name="WorksFrom">A sender's mailbox the right works from, in the administrators' words.</param>
+    /// <param name="WorksFromSaidToPeople">The same, as the grantee and the owner are told it.</param>
+    /// <param name="WorksFromPlural">The same, in the plural, for a subject line.</param>
+    /// <param name="NotFrom">A sender's mailbox it does not work from yet.</param>
+    private sealed record HalfAppliedWords(string Owed, string DoneWhere, string OwedWhere, string WorksFrom, string WorksFromSaidToPeople,
+        string WorksFromPlural, string NotFrom)
+    {
+        public static HalfAppliedWords For(bool exchangeOnlineOwed) => exchangeOnlineOwed
+            ? new("Exchange Online", "on-premises", "in Exchange Online", "an on-premises mailbox", "an on-premises mailbox",
+                "on-premises mailboxes", "a cloud (Exchange Online) mailbox")
+            : new("on-premises", "in Exchange Online", "on-premises", "a cloud mailbox", "a cloud (Exchange Online) mailbox",
+                "cloud mailboxes", "an on-premises mailbox");
+    }
+
+    /// <summary>
+    /// The administrators' follow-up for a Send As that one side of a synced mailbox confirmed and whose other half is
+    /// not done: a mail of its own, beside the change's ordinary notification, naming the mailbox, the grantee and the
+    /// reason.
+    /// </summary>
+    /// <param name="exchangeOnlineOwed">
+    /// Which half is owed: false for the on-premises half of a cloud mailbox, true for the Exchange Online half of a
+    /// mailbox that lives on-premises.
+    /// </param>
+    public virtual async Task SendHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
+        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
-            _logger.LogWarning("Admin notification email not configured, skipping the on-premises follow-up notification");
+            _logger.LogWarning("Admin notification email not configured, skipping the follow-up notification for a Send As half owed");
             return;
         }
 
-        var (subject, body) = OnPremHalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold);
+        var (subject, body) = HalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold, exchangeOnlineOwed);
         foreach (var email in SplitAddresses(_adminEmail))
             await SendEmailAsync(email, subject, body);
     }
 
     /// <summary>
-    /// Tells the grantee of a Send As that works from cloud mailboxes now and not yet from on-premises ones - or, for a
-    /// removal, that an on-premises entry may still allow it - until IT completes the on-premises half.
+    /// Tells the grantee of a Send As that works from mailboxes on the side that has it and not yet from the other side's
+    /// - or, for a removal, that an entry on the other side may still allow it - until IT completes the other half.
     /// </summary>
-    public virtual async Task SendHalfAppliedUserNotificationAsync(string userEmail, string targetMailbox, string performedBy, bool isGrant)
+    public virtual async Task SendHalfAppliedUserNotificationAsync(string userEmail, string targetMailbox, string performedBy, bool isGrant,
+        bool exchangeOnlineOwed = false)
     {
         if (!_notifyUsers)
         {
@@ -1144,12 +1171,13 @@ public class EmailService
             return;
         }
 
-        var (subject, body) = HalfAppliedUserMail(targetMailbox, performedBy, isGrant);
+        var (subject, body) = HalfAppliedUserMail(targetMailbox, performedBy, isGrant, exchangeOnlineOwed);
         await SendEmailAsync(userEmail, subject, body);
     }
 
     /// <summary>The mailbox owner's copy of <see cref="SendHalfAppliedUserNotificationAsync"/>, naming the grantee.</summary>
-    public virtual async Task SendHalfAppliedOwnerNotificationAsync(string ownerEmail, string grantedUser, string performedBy, bool isGrant)
+    public virtual async Task SendHalfAppliedOwnerNotificationAsync(string ownerEmail, string grantedUser, string performedBy, bool isGrant,
+        bool exchangeOnlineOwed = false)
     {
         if (!_notifyUsers)
         {
@@ -1157,30 +1185,31 @@ public class EmailService
             return;
         }
 
-        var (subject, body) = HalfAppliedOwnerMail(grantedUser, performedBy, isGrant);
+        var (subject, body) = HalfAppliedOwnerMail(grantedUser, performedBy, isGrant, exchangeOnlineOwed);
         await SendEmailAsync(ownerEmail, subject, body);
     }
 
     /// <param name="peopleNotTold">
-    /// Null when the grantee and the mailbox owner were mailed that the on-premises part is pending; otherwise why they
+    /// Null when the grantee and the mailbox owner were mailed that the other part is pending; otherwise why they
     /// were not, in a few words. The mail says whichever is true.
     /// </param>
-    internal static (string Subject, string Body) OnPremHalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
-        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null)
+    internal static (string Subject, string Body) HalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
+        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false)
     {
+        var w = HalfAppliedWords.For(exchangeOnlineOwed);
         var done = isGrant ? "granted" : "removed";
-        var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} in Exchange Online, on-premises half owed - {targetMailbox} - Ticket #{ticketNumber}";
+        var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} {w.DoneWhere}, {w.Owed} half owed - {targetMailbox} - Ticket #{ticketNumber}";
         var said = isGrant
-            ? $"Send As on {targetMailbox} for {grantee} was granted in Exchange Online and confirmed, but it was NOT completed on-premises. "
-              + $"{grantee} can send as the mailbox from a cloud mailbox now; sending from an on-premises mailbox will not work until the on-premises entry is added."
-            : $"Send As on {targetMailbox} for {grantee} was removed in Exchange Online and confirmed, but the removal was NOT completed on-premises. "
-              + $"An on-premises entry may still let {grantee} send as the mailbox from an on-premises mailbox until it is removed.";
-        return (subject, PlainMail("Follow-up needed: the on-premises half of a Send As is owed", "#dc3545",
+            ? $"Send As on {targetMailbox} for {grantee} was granted {w.DoneWhere} and confirmed, but it was NOT completed {w.OwedWhere}. "
+              + $"{grantee} can send as the mailbox from {w.WorksFrom} now; sending from {w.NotFrom} will not work until the {w.Owed} entry is added."
+            : $"Send As on {targetMailbox} for {grantee} was removed {w.DoneWhere} and confirmed, but the removal was NOT completed {w.OwedWhere}. "
+              + $"An {w.Owed} entry may still let {grantee} send as the mailbox from {w.NotFrom} until it is removed.";
+        return (subject, PlainMail($"Follow-up needed: the {w.Owed} half of a Send As is owed", "#dc3545",
             [
                 said,
-                "The change is recorded as failed. Complete the on-premises half by hand, or run the change again once the cause is fixed. "
+                $"The change is recorded as failed. Complete the {w.Owed} half by hand, or run the change again once the cause is fixed. "
                 + (peopleNotTold is null
-                    ? "The grantee and the mailbox owner have been told that the on-premises part is pending."
+                    ? $"The grantee and the mailbox owner have been told that the {w.Owed} part is pending."
                     : $"The grantee and the mailbox owner have NOT been told: {peopleNotTold.Trim().TrimEnd('.')}."),
             ],
             [
@@ -1189,17 +1218,18 @@ public class EmailService
             ]));
     }
 
-    internal static (string Subject, string Body) HalfAppliedUserMail(string targetMailbox, string performedBy, bool isGrant)
+    internal static (string Subject, string Body) HalfAppliedUserMail(string targetMailbox, string performedBy, bool isGrant, bool exchangeOnlineOwed = false)
     {
+        var w = HalfAppliedWords.For(exchangeOnlineOwed);
         var subject = isGrant
-            ? "Mailbox Access Granted - works from cloud mailboxes now, on-premises pending"
-            : "Mailbox Access Removed - on-premises removal pending";
+            ? $"Mailbox Access Granted - works from {w.WorksFromPlural} now, {w.Owed} pending"
+            : $"Mailbox Access Removed - {w.Owed} removal pending";
         var said = isGrant
-            ? "You have been granted Send As on the mailbox below. It works now when you send from a cloud (Exchange Online) mailbox. "
-              + "Sending as this mailbox from an on-premises mailbox will not work until IT completes the on-premises part. IT has been told; you do not need to do anything."
-            : "Your Send As access to the mailbox below has been removed in Exchange Online. An on-premises entry may still allow "
-              + "sending as this mailbox from an on-premises mailbox until IT completes the removal. IT has been told; you do not need to do anything.";
-        return (subject, PlainMail(isGrant ? "Mailbox Access Granted - on-premises part pending" : "Mailbox Access Removed - on-premises removal pending",
+            ? $"You have been granted Send As on the mailbox below. It works now when you send from {w.WorksFromSaidToPeople}. "
+              + $"Sending as this mailbox from {w.NotFrom} will not work until IT completes the {w.Owed} part. IT has been told; you do not need to do anything."
+            : $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. An {w.Owed} entry may still allow "
+              + $"sending as this mailbox from {w.NotFrom} until IT completes the removal. IT has been told; you do not need to do anything.";
+        return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part pending" : $"Mailbox Access Removed - {w.Owed} removal pending",
             isGrant ? "#0078d4" : "#dc3545",
             [
                 "Hello,", said,
@@ -1211,17 +1241,18 @@ public class EmailService
             ]));
     }
 
-    internal static (string Subject, string Body) HalfAppliedOwnerMail(string grantedUser, string performedBy, bool isGrant)
+    internal static (string Subject, string Body) HalfAppliedOwnerMail(string grantedUser, string performedBy, bool isGrant, bool exchangeOnlineOwed = false)
     {
+        var w = HalfAppliedWords.For(exchangeOnlineOwed);
         var subject = isGrant
-            ? "Access to Your Mailbox Has Been Granted - on-premises part pending"
-            : "Access to Your Mailbox Has Been Removed - on-premises removal pending";
+            ? $"Access to Your Mailbox Has Been Granted - {w.Owed} part pending"
+            : $"Access to Your Mailbox Has Been Removed - {w.Owed} removal pending";
         var said = isGrant
-            ? $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from a cloud (Exchange Online) mailbox. "
-              + "Sending as your mailbox from an on-premises mailbox will not work until IT completes the on-premises part."
-            : $"Send As on your mailbox has been removed for {grantedUser} in Exchange Online. An on-premises entry may still let them "
-              + "send as your mailbox from an on-premises mailbox until IT completes the removal.";
-        return (subject, PlainMail(isGrant ? "Mailbox Access Granted - on-premises part pending" : "Mailbox Access Removed - on-premises removal pending",
+            ? $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from {w.WorksFromSaidToPeople}. "
+              + $"Sending as your mailbox from {w.NotFrom} will not work until IT completes the {w.Owed} part."
+            : $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. An {w.Owed} entry may still let them "
+              + $"send as your mailbox from {w.NotFrom} until IT completes the removal.";
+        return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part pending" : $"Mailbox Access Removed - {w.Owed} removal pending",
             isGrant ? "#ffc107" : "#28a745",
             [
                 "Hello,", said,

@@ -816,7 +816,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     // ---- Exchange Online has the right and on-premises does not: who is mailed (owner ruling 2026-11-12) -----------
 
     private static readonly string[] HalfAppliedMails =
-        ["SendOnPremHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"];
+        ["SendHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"];
 
     /// <summary>A stand-in mail service; user notifications on unless told otherwise, as the setting the real one reads.</summary>
     private EmailService Mail(bool notifyUsers = true)
@@ -831,7 +831,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var email = Mail(notifyUsers);
         var result = await Change(service, grant, mailbox, onPrem);
-        await MailboxPermissionService.NotifyOnPremHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
+        await MailboxPermissionService.NotifyHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
             grant, "INC100", NullLogger.Instance);
         return (email, result);
     }
@@ -857,7 +857,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(result.AppliedRights ?? []); // the record and the Partial wording are as they were
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
         Assert.Equal(HalfAppliedMails, Sent(email));
-        await email.Received(1).SendOnPremHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, grant,
+        await email.Received(1).SendHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, grant,
             Arg.Is<string>(reason => reason.StartsWith("on-premises: FAILED (Access is denied for the stand-in", StringComparison.Ordinal)), "INC100",
             Arg.Is<string?>(notTold => notTold == null)); // they are mailed, and the follow-up says so
         await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, grant);
@@ -905,13 +905,13 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         Assert.True(result.Unconfirmed);
         Assert.Empty(result.HalfAppliedRights);
-        Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
         Assert.Equal(MailboxPermissionService.PeopleNotToldOutcomeUnknown, FollowUpSaidOfThePeople(email));
     }
 
     /// <summary>What the one follow-up sent was told of the grantee and the owner: null when they were mailed, else why not.</summary>
     private static string? FollowUpSaidOfThePeople(EmailService email) =>
-        (string?)Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendOnPremHalfOwedAdminNotificationAsync").GetArguments()[7];
+        (string?)Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments()[7];
 
     [Fact]
     public async Task WithUserNotificationsSwitchedOff_TheFollowUpSaysThePeopleWereNotTold_AndTheyAreNotMailed()
@@ -921,7 +921,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound(), notifyUsers: false);
 
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
-        Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
         Assert.Equal(MailboxPermissionService.PeopleNotToldNotificationsOff, FollowUpSaidOfThePeople(email));
     }
 
@@ -932,7 +932,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [InlineData(MailboxPermissionService.PeopleNotToldNotificationsOff, "The grantee and the mailbox owner have NOT been told: user notifications are switched off.")]
     public void TheFollowUp_SaysOfTheGranteeAndTheOwner_OnlyWhatIsTrue(string? notTold, string sentence)
     {
-        var (_, body) = EmailService.OnPremHalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", true,
+        var (_, body) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", true,
             "on-premises: FAILED (Access is denied)", "INC100", notTold);
 
         Assert.Contains(sentence, body, StringComparison.Ordinal);
@@ -957,7 +957,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
         Assert.Empty(result.HalfAppliedRights);
-        Assert.Equal(["SendOnPremHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
         Assert.Equal(MailboxPermissionService.PeopleNotToldAlreadyInPlace, FollowUpSaidOfThePeople(email));
     }
 
@@ -978,7 +978,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [InlineData(false)]
     public void TheHalfAppliedMails_SayWhatWorksNow_AndWhatWaitsForIT(bool grant)
     {
-        var (adminSubject, adminBody) = EmailService.OnPremHalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+        var (adminSubject, adminBody) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
             "on-premises: FAILED (Access is denied)", "INC100");
         var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", grant);
         var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", grant);
@@ -1690,7 +1690,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         // The row missing its on-premises half has mails of its own: the admins' follow-up, and its grantee and owner told
         // it works from cloud mailboxes only. None goes for a row that is whole.
-        await email.Received(1).SendOnPremHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", BrokenBox, OtherGrantee, true,
+        await email.Received(1).SendHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", BrokenBox, OtherGrantee, true,
             Arg.Any<string>(), "INC100", Arg.Is<string?>(notTold => notTold == null));
         await email.Received(1).SendHalfAppliedUserNotificationAsync(OtherGrantee, BrokenBox, ExchangeWriteHarness.OperatorLogonName, true);
         await email.Received(1).SendHalfAppliedOwnerNotificationAsync(BrokenBox, OtherGrantee, ExchangeWriteHarness.OperatorLogonName, true);
@@ -1788,7 +1788,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem)", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", page, StringComparison.Ordinal);
-        Assert.Contains("await MailboxPermissionService.NotifyOnPremHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
+        Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
         Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", page, StringComparison.Ordinal);

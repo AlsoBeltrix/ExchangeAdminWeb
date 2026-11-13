@@ -305,13 +305,49 @@ public class PermissionValidator
         if (mailbox.Synced != true)
             return OnPremGrantee.NoOnPremAccount;
 
-        var (answered, recipient) = await LookUpRecipientAsync(target, "binding the mailbox to its on-premises account");
-        if (!answered)
-            return OnPremGrantee.Unbound($"Exchange Online could not be asked which mailbox '{target}' is");
-        if (recipient?.ExchangeGuid != mailbox.ExchangeGuid)
-            return OnPremGrantee.Unbound($"Exchange Online no longer resolves '{target}' to the mailbox that was checked");
+        var (recipient, problem) = await LookUpCheckedMailboxAsync(target, mailbox, "binding the mailbox to its on-premises account");
+        return recipient is null ? OnPremGrantee.Unbound(problem!) : await BindBySidAsync(target, recipient, "account");
+    }
 
-        return await BindBySidAsync(target, recipient, "account");
+    /// <summary>
+    /// Both objects of a directory-synced mailbox that lives on-premises, for a Send As written on each side: its
+    /// on-premises account, as <see cref="BindMailboxOnPremAsync"/> binds it, and Exchange Online's own GUID for the
+    /// recipient that stands for the mailbox there (<see cref="OnPremGrantee.ExchangeRecipient"/>) - the recipient
+    /// Exchange Online resolves <paramref name="target"/> to, which must still be the mailbox that was checked. No
+    /// protection rule is read or skipped here: the target check has already run. Never throws.
+    /// </summary>
+    public virtual async Task<OnPremGrantee> BindMailboxOnBothSidesAsync(string target, ValidatedMailbox? mailbox)
+    {
+        if (mailbox is null)
+            return OnPremGrantee.Unbound($"no mailbox was validated for '{target}'");
+        if (mailbox.Synced != true)
+            return OnPremGrantee.NoOnPremAccount;
+
+        var (recipient, problem) = await LookUpCheckedMailboxAsync(target, mailbox, "binding the mailbox to the recipient that stands for it in Exchange Online");
+        if (recipient is null)
+            return OnPremGrantee.Unbound(problem!);
+        if (recipient.RecipientGuid is not { } cloudObject)
+            return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{target}' to write the right on");
+
+        var account = string.IsNullOrWhiteSpace(mailbox.DirectoryObjectGuid)
+            ? await BindBySidAsync(target, recipient, "account")
+            : OnPremGrantee.Bound(mailbox.DirectoryObjectGuid);
+        return account with { ExchangeRecipient = cloudObject };
+    }
+
+    /// <summary>
+    /// The recipient Exchange Online resolves <paramref name="target"/> to now, when it is still the mailbox that was
+    /// checked; otherwise why it is not to be had.
+    /// </summary>
+    private async Task<(ResolvedRecipient? recipient, string? problem)> LookUpCheckedMailboxAsync(string target, ValidatedMailbox mailbox, string purpose)
+    {
+        var (answered, recipient) = await LookUpRecipientAsync(target, purpose);
+        if (!answered)
+            return (null, $"Exchange Online could not be asked which mailbox '{target}' is");
+        if (recipient?.ExchangeGuid != mailbox.ExchangeGuid)
+            return (null, $"Exchange Online no longer resolves '{target}' to the mailbox that was checked");
+
+        return (recipient, null);
     }
 
     private async Task<OnPremGrantee> BindBySidAsync(string identity, ResolvedRecipient recipient, string kind)

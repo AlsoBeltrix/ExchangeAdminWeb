@@ -1,6 +1,6 @@
 namespace ExchangeAdminWeb.Models;
 
-/// <summary>What became of one side of a Send As change on a directory-synced cloud mailbox.</summary>
+/// <summary>What became of one side of a Send As change on a directory-synced mailbox.</summary>
 public enum SendAsSideState
 {
     /// <summary>Written, and the read-back shows it (a grant) or no longer shows it (a removal).</summary>
@@ -26,16 +26,20 @@ public enum SendAsSideState
 }
 
 /// <summary>
-/// One side of a Send As change on a directory-synced cloud mailbox: Exchange Online, or the mailbox's on-premises
-/// account. Directory sync does not carry Send As, so the right counts as applied only when every side it needs is
-/// <see cref="Settled"/>.
+/// One side of a Send As change on a directory-synced mailbox, wherever the mailbox lives: Exchange Online, or the
+/// mailbox's on-premises account. Directory sync does not carry Send As, so the right counts as applied only when every
+/// side it needs is <see cref="Settled"/>.
 /// </summary>
 /// <param name="Side"><see cref="ExchangeOnline"/> or <see cref="OnPremises"/>.</param>
 /// <param name="State">What became of it.</param>
 /// <param name="Reason">Why, for every state but <see cref="SendAsSideState.Confirmed"/>; null when there is nothing to add.</param>
 public sealed record SendAsSide(string Side, SendAsSideState State, string? Reason = null)
 {
-    /// <summary>The objectGUID of the on-premises account this side was written to, when a write was sent to one.</summary>
+    /// <summary>
+    /// The object this side's write was bound to, when it was bound to one other than the mailbox itself: the objectGUID
+    /// of the on-premises account on the on-premises side; on the Exchange Online side of a mailbox that lives
+    /// on-premises, Exchange Online's own GUID for the recipient that stands for it there.
+    /// </summary>
     public string? DirectoryObject { get; init; }
 
     /// <summary>
@@ -52,6 +56,9 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
 
     public const string ExchangeOnline = "Exchange Online";
     public const string OnPremises = "on-premises";
+
+    /// <summary>This side as a place a right is written or a sender's mailbox is: "in Exchange Online", "on-premises".</summary>
+    public static string In(string side) => side == ExchangeOnline ? "in Exchange Online" : side;
 
     /// <summary>Whether this side is as the change wants it: confirmed, nothing to change, or not needed.</summary>
     public bool Settled => State is SendAsSideState.Confirmed or SendAsSideState.Unchanged or SendAsSideState.NotNeeded;

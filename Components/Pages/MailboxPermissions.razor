@@ -153,7 +153,7 @@
         <div class="row mt-3">
             <div class="col-md-8">
                 <div class="alert alert-warning" role="alert">
-                    <strong>@onPremTarget</strong> is an on-premises mailbox. This will execute against the on-prem Exchange server.
+                    <strong>@onPremTarget</strong> is an on-premises mailbox. This will execute against the on-prem Exchange server; Send As on a directory-synced mailbox is then written in Exchange Online as well.
                     <div class="mt-2">
                         <button class="btn btn-warning btn-sm me-2" @onclick="ConfirmOnPrem" disabled="@IsBusy">
                             @* No spinner: the on-prem write reports to the status bar. *@
@@ -281,6 +281,7 @@
     private string? onPremTicket;
     private bool onPremFullAccess;
     private bool onPremSendAs;
+    private bool onPremAutoMapping;
 
     private void SetTab(int index)
     {
@@ -335,6 +336,17 @@
             return SelfGrantRefusalRecord.ReauthorizationDenied;
         }
         return null;
+    }
+
+    // The re-check asked before the Exchange Online side of a Send As on a mailbox that lives on-premises: the change
+    // is made under both permissions, so losing either refuses it.
+    private async Task<string?> ReauthorizeOnPremAsync()
+    {
+        if (await ReauthorizeAsync() is { } denied)
+            return denied;
+        var onPremCheck = await AuthorizationService.AuthorizeAsync(
+            (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem");
+        return onPremCheck.Succeeded ? null : SelfGrantRefusalRecord.OnPremNotAuthorized;
     }
 
     /// <summary>Module id for the servicer grant. Must match the catalog descriptor.</summary>
@@ -505,6 +517,7 @@
                     onPremTicket = ticket;
                     onPremFullAccess = fullAccess;
                     onPremSendAs = sendAs;
+                    onPremAutoMapping = autoMap;
                     onPremConfirmPending = true;
                     return;
                 }
@@ -580,7 +593,7 @@
 
                 // A Send As that Exchange Online has and the on-premises side does not is still failed; the admins' follow-up
                 // and the mails telling its grantee and owner it works from cloud mailboxes only go here, each in its own guard.
-                await MailboxPermissionService.NotifyOnPremHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);
+                await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);
 
                 result = SelfGrantRefusalRecord.Said(opResult, rowWritten);
                 activity.Complete(opResult.Success, opResult.Success ? null : opResult.Message);
@@ -782,6 +795,7 @@
         var ticket = onPremTicket!;
         var fullAccess = onPremFullAccess;
         var sendAs = onPremSendAs;
+        var autoMap = onPremAutoMapping;
 
         // tabIndex captured once rather than read at each use. It was read three more times below,
         // all after awaits, and it chooses between Add and Remove: a tab click landing mid-write
@@ -844,10 +858,16 @@
                 return;
             }
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote), onPremValidation.Mailbox);
+            // Send As on a directory-synced mailbox is written in Exchange Online as well: the grantee and the recipient that
+            // stands for the mailbox there are bound here, before anything is written, and the service re-checks
+            // authorization before the Exchange Online side.
+            var sendAsExchangeOnline = sendAs && onPremValidation.Mailbox?.Synced == true
+                ? new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
+                : null;
             step = PermissionChangeFailure.TheWrite;
             var opResult = isAdd // kd-59, kd-58 A6: the activity's token, the one the navigation guard cancels, to every step before the write's first command - its credential fetch, the server's queue, the session's open and the connect
-                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken)
-                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken);
+                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap)
+                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline);
             step = PermissionChangeFailure.AfterTheWrite;
             var actionVerb = isAdd ? "Add" : "Remove"; var rowsWritten = true; // aud-a70 (1): whether every row of the change was written
             // aud-a23b: rights come from AppliedRights, never from Detail (on a cloud grant, Detail is the OWA link).
@@ -856,11 +876,21 @@
             {
                 var faSuccess = opResult.Success || applied.Contains("FullAccess");
                 rowsWritten &= SelfGrantRefusalRecord.Recorded(() => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"OnPrem_{actionVerb}FullAccess", target, user, "FullAccess",
-                    faSuccess, ticket, errorDetail: faSuccess ? null : opResult.Message, extra: onPremExtra,
+                    faSuccess, ticket, autoMapping: isAdd ? autoMap : null, errorDetail: faSuccess ? null : opResult.Message, extra: onPremExtra,
                     filedAs: PermissionChangeFailure.FiledAs(opResult, "FullAccess")), Logger, target,
                     SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged and the change's result stands; (14): an unconfirmed right's row is Undetermined
             }
-            if (sendAs)
+            if (sendAs && opResult.SendAsSides is not null)
+            {
+                // A Send As on a synced mailbox has a row for each side, each with that side's own result.
+                rowsWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, clientIpAddress,
+                    $"OnPrem_{actionVerb}SendAs", target, user, ticket, opResult, onPremValidation.Mailbox,
+                    ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord);
+                rowsWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogExchangeOnlineSendAsSide(Audit, currentUser, clientIpAddress,
+                    $"{actionVerb}SendAs", target, user, ticket, opResult, onPremValidation.Mailbox,
+                    ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord);
+            }
+            else if (sendAs)
             {
                 var saSuccess = opResult.Success || applied.Contains("SendAs");
                 rowsWritten &= SelfGrantRefusalRecord.Recorded(() => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"OnPrem_{actionVerb}SendAs", target, user, "SendAs",
@@ -869,7 +899,8 @@
 
             var isPartial = !opResult.Success && applied.Count > 0;
             try { await Email.SendAdminNotificationAsync(
-                currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action, target, user, permType,
+                currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action, target, user,
+                MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd),
                 opResult.Success, ticket, opResult.Success ? null : opResult.Message);
             }
             catch (Exception notifyEx)
@@ -899,6 +930,10 @@
                     Logger.LogWarning(notifyEx, "The notification to the owner of {Target} could not be sent; the change stands", target);
                 }
             }
+
+            // A Send As that on-premises has and Exchange Online does not is still failed; the admins' follow-up and the mails
+            // telling its grantee and owner it works from on-premises mailboxes only go here, each in its own guard.
+            await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);
 
             result = outcome = SelfGrantRefusalRecord.Said(opResult, rowsWritten);
         }
