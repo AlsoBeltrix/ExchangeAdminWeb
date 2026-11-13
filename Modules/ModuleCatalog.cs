@@ -196,7 +196,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.0",
+            Version = "1.8.1",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -205,7 +205,7 @@ public sealed class ModuleCatalog
                 FailClosed: true),
             GranularPermissions = [
                 new("OnPrem", "MailboxPermissionsOnPrem",
-                    "Also grant or revoke those permissions when the mailbox lives on the on-premises Exchange servers; without it, on-premises targets are refused and the operator is told to escalate.",
+                    "Also grant or revoke those permissions when the mailbox lives on the on-premises Exchange servers, including the Exchange Online half of Send As on a synced one; without it, on-premises targets are refused and the operator is told to escalate.",
                     FailClosed: true)
             ],
             ConfigFields = [

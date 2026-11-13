@@ -64,23 +64,23 @@ public class PermissionResult
         (AppliedRights ?? []).Where(r => UnchangedRights?.Contains(r, StringComparer.OrdinalIgnoreCase) != true).ToList();
 
     /// <summary>
-    /// What became of each side of a Send As change on a directory-synced cloud mailbox: Exchange Online first, then the
-    /// mailbox's on-premises account. Null for every other change - a cloud-only mailbox has one side, and nothing is said
+    /// What became of each side of a Send As change on a directory-synced mailbox, in the order the sides were written:
+    /// the side the mailbox lives on first - Exchange Online for a cloud mailbox, on-premises for an on-premises one -
+    /// then the other. Null for every other change - a mailbox that is not synced has one side, and nothing is said
     /// of sides for it. The record and the administrator mail are written from it, one entry per side.
     /// </summary>
     public IReadOnlyList<SendAsSide>? SendAsSides { get; init; }
 
     /// <summary>
-    /// The rights this change confirmed in Exchange Online whose on-premises half is known not to be done - a list of its
-    /// own, read from <see cref="SendAsSides"/>: such a right is not in <see cref="AppliedRights"/>, the change is still
-    /// failed, and its grantee and the mailbox owner are told it works from cloud mailboxes only. Empty for every other
-    /// change, for an Exchange Online half that was already in place, and for an on-premises half whose outcome is unknown.
+    /// The rights this change confirmed on one side whose other half is known not to be done - a list of its own, read
+    /// from <see cref="SendAsSides"/>: such a right is not in <see cref="AppliedRights"/>, the change is still failed, and
+    /// its grantee and the mailbox owner are told it works from mailboxes on the confirmed side only. Empty for every
+    /// other change, for a first half that was already in place, and for a second half whose outcome is unknown.
     /// </summary>
     public IReadOnlyList<string> HalfAppliedRights =>
         SendAsSides is { } sides
-        && sides.Any(side => side.Side == SendAsSide.ExchangeOnline && side.State == SendAsSideState.Confirmed)
-        && sides.Any(side => side.Side == SendAsSide.OnPremises
-            && side.State is SendAsSideState.NotAttempted or SendAsSideState.Failed or SendAsSideState.NotConfirmed)
+        && sides.Any(side => side.State == SendAsSideState.Confirmed)
+        && sides.Any(side => side.State is SendAsSideState.NotAttempted or SendAsSideState.Failed or SendAsSideState.NotConfirmed)
             ? ["SendAs"]
             : [];
 

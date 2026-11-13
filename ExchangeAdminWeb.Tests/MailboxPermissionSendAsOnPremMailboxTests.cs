@@ -1,0 +1,1436 @@
+using System.Collections;
+using System.Management.Automation;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Send As on a directory-synced mailbox that lives on-premises is written and read back on-premises and then on the
+/// recipient that stands for it in Exchange Online, or it failed; and the on-premises Full Access grant passes the
+/// operator's auto-mapping choice.
+/// </summary>
+/// <remarks>
+/// The mirror of <see cref="MailboxPermissionSendAsBothSidesTests"/>, over the same pieces. Every test runs the service
+/// for real against the harness's stand-in cmdlets (<see cref="ExchangeWriteHarness"/>): the Exchange Online connection
+/// is the pool's connect seam, and the on-premises session, its credential and its connect are this file's overrides.
+/// Nothing reaches Exchange, a directory, a vault or a mail relay.
+/// </remarks>
+public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
+{
+    private const string Typed = "shared";
+    private const string Primary = "shared@contoso.test";
+    private const string Trustee = "jdoe@contoso.test";
+    private const string TypedTrustee = "jdoe";
+    private const string Denied = "Authorization denied. Nothing was written.";
+    private const string MailboxAccount = "5a5a5a5a-aaaa-4bbb-8ccc-dddddddddddd";
+    private const string GranteeAccount = "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb";
+
+    /// <summary>The on-premises mailbox's own GUID: what the target check carries, and what on-premises Exchange knows it by.</summary>
+    private static readonly Guid Mailbox = Guid.Parse("0c0c0c0c-1111-4222-8333-444444444444");
+
+    /// <summary>Exchange Online's GUID for the mail user that stands for the mailbox there: what its Send As is written on.</summary>
+    private static readonly Guid CloudObject = Guid.Parse("9e9e9e9e-1111-4222-8333-444444444444");
+    private static readonly Guid TrusteeGuid = Guid.Parse("7c7c7c7c-1111-4222-8333-444444444444");
+    private static readonly Guid AnotherMailbox = Guid.Parse("8d8d8d8d-1111-4222-8333-444444444444");
+
+    private readonly ExchangeWriteHarness _h = new();
+    private readonly string _mailboxOnPrem;
+
+    public MailboxPermissionSendAsOnPremMailboxTests()
+    {
+        // Exchange Online holds no mailbox under the mailbox's GUID - only the mail user, under its own.
+        _h.Mailboxes[CloudObject.ToString("D")] = MailUser(Mailbox);
+        _mailboxOnPrem = _h.AddOnPremAccount(MailboxAccount);
+        _h.AddRecipient(Trustee, TrusteeGuid, aliases: TypedTrustee);
+    }
+
+    public void Dispose() => _h.Dispose();
+
+    private static Hashtable MailUser(Guid exchangeGuid) => new()
+    {
+        ["PrimarySmtpAddress"] = Primary,
+        ["Guid"] = CloudObject,
+        ["ExchangeGuid"] = exchangeGuid,
+        ["RecipientTypeDetails"] = "MailUser",
+        ["Identity"] = "OBJ:" + Primary,
+    };
+
+    /// <summary>The service with its on-premises credential and connect replaced, each counted.</summary>
+    private sealed class Service : MailboxPermissionService
+    {
+        private readonly ExchangeWriteHarness _h;
+        public int CredentialRequests;
+        public int Connects;
+        public List<TimeSpan> Pauses { get; } = [];
+
+        public Service(ExchangeWriteHarness h, ExoConnectionPool? pool = null)
+            : base(pool ?? h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["OnPremExchange:ServerUri"] = "http://onprem.invalid/PowerShell" }).Build(), null!, h.Trace)
+        {
+            _h = h;
+            ReadBackPause = Pauses.Add; // no test sleeps: the wait between two read-backs is recorded instead
+        }
+
+        protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken)
+        {
+            CredentialRequests++;
+            return Task.FromResult<(string username, string password, string domain)?>(("svc", "secret", "CONTOSO"));
+        }
+
+        protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
+        {
+            Connects++;
+            _h.DefineOnPremSession(ps);
+        }
+    }
+
+    private static ValidatedMailbox Synced() => ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced: true);
+
+    private static ValidatedMailbox NotSynced() => ExchangeWriteHarness.Validated(Mailbox, synced: false);
+
+    private static OnPremGrantee BoundGrantee => OnPremGrantee.Bound(GranteeAccount) with { ExchangeRecipient = TrusteeGuid };
+
+    private static OnPremGrantee CloudOnlyGrantee => OnPremGrantee.NoOnPremAccount with { ExchangeRecipient = TrusteeGuid };
+
+    private static OnPremGrantee BoundMailbox => OnPremGrantee.Bound(MailboxAccount) with { ExchangeRecipient = CloudObject };
+
+    private static SendAsOnPrem Bound(Func<Task<string?>>? reauthorize = null, OnPremGrantee? grantee = null, OnPremGrantee? mailbox = null) =>
+        new(grantee ?? BoundGrantee, reauthorize ?? (() => Task.FromResult<string?>(null)), mailbox ?? BoundMailbox);
+
+    private static Task<PermissionResult> Change(Service service, bool grant, ValidatedMailbox? mailbox, SendAsOnPrem? sides, bool fullAccess = false,
+        string user = Trustee, bool autoMapping = true) => grant
+        ? service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess, sendAs: true, TestContext.Current.CancellationToken, sides, autoMapping)
+        : service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess, sendAs: true, TestContext.Current.CancellationToken, sides);
+
+    private static SendAsSide Side(PermissionResult result, string side) => Assert.Single(result.SendAsSides!, s => s.Side == side);
+
+    private static string ExoEntry => $"EXO|{CloudObject:D}|{TrusteeGuid:D}";
+    private string OnPremEntry => $"AD|{_mailboxOnPrem}|{GranteeAccount}";
+
+    private void BothInPlace()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+    }
+
+    private static string Write(bool grant, bool cloud) => cloud
+        ? (grant ? "Add-RecipientPermission" : "Remove-RecipientPermission")
+        : (grant ? "Add-ADPermission" : "Remove-ADPermission");
+
+    /// <summary>Every command sent to Exchange Online: all but those the on-premises session ran.</summary>
+    private static readonly string[] ExchangeOnlineCommands =
+        ["Get-Recipient", "Add-RecipientPermission", "Remove-RecipientPermission", "Get-RecipientPermission"];
+
+    private List<string> SentToExchangeOnline() => _h.Commands.Where(ExchangeOnlineCommands.Contains).ToList();
+
+    // ---- both sides ---------------------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASendAsOnASyncedOnPremisesMailbox_IsWrittenAndReadBackOnPremises_ThenInExchangeOnline_BoundToTheValidatedObjects(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound(), user: TypedTrustee);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs"], result.AppliedRights);
+
+        // On-premises: the account by its objectGUID, the grantee by theirs, written and read back.
+        var remote = _h.CallsTo("Invoke-Command");
+        Assert.Equal(grant
+            ? [MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript]
+            : new[] { MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsRevokeScript, MailboxPermissionService.OnPremSendAsReadScript },
+            remote.Select(call => call["Script"]));
+        Assert.All(remote, call =>
+        {
+            Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0));
+            Assert.Equal(GranteeAccount, ExchangeWriteHarness.Argument(call, 1));
+        });
+        var onPremWrite = Assert.Single(_h.CallsTo(Write(grant, cloud: false)));
+        Assert.Equal(_mailboxOnPrem, ExchangeWriteHarness.Bound(onPremWrite, "Identity")?.ToString());
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Bound(onPremWrite, "User")?.ToString());
+
+        // Exchange Online: the recipient that stands for the mailbox, by its own GUID, on the write and the read-back -
+        // never the mailbox's GUID, never through Get-Mailbox, never anything typed.
+        var cloudObject = CloudObject.ToString("D");
+        var grantee = TrusteeGuid.ToString("D");
+        var cloudWrite = Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Equal(cloudObject, ExchangeWriteHarness.Bound(cloudWrite, "Identity")?.ToString());
+        Assert.Equal(grantee, ExchangeWriteHarness.Bound(cloudWrite, "Trustee")?.ToString());
+        var readBack = Assert.Single(_h.CallsTo("Get-RecipientPermission"));
+        Assert.Equal(cloudObject, ExchangeWriteHarness.Bound(readBack, "Identity")?.ToString());
+        Assert.Equal(grantee, ExchangeWriteHarness.Bound(readBack, "Trustee")?.ToString());
+        Assert.Empty(_h.CallsTo("Get-Mailbox"));
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => new[] { "Identity", "Trustee", "User" }
+            .Select(parameter => ExchangeWriteHarness.Bound(call, parameter)?.ToString())
+            .Any(value => value is Typed or TypedTrustee or Trustee or Primary));
+
+        // The order: both recipients read in Exchange Online before anything is sent on-premises; on-premises written
+        // before Exchange Online; both recipients read again immediately before the Exchange Online write.
+        var commands = _h.Commands.ToList();
+        var firstRemote = commands.IndexOf("Invoke-Command");
+        Assert.Equal(["Get-Recipient", "Get-Recipient"], commands.Take(firstRemote));
+        Assert.True(commands.IndexOf(Write(grant, cloud: false)) < commands.IndexOf(Write(grant, cloud: true)));
+        Assert.Equal(["Get-Recipient", "Get-Recipient", "Get-Recipient", "Get-Recipient", Write(grant, cloud: true), "Get-RecipientPermission"], SentToExchangeOnline());
+
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal([SendAsSide.OnPremises, SendAsSide.ExchangeOnline], result.SendAsSides!.Select(side => side.Side));
+        Assert.All(result.SendAsSides!, side => Assert.Equal(SendAsSideState.Confirmed, side.State));
+        Assert.Equal(grant
+            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed."
+            : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises). Send As - on-premises: removed and confirmed; Exchange Online: removed and confirmed.",
+            result.Message);
+        Assert.Equal(1, service.CredentialRequests);
+        Assert.Equal(1, service.Connects);
+    }
+
+    // ---- a mailbox that is not synced has one side, as before ------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AnOnPremisesMailboxThatIsNotSynced_IsWrittenOnPremisesAlone_AsBefore_AndExchangeOnlineIsNeverCalled(bool grant, bool handedBothSides)
+    {
+        _h.AddMailbox(Primary, Mailbox); // what the on-premises Get-Mailbox answers for the mailbox's GUID
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, NotSynced(), handedBothSides ? Bound() : null);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.SendAsSides);
+        Assert.Empty(SentToExchangeOnline());
+        Assert.Equal(0, _h.Connects);
+        var remote = Assert.Single(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(Mailbox.ToString("D"), ExchangeWriteHarness.Argument(remote, 0));
+        Assert.Equal(Trustee, ExchangeWriteHarness.Argument(remote, 1));
+        Assert.Equal(Mailbox.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Mailbox")), "Identity")?.ToString());
+        Assert.Empty(_h.CallsTo("Get-User"));
+        Assert.Empty(_h.CallsTo("Get-ADPermission"));
+        Assert.Equal(grant ? $"{Trustee} has been granted SendAs on {Typed} (on-premises)." : $"SendAs removed for {Trustee} on {Typed} (on-premises).", result.Message);
+    }
+
+    [Fact]
+    public async Task FullAccessAlone_OnASyncedOnPremisesMailbox_IsNotHeldToAnyOfIt()
+    {
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, null, synced: null), Trustee,
+            fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.SendAsSides);
+        Assert.Empty(SentToExchangeOnline());
+    }
+
+    // ---- everything knowable is checked before the first write ---------------------------------------------------------
+
+    private void AssertNothingWasSent(Service service)
+    {
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(0, service.Connects);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudObjectExchangeOnlineNoLongerHolds_IsRefused_BeforeAnythingIsWrittenOnEitherSide(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        _h.Mailboxes.Remove(CloudObject.ToString("D"));
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: Exchange Online no longer holds '{Typed}', the mailbox this change was checked for ({CloudObject:D}). Nothing was written.", result.Message);
+        Assert.Null(result.SendAsSides);
+        AssertNothingWasSent(service);
+        Assert.Equal(0, service.CredentialRequests);
+        Assert.Equal(CloudObject.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
+    }
+
+    [Fact]
+    public async Task ACloudObjectThatNowStandsForAnotherMailbox_IsRefused_BeforeAnythingIsWritten()
+    {
+        _h.Mailboxes[CloudObject.ToString("D")] = MailUser(AnotherMailbox);
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: Exchange Online now answers for '{Typed}', the mailbox this change was checked for ({CloudObject:D}), with a different recipient. Nothing was written.", result.Message);
+        AssertNothingWasSent(service);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGranteeExchangeOnlineNoLongerHolds_IsRefused_BeforeAnythingIsWrittenOnEitherSide(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        _h.Mailboxes.Remove(TrusteeGuid.ToString("D"));
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: Exchange Online no longer holds '{Trustee}', the grantee this change was checked for ({TrusteeGuid:D}). Nothing was written.", result.Message);
+        AssertNothingWasSent(service);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineThatCannotBeAskedForTheRecipients_IsRefused_BeforeAnythingIsWritten()
+    {
+        _h.Failures["Get-Recipient"] = "The stand-in could not read the recipient.";
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(MailboxPermissionService.SendAsExchangeOnlineNotReady(Typed, "The stand-in could not read the recipient"), result.Message);
+        Assert.Equal($"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and Exchange Online could not be asked "
+            + "for the recipients the right is written for: The stand-in could not read the recipient. Nothing was written.", result.Message);
+        AssertNothingWasSent(service);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineConnectionThatCannotBeHad_LeavesAsAWriteNeverSent_AndNothingIsWrittenOnPremises(bool grant)
+    {
+        using var pool = new ExoConnectionPool(_h.Config, _h.ModuleConfig, _h.Enablement, NullLogger<ExoConnectionPool>.Instance, _h.Trace,
+            (_, _, _) => throw new InvalidOperationException("The stand-in certificate could not be read."));
+        var service = new Service(_h, pool);
+
+        var thrown = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => Change(service, grant, Synced(), Bound()));
+
+        Assert.Equal(PermissionChangeFailure.TheConnection, PermissionChangeFailure.StageOf(PermissionChangeFailure.TheWrite, thrown));
+        Assert.StartsWith("Nothing was written: ", PermissionChangeFailure.Banner(PermissionChangeFailure.TheConnection, thrown), StringComparison.Ordinal);
+        AssertNothingWasSent(service);
+        Assert.Equal(0, service.CredentialRequests);
+        Assert.Empty(_h.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMailboxWhoseSyncStateWasNotRead_IsRefused_BeforeAnythingIsWritten(bool grant)
+    {
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced: null), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: whether '{Typed}' is directory-synced could not be read, and Send As has to be written in Exchange Online as well when it is. Nothing was written.",
+            result.Message);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
+    public static TheoryData<string, string> RefusedBindings => new()
+    {
+        { "nothing handed", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and this change was not prepared for that. Nothing was written." },
+        { "no cloud object", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and the recipient that stands for it there could not be identified. Nothing was written." },
+        { "cloud object unbound", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and Exchange Online gave no object GUID for '{Typed}' to write the right on. Nothing was written." },
+        { "no account", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and its on-premises account could not be identified. Nothing was written." },
+        { "grantee unbound", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and Exchange Online holds no recipient for '{Trustee}'. Nothing was written." },
+        { "grantee without a recipient", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and Exchange Online gave no object GUID for '{Trustee}' to write the right for. Nothing was written." },
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedBindings))]
+    public async Task ABindingThatWasNotMade_IsRefused_InPlainWords_BeforeAnythingIsAskedOrWritten(string what, string refusal)
+    {
+        var sides = what switch
+        {
+            "nothing handed" => null,
+            "no cloud object" => Bound(mailbox: OnPremGrantee.Bound(MailboxAccount)),
+            "cloud object unbound" => new SendAsOnPrem(BoundGrantee, () => Task.FromResult<string?>(null),
+                OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{Typed}' to write the right on")),
+            "no account" => new SendAsOnPrem(BoundGrantee, () => Task.FromResult<string?>(null)),
+            "grantee unbound" => Bound(grantee: OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{Trustee}'")),
+            _ => Bound(grantee: OnPremGrantee.Bound(GranteeAccount)),
+        };
+        var mailbox = what is "cloud object unbound" or "no account" ? ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true) : Synced();
+        var service = new Service(_h);
+
+        foreach (var grant in new[] { true, false })
+        {
+            var result = await Change(service, grant, mailbox, sides);
+
+            Assert.False(result.Success);
+            Assert.Equal(refusal, result.Message);
+            Assert.Null(result.SendAsSides);
+        }
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _h.Connects);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
+    // ---- the second side is not attempted when the first is not settled ----------------------------------------------
+
+    [Theory]
+    [InlineData(true, "refused")]
+    [InlineData(false, "refused")]
+    [InlineData(true, "not shown")]
+    [InlineData(false, "not shown")]
+    [InlineData(true, "session broke")]
+    [InlineData(false, "session broke")]
+    [InlineData(true, "not read back")]
+    public async Task AnOnPremisesHalfThatIsNotSettled_FailsTheRight_AndExchangeOnlineIsNotWritten(bool grant, string how)
+    {
+        if (!grant)
+            BothInPlace();
+        var write = Write(grant, cloud: false);
+        switch (how)
+        {
+            case "refused": _h.Failures[write] = "Access is denied for the stand-in."; break;
+            case "not shown": _h.LostWrites[write] = true; break;
+            case "session broke": _h.OnPremTransportFailures[write] = "Processing data from the stand-in server failed."; break;
+            // Stale for the write's own read-backs only, then failing: the grant is accepted and cannot be read back.
+            default: _h.Failures["Get-ADPermission"] = "The stand-in could not read the entries."; break;
+        }
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Empty(result.AppliedRights ?? []);
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Empty(_h.CallsTo("Get-RecipientPermission"));
+        Assert.Equal(["Get-Recipient", "Get-Recipient"], SentToExchangeOnline()); // the check before the first write, and nothing after
+        Assert.Equal(!grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+
+        var onPrem = Side(result, SendAsSide.OnPremises);
+        var unknown = how is "session broke" or "not read back";
+        Assert.Equal(how switch
+        {
+            "refused" => SendAsSideState.Failed,
+            "not shown" => SendAsSideState.NotConfirmed,
+            _ => SendAsSideState.Unknown,
+        }, onPrem.State);
+        var cloud = Side(result, SendAsSide.ExchangeOnline);
+        Assert.Equal(SendAsSideState.NotAttempted, cloud.State);
+        Assert.Equal(unknown
+            ? "whether the on-premises half took is unknown, so the Exchange Online half was not attempted"
+            : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
+        Assert.Equal(unknown, result.Unconfirmed);
+        Assert.Contains("Nothing was written in Exchange Online", result.Message, StringComparison.Ordinal);
+        Assert.Empty(result.HalfAppliedRights);
+    }
+
+    [Fact]
+    public async Task ARevoke_WhoseOnPremisesEntriesCannotBeRead_RemovesNothingOnEitherSide()
+    {
+        BothInPlace();
+        _h.Failures["Get-ADPermission"] = "The stand-in could not read the entries.";
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Contains("the account's on-premises Send As entries could not be read: The stand-in could not read the entries. Nothing was written in Exchange Online",
+            result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
+    }
+
+    // ---- on-premises confirmed, Exchange Online not: a failed right, naming the sides -----------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWriteExchangeOnlineAcceptedThatTheReadBackDoesNotBearOut_FailsTheRight_NamingTheSides_AndRollsNothingBack(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        _h.LostWrites[Write(grant, cloud: true)] = true;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Empty(result.AppliedRights ?? []);
+        Assert.Equal(["SendAs"], result.HalfAppliedRights);
+        Assert.Equal(grant
+            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but NOT in Exchange Online: Exchange Online accepted the grant, but reading it back "
+              + "does not show it, so Send As is NOT confirmed in Exchange Online. Senders whose mailbox is in Exchange Online will be refused until this is fixed. "
+              + "The on-premises grant was left in place"
+            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but NOT in Exchange Online: Exchange Online accepted the removal, but reading it back "
+              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. An Exchange Online entry that is still there lets "
+              + $"{Trustee} send as this mailbox from Exchange Online until it is removed. The on-premises removal was left in place",
+            result.Message);
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry)); // the on-premises half stands
+        Assert.Empty(_h.CallsTo(Write(!grant, cloud: false)));
+
+        // Read three times, two seconds apart, before it is called not confirmed - and the write is sent once.
+        Assert.Equal(MailboxPermissionService.ReadBackAttempts, _h.CallsTo("Get-RecipientPermission").Count);
+        Assert.Equal([MailboxPermissionService.ReadBackInterval, MailboxPermissionService.ReadBackInterval], service.Pauses);
+        Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+    }
+
+    [Fact]
+    public async Task ExchangeOnlineRefusingTheWrite_FailsTheRight_SayingWhatWorksAndWhatDoesNot()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Contains("Send As was granted on-premises but NOT in Exchange Online: The trustee is not valid for the stand-in. "
+            + "Senders whose mailbox is in Exchange Online will be refused until this is fixed. The on-premises grant was left in place", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Partial", result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.True(Side(result, SendAsSide.ExchangeOnline).Attempted);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineWriteThatThrewAfterItTook_IsUnknown_NeverSuccess_AndNeverFailed(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        _h.FailsAfterApplying[Write(grant, cloud: true)] = "The stand-in gave up waiting for its answer.";
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Equal(["SendAs"], result.UnconfirmedRights);
+        Assert.Contains($"Send As was {(grant ? "granted" : "removed")} on-premises, and whether it was {(grant ? "granted" : "removed")} in Exchange Online is unknown: "
+            + $"Exchange Online reported an error for the {(grant ? "grant" : "removal")} (The stand-in gave up waiting for its answer), but reading it back shows",
+            result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was written on-premises", result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.Unknown, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Empty(result.HalfAppliedRights);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineReadBackThatFails_LeavesTheRightUnknown_NotFailed()
+    {
+        _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Contains("whether it was granted in Exchange Online is unknown: Exchange Online accepted the grant, but it could not be read back: The stand-in could not read the permissions.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.Unknown, Side(result, SendAsSide.ExchangeOnline).State);
+    }
+
+    [Fact]
+    public async Task ARecipientThatChangesBetweenTheSides_LeavesExchangeOnlineUnwritten_SaidWithoutClaimingNothingWasWritten()
+    {
+        var service = new Service(_h);
+        // Authorization is asked between the sides: that is where the recipient that stands for the mailbox goes away.
+        var result = await Change(service, grant: true, Synced(), Bound(() =>
+        {
+            _h.Mailboxes.Remove(CloudObject.ToString("D"));
+            return Task.FromResult<string?>(null);
+        }));
+
+        Assert.False(result.Success);
+        Assert.Contains($"Send As was granted on-premises but NOT in Exchange Online: Exchange Online no longer holds '{Typed}', the mailbox this change was checked for "
+            + $"({CloudObject:D}). Nothing was written in Exchange Online.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Refused", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
+        Assert.True(_h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(["SendAs"], result.HalfAppliedRights);
+    }
+
+    // ---- revoke: "was not there" on a side is unchanged, not failed -------------------------------------------------------
+
+    [Fact]
+    public async Task ARevoke_WhereTheOnPremisesEntryWasNotThere_IsUnchangedOnThatSide_AndExchangeOnlineIsStillCleaned()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(_h.CallsTo("Remove-ADPermission"));
+        Assert.Single(_h.CallsTo("Remove-RecipientPermission"));
+        Assert.Empty(_h.SendAsEntries);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Contains("on-premises: was not there, nothing changed; Exchange Online: removed and confirmed.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(result.UnchangedRights ?? []);
+    }
+
+    [Fact]
+    public async Task ARevoke_WhereTheExchangeOnlineEntryWasNotThere_IsUnchangedOnThatSide_NotAFailure()
+    {
+        const string notThere = "Can't remove the access control entry on the object because the ACE isn't present.";
+        Assert.True(ExchangeNoChangeWarning.SaysNothingChanged([notThere]));
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.Warnings["Remove-RecipientPermission"] = notThere;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Remove-ADPermission"));
+        Assert.Empty(_h.SendAsEntries);
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Contains("Exchange Online: was not there, nothing changed.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(result.UnchangedRights ?? []); // one side changed, so the right did
+    }
+
+    [Fact]
+    public async Task ARevoke_WhereNeitherSideHadTheEntry_IsASuccessThatChangedNothing()
+    {
+        _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs"], result.UnchangedRights);
+        Assert.Empty(result.ChangedRights);
+        Assert.All(result.SendAsSides!, side => Assert.Equal(SendAsSideState.Unchanged, side.State));
+    }
+
+    // ---- the grantee --------------------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGranteeWithNoOnPremisesAccount_NeedsNoOnPremisesEntry_AndOpensNoOnPremisesSession(bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound(grantee: CloudOnlyGrantee));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs"], result.AppliedRights);
+        Assert.Equal(0, service.CredentialRequests);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Equal(SendAsSideState.NotNeeded, Side(result, SendAsSide.OnPremises).State);
+        Assert.Contains($"on-premises: not needed ({Trustee} has no on-premises account, so no on-premises entry can name them); Exchange Online: ", result.Message, StringComparison.Ordinal);
+    }
+
+    // ---- authorization, re-checked before the second side ----------------------------------------------------------------
+
+    [Fact]
+    public async Task AuthorizationLostBetweenTheSides_LeavesExchangeOnlineUnwritten_AndFailsTheRight()
+    {
+        var asked = 0;
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound(() => { asked++; return Task.FromResult<string?>(Denied); }));
+
+        Assert.Equal(1, asked);
+        Assert.False(result.Success);
+        Assert.Contains("Send As was granted on-premises but NOT in Exchange Online: authorization was refused before the Exchange Online write (Authorization denied. Nothing was written). "
+            + "Nothing was written in Exchange Online.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(["Get-Recipient", "Get-Recipient"], SentToExchangeOnline());
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
+    }
+
+    [Fact]
+    public async Task AnAuthorizationReCheckThatThrows_IsNeverReadAsStillAuthorized()
+    {
+        var result = await Change(new Service(_h), grant: true, Synced(),
+            Bound(() => Task.FromException<string?>(new InvalidOperationException("the stand-in provider is gone"))));
+
+        Assert.False(result.Success);
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
+    }
+
+    // ---- Full Access with it, and auto-mapping ---------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullAccessAndSendAsTogether_AreBothForTheBoundGrantee_OnEverySide(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(), fullAccess: true, user: TypedTrustee);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess", "SendAs"], result.AppliedRights);
+        var fullAccess = Assert.Single(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
+        Assert.Equal(Mailbox.ToString("D"), ExchangeWriteHarness.Bound(fullAccess, "Identity")?.ToString());
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Bound(fullAccess, "User")?.ToString());
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => new[] { "Trustee", "User" }
+            .Any(parameter => Equals(ExchangeWriteHarness.Bound(call, parameter)?.ToString(), TypedTrustee)));
+    }
+
+    [Fact]
+    public async Task FullAccessApplied_AndSendAsMissingItsExchangeOnlineHalf_IsPartial_WithOnlyFullAccessApplied()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound(), fullAccess: true);
+
+        Assert.False(result.Success);
+        Assert.StartsWith($"Partial: granted FullAccess on {Typed} (on-premises). Failed: SendAs: Send As was granted on-premises but NOT in Exchange Online", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["FullAccess"], result.AppliedRights);
+        Assert.Equal(["SendAs"], result.HalfAppliedRights);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task TheOnPremisesFullAccessGrant_PassesTheOperatorsAutoMappingChoice(bool autoMapping, bool synced)
+    {
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, synced ? Synced() : NotSynced(), Trustee, fullAccess: true, sendAs: false,
+            TestContext.Current.CancellationToken, autoMapping: autoMapping);
+
+        Assert.True(result.Success, result.Message);
+        var remote = Assert.Single(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(MailboxPermissionService.OnPremFullAccessGrantScript, remote["Script"]);
+        Assert.Contains("-AutoMapping $AutoMapping", MailboxPermissionService.OnPremFullAccessGrantScript, StringComparison.Ordinal);
+        var grantCall = Assert.Single(_h.CallsTo("Add-MailboxPermission"));
+        Assert.Equal(autoMapping, ExchangeWriteHarness.Bound(grantCall, "AutoMapping"));
+        Assert.Equal(Trustee, ExchangeWriteHarness.Bound(grantCall, "User")?.ToString());
+    }
+
+    [Fact]
+    public void ThePage_CarriesTheAutoMappingChoiceToTheOnPremisesGrant_AndItsRecord()
+    {
+        var page = Page();
+
+        var staged = page.IndexOf("onPremAutoMapping = autoMap;", StringComparison.Ordinal);
+        var confirm = page.IndexOf("onPremConfirmPending = true;", StringComparison.Ordinal);
+        Assert.True(staged > 0 && staged < confirm, "the choice is staged with the rest of the change, before the confirmation is shown");
+        Assert.Contains("var autoMap = onPremAutoMapping;", page, StringComparison.Ordinal);
+        Assert.Contains("fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap)", page, StringComparison.Ordinal);
+        Assert.Contains("faSuccess, ticket, autoMapping: isAdd ? autoMap : null,", page, StringComparison.Ordinal);
+        // The box is shown for a grant of Full Access wherever the mailbox lives, and both writes take it.
+        Assert.Contains("@if (tabIndex == 0 && grantFullAccess)", page, StringComparison.Ordinal);
+    }
+
+    // ---- who is mailed (owner ruling 2026-11-12), with the sides swapped ------------------------------------------------
+
+    private static readonly string[] HalfAppliedMails =
+        ["SendHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"];
+
+    private EmailService Mail(bool notifyUsers = true)
+    {
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        email.UserNotificationsEnabled.Returns(notifyUsers);
+        return email;
+    }
+
+    private async Task<(EmailService Email, PermissionResult Result)> Notified(bool grant, SendAsOnPrem? sides = null, bool notifyUsers = true)
+    {
+        var email = Mail(notifyUsers);
+        var result = await Change(new Service(_h), grant, Synced(), sides ?? Bound());
+        await MailboxPermissionService.NotifyHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
+            grant, "INC100", NullLogger.Instance);
+        return (email, result);
+    }
+
+    private static List<string> Sent(EmailService email) =>
+        email.ReceivedCalls().Select(call => call.GetMethodInfo().Name).Where(HalfAppliedMails.Contains).ToList();
+
+    private static object?[] FollowUp(EmailService email) =>
+        Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnPremisesConfirmed_AndExchangeOnlineNotDone_StaysFailed_AndMailsTheAdminsAFollowUp_TheGranteeAndTheOwner_NamingExchangeOnlineAsOwed(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        _h.Failures[Write(grant, cloud: true)] = "The trustee is not valid for the stand-in.";
+
+        var (email, result) = await Notified(grant);
+
+        // The right is not among the applied ones, so the plain "granted" / "removed" mails are not owed for it.
+        Assert.False(result.Success);
+        Assert.Empty(result.AppliedRights ?? []);
+        Assert.Equal(["SendAs"], result.HalfAppliedRights);
+        Assert.Equal(HalfAppliedMails, Sent(email));
+        await email.Received(1).SendHalfOwedAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, grant,
+            Arg.Is<string>(reason => reason.StartsWith("Exchange Online: FAILED (The trustee is not valid for the stand-in", StringComparison.Ordinal)), "INC100",
+            Arg.Is<string?>(notTold => notTold == null), exchangeOnlineOwed: true);
+        await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, grant, exchangeOnlineOwed: true);
+        await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, grant, exchangeOnlineOwed: true);
+    }
+
+    [Fact]
+    public async Task BothSidesConfirmed_AndAnOnPremisesHalfThatFailed_SendNoneOfTheHalfAppliedMails()
+    {
+        var (whole, result) = await Notified(grant: true);
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(Sent(whole));
+
+        _h.SendAsEntries.Clear();
+        _h.Calls.Clear();
+        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        var (neither, failed) = await Notified(grant: true);
+        Assert.False(failed.Success);
+        Assert.Empty(Sent(neither));
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineHalfWhoseOutcomeIsUnknown_MailsTheAdminsTheFollowUp_AndNotThePeople()
+    {
+        _h.FailsAfterApplying["Add-RecipientPermission"] = "The stand-in gave up waiting for its answer.";
+
+        var (email, result) = await Notified(grant: true);
+
+        Assert.True(result.Unconfirmed);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldExchangeOnlineOutcomeUnknown, FollowUp(email)[7]);
+        Assert.Equal(true, FollowUp(email)[8]);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesHalfThatWasAlreadyAbsent_MailsTheAdminsTheFollowUp_AndNotThePeopleAgain()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.Failures["Remove-RecipientPermission"] = "The stand-in refused the removal.";
+
+        var (email, result) = await Notified(grant: false);
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldOnPremAlreadyInPlace, FollowUp(email)[7]);
+    }
+
+    [Fact]
+    public async Task AGranteeWithNoOnPremisesAccount_WhoseExchangeOnlineWriteFails_HasNothingInPlace_AndSendsNoneOfTheHalfAppliedMails()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+
+        var (email, result) = await Notified(grant: true, Bound(grantee: CloudOnlyGrantee));
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.NotNeeded, Side(result, SendAsSide.OnPremises).State);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Empty(Sent(email));
+    }
+
+    [Fact]
+    public async Task WithUserNotificationsSwitchedOff_TheFollowUpSaysThePeopleWereNotTold_AndTheyAreNotMailed()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+
+        var (email, _) = await Notified(grant: true, notifyUsers: false);
+
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldNotificationsOff, FollowUp(email)[7]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheHalfAppliedMails_ForAnExchangeOnlineHalfOwed_SayWhatWorksNow_AndWhatWaitsForIT(bool grant)
+    {
+        var (adminSubject, adminBody) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "Exchange Online: FAILED (not valid)", "INC100", exchangeOnlineOwed: true);
+        var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", grant, exchangeOnlineOwed: true);
+        var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", grant, exchangeOnlineOwed: true);
+
+        Assert.Equal($"[Exchange Admin] FOLLOW-UP - Send As {(grant ? "granted" : "removed")} on-premises, Exchange Online half owed - shared@contoso.test - Ticket #INC100", adminSubject);
+        Assert.Contains(grant
+            ? "Send As on shared@contoso.test for jdoe@contoso.test was granted on-premises and confirmed, but it was NOT completed in Exchange Online. jdoe@contoso.test can send as the mailbox from an on-premises mailbox now; sending from a cloud (Exchange Online) mailbox will not work until the Exchange Online entry is added."
+            : "Send As on shared@contoso.test for jdoe@contoso.test was removed on-premises and confirmed, but the removal was NOT completed in Exchange Online. An Exchange Online entry may still let jdoe@contoso.test send as the mailbox from a cloud (Exchange Online) mailbox until it is removed.",
+            adminBody, StringComparison.Ordinal);
+        Assert.Contains("Follow-up needed: the Exchange Online half of a Send As is owed", adminBody, StringComparison.Ordinal);
+        Assert.Contains("The change is recorded as failed. Complete the Exchange Online half by hand, or run the change again once the cause is fixed. "
+            + "The grantee and the mailbox owner have been told that the Exchange Online part is pending.", adminBody, StringComparison.Ordinal);
+
+        Assert.Equal(grant ? "Mailbox Access Granted - works from on-premises mailboxes now, Exchange Online pending" : "Mailbox Access Removed - Exchange Online removal pending", userSubject);
+        Assert.Contains(grant
+            ? "It works now when you send from an on-premises mailbox. Sending as this mailbox from a cloud (Exchange Online) mailbox will not work until IT completes the Exchange Online part."
+            : "Your Send As access to the mailbox below has been removed on-premises. An Exchange Online entry may still allow sending as this mailbox from a cloud (Exchange Online) mailbox until IT completes the removal.",
+            userBody, StringComparison.Ordinal);
+
+        Assert.Equal(grant ? "Access to Your Mailbox Has Been Granted - Exchange Online part pending" : "Access to Your Mailbox Has Been Removed - Exchange Online removal pending", ownerSubject);
+        Assert.Contains(grant
+            ? "jdoe@contoso.test has been granted Send As on your mailbox. It works now when they send from an on-premises mailbox. Sending as your mailbox from a cloud (Exchange Online) mailbox will not work until IT completes the Exchange Online part."
+            : "Send As on your mailbox has been removed for jdoe@contoso.test on-premises. An Exchange Online entry may still let them send as your mailbox from a cloud (Exchange Online) mailbox until IT completes the removal.",
+            ownerBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("works from cloud mailboxes now", userSubject, StringComparison.Ordinal);
+        Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the mails are plain ASCII")));
+    }
+
+    // ---- the records: one row per side ----------------------------------------------------------------------------------
+
+    private List<System.Text.Json.JsonElement> Record(PermissionResult result, ValidatedMailbox mailbox, bool grant = true)
+    {
+        var verb = grant ? "Add" : "Remove";
+        MailboxPermissionService.LogOnPremSendAsSide(_h.Audit, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", $"OnPrem_{verb}SendAs", Typed, Trustee,
+            "INC100", result, mailbox, extra: null);
+        MailboxPermissionService.LogExchangeOnlineSendAsSide(_h.Audit, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", $"{verb}SendAs", Typed, Trustee,
+            "INC100", result, mailbox, extra: null);
+        return _h.AuditRows();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BothSidesConfirmed_AreRecordedAsOneRowPerSide_EachWithItsOwnResult_AndTheObjectsWritten(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        var rows = Record(result, Synced(), grant);
+
+        Assert.Equal(2, rows.Count);
+        var onPrem = Assert.Single(rows, r => r.GetProperty("action").GetString() == (grant ? "OnPrem_AddSendAs" : "OnPrem_RemoveSendAs"));
+        Assert.Equal("Success", onPrem.GetProperty("result").GetString());
+        Assert.Equal("SendAs", onPrem.GetProperty("permissionType").GetString());
+        Assert.Equal(SendAsSide.OnPremises, onPrem.GetProperty(MailboxPermissionService.SendAsSideAuditKey).GetString());
+        Assert.Equal("Confirmed", onPrem.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.Equal(Mailbox.ToString("D"), onPrem.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(MailboxAccount, onPrem.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
+        Assert.Equal(GranteeAccount, onPrem.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+        Assert.False(onPrem.TryGetProperty(MailboxPermissionService.RecipientAuditKey, out _));
+        Assert.False(onPrem.TryGetProperty("mutationAttempted", out _));
+
+        var cloud = Assert.Single(rows, r => r.GetProperty("action").GetString() == (grant ? "AddSendAs" : "RemoveSendAs"));
+        Assert.Equal("Success", cloud.GetProperty("result").GetString());
+        Assert.Equal("SendAs", cloud.GetProperty("permissionType").GetString());
+        Assert.Equal(SendAsSide.ExchangeOnline, cloud.GetProperty(MailboxPermissionService.SendAsSideAuditKey).GetString());
+        Assert.Equal("Confirmed", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.Equal(Mailbox.ToString("D"), cloud.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(CloudObject.ToString("D"), cloud.GetProperty(MailboxPermissionService.RecipientAuditKey).GetString());
+        Assert.Equal(TrusteeGuid.ToString("D"), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+        Assert.False(cloud.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _));
+        Assert.False(cloud.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+        Assert.Equal(Trustee, cloud.GetProperty("affectedUser").GetString());
+
+        Assert.Equal($"SendAs (Send As - on-premises: {(grant ? "granted" : "removed")} and confirmed; Exchange Online: {(grant ? "granted" : "removed")} and confirmed.)",
+            MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant));
+    }
+
+    [Fact]
+    public async Task OnPremisesConfirmed_AndExchangeOnlineRefusing_IsRecordedAsASuccessRowAndAFailedRow()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        var rows = Record(result, Synced());
+
+        var onPrem = Assert.Single(rows, r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal("Success", onPrem.GetProperty("result").GetString());
+        var cloud = Assert.Single(rows, r => r.GetProperty("action").GetString() == "AddSendAs");
+        Assert.Equal("Failed", cloud.GetProperty("result").GetString());
+        Assert.Equal("Failed", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.Contains("The trustee is not valid for the stand-in", cloud.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.False(cloud.TryGetProperty("mutationAttempted", out _));
+        Assert.Contains("Exchange Online: FAILED", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineHalfNeverAttempted_IsRecordedFailed_SayingNothingWasAttempted_AndNamingNoObjectWritten()
+    {
+        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        var rows = Record(result, Synced());
+
+        var onPrem = Assert.Single(rows, r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal("Failed", onPrem.GetProperty("result").GetString());
+        Assert.Equal(MailboxAccount, onPrem.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
+        var cloud = Assert.Single(rows, r => r.GetProperty("action").GetString() == "AddSendAs");
+        Assert.Equal("Failed", cloud.GetProperty("result").GetString());
+        Assert.Equal("NotAttempted", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.False(cloud.GetProperty("mutationAttempted").GetBoolean());
+        Assert.False(cloud.TryGetProperty(MailboxPermissionService.RecipientAuditKey, out _));
+        Assert.False(cloud.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineHalfWhoseOutcomeIsUnknown_IsRecordedUndetermined()
+    {
+        _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        var cloud = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "AddSendAs");
+
+        Assert.Equal("Undetermined", cloud.GetProperty("result").GetString());
+        Assert.Equal("Unknown", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+    }
+
+    [Fact]
+    public async Task AMailboxThatIsNotSynced_HasNoSideRows()
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        var result = await Change(new Service(_h), grant: true, NotSynced(), sides: null);
+
+        Assert.Empty(Record(result, NotSynced()));
+        Assert.Equal("SendAs", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true));
+    }
+
+    // ---- the validator binds both objects of the mailbox ---------------------------------------------------------------
+
+    private const string OnPremBox = "onprembox@contoso.test";
+    private static readonly Guid OnPremBoxGuid = Guid.Parse("2e2e2e2e-1111-4222-8333-444444444444");
+    private static readonly Guid OnPremBoxCloudObject = Guid.Parse("4a4a4a4a-1111-4222-8333-444444444444");
+
+    /// <summary>A real validator over the stand-in forest and Graph: Exchange Online names the mailbox as a synced mail user.</summary>
+    private (PermissionValidator Validator, IIdentityResolver Resolver) ValidatorForAnOnPremisesMailbox(Guid? recipientGuid)
+    {
+        var resolver = ExchangeWriteHarness.ExchangeKnows("unrelated@contoso.test", "unrelated@contoso.test", Guid.NewGuid());
+        var account = _h.Forest.AddUser("onprembox", upn: OnPremBox, mail: OnPremBox, proxies: [$"SMTP:{OnPremBox}"]);
+        _h.GraphSids["ext-" + OnPremBox] = account.Sid;
+        resolver.ResolveRecipientAsync(OnPremBox).Returns(new ResolvedRecipient(OnPremBox, "ext-" + OnPremBox, "MailUser", ExistsOnPrem: true,
+            ExchangeGuid: OnPremBoxGuid, RecipientGuid: recipientGuid, RecipientTypeDetails: "MailUser"));
+        var vip = _h.Forest.AddUser("vip", upn: "vip@contoso.test", mail: "vip@contoso.test", proxies: ["SMTP:vip@contoso.test"]);
+        return (_h.ProtectedValidator(resolver, new ProtectedPrincipalConfig { Groups = [_h.Forest.AddGroup("VIP Staff", members: [vip]).Sid!] }), resolver);
+    }
+
+    [Fact]
+    public async Task TheValidator_BindsTheMailboxToItsAccount_AndToTheRecipientThatStandsForItInExchangeOnline()
+    {
+        var (validator, _) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        var full = (await validator.ValidateTargetMailboxAsync(OnPremBox, _h.Operator, "MailboxPermissions")).Mailbox!;
+        Assert.True(full.Synced);
+        Assert.Equal(OnPremBoxGuid, full.ExchangeGuid);
+
+        var carried = await validator.BindMailboxOnBothSidesAsync(OnPremBox, full);
+        var boundBySid = await validator.BindMailboxOnBothSidesAsync(OnPremBox, ExchangeWriteHarness.Validated(OnPremBoxGuid, directoryObjectGuid: null, synced: true));
+
+        Assert.Null(carried.Problem);
+        Assert.Equal(full.DirectoryObjectGuid, carried.DirectoryObjectGuid);
+        Assert.Equal(OnPremBoxCloudObject, carried.ExchangeRecipient);
+        Assert.Equal(full.DirectoryObjectGuid, boundBySid.DirectoryObjectGuid);
+        Assert.Equal(OnPremBoxCloudObject, boundBySid.ExchangeRecipient);
+    }
+
+    [Fact]
+    public async Task TheValidator_BindsNoCloudObject_WhenExchangeOnlineGivesNone_NowNamesAnotherMailbox_OrWasNotAsked()
+    {
+        var (nameless, _) = ValidatorForAnOnPremisesMailbox(recipientGuid: null);
+        var checkedMailbox = ExchangeWriteHarness.Validated(OnPremBoxGuid, MailboxAccount, synced: true);
+
+        var without = await nameless.BindMailboxOnBothSidesAsync(OnPremBox, checkedMailbox);
+        var another = await nameless.BindMailboxOnBothSidesAsync(OnPremBox, ExchangeWriteHarness.Validated(AnotherMailbox, MailboxAccount, synced: true));
+        var notSynced = await nameless.BindMailboxOnBothSidesAsync(OnPremBox, ExchangeWriteHarness.Validated(OnPremBoxGuid, synced: false));
+        var none = await nameless.BindMailboxOnBothSidesAsync(OnPremBox, null);
+
+        Assert.Null(without.ExchangeRecipient);
+        Assert.Null(without.DirectoryObjectGuid);
+        Assert.Equal($"Exchange Online gave no object GUID for '{OnPremBox}' to write the right on", without.Problem);
+        Assert.Null(another.ExchangeRecipient);
+        Assert.Equal($"Exchange Online no longer resolves '{OnPremBox}' to the mailbox that was checked", another.Problem);
+        Assert.True(notSynced.CloudOnly);
+        Assert.Null(notSynced.ExchangeRecipient);
+        Assert.Equal($"no mailbox was validated for '{OnPremBox}'", none.Problem);
+    }
+
+    [Fact]
+    public async Task TheValidator_AsksExchangeOnlineForTheCloudObject_EvenWhenTheCheckAlreadyBoundTheAccount_AndAnUnansweredAskBindsNothing()
+    {
+        var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        resolver.ResolveRecipientAsync(OnPremBox).Returns(Task.FromException<ResolvedRecipient?>(new InvalidOperationException("the stand-in session is gone")));
+
+        var bound = await validator.BindMailboxOnBothSidesAsync(OnPremBox, ExchangeWriteHarness.Validated(OnPremBoxGuid, MailboxAccount, synced: true));
+
+        Assert.Null(bound.ExchangeRecipient);
+        Assert.Null(bound.DirectoryObjectGuid);
+        Assert.False(bound.CloudOnly);
+        Assert.Equal($"Exchange Online could not be asked which mailbox '{OnPremBox}' is", bound.Problem);
+    }
+
+    // ---- a grantee Exchange Online does not hold: on-premises is all the right needs -----------------------------------
+
+    private static OnPremGrantee OnPremOnlyGrantee => OnPremGrantee.OnPremOnly(GranteeAccount);
+
+    private const string NotInExchangeOnline = "does not exist in Exchange Online, so nothing can send as this mailbox from there on their behalf";
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task AGranteeExchangeOnlineDoesNotHold_IsWrittenAndReadBackOnPremisesAlone_AndExchangeOnlineIsNotNeeded_NorCalled(bool grant, bool cloudObjectBound)
+    {
+        if (!grant)
+            _h.SendAsEntries[OnPremEntry] = true;
+        var service = new Service(_h);
+        // The recipient that stands for the mailbox is not needed either: nothing is written on it.
+        var sides = Bound(grantee: OnPremOnlyGrantee, mailbox: cloudObjectBound ? BoundMailbox : OnPremGrantee.Bound(MailboxAccount));
+
+        var result = await Change(service, grant, Synced(), sides, user: TypedTrustee);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs"], result.AppliedRights);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Empty(SentToExchangeOnline());
+        Assert.Equal(0, _h.Connects);
+        var remote = _h.CallsTo("Invoke-Command");
+        Assert.Equal(grant
+            ? [MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript]
+            : new[] { MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsRevokeScript, MailboxPermissionService.OnPremSendAsReadScript },
+            remote.Select(call => call["Script"]));
+        Assert.All(remote, call =>
+        {
+            Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0));
+            Assert.Equal(GranteeAccount, ExchangeWriteHarness.Argument(call, 1));
+        });
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
+        var cloud = Side(result, SendAsSide.ExchangeOnline);
+        Assert.Equal(SendAsSideState.NotNeeded, cloud.State);
+        Assert.False(cloud.Attempted);
+        Assert.Equal($"{TypedTrustee} {NotInExchangeOnline}", cloud.Reason);
+        Assert.Equal(grant
+            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline})."
+            : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises). Send As - on-premises: removed and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline}).",
+            result.Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGranteeExchangeOnlineDoesNotHold_WhoseOnPremisesWriteFails_IsAFailedRight_WithNothingOwedInExchangeOnline(bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[OnPremEntry] = true;
+        _h.Failures[Write(grant, cloud: false)] = "Access is denied for the stand-in.";
+        var email = Mail();
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(grantee: OnPremOnlyGrantee));
+        await MailboxPermissionService.NotifyHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
+            grant, "INC100", NullLogger.Instance);
+
+        Assert.False(result.Success);
+        Assert.Empty(result.AppliedRights ?? []);
+        Assert.Contains("Access is denied for the stand-in", result.Message, StringComparison.Ordinal);
+        Assert.Empty(SentToExchangeOnline());
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.NotNeeded, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Empty(Sent(email));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGranteeExchangeOnlineDoesNotHold_IsACompleteRight_RecordedPerSide_WithNoneOfTheHalfAppliedMails(bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[OnPremEntry] = true;
+        var email = Mail();
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(grantee: OnPremOnlyGrantee));
+        await MailboxPermissionService.NotifyHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
+            grant, "INC100", NullLogger.Instance);
+        var rows = Record(result, Synced(), grant);
+
+        // The right is among the applied ones, so the plain "granted" / "removed" mails are owed for it, and no other.
+        Assert.Equal(["SendAs"], result.AppliedRights);
+        Assert.Empty(Sent(email));
+
+        var onPrem = Assert.Single(rows, r => r.GetProperty("action").GetString() == (grant ? "OnPrem_AddSendAs" : "OnPrem_RemoveSendAs"));
+        Assert.Equal("Success", onPrem.GetProperty("result").GetString());
+        Assert.Equal(GranteeAccount, onPrem.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+        var cloud = Assert.Single(rows, r => r.GetProperty("action").GetString() == (grant ? "AddSendAs" : "RemoveSendAs"));
+        Assert.Equal("Success", cloud.GetProperty("result").GetString());
+        Assert.Equal(SendAsSide.ExchangeOnline, cloud.GetProperty(MailboxPermissionService.SendAsSideAuditKey).GetString());
+        Assert.Equal("NotNeeded", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.False(cloud.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal($"{Trustee} {NotInExchangeOnline}", cloud.GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString());
+        Assert.False(cloud.TryGetProperty(MailboxPermissionService.RecipientAuditKey, out _));
+        Assert.False(cloud.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+    }
+
+    [Fact]
+    public async Task FullAccessWithIt_ForAGranteeExchangeOnlineDoesNotHold_NamesTheBoundAccount_AndBothRightsAreApplied()
+    {
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound(grantee: OnPremOnlyGrantee), fullAccess: true, user: TypedTrustee);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess", "SendAs"], result.AppliedRights);
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxPermission")), "User")?.ToString());
+        Assert.Empty(SentToExchangeOnline());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnACloudMailbox_AGranteeExchangeOnlineDoesNotHold_IsStillRefused_AsItWas(bool grant)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        var service = new Service(_h);
+        var sides = new SendAsOnPrem(OnPremOnlyGrantee, () => Task.FromResult<string?>(null));
+
+        var result = grant
+            ? await service.AddMailboxPermissionsAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, sides)
+            : await service.RemoveMailboxPermissionsAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, TestContext.Current.CancellationToken, sides);
+
+        Assert.False(result.Success);
+        Assert.Equal(MailboxPermissionService.SendAsGranteeNotBound(Typed, $"Exchange Online gave no object GUID for '{Trustee}' to write the right for"), result.Message);
+        Assert.Empty(_h.Calls);
+    }
+
+    // ---- "not in Exchange Online" is Exchange Online's own answer, never a read that could not be made --------------------
+
+    private const string ServiceAccount = "svc-relay@contoso.test";
+    private const string ServiceAccountSam = "svc-relay";
+
+    /// <summary>
+    /// A real validator over the stand-in forest and Graph. The forest holds an account kept out of directory sync;
+    /// Exchange Online answers "no such recipient" for every name unless a test says otherwise.
+    /// </summary>
+    private (PermissionValidator Validator, IIdentityResolver Resolver, SelfGrantDirectoryStandIn.Entry Account) ValidatorWithAnAccountKeptOutOfSync()
+    {
+        var resolver = ExchangeWriteHarness.ExchangeKnows("unrelated@contoso.test", "unrelated@contoso.test", Guid.NewGuid());
+        var account = _h.Forest.AddUser(ServiceAccountSam, upn: ServiceAccount, mail: ServiceAccount, proxies: [$"SMTP:{ServiceAccount}"]);
+        var vip = _h.Forest.AddUser("vip", upn: "vip@contoso.test", mail: "vip@contoso.test", proxies: ["SMTP:vip@contoso.test"]);
+        return (_h.ProtectedValidator(resolver, new ProtectedPrincipalConfig { Groups = [_h.Forest.AddGroup("VIP Staff", members: [vip]).Sid!] }), resolver, account);
+    }
+
+    private static ResolvedRecipient InExchangeOnline(Guid recipientGuid, bool synced = true) =>
+        new(ServiceAccount, "ext-" + ServiceAccount, "MailUser", ExistsOnPrem: synced, RecipientGuid: recipientGuid, RecipientTypeDetails: "MailUser");
+
+    [Theory]
+    [InlineData(ServiceAccount)]
+    [InlineData(ServiceAccountSam)]
+    public async Task AnAccountExchangeOnlineAnswersNoSuchRecipientFor_UnderEveryNameItHas_IsBoundOnPremisesOnly(string typed)
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.Null(grantee.Problem);
+        Assert.True(grantee.NotInExchangeOnline);
+        Assert.False(grantee.CloudOnly);
+        Assert.Null(grantee.ExchangeRecipient);
+        Assert.Equal(account.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+        // Exchange Online was asked under the name typed and under the account's own names, not the typed one alone.
+        await resolver.Received().ResolveRecipientAsync(ServiceAccount);
+        await resolver.Received().ResolveRecipientAsync(ServiceAccountSam);
+
+        // The binding slice 1 uses is as it was: no recipient, nothing bound.
+        var cloudPath = await validator.BindGranteeOnPremAsync(typed);
+        Assert.False(cloudPath.NotInExchangeOnline);
+        Assert.Null(cloudPath.DirectoryObjectGuid);
+        Assert.Equal($"Exchange Online holds no recipient for '{typed}'", cloudPath.Problem);
+    }
+
+    [Theory]
+    [InlineData(ServiceAccount, ServiceAccount, "Exchange Online could not be asked who 'svc-relay@contoso.test' is")]
+    [InlineData(ServiceAccountSam, ServiceAccountSam, "Exchange Online could not be asked who 'svc-relay' is")]
+    [InlineData(ServiceAccountSam, ServiceAccount, "Exchange Online could not be asked whether it holds 'svc-relay' as 'svc-relay@contoso.test'")]
+    [InlineData(ServiceAccount, ServiceAccountSam, "Exchange Online could not be asked whether it holds 'svc-relay@contoso.test' as 'svc-relay'")]
+    public async Task AnExchangeOnlineThatCouldNotBeAsked_UnderAnyOfTheNames_BindsNothing_AndIsNeverReadAsNotThere(string typed, string unreadable, string problem)
+    {
+        var (validator, resolver, _) = ValidatorWithAnAccountKeptOutOfSync();
+        resolver.ResolveRecipientAsync(unreadable).Returns(Task.FromException<ResolvedRecipient?>(new TimeoutException("the stand-in session timed out")));
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.False(grantee.CloudOnly);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Null(grantee.ExchangeRecipient);
+        Assert.Equal(problem, grantee.Problem);
+
+        // And the change is refused with that reason, before anything is asked of either side or written.
+        var service = new Service(_h);
+        foreach (var grant in new[] { true, false })
+        {
+            var result = await Change(service, grant, Synced(), Bound(grantee: grantee), user: typed);
+            Assert.False(result.Success);
+            Assert.Equal($"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and {problem}. Nothing was written.", result.Message);
+        }
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesDirectoryThatCouldNotBeRead_BindsNothing_AndIsNeverReadAsNotThere()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.WithholdDirectoryReadCredential("errored");
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal($"Exchange Online holds no recipient for '{ServiceAccount}', and its on-premises account could not be read", grantee.Problem);
+    }
+
+    [Fact]
+    public async Task ANameNeitherSideHolds_BindsNothing()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync("ghost@contoso.test");
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal("neither Exchange Online nor the on-premises directory holds 'ghost@contoso.test'", grantee.Problem);
+    }
+
+    [Fact]
+    public async Task AnAccountExchangeOnlineHoldsUnderAnotherOfItsNames_IsBoundOnBothSides_WhenItIsSyncedFromThatAccount()
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+        var recipientGuid = Guid.NewGuid();
+        resolver.ResolveRecipientAsync(ServiceAccount).Returns(InExchangeOnline(recipientGuid));
+        _h.GraphSids["ext-" + ServiceAccount] = account.Sid;
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccountSam);
+
+        Assert.Null(grantee.Problem);
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Equal(account.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+        Assert.Equal(recipientGuid, grantee.ExchangeRecipient);
+    }
+
+    [Theory]
+    [InlineData("another account")]
+    [InlineData("cloud-only")]
+    [InlineData("no object GUID")]
+    public async Task ARecipientUnderOneOfTheAccountsNames_ThatIsNotShownToBeThatAccount_BindsNothing_AndIsNeverReadAsNotThere(string what)
+    {
+        var (validator, resolver, _) = ValidatorWithAnAccountKeptOutOfSync();
+        switch (what)
+        {
+            case "another account":
+                resolver.ResolveRecipientAsync(ServiceAccount).Returns(InExchangeOnline(Guid.NewGuid()));
+                _h.GraphSids["ext-" + ServiceAccount] = _h.Forest.AddUser("someone-else").Sid;
+                break;
+            case "cloud-only":
+                resolver.ResolveRecipientAsync(ServiceAccount).Returns(InExchangeOnline(Guid.NewGuid(), synced: false));
+                break;
+            default:
+                resolver.ResolveRecipientAsync(ServiceAccount).Returns(new ResolvedRecipient(ServiceAccount, "ext-" + ServiceAccount, "MailUser", ExistsOnPrem: true));
+                break;
+        }
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccountSam);
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Null(grantee.ExchangeRecipient);
+        Assert.Contains(what == "no object GUID" ? "Exchange Online gave no object GUID for" : "could not be shown to be that account", grantee.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AGranteeExchangeOnlineHoldsUnderTheNameTyped_IsBoundAsItWas()
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+        var recipientGuid = Guid.NewGuid();
+        resolver.ResolveRecipientAsync(ServiceAccount).Returns(InExchangeOnline(recipientGuid));
+        _h.GraphSids["ext-" + ServiceAccount] = account.Sid;
+
+        var both = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+        var asItWas = await validator.BindGranteeOnPremAsync(ServiceAccount);
+
+        Assert.Equal(asItWas, both);
+        Assert.False(both.NotInExchangeOnline);
+        Assert.Equal(account.Guid, Guid.Parse(both.DirectoryObjectGuid!));
+        Assert.Equal(recipientGuid, both.ExchangeRecipient);
+    }
+
+    // ---- the CSV loop does not take the on-premises path ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACsvRowNamingAMailboxThatLivesOnPremises_IsNotWritten_OnEitherSide(bool isAdd)
+    {
+        const string grantee = "cloudgrantee@contoso.test";
+        var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        var granteeGuid = Guid.NewGuid();
+        _h.AddRecipient(grantee, granteeGuid);
+        resolver.ResolveRecipientAsync(grantee).Returns(
+            new ResolvedRecipient(grantee, "ext-" + grantee, "UserMailbox", ExistsOnPrem: false, RecipientGuid: granteeGuid));
+        var service = new Service(_h);
+
+        var bulk = await service.ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(System.Text.Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{OnPremBox},{grantee},False,True,False\n")),
+            isAdd, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        Assert.Equal("FAILED", Assert.Single(bulk.Entries).Status);
+        Assert.Equal(0, bulk.SuccessCount);
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(0, service.Connects);
+    }
+
+    // ---- the page hands the service what the Exchange Online half needs --------------------------------------------------
+
+    [Fact]
+    public void ThePage_BindsBothSidesBeforeTheOnPremisesWrite_RecordsEachSide_AndSendsTheHalfOwedMails()
+    {
+        var page = Page();
+        var onPrem = page[page.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)..];
+
+        var bind = onPrem.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))", StringComparison.Ordinal);
+        var write = onPrem.IndexOf("await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap)", StringComparison.Ordinal);
+        Assert.True(bind > 0 && write > bind, "both objects of the mailbox and the grantee are bound before the grant is written");
+        Assert.Contains("sendAs && onPremValidation.Mailbox?.Synced == true", onPrem, StringComparison.Ordinal);
+        Assert.Contains("await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline)", onPrem, StringComparison.Ordinal);
+
+        // The protection check and the on-premises permission are asked before the bindings, where they were.
+        var validated = onPrem.IndexOf("await Validator.ValidateTargetMailboxAsync(", StringComparison.Ordinal);
+        var gate = onPrem.IndexOf("\"MailboxPermissionsOnPrem\");", StringComparison.Ordinal);
+        Assert.True(gate > 0 && gate < validated && validated < bind);
+
+        Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, clientIpAddress,", onPrem, StringComparison.Ordinal);
+        Assert.Contains("MailboxPermissionService.LogExchangeOnlineSendAsSide(Audit, currentUser, clientIpAddress,", onPrem, StringComparison.Ordinal);
+        Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", onPrem, StringComparison.Ordinal);
+        Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);", onPrem, StringComparison.Ordinal);
+
+        // The person mails still go only for the rights the result names as applied.
+        Assert.Contains("if (opResult.Success || applied.Count > 0)", onPrem, StringComparison.Ordinal);
+        Assert.Contains("var notifyPerm = string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType });", onPrem, StringComparison.Ordinal);
+
+        // The re-check before the Exchange Online side asks for both permissions the change is made under.
+        var recheck = page[page.IndexOf("private async Task<string?> ReauthorizeOnPremAsync()", StringComparison.Ordinal)..];
+        recheck = recheck[..recheck.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("await ReauthorizeAsync() is { } denied", recheck, StringComparison.Ordinal);
+        Assert.Contains("\"MailboxPermissionsOnPrem\"", recheck, StringComparison.Ordinal);
+        Assert.Contains("onPremCheck.Succeeded ? null : SelfGrantRefusalRecord.OnPremNotAuthorized", recheck, StringComparison.Ordinal);
+    }
+
+    private static string Page() => File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Pages", "MailboxPermissions.razor"));
+
+    private static string RepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ExchangeAdminWeb.slnx")))
+            directory = directory.Parent;
+        return directory?.FullName ?? throw new InvalidOperationException("The repository root was not found.");
+    }
+}

@@ -290,6 +290,77 @@ public class PermissionValidator
     }
 
     /// <summary>
+    /// The grantee of a right on a mailbox that lives on-premises, bound on both sides: as
+    /// <see cref="BindGranteeOnPremAsync"/> binds it when Exchange Online holds a recipient under the name given, and
+    /// otherwise from the on-premises directory - the one account the name resolves to there, which Exchange Online is
+    /// then asked for under that account's own names. An account Exchange Online answers "no such recipient" for under
+    /// every one of them exists on-premises only (<see cref="OnPremGrantee.NotInExchangeOnline"/>): nothing in Exchange
+    /// Online could name it, and an on-premises entry is all its right needs. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// "Not in Exchange Online" is never a guess. It takes Exchange Online's own "no such recipient" - a lookup that could
+    /// not be made is not one - for the name given and for the account's user principal name, mail address and
+    /// sAMAccountName, and exactly one on-premises account under the name given. A recipient found under one of those
+    /// names is the grantee only when the on-premises SID Microsoft Graph reports for it is held by that same account;
+    /// anything else binds nothing and says why.
+    /// </remarks>
+    public virtual async Task<OnPremGrantee> BindGranteeOnBothSidesAsync(string grantee)
+    {
+        var (answered, recipient) = await LookUpRecipientAsync(grantee, "binding the grantee on both sides");
+        if (!answered || recipient is not null)
+            return await BindGranteeOnPremAsync(grantee);
+
+        // Exchange Online holds nothing under the name given. Whether that is a person it does not hold, or one it
+        // holds under another name, is the on-premises directory's to say.
+        ResolvedDirectoryPrincipal? account;
+        ProtectedPrincipalService.ResolutionStatus status;
+        try
+        {
+            (account, status) = await _protectedPrincipalService.ResolveWithStatusAsync(grantee);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises account of {Grantee} could not be read", grantee);
+            return OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{grantee}', and its on-premises account could not be read");
+        }
+
+        if (status != ProtectedPrincipalService.ResolutionStatus.Resolved || string.IsNullOrWhiteSpace(account?.ObjectGuid))
+        {
+            return OnPremGrantee.Unbound(status switch
+            {
+                ProtectedPrincipalService.ResolutionStatus.NotFound => $"neither Exchange Online nor the on-premises directory holds '{grantee}'",
+                ProtectedPrincipalService.ResolutionStatus.Ambiguous => $"Exchange Online holds no recipient for '{grantee}', and the name matches more than one on-premises object",
+                _ => $"Exchange Online holds no recipient for '{grantee}', and its on-premises account could not be read",
+            });
+        }
+
+        var names = new[] { account.UserPrincipalName, account.PrimarySmtpAddress, account.SamAccountName }
+            .Where(name => !string.IsNullOrWhiteSpace(name) && !string.Equals(name, grantee, StringComparison.OrdinalIgnoreCase))
+            .Select(name => name!)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            var (asked, held) = await LookUpRecipientAsync(name, "asking Exchange Online for the grantee's on-premises account");
+            if (!asked)
+                return OnPremGrantee.Unbound($"Exchange Online could not be asked whether it holds '{grantee}' as '{name}'");
+            if (held is null)
+                continue;
+
+            // Exchange Online holds a recipient under one of the account's names: it is the grantee only if it is synced
+            // from this very account.
+            if (held.RecipientGuid is not { } exchangeRecipient)
+                return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{name}' to write the right for");
+            var bound = held.ExistsOnPrem ? await BindBySidAsync(name, held, held.IsGroup ? "group" : "account") : null;
+            return bound?.DirectoryObjectGuid is { } boundAccount && string.Equals(boundAccount, account.ObjectGuid, StringComparison.OrdinalIgnoreCase)
+                ? bound with { ExchangeRecipient = exchangeRecipient }
+                : OnPremGrantee.Unbound($"Exchange Online holds a recipient for '{name}', the on-premises account of '{grantee}', "
+                    + $"and it could not be shown to be that account{(bound?.Problem is { } why ? $" ({why})" : "")}");
+        }
+
+        return OnPremGrantee.OnPremOnly(account.ObjectGuid);
+    }
+
+    /// <summary>
     /// The on-premises account of a directory-synced mailbox a Send As is written to, for a check that bound none: the
     /// account the target check bound when it bound one, otherwise the one object holding the on-premises SID Microsoft
     /// Graph reports for the mailbox Exchange Online resolves <paramref name="target"/> to - which must still be the
@@ -305,13 +376,49 @@ public class PermissionValidator
         if (mailbox.Synced != true)
             return OnPremGrantee.NoOnPremAccount;
 
-        var (answered, recipient) = await LookUpRecipientAsync(target, "binding the mailbox to its on-premises account");
-        if (!answered)
-            return OnPremGrantee.Unbound($"Exchange Online could not be asked which mailbox '{target}' is");
-        if (recipient?.ExchangeGuid != mailbox.ExchangeGuid)
-            return OnPremGrantee.Unbound($"Exchange Online no longer resolves '{target}' to the mailbox that was checked");
+        var (recipient, problem) = await LookUpCheckedMailboxAsync(target, mailbox, "binding the mailbox to its on-premises account");
+        return recipient is null ? OnPremGrantee.Unbound(problem!) : await BindBySidAsync(target, recipient, "account");
+    }
 
-        return await BindBySidAsync(target, recipient, "account");
+    /// <summary>
+    /// Both objects of a directory-synced mailbox that lives on-premises, for a Send As written on each side: its
+    /// on-premises account, as <see cref="BindMailboxOnPremAsync"/> binds it, and Exchange Online's own GUID for the
+    /// recipient that stands for the mailbox there (<see cref="OnPremGrantee.ExchangeRecipient"/>) - the recipient
+    /// Exchange Online resolves <paramref name="target"/> to, which must still be the mailbox that was checked. No
+    /// protection rule is read or skipped here: the target check has already run. Never throws.
+    /// </summary>
+    public virtual async Task<OnPremGrantee> BindMailboxOnBothSidesAsync(string target, ValidatedMailbox? mailbox)
+    {
+        if (mailbox is null)
+            return OnPremGrantee.Unbound($"no mailbox was validated for '{target}'");
+        if (mailbox.Synced != true)
+            return OnPremGrantee.NoOnPremAccount;
+
+        var (recipient, problem) = await LookUpCheckedMailboxAsync(target, mailbox, "binding the mailbox to the recipient that stands for it in Exchange Online");
+        if (recipient is null)
+            return OnPremGrantee.Unbound(problem!);
+        if (recipient.RecipientGuid is not { } cloudObject)
+            return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{target}' to write the right on");
+
+        var account = string.IsNullOrWhiteSpace(mailbox.DirectoryObjectGuid)
+            ? await BindBySidAsync(target, recipient, "account")
+            : OnPremGrantee.Bound(mailbox.DirectoryObjectGuid);
+        return account with { ExchangeRecipient = cloudObject };
+    }
+
+    /// <summary>
+    /// The recipient Exchange Online resolves <paramref name="target"/> to now, when it is still the mailbox that was
+    /// checked; otherwise why it is not to be had.
+    /// </summary>
+    private async Task<(ResolvedRecipient? recipient, string? problem)> LookUpCheckedMailboxAsync(string target, ValidatedMailbox mailbox, string purpose)
+    {
+        var (answered, recipient) = await LookUpRecipientAsync(target, purpose);
+        if (!answered)
+            return (null, $"Exchange Online could not be asked which mailbox '{target}' is");
+        if (recipient?.ExchangeGuid != mailbox.ExchangeGuid)
+            return (null, $"Exchange Online no longer resolves '{target}' to the mailbox that was checked");
+
+        return (recipient, null);
     }
 
     private async Task<OnPremGrantee> BindBySidAsync(string identity, ResolvedRecipient recipient, string kind)
