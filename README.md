@@ -5,11 +5,12 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 ## Features
 
 ### Mailbox Permissions
-- **Full Access** - Grant/revoke full mailbox access with optional AutoMapping
-- **Send As** - Grant/revoke Send As. On a cloud mailbox that has an on-premises account the right is written and
+- **Full Access** - Grant/revoke full mailbox access with optional AutoMapping, on a cloud or an on-premises mailbox
+- **Send As** - Grant/revoke Send As. On a directory-synced mailbox, wherever it lives, the right is written and
   read back on both sides - Exchange Online and the mailbox's on-premises account - and counts as applied only when
-  both are confirmed (see "Send As on a synced cloud mailbox" below)
-- Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change
+  both are confirmed (see "Send As on a synced mailbox" below)
+- Single operations and bulk CSV upload support; every CSV row for a cloud mailbox follows the same rules as a single
+  change. A CSV row naming a mailbox that lives on-premises is not written; make that change one at a time
 - When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied; a
   bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
 - On-premises mailbox support for authorized power users (see below)
@@ -167,7 +168,7 @@ retention holds are left out.
 When a target mailbox is detected as on-premises:
 
 - **Regular users** see an escalation message directing them to contact the Exchange team.
-- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed.
+- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed. Send As on a directory-synced on-premises mailbox is then also written in Exchange Online (see "Send As on a synced mailbox" below).
 - Execution uses an on-prem PowerShell remoting session (`New-PSSession`) authenticated with credentials retrieved from Delinea Secret Server at runtime.
 - Concurrency is throttled to 2 simultaneous on-prem operations.
 - The on-premises Exchange endpoint runs one command per call (no-language mode), so each step is its own command. A
@@ -175,15 +176,16 @@ When a target mailbox is detected as on-premises:
   written as such; a failed read writes nothing), then sets the permission, and adds it only when Exchange answers that
   the user holds no entry on the folder. Any other refusal is reported as that failure.
 
-### Send As on a synced cloud mailbox
+### Send As on a synced mailbox
 
-Directory sync does not carry Send As. A right granted in Exchange Online alone leaves a sender on the on-premises
-side refused, so Mailbox Permissions writes Send As on both sides whenever the cloud mailbox has an on-premises
-account. No setting turns this on: Exchange Online's own answer for the mailbox (directory-synced or not) decides it
-per mailbox, at the time of the change.
+Directory sync does not carry Send As. A right granted on one side alone leaves a sender on the other side refused,
+so Mailbox Permissions writes Send As on both sides whenever the mailbox is directory-synced: the side the mailbox
+lives on first, then the other. No setting turns this on: Exchange Online's own answer for the mailbox
+(directory-synced or not) decides it per mailbox, at the time of the change. The bullets below describe a cloud
+mailbox; "A mailbox that lives on-premises" after them gives the same rules with the sides swapped.
 
 - **Cloud-only mailbox**: written in Exchange Online only, and no on-premises session is opened.
-- **Synced mailbox**: written in Exchange Online, then on the mailbox's on-premises account, which is found by the
+- **Synced cloud mailbox**: written in Exchange Online, then on the mailbox's on-premises account, which is found by the
   Active Directory objectGUID the protection check bound - never by the address typed. Where that check binds no
   account (no protected-principal configuration), the account is bound for the change: the one object holding the
   on-premises SID Microsoft Graph reports for the mailbox. The grantee - a person or a group - is bound the same way.
@@ -233,7 +235,42 @@ per mailbox, at the time of the change.
   Exchange Online half was already in place, only the administrators' follow-up goes. Nothing is sent when the
   Exchange Online half is not confirmed.
 
-Full Access lives in the mailbox and is written in Exchange Online only.
+**A mailbox that lives on-premises** (single changes, by an operator in the `MailboxPermissionsOnPrem` group, after
+the confirmation):
+
+- **Not synced**: written on-premises only, as before, and Exchange Online is not called.
+- **Synced**: Send As is written on-premises first - on the mailbox's on-premises account, by its objectGUID, for the
+  grantee's on-premises account - and read back there; then in Exchange Online, on the recipient that stands for the
+  mailbox there (a mail user), with `Add-RecipientPermission` / `Remove-RecipientPermission`, and read back with
+  `Get-RecipientPermission`. That recipient is named by Exchange Online's own GUID for it, taken from the recipient
+  the typed address resolves to while it still carries the validated mailbox's GUID - never by the address typed and
+  never through `Get-Mailbox`, which holds no mail user. On-premises goes first because that is where the mailbox and
+  its Full Access are, and where the change was written before this; a failure there leaves Exchange Online untouched.
+- **Refused before anything is written, on either side**: a sync state that could not be read; a mailbox whose
+  on-premises account or Exchange Online recipient could not be bound; a grantee that could not be bound on either
+  side. Both recipients are also read back in Exchange Online by their GUIDs before the first on-premises command: one
+  that is gone, answers as several or as another refuses the change, and an Exchange Online connection that cannot be
+  had ends it with nothing written.
+- **Result**: applied only when both sides are confirmed. On-premises not settled: failed (or not confirmed), and
+  Exchange Online is not attempted. On-premises confirmed and Exchange Online not: failed, "Send As was granted
+  on-premises but NOT in Exchange Online: ... Senders whose mailbox is in Exchange Online will be refused until this is
+  fixed."; the on-premises half is left in place. An outcome that could not be read is unknown, never success.
+  Removal mirrors it; an entry that was not there on a side is "nothing changed" for that side.
+- **Grantee with no on-premises account**: no on-premises entry can name them, so only Exchange Online is written.
+- **Permission**: the `MailboxPermissionsOnPrem` gate and the protection check run where they did; both permissions
+  are re-checked before the Exchange Online side. No separate permission is needed for it.
+- **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and
+  `AddSendAs` / `RemoveSendAs` for the Exchange Online side, each with `sendAsSide`, `sendAsSideState` and its own
+  result; the Exchange Online row carries `writtenRecipient` (the recipient written on) and `writtenGrantee`. The
+  administrator email states both sides. With on-premises confirmed and Exchange Online not, the administrators get
+  the separate follow-up and the grantee and the owner are emailed that the right works from on-premises mailboxes
+  now and not yet from cloud ones; the same exceptions apply as above.
+- **Not proven by tests**: that Exchange Online accepts `Add-RecipientPermission` on the mail user of an on-premises
+  mailbox, and that a sender in the cloud is then let through. If Exchange Online refuses, the change is reported as
+  failed with Exchange's own words.
+
+Full Access lives in the mailbox and is written only on the side the mailbox lives on. The AutoMapping box is passed
+to the grant on either side: on-premises `Add-MailboxPermission` takes the same `-AutoMapping` parameter.
 
 ### Admin Settings Page (`/admin-settings`)
 

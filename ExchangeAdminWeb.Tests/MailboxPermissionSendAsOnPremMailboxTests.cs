@@ -1068,6 +1068,33 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal($"Exchange Online could not be asked which mailbox '{OnPremBox}' is", bound.Problem);
     }
 
+    // ---- the CSV loop does not take the on-premises path ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACsvRowNamingAMailboxThatLivesOnPremises_IsNotWritten_OnEitherSide(bool isAdd)
+    {
+        const string grantee = "cloudgrantee@contoso.test";
+        var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        var granteeGuid = Guid.NewGuid();
+        _h.AddRecipient(grantee, granteeGuid);
+        resolver.ResolveRecipientAsync(grantee).Returns(
+            new ResolvedRecipient(grantee, "ext-" + grantee, "UserMailbox", ExistsOnPrem: false, RecipientGuid: granteeGuid));
+        var service = new Service(_h);
+
+        var bulk = await service.ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(System.Text.Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{OnPremBox},{grantee},False,True,False\n")),
+            isAdd, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        Assert.Equal("FAILED", Assert.Single(bulk.Entries).Status);
+        Assert.Equal(0, bulk.SuccessCount);
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(0, service.Connects);
+    }
+
     // ---- the page hands the service what the Exchange Online half needs --------------------------------------------------
 
     [Fact]

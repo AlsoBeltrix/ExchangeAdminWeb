@@ -1659,8 +1659,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     onPremSide = sides.OnPrem.GranteeAccount is null
                         ? OnPremNotNeeded(user)
-                        : GrantSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause)
-                            with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
+                        : GrantSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
                 }
                 else if (sendAs)
                 {
@@ -1759,8 +1758,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     onPremSide = sides.OnPrem.GranteeAccount is null
                         ? OnPremNotNeeded(user)
-                        : RevokeSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause)
-                            with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
+                        : RevokeSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
                 }
                 else if (sendAs)
                 {
