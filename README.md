@@ -323,9 +323,13 @@ the confirmation, or a CSV row):
   the Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not
   written. This takes Exchange Online's own "no such recipient" answer about the name asked, never a failed read or
   an error about something else. The name typed must match exactly one object in the forest that a right can name -
-  a user or a group, in any domain - by user principal name, mail address or sAMAccountName, read at the forest's
-  global catalog, which is found from the server's own forest. More than one such object refuses the change as
-  ambiguous; a read that fails refuses it as "could not be read". Exchange Online must also answer "no such
+  a user or a group, in any domain - read at the forest's global catalog, which is found from the server's own
+  forest. The name may be a user principal name, a mail or other SMTP address of the object, its alias, its
+  sAMAccountName, its name (common name), its distinguished name, or `DOMAIN\name`, where the domain half (NetBIOS or
+  DNS name) is looked up among the forest's own domains and only an account of that domain is taken. Not accepted:
+  a display name, an object GUID, a canonical name (`domain/OU/name`) or a legacy Exchange DN - type one of the
+  forms above instead. More than one such object refuses the change as ambiguous; a read that fails refuses it as
+  "could not be read". Exchange Online must also answer "no such
   recipient" for that object's user principal name, mail address and sAMAccountName. A recipient found under one of
   those names is used as the grantee only when it is synced from that same object (by the on-premises SID Microsoft
   Graph reports); otherwise the change is refused.
