@@ -842,6 +842,72 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(Sent(email));
     }
 
+    public static TheoryData<bool, string> EveryWayTheExchangeOnlineSideCanBeLeftUnsettled => new()
+    {
+        { true, "failed" }, { false, "failed" }, { true, "unknown" }, { false, "unknown" }, { true, "not attempted" }, { false, "not attempted" },
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryWayTheExchangeOnlineSideCanBeLeftUnsettled))]
+    public async Task AGranteeWithNoOnPremisesAccount_WhoseExchangeOnlineSideIsNotSettled_IsNeverSaidToHaveBeenWrittenOnPremises(bool grant, string how)
+    {
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+        Func<Task<string?>>? reauthorize = null;
+        string cause;
+        switch (how)
+        {
+            case "failed":
+                _h.Failures[Write(grant, cloud: true)] = "The trustee is not valid for the stand-in.";
+                cause = $"Send As was NOT {(grant ? "granted" : "removed")} in Exchange Online: The trustee is not valid for the stand-in.";
+                break;
+            case "unknown":
+                _h.FailsAfterApplying[Write(grant, cloud: true)] = "The stand-in gave up waiting for its answer.";
+                cause = $"Whether Send As was {(grant ? "granted" : "removed")} in Exchange Online is unknown: Exchange Online reported an error for the {(grant ? "grant" : "removal")} (The stand-in gave up waiting for its answer)";
+                break;
+            default:
+                reauthorize = () => Task.FromResult<string?>(Denied);
+                cause = $"Send As was NOT {(grant ? "granted" : "removed")} in Exchange Online: authorization was refused before the Exchange Online write (Authorization denied. Nothing was written). Nothing was written in Exchange Online.";
+                break;
+        }
+        var email = Mail();
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, Synced(), Bound(reauthorize, grantee: CloudOnlyGrantee));
+        await MailboxPermissionService.NotifyHalfOwedAsync(email, result, ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee,
+            grant, "INC100", NullLogger.Instance);
+
+        // Nothing was sent on-premises, and the on-premises side is not needed.
+        Assert.False(result.Success);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(SendAsSideState.NotNeeded, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(how == "unknown", result.Unconfirmed);
+
+        // The message - the detail of the administrators' mail - says what is true of each side.
+        var notNeeded = $"Nothing was written on-premises: {Trustee} has no on-premises account, so no on-premises entry can name them.";
+        Assert.Contains(cause, result.Message, StringComparison.Ordinal);
+        Assert.Contains(notNeeded, result.Message, StringComparison.Ordinal);
+        Assert.Contains(grant
+            ? (how == "unknown" ? $"{Trustee} may not be able to send as this mailbox until this is checked" : $"{Trustee} cannot send as this mailbox until this is fixed")
+            : $"An Exchange Online entry that is still there lets {Trustee} send as this mailbox until it is removed",
+            result.Message, StringComparison.Ordinal);
+        foreach (var untrue in new[] { "granted on-premises", "removed on-premises", "left in place", "On-premises senders", "Senders whose mailbox is in Exchange Online" })
+            Assert.DoesNotContain(untrue, result.Message, StringComparison.Ordinal);
+        if (how == "failed")
+        {
+            Assert.EndsWith($"SendAs: {cause} {notNeeded} " + (grant
+                ? $"{Trustee} cannot send as this mailbox until this is fixed"
+                : $"An Exchange Online entry that is still there lets {Trustee} send as this mailbox until it is removed"), result.Message, StringComparison.Ordinal);
+        }
+
+        // The rights line of the administrators' mail says the same of each side, and nothing is half-applied to follow up.
+        Assert.StartsWith($"SendAs (Send As - on-premises: not needed ({Trustee} has no on-premises account, so no on-premises entry can name them); Exchange Online: ",
+            MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant), StringComparison.Ordinal);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Empty(Sent(email));
+    }
+
     [Fact]
     public async Task WithUserNotificationsSwitchedOff_TheFollowUpSaysThePeopleWereNotTold_AndTheyAreNotMailed()
     {

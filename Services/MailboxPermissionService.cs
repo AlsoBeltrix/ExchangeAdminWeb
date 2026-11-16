@@ -850,8 +850,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         SendAsSideState.Confirmed => RightOutcome.Ok("SendAs"),
         SendAsSideState.Unchanged or SendAsSideState.NotNeeded => RightOutcome.Ok("SendAs", unchanged: first.State != SendAsSideState.Confirmed),
-        SendAsSideState.Unknown => RightOutcome.Unanswered("SendAs", OtherHalfMissing(grant, user, first.Side, second)),
-        _ => RightOutcome.Failed("SendAs", OtherHalfMissing(grant, user, first.Side, second)),
+        SendAsSideState.Unknown => RightOutcome.Unanswered("SendAs", OtherHalfMissing(grant, user, first, second)),
+        _ => RightOutcome.Failed("SendAs", OtherHalfMissing(grant, user, first, second)),
     };
 
     /// <summary>The change's result from its rights, carrying both sides in the order written and, when it succeeded, saying each.</summary>
@@ -865,19 +865,42 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// What a Send As that the first side confirmed and the other did not is failed with: the side written, the side
-    /// not, why, whose sending is refused meanwhile, and that the first half was left in place.
+    /// What a Send As whose first side is settled and whose other side is not is failed with: what became of each side,
+    /// why, whose sending is refused meanwhile, and - when the first side was written - that it was left in place.
     /// </summary>
-    internal static string OtherHalfMissing(bool grant, string user, string written, SendAsSide missing)
+    /// <remarks>
+    /// Said of each side as that side came out. A first side that was not needed wrote nothing, so nothing is said to
+    /// have been granted or removed there, and nothing to have been left in place.
+    /// </remarks>
+    internal static string OtherHalfMissing(bool grant, string user, SendAsSide first, SendAsSide missing)
     {
         var done = grant ? "granted" : "removed";
         var reason = (missing.Reason ?? "no reason was given").Trim().TrimEnd('.');
+        var written = first.Side;
         var (here, there) = (SendAsSide.In(written), SendAsSide.In(missing.Side));
         var onPremMissing = missing.Side == SendAsSide.OnPremises;
+        var refusedBy = onPremMissing ? "on-premises Exchange refused the write: " : "";
+
+        if (first.State == SendAsSideState.NotNeeded)
+        {
+            var only = missing.State switch
+            {
+                SendAsSideState.NotAttempted => $"Send As was NOT {done} {there}: {reason}. Nothing was written {there}.",
+                SendAsSideState.Failed => $"Send As was NOT {done} {there}: {refusedBy}{reason}.",
+                SendAsSideState.NotConfirmed => $"Send As is NOT confirmed {(grant ? "" : "removed ")}{there}: {reason}.",
+                _ => $"Whether Send As was {done} {there} is unknown: {reason}.",
+            };
+            var notNeeded = string.IsNullOrWhiteSpace(first.Reason) ? "" : $": {first.Reason.Trim().TrimEnd('.')}";
+            var known = missing.State is SendAsSideState.NotAttempted or SendAsSideState.Failed;
+            return grant
+                ? $"{only} Nothing was written {here}{notNeeded}. {user} {(known ? "cannot send as this mailbox until this is fixed" : "may not be able to send as this mailbox until this is checked")}"
+                : $"{only} Nothing was written {here}{notNeeded}. An {missing.Side} entry that is still there lets {user} send as this mailbox until it is removed";
+        }
+
         var head = missing.State switch
         {
             SendAsSideState.NotAttempted => $"Send As was {done} {here} but NOT {there}: {reason}. Nothing was written {there}.",
-            SendAsSideState.Failed => $"Send As was {done} {here} but NOT {there}: {(onPremMissing ? "on-premises Exchange refused the write: " : "")}{reason}.",
+            SendAsSideState.Failed => $"Send As was {done} {here} but NOT {there}: {refusedBy}{reason}.",
             SendAsSideState.NotConfirmed => $"Send As was {done} {here} but is NOT confirmed {there}: {reason}.",
             _ => $"Send As was {done} {here}, and whether it was {done} {there} is unknown: {reason}.",
         };
