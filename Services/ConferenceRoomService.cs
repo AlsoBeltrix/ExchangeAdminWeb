@@ -1417,20 +1417,40 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         var typeName = $"{roomType}" + (site != "none" ? $" ({site})" : "");
         var failedSteps = result.Steps.Where(s => !s.Success).ToList();
+        // One rule for the whole apply: failed only when nothing was written, partial when something was written and
+        // something was not, and the message names both. Here the booking policy, at the least, was written, so a step
+        // that failed makes the apply partial - whichever side the step was on.
         var exchangeOnline = failedSteps.Count > 0
-            ? $"Partially configured as {typeName}. {failedSteps.Count} step(s) failed: {string.Join("; ", failedSteps.Select(s => s.Stage))}."
+            ? $"Partially configured as {typeName}. {failedSteps.Count} step(s) failed: {string.Join("; ", failedSteps.Select(s => s.Stage))}. "
+                + $"Written in Exchange Online: {WriteLedger.Listed(sent.Written)}."
             : null;
 
         if (!synced)
         {
             result.Success = exchangeOnline is null;
+            result.Partial = exchangeOnline is not null;
             result.Message = exchangeOnline ?? $"Configured as {typeName}.";
+            return result;
+        }
+
+        // The tag says the room is configured as its type, so it is written only once that configuration is in place:
+        // a failed removal of existing permissions, or a calendar permission that was not set, leaves the tag unwritten
+        // and the apply to be re-run. The mail tip alone does not hold it back: it is a notice to senders, no part of
+        // who may book the room, and Exchange Online can refuse it for a synced room on every apply.
+        if (failedSteps.Any(s => s.Stage != MailTipStage))
+        {
+            const string withheld = "an Exchange Online step other than the mail tip failed";
+            result.OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, withheld, null);
+            result.Success = false;
+            result.Partial = true;
+            result.Message = $"{exchangeOnline} The room type was not written on-premises, because {withheld}: the tag is written only once the configuration it names is in place. Re-run after fixing the cause.";
             return result;
         }
 
         // Step 9: the room type tag of a synced room, on the room's AD account - the object the room binder bound, by
         // its objectGUID, through the server the preflight proved - and read back from there. After the Exchange Online
-        // steps, so the tag is written once the configuration it names is. It is done only when the read-back shows it.
+        // steps, and only when none but the mail tip failed, so the tag never names a configuration that is not there.
+        // It is done only when the read-back shows it.
         _operationTrace?.Step("SetRoomTypeOnPrem", backend: "AD", command: "Set-ADUser", target: room.DirectoryObjectGuid ?? roomEmail);
         var write = await WriteDirectoryAttributesAsync(room, roomEmail,
             new Dictionary<string, object>(StringComparer.Ordinal) { [RoomTypeAttribute] = customAttr9 }, RoomTypeReadBack, RoomTypeWords,
@@ -1446,6 +1466,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             case RoomTypeOnPremState.Written:
             case RoomTypeOnPremState.ConfirmedInPlace:
                 result.Success = exchangeOnline is null;
+                result.Partial = exchangeOnline is not null;
                 result.Message = $"{exchangeOnline ?? $"Configured as {typeName}."} "
                     + (onPrem.State == RoomTypeOnPremState.Written
                         ? "The room type was written on-premises and will show in Exchange Online after the next directory sync (typically ~30 min)."

@@ -30,6 +30,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     private const string SyncNote = "The room type was written on-premises and will show in Exchange Online after the next directory sync (typically ~30 min).";
     private const string OnPremMastered = "The operation on mailbox \"room1\" failed because it's out of the current user's write scope. The action 'Set-Mailbox', 'MailTip', can't be performed on the object because the object is being synchronized from your on-premises organization.";
 
+    private const string WrittenBarTheMailTip = "Written in Exchange Online: the booking policy, the calendar permissions, the time zone, the working hours.";
+
     private readonly ExchangeWriteHarness _h = new();
 
     public ConferenceRoomTypeOnPremTests()
@@ -397,6 +399,51 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.DoesNotContain(result.Steps, s => !s.Success);
     }
 
+    // ---- one rule for the status: partial when something was written and something was not, on either side ----
+
+    [Fact]
+    public async Task AStepThatFails_OnARoomThatIsNotSynced_MakesTheApplyPartial_AndTheMessageNamesWhatWasWritten()
+    {
+        _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}. {WrittenBarTheMailTip}", result.Message);
+    }
+
+    [Theory]
+    [InlineData("Set-MailboxFolderPermission", RoomType.Standard, "the booking policy, the time zone, the working hours")]
+    [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, "the booking policy, the calendar permissions, the time zone, the working hours")]
+    public async Task WhenAnExchangeOnlineStepOtherThanTheMailTipFails_TheTagIsNotWrittenOnPremises_AndTheApplyIsPartial(
+        string failing, RoomType type, string written)
+    {
+        _h.Failures[failing] = "Exchange Online refused the change.";
+        var room = Synced();
+
+        var result = await Apply(new Service(_h), room, type);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Empty(_h.CallsTo("Set-ADUser"));
+        Assert.False(RoomObject.ContainsKey(Tag));
+        Assert.StartsWith($"Partially configured as {type}. ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(
+            $" Written in Exchange Online: {written}. The room type was not written on-premises, because an Exchange Online step other than the mail tip failed: "
+            + "the tag is written only once the configuration it names is in place. Re-run after fixing the cause.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, "an Exchange Online step other than the mail tip failed", null), result.OnPremRoomType);
+        Assert.DoesNotContain(result.Steps, s => s.Stage == ConferenceRoomService.RoomTypeOnPremStage);
+
+        var row = OnPremRow(result, room);
+        Assert.Equal("Failed", Field(row, "result"));
+        Assert.Equal("NotAttempted", Field(row, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(row, "mutationAttempted"));
+    }
+
     // ---- rule 3: what is knowable beforehand refuses before the first write ----
 
     private void AssertRefusedBeforeAnyWrite(RoomOperationResult result)
@@ -499,7 +546,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), Synced(), RoomType.Video);
 
         Assert.False(result.Success);
-        Assert.Equal($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {SyncNote}", result.Message);
+        Assert.True(result.Partial);
+        Assert.Equal($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {WrittenBarTheMailTip} {SyncNote}", result.Message);
         var mailTip = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
         Assert.False(mailTip.Success);
         Assert.StartsWith("Exchange Online refused the mail tip because the room is synchronized from on-premises, so the mail tip was not set: ", mailTip.Error, StringComparison.Ordinal);
@@ -517,7 +565,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.True(result.Partial);
-        Assert.StartsWith($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. The room type was NOT written on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {WrittenBarTheMailTip} The room type was NOT written on-premises: ", result.Message, StringComparison.Ordinal);
         Assert.Equal("Exchange Online is busy.", Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Error);
     }
 

@@ -699,6 +699,11 @@ Room mailbox metadata configuration and booking policy management.
     steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
     Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
     <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
+  - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
+    was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
+    The on-premises tag is written only when every Exchange Online step but the mail tip succeeded, so it never names a
+    configuration that is not in place; otherwise the result says the tag was not written and why, and the apply is
+    re-run. A mail tip Exchange Online refuses does not hold the tag back.
   - *Audit.* A synced room's on-premises side has a row of its own under the same action (`side` = `OnPremises`,
     `sideState`), with `writtenDirectoryObject` only when the read-back showed the write, `attemptedDirectoryObject` when
     it was sent and not confirmed, and `mutationAttempted` false when nothing was sent.
