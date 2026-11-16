@@ -292,8 +292,9 @@ public class PermissionValidator
     /// <summary>
     /// The grantee of a right on a mailbox that lives on-premises, bound on both sides: as
     /// <see cref="BindGranteeOnPremAsync"/> binds it when Exchange Online holds a recipient under the name given, and
-    /// otherwise from the on-premises directory - the one account the name resolves to there, which Exchange Online is
-    /// then asked for under that account's own names. An account Exchange Online answers "no such recipient" for under
+    /// otherwise from the on-premises directory - the one object in the forest a right can name under it, a user or a
+    /// group in whichever domain (<see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/>), which
+    /// Exchange Online is then asked for under that object's own names. One Exchange Online answers "no such recipient" for under
     /// every one of them exists on-premises only (<see cref="OnPremGrantee.NotInExchangeOnline"/>): nothing in Exchange
     /// Online could name it, and an on-premises entry is all its right needs. Never throws.
     /// </summary>
@@ -310,13 +311,14 @@ public class PermissionValidator
         if (!answered || recipient is not null)
             return await BindGranteeOnPremAsync(grantee);
 
-        // Exchange Online holds nothing under the name given. Whether that is a person it does not hold, or one it
-        // holds under another name, is the on-premises directory's to say.
+        // Exchange Online holds nothing under the name given. Whether that is a grantee it does not hold, or one it
+        // holds under another name, is the on-premises directory's to say: the one object in the forest a right can
+        // name under it - a user or a group, in whichever domain it is.
         ResolvedDirectoryPrincipal? account;
         ProtectedPrincipalService.ResolutionStatus status;
         try
         {
-            (account, status) = await _protectedPrincipalService.ResolveWithStatusAsync(grantee);
+            (account, status) = await _protectedPrincipalService.ResolveSecurityPrincipalInForestAsync(grantee);
         }
         catch (Exception ex)
         {

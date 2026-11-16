@@ -1432,18 +1432,76 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// <see cref="ResolveWithStatusAsync"/>, and inside an operation the same one credential fetch (kd-88).
     /// </remarks>
     // virtual: test seam, the same shape as ResolveWithStatusAsync.
-    public virtual async Task<(bool answered, IReadOnlyList<DirectorySidObject> found)> FindObjectsBySidAsync(string sid)
+    public virtual Task<(bool answered, IReadOnlyList<DirectorySidObject> found)> FindObjectsBySidAsync(string sid) =>
+        FindObjectsAtCatalogAsync(ADDirectorySearchService.BuildSidFilter(sid), "the read by SID");
+
+    /// <summary>
+    /// The one object in the forest a right can be granted to under <paramref name="identity"/>: any object that holds a
+    /// SID - a user, a group, a computer - whose userPrincipalName, mail or sAMAccountName is exactly that, read at a
+    /// global catalog with the directory-read credential. No protection rule is read.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ResolveWithStatusAsync"/> reads user objects in one domain, which is what the protection checks bind
+    /// from; a grantee may be a group, or an account in another domain. This is <see cref="FindObjectsBySidAsync"/>'s
+    /// read with a filter on the three names: the same catalog, discovered from the host's own forest, searched across
+    /// every partition. <c>NotFound</c> only when the catalog answered and holds no such object; more than one is
+    /// <c>Ambiguous</c>; a read that could not be made, or an object read without its objectGUID, is <c>Unavailable</c>.
+    /// An object without a SID - a contact - is not one a right can name, and is not counted.
+    /// </remarks>
+    // virtual: test seam, the same shape as ResolveWithStatusAsync.
+    public virtual async Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> ResolveSecurityPrincipalInForestAsync(string identity)
+    {
+        var escaped = EscapeLdapFilter(identity);
+        var (answered, found) = await FindObjectsAtCatalogAsync(
+            $"(|(userPrincipalName={escaped})(mail={escaped})(sAMAccountName={escaped}))", "the read by name");
+        if (!answered)
+            return (null, ResolutionStatus.Unavailable);
+
+        var holders = found.Where(candidate => !string.IsNullOrWhiteSpace(candidate.ObjectSid)).ToList();
+        if (holders.Count == 0)
+            return (null, ResolutionStatus.NotFound);
+        if (holders.Count > 1)
+        {
+            _logger.LogWarning("Ambiguous identity resolution for '{Identity}': {Count} objects in the forest carry the name - failing closed", identity, holders.Count);
+            return (null, ResolutionStatus.Ambiguous);
+        }
+
+        var only = holders[0];
+        if (string.IsNullOrWhiteSpace(only.ObjectGuid))
+        {
+            _logger.LogWarning("The object carrying the name '{Identity}' was read without its objectGUID - failing closed", identity);
+            return (null, ResolutionStatus.Unavailable);
+        }
+
+        return (new ResolvedDirectoryPrincipal(
+            Source: "ProtectedPrincipalService-AD",
+            DisplayName: only.DisplayName ?? identity,
+            UserPrincipalName: only.UserPrincipalName ?? identity,
+            SamAccountName: only.SamAccountName,
+            PrimarySmtpAddress: only.Mail,
+            DistinguishedName: only.DistinguishedName,
+            ObjectGuid: only.ObjectGuid,
+            EntraObjectId: null,
+            ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid)), ResolutionStatus.Resolved);
+    }
+
+    /// <summary>
+    /// Every object the forest holds that <paramref name="ldapFilter"/> matches - an equality filter on indexed keys - read
+    /// at a global catalog. <paramref name="read"/> names the read in the log. <c>answered</c> is false when the read
+    /// could not run, as <see cref="FindObjectsBySidAsync"/> says.
+    /// </summary>
+    private async Task<(bool answered, IReadOnlyList<DirectorySidObject> found)> FindObjectsAtCatalogAsync(string ldapFilter, string read)
     {
         if (DateTime.UtcNow - _lastCredentialFailure < CredentialFailureTtl)
         {
-            _logger.LogDebug("Skipping the read by SID - credential recently failed");
+            _logger.LogDebug("Skipping {Read} - credential recently failed", read);
             return (false, []);
         }
 
         var secretId = GetDirectoryReadSecretId();
         if (secretId == null)
         {
-            _logger.LogDebug("Cannot read an object by SID - directory-read credential not configured");
+            _logger.LogDebug("Cannot make {Read} - directory-read credential not configured", read);
             return (false, []);
         }
 
@@ -1455,7 +1513,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             if (creds == null)
             {
                 _lastCredentialFailure = DateTime.UtcNow;
-                _logger.LogWarning("Failed to retrieve directory-read credential for the read by SID");
+                _logger.LogWarning("Failed to retrieve directory-read credential for {Read}", read);
                 return (false, []);
             }
 
@@ -1463,14 +1521,14 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             {
                 if (!await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
                 {
-                    _logger.LogWarning("AD throttle timeout during the read by SID");
+                    _logger.LogWarning("AD throttle timeout during {Read}", read);
                     return (false, []);
                 }
 
                 try
                 {
-                    var found = await Task.Run(() => FindObjectsBySidAtCatalog(
-                        sid, creds.Value.username, creds.Value.password, creds.Value.domain));
+                    var found = await Task.Run(() => FindObjectsAtCatalog(
+                        ldapFilter, creds.Value.username, creds.Value.password, creds.Value.domain));
                     return (true, found);
                 }
                 finally
@@ -1481,16 +1539,16 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             catch (Exception ex)
             {
                 Volatile.Write(ref _globalCatalog, null);
-                _logger.LogWarning(ex, "The read by SID at the global catalog failed");
+                _logger.LogWarning(ex, "{Read} at the global catalog failed", read);
                 return (false, []);
             }
         }
     }
 
-    // The global catalog the read by SID last reached, host:3268; null until discovered, and after a read that failed.
+    // The global catalog the reads there last reached, host:3268; null until discovered, and after a read that failed.
     private string? _globalCatalog;
 
-    private IReadOnlyList<DirectorySidObject> FindObjectsBySidAtCatalog(string sid, string username, string password, string domain)
+    private IReadOnlyList<DirectorySidObject> FindObjectsAtCatalog(string ldapFilter, string username, string password, string domain)
     {
         // kd-88: a warm session, lent for this read and given back.
         using var session = DirectorySessions.Lease(SessionWait);
@@ -1498,7 +1556,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         {
             var directory = new PowerShellProtectedGroupDirectory(
                 session.PowerShell, VaultCredential.ToPSCredential(username, password, domain), Volatile.Read(ref _globalCatalog));
-            var found = directory.FindObjectsBySidAtCatalog(sid);
+            var found = directory.FindObjectsAtCatalog(ldapFilter);
             Volatile.Write(ref _globalCatalog, directory.KnownGlobalCatalog);
             return found;
         }

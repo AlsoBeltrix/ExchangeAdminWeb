@@ -1365,6 +1365,120 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal("neither Exchange Online nor the on-premises directory holds 'ghost@contoso.test'", grantee.Problem);
     }
 
+    // ---- the on-premises grantee is any object a right can name, anywhere in the forest --------------------------------
+
+    private const string RelayGroup = "Relay Senders";
+    private const string RelayGroupAddress = "relay-senders@contoso.test";
+    private const string FarAccount = "svc-far@fabrikam.test";
+    private const string FarAccountSam = "svc-far";
+
+    private (SelfGrantDirectoryStandIn.Entry Group, SelfGrantDirectoryStandIn.Entry Far) AGroupAndAnAccountInAnotherDomain() =>
+        (_h.Forest.AddGroup(RelayGroup, mail: RelayGroupAddress),
+         _h.Forest.AddUser(FarAccountSam, upn: FarAccount, mail: FarAccount, domainDn: SelfGrantDirectoryStandIn.OtherDomainDn,
+             domainSid: SelfGrantDirectoryStandIn.OtherDomainSid));
+
+    [Theory]
+    [InlineData(RelayGroup, true)]
+    [InlineData(RelayGroupAddress, true)]
+    [InlineData(FarAccount, false)]
+    [InlineData(FarAccountSam, false)]
+    public async Task AGroup_OrAnAccountInAnotherDomain_ThatExchangeOnlineDoesNotHold_IsBoundOnPremisesOnly_FromTheForestsOwnCatalog(string typed, bool group)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        var (relay, far) = AGroupAndAnAccountInAnotherDomain();
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.Null(grantee.Problem);
+        Assert.True(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.ExchangeRecipient);
+        Assert.Equal((group ? relay : far).Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+
+        // One read of any class of object, by the three names, at the catalog the host's own forest reports - never a
+        // user-only read of one domain.
+        Assert.Contains("Get-ADForest", _h.Forest.Calls.Cast<string>());
+        Assert.Equal($"Get-ADObject {SelfGrantDirectoryStandIn.GlobalCatalogEndpoint} (|(userPrincipalName={typed})(mail={typed})(sAMAccountName={typed}))",
+            Assert.Single(_h.Forest.Searches));
+        Assert.Empty(_h.Forest.Errors);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGroupExchangeOnlineDoesNotHold_IsWrittenOnPremises_ByTheObjectGuidItWasBoundTo(bool grant)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        var (relay, _) = AGroupAndAnAccountInAnotherDomain();
+        var bound = await validator.BindGranteeOnBothSidesAsync(RelayGroup);
+        var entry = $"AD|{_mailboxOnPrem}|{bound.DirectoryObjectGuid}";
+        if (!grant)
+            _h.SendAsEntries[entry] = true;
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(grantee: bound), user: RelayGroup);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(relay.Guid, Guid.Parse(ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(grant, cloud: false))), "User")!.ToString()!));
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(entry));
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.NotNeeded, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Empty(SentToExchangeOnline());
+    }
+
+    [Fact]
+    public async Task ANameTwoObjectsInTheForestCarry_BindsNothing_AndTheChangeIsRefused_WithNothingWritten()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddUser("shared-name", upn: "shared-name@contoso.test");
+        _h.Forest.AddGroup("shared-name", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn, domainSid: SelfGrantDirectoryStandIn.OtherDomainSid);
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync("shared-name");
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal("Exchange Online holds no recipient for 'shared-name', and the name matches more than one on-premises object", grantee.Problem);
+
+        var service = new Service(_h);
+        foreach (var grant in new[] { true, false })
+        {
+            var result = await Change(service, grant, Synced(), Bound(grantee: grantee), user: "shared-name");
+            Assert.False(result.Success);
+            Assert.Equal($"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and {grantee.Problem}. Nothing was written.", result.Message);
+        }
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
+    [Fact]
+    public async Task AForestLookupThatFails_IsAnAccountThatCouldNotBeRead_NeverOneThatIsNotThere()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        AGroupAndAnAccountInAnotherDomain();
+        _h.Forest.Failures["Get-ADObject"] = "The server is not operational.";
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(RelayGroup);
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal($"Exchange Online holds no recipient for '{RelayGroup}', and its on-premises account could not be read", grantee.Problem);
+    }
+
+    [Fact]
+    public async Task AnObjectWithNoSid_IsNotOneARightCanName_AndIsNotBound()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.Add(new SelfGrantDirectoryStandIn.Entry
+        {
+            Dn = $"CN=vendor,OU=Contacts,{SelfGrantDirectoryStandIn.DomainDn}",
+            Class = "contact",
+            Mail = "vendor@partner.test",
+        });
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync("vendor@partner.test");
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal("neither Exchange Online nor the on-premises directory holds 'vendor@partner.test'", grantee.Problem);
+    }
+
     [Fact]
     public async Task AnAccountExchangeOnlineHoldsUnderAnotherOfItsNames_IsBoundOnBothSides_WhenItIsSyncedFromThatAccount()
     {

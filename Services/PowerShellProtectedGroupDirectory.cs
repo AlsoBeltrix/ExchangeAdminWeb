@@ -201,18 +201,26 @@ internal sealed class PowerShellProtectedGroupDirectory : IProtectedGroupDirecto
     /// <paramref name="sid"/>: one indexed equality read, the properties the binding needs - all in the partial attribute set.
     /// Not on <see cref="IProtectedGroupDirectory"/>: the protected-principal service's binding is its only caller.
     /// </summary>
-    internal IReadOnlyList<DirectorySidObject> FindObjectsBySidAtCatalog(string sid)
+    internal IReadOnlyList<DirectorySidObject> FindObjectsBySidAtCatalog(string sid) =>
+        FindObjectsAtCatalog(ADDirectorySearchService.BuildSidFilter(sid));
+
+    /// <summary>
+    /// Every object the global catalog holds that <paramref name="ldapFilter"/> matches - an equality filter on indexed
+    /// keys: an objectSid, or the names a grantee is looked up by - across every partition of the forest, with the
+    /// properties a binding needs, all in the partial attribute set.
+    /// </summary>
+    internal IReadOnlyList<DirectorySidObject> FindObjectsAtCatalog(string ldapFilter)
     {
         var found = new List<DirectorySidObject>();
         foreach (var row in RunAt("Get-ADObject", null, new Dictionary<string, object>
         {
-            ["LDAPFilter"] = ADDirectorySearchService.BuildSidFilter(sid),
+            ["LDAPFilter"] = ldapFilter,
             ["Properties"] = new[] { "objectSid", "objectGUID", "objectClass", "sAMAccountName", "userPrincipalName", "mail", "displayName" },
         }))
         {
             // A row that cannot be read is a failed read, never a missing object: dropping it would turn "two" into "one".
             if (row is null)
-                throw new InvalidOperationException("The directory returned an empty row for a read by SID.");
+                throw new InvalidOperationException("The directory returned an empty row for a read at the global catalog.");
             found.Add(new DirectorySidObject(
                 DistinguishedName: Text(row, "DistinguishedName"),
                 ObjectGuid: Text(row, "ObjectGUID"),
