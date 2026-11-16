@@ -517,7 +517,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = result.Message
+                        Message = result.Message,
+                        Unconfirmed = result.Unconfirmed, // for the run's administrator mail: a row whose outcome is unknown
                     });
                 }
             }

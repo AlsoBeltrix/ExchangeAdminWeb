@@ -20,6 +20,59 @@ public class BulkOperationResultTests
         Assert.Equal("Processed 10 rows: 7 succeeded, 3 failed", result.Summary);
     }
 
+    private static BulkOperationEntry Row(int number, string status, string message = "Access is denied.", bool unconfirmed = false, string? sides = null) => new()
+    {
+        Target = $"box{number}@co.com",
+        User = "user@co.com",
+        Permission = "SendAs",
+        Status = status,
+        Message = message,
+        Unconfirmed = unconfirmed,
+        SendAsSides = sides,
+    };
+
+    [Fact]
+    public void AdminMailDetail_IsBounded_NamesTheUnconfirmedRowsFirst_CountsWhatItLeavesOut_AndPointsToTheReport()
+    {
+        var entries = Enumerable.Range(1, 40).Select(number => number % 4 == 0 ? Row(number, "SUCCESS", "done") : Row(number, "FAILED")).ToList();
+        entries[28] = Row(29, "FAILED", "Whether it took could not be confirmed.", unconfirmed: true, sides: "Exchange Online: granted and confirmed; on-premises: outcome unknown");
+        entries[1] = Row(2, "ERROR", new string('x', BulkOperationResult.AdminMailReasonLimit + 50));
+        var result = new BulkOperationResult { TotalRows = 40, SuccessCount = 10, FailedCount = 30, Entries = entries };
+
+        var lines = result.AdminMailDetail()!.Split('\n');
+
+        Assert.Equal(BulkOperationResult.AdminMailRowLimit + 3, lines.Length);
+        Assert.Equal("30 of 40 row(s) failed; 1 of them UNCONFIRMED: the change was sent and may have been made, so check the permissions before running those rows again.", lines[0]);
+        Assert.Equal("UNCONFIRMED - row 29: box29@co.com / user@co.com (SendAs): Whether it took could not be confirmed. "
+            + "[Send As sides - Exchange Online: granted and confirmed; on-premises: outcome unknown]", lines[1]);
+        Assert.Equal("FAILED - row 1: box1@co.com / user@co.com (SendAs): Access is denied.", lines[2]);
+        Assert.Equal($"FAILED - row 2: box2@co.com / user@co.com (SendAs): {new string('x', BulkOperationResult.AdminMailReasonLimit)} ... (cut; the report has it whole)", lines[3]);
+        Assert.DoesNotContain(lines, line => line.Contains("box4@co.com", StringComparison.Ordinal)); // a row that succeeded is not named
+        Assert.Equal("... and 5 more failed row(s), not listed here.", lines[^2]);
+        Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[^1]);
+        Assert.True(result.AnyUnconfirmed);
+    }
+
+    [Fact]
+    public void AdminMailDetail_OfARunWithNoFailedRow_IsNull()
+    {
+        var result = new BulkOperationResult { TotalRows = 2, SuccessCount = 2, Entries = [Row(1, "SUCCESS"), Row(2, "SUCCESS")] };
+
+        Assert.Null(result.AdminMailDetail());
+        Assert.False(result.AnyUnconfirmed);
+    }
+
+    [Fact]
+    public void TheAdministratorMail_ShowsADetailOfSeveralLines_OneUnderAnother_Encoded()
+    {
+        var (subject, body) = ExchangeAdminWeb.Services.EmailService.AdminNotificationMail(@"CONTOSO\operator", "10.0.0.5", "BulkAdd_UNCONFIRMED", "Bulk Operation",
+            "rows.csv", "3 rows", false, "INC100", "2 of 3 row(s) failed.\nFAILED - row 2: a<b@co.com / user@co.com (SendAs): refused");
+
+        Assert.Equal("[Exchange Admin] BulkAdd_UNCONFIRMED - FAILED - Ticket #INC100", subject);
+        Assert.Contains("<tr><td>Error</td><td style=\"color: red;\">2 of 3 row(s) failed.<br>FAILED - row 2: a&lt;b@co.com / user@co.com (SendAs): refused</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains("<tr><td>Permission Type</td><td>3 rows</td></tr>", body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Summary_AllSuccess()
     {

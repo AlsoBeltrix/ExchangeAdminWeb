@@ -443,6 +443,149 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Empty(PeopleTold());
     }
 
+    // ---- the run's one administrator mail names the rows that failed -------------------------------------------------------
+
+    private const string ReportPointer = "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRunsAdministratorMail_NamesEachFailedRow_WithItsReason_AndFlagsARowWhoseOutcomeIsUnknownAsUnconfirmed(bool mailbox)
+    {
+        _h.OnPremTransportFailures[Write(mailbox, grant: true)] = "The stand-in session was lost.";
+
+        var bulk = await Run(mailbox, grant: true, Held, CloudBox, NowhereBox, OnPremBox);
+
+        Assert.Equal(["SUCCESS", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal([false, false, true], bulk.Entries.Select(entry => entry.Unconfirmed));
+        Assert.True(bulk.AnyUnconfirmed);
+        var right = mailbox ? "FullAccess" : "Reviewer";
+        Assert.Equal(string.Join("\n",
+            "2 of 3 row(s) failed; 1 of them UNCONFIRMED: the change was sent and may have been made, so check the permissions before running those rows again.",
+            $"UNCONFIRMED - row 3: {OnPremBox} / {Trustee} ({right}): {bulk.Entries[2].Message}",
+            $"FAILED - row 2: {NowhereBox} / {Trustee} ({right}): {ExchangeServiceBase.LocationUnknown(NowhereBox)}",
+            ReportPointer), bulk.AdminMailDetail());
+        Assert.Contains("could not be confirmed", bulk.Entries[2].Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARunWithNoFailedRow_HasNoDetail_AndARunOfRefusalsAloneIsNotUnconfirmed(bool mailbox)
+    {
+        var clean = await Run(mailbox, grant: true, Held, CloudBox, OnPremBox);
+        Assert.Null(clean.AdminMailDetail());
+        Assert.False(clean.AnyUnconfirmed);
+
+        var refused = await Run(mailbox, grant: true, NotHeld, OnPremBox);
+        Assert.False(refused.AnyUnconfirmed);
+        Assert.Equal($"1 of 1 row(s) failed.\nFAILED - row 1: {OnPremBox} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")}): {ExchangeServiceBase.OnPremEscalation(OnPremBox)}\n{ReportPointer}",
+            refused.AdminMailDetail());
+    }
+
+    // ---- the pages' own CSV handler, run through its compiled code --------------------------------------------------------
+
+    private const System.Reflection.BindingFlags PageMembers = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+
+    /// <summary>
+    /// The page's <c>ProcessBulk</c> over <paramref name="csv"/>, its injected services set by reflection: the real
+    /// validator and audit, this file's services over the stand-in cmdlets, the substitute mail service, and an
+    /// authorization service that answers each policy as <paramref name="holds"/> says and keeps what it was asked.
+    /// </summary>
+    private async Task<(BulkOperationResult? Bulk, PermissionResult? Banner, List<string> PoliciesAsked)> ProcessBulkOnThePage(bool mailbox, bool grant,
+        Func<string, bool> holds, string csv)
+    {
+        var asked = new List<string>();
+        var auth = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(_h.Operator));
+        var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(call =>
+            {
+                var policy = call.ArgAt<string>(2);
+                lock (asked)
+                    asked.Add(policy);
+                return holds(policy)
+                    ? Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()
+                    : Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed();
+            });
+        var file = Substitute.For<Microsoft.AspNetCore.Components.Forms.IBrowserFile>();
+        file.Name.Returns("rows.csv");
+        file.OpenReadStream(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream(Encoding.UTF8.GetBytes(csv)));
+
+        Microsoft.AspNetCore.Components.ComponentBase page = mailbox
+            ? new ExchangeAdminWeb.Components.Pages.MailboxPermissions()
+            : new ExchangeAdminWeb.Components.Pages.CalendarPermissions();
+        void Set(string property, object? value) => page.GetType().GetProperty(property, PageMembers)!.SetValue(page, value);
+        void SetField(string field, object? value) => page.GetType().GetField(field, PageMembers)!.SetValue(page, value);
+
+        Set("AuthStateProvider", auth);
+        Set("AuthorizationService", authorization);
+        Set("Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
+        Set("Validator", _validator);
+        Set("Audit", _h.Audit);
+        Set("Email", _email);
+        Set("ClientInfo", new ClientInfoService());
+        Set("Logger", mailbox
+            ? NullLogger<ExchangeAdminWeb.Components.Pages.MailboxPermissions>.Instance
+            : NullLogger<ExchangeAdminWeb.Components.Pages.CalendarPermissions>.Instance);
+        Set("Progress", new ExchangeAdminWeb.Services.Progress.ActivityProgressService());
+        Set(mailbox ? "MailboxService" : "CalendarService", mailbox ? new MailboxService(_h, _rig) : new CalendarService(_h, _rig));
+        SetField("currentUser", ExchangeWriteHarness.OperatorLogonName);
+        SetField("clientIpAddress", Ip);
+        SetField(mailbox ? "bulkIsAdd" : "bulkIsSet", grant);
+        SetField("bulkTicketNumber", Ticket);
+        SetField("csvFile", file);
+
+        await (Task)page.GetType().GetMethod("ProcessBulk", PageMembers)!.Invoke(page, null)!;
+
+        Assert.False((bool)page.GetType().GetField("isLoading", PageMembers)!.GetValue(page)!);
+        return ((BulkOperationResult?)page.GetType().GetField("bulkResult", PageMembers)!.GetValue(page),
+            (PermissionResult?)page.GetType().GetField("result", PageMembers)!.GetValue(page), asked);
+    }
+
+    private static string Csv(bool mailbox, params string[] targets) =>
+        (mailbox ? "Target,User,FullAccess,SendAs,AutoMapping\n" : "Target,User,AccessRight\n")
+        + string.Concat(targets.Select(target => mailbox ? $"{target},{Trustee},True,False,False\n" : $"{target},{Trustee},Reviewer\n"));
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ThePage_SendsOneAdministratorMailForTheRun_NamingTheFailedRows_AndMarkedUnconfirmedWhenARowsOutcomeIsUnknown(bool mailbox, bool grant)
+    {
+        _h.OnPremTransportFailures[Write(mailbox, grant)] = "The stand-in session was lost.";
+
+        var (bulk, banner, _) = await ProcessBulkOnThePage(mailbox, grant, _ => true, Csv(mailbox, CloudBox, NowhereBox, OnPremBox));
+
+        Assert.Null(banner);
+        Assert.NotNull(bulk);
+        Assert.Equal(2, bulk.FailedCount);
+        var action = mailbox ? (grant ? "BulkAdd" : "BulkRemove") : (grant ? "BulkSetCalendar" : "BulkRemoveCalendar");
+        var mail = Assert.Single(_email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendAdminNotificationAsync").GetArguments();
+        Assert.Equal([ExchangeWriteHarness.OperatorLogonName, Ip, action + PermissionChangeNotifier.UnconfirmedSuffix, "Bulk Operation", "rows.csv", "3 rows", false, Ticket,
+            bulk.AdminMailDetail()], mail);
+        var detail = (string)mail[8]!;
+        Assert.StartsWith("2 of 3 row(s) failed; 1 of them UNCONFIRMED: ", detail, StringComparison.Ordinal);
+        Assert.Contains($"\nUNCONFIRMED - row 3: {OnPremBox} / {Trustee} (", detail, StringComparison.Ordinal);
+        Assert.Contains($"\nFAILED - row 2: {NowhereBox} / {Trustee} (", detail, StringComparison.Ordinal);
+        Assert.EndsWith("\n" + ReportPointer, detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePage_SendsTheRunsMailUnmarked_ForFailuresThatAreKnown_AndWithNoDetailForACleanRun(bool mailbox)
+    {
+        var (failed, _, _) = await ProcessBulkOnThePage(mailbox, grant: true, _ => true, Csv(mailbox, CloudBox, NowhereBox));
+        var action = mailbox ? "BulkAdd" : "BulkSetCalendar";
+        await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "2 rows", false, Ticket,
+            failed!.AdminMailDetail());
+        Assert.StartsWith("1 of 2 row(s) failed.\nFAILED - row 2: ", failed.AdminMailDetail(), StringComparison.Ordinal);
+
+        _email.ClearReceivedCalls();
+        await ProcessBulkOnThePage(mailbox, grant: true, _ => true, Csv(mailbox, OtherCloudBox));
+        await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "1 rows", true, Ticket, null);
+    }
+
     // ---- the pages hand the run what an on-premises row needs, and say the single change's words -----------------------
 
     [Theory]

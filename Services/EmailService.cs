@@ -96,6 +96,30 @@ public class EmailService
             return;
         }
 
+        var (subject, body) = AdminNotificationMail(performedBy, ipAddress, action, targetMailbox, affectedUser, permissionType, success, ticketNumber, errorDetail);
+
+        // Several admin addresses, comma- or semicolon-separated (sweep-d item 32).
+        foreach (var email in SplitAddresses(_adminEmail))
+        {
+            await SendEmailAsync(email, subject, body);
+        }
+    }
+
+    /// <summary>
+    /// The administrator notification of a permission change as it is sent: its subject and its body. An
+    /// <paramref name="errorDetail"/> of several lines - a CSV run's failed rows - is shown one line under another.
+    /// </summary>
+    internal static (string Subject, string Body) AdminNotificationMail(
+        string performedBy,
+        string ipAddress,
+        string action,
+        string targetMailbox,
+        string affectedUser,
+        string permissionType,
+        bool success,
+        string ticketNumber,
+        string? errorDetail = null)
+    {
         var isMigration = action.Contains("Migration", StringComparison.OrdinalIgnoreCase);
         var headerText = isMigration
             ? (success ? "✓" : "✗") + " Migration Notification"
@@ -130,17 +154,13 @@ public class EmailService
             <tr><td>Performed By</td><td>{h(performedBy)}</td></tr>
             <tr><td>IP Address</td><td>{h(ipAddress)}</td></tr>
             <tr><td>Timestamp (UTC)</td><td>{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}</td></tr>
-            {(string.IsNullOrWhiteSpace(errorDetail) ? "" : $"<tr><td>Error</td><td style=\"color: red;\">{h(errorDetail)}</td></tr>")}
+            {(string.IsNullOrWhiteSpace(errorDetail) ? "" : $"<tr><td>Error</td><td style=\"color: red;\">{h(errorDetail).Replace("\n", "<br>")}</td></tr>")}
         </table>
     </div>
 </body>
 </html>";
 
-        // Several admin addresses, comma- or semicolon-separated (sweep-d item 32).
-        foreach (var email in SplitAddresses(_adminEmail))
-        {
-            await SendEmailAsync(email, subject, body);
-        }
+        return (subject, body);
     }
 
     public virtual async Task SendAdminNotificationAsync(

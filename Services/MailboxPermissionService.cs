@@ -1486,7 +1486,12 @@ public class MailboxPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = result.Message + notRecorded
+                        Message = result.Message + notRecorded,
+                        // For the run's administrator mail: a row whose outcome is unknown, and each side of its Send As.
+                        Unconfirmed = result.Unconfirmed,
+                        SendAsSides = result.SendAsSides is { Count: > 0 } sides
+                            ? string.Join("; ", sides.Select(side => (side with { Reason = null, Note = null }).Describe(isAdd)))
+                            : null,
                     });
                 }
             }
