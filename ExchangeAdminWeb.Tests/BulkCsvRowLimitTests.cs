@@ -70,6 +70,21 @@ public class BulkCsvRowLimitTests
     }
 
     [Fact]
+    public void TheAdministratorMailOfAnOversizedFile_SaysItWasRefusedForItsSize_AndThatNothingWasWritten()
+    {
+        var result = BulkCsvRowLimit.Rejected(BulkCsvRowLimit.ReadCeiling);
+
+        Assert.Empty(result.Entries);
+        Assert.Equal("The file was refused for its size: it has more than 200 rows, the limit for one file. No row was processed and nothing was written. "
+            + "Split it into smaller files and run each.", result.AdminMailDetail());
+
+        var (subject, body) = EmailService.AdminNotificationMail(@"CONTOSO\operator", "10.0.0.5", "BulkAdd", "Bulk Operation", "rows.csv",
+            $"{result.TotalRows} rows", result.FailedCount == 0, "INC100", result.AdminMailDetail());
+        Assert.Contains("FAILED", subject, StringComparison.Ordinal);
+        Assert.Contains("<tr><td>Error</td><td style=\"color: red;\">The file was refused for its size", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ReadCeilingIsOnePastTheCap()
     {
         Assert.Equal(BulkCsvRowLimit.MaxRows + 1, BulkCsvRowLimit.ReadCeiling);

@@ -216,7 +216,8 @@ What a run does, row by row:
   change was sent is not a plain failure: its outcome is unknown, so its entry says "Whether the change was made
   could not be confirmed ...", its record (`Bulk..._Error`) is filed Undetermined, and the administrator email marks
   it UNCONFIRMED.
-- **Administrator email**: one per run. With no failed row it reports success. Otherwise it reports the run as
+- **Administrator email**: one per run. A file refused for its size (more than 200 rows) is reported as failed, and
+  the email says it was refused for its size and that nothing was written. With no failed row it reports success. Otherwise it reports the run as
   failed and lists each failed row: its number in the file, target, user, right and reason, and for a Send As on a
   synced mailbox what became of each side (for example "Exchange Online: granted and confirmed; on-premises:
   FAILED"). A row whose outcome is unknown - its change was sent and the answer never came back - is listed first

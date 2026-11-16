@@ -17,11 +17,18 @@ public class BulkOperationResult
     /// <summary>How much of one row's reason the run's administrator mail carries before it is cut.</summary>
     public const int AdminMailReasonLimit = 600;
 
+    /// <summary>
+    /// Why the whole file was refused before any row was looked at, or null for a file that was run. Such a run has no
+    /// entries, so this is all its administrator mail has to say.
+    /// </summary>
+    public string? Refused { get; init; }
+
     /// <summary>Whether any row's outcome is unknown: its change was sent and may have been made.</summary>
     public bool AnyUnconfirmed => Entries.Any(entry => entry.Unconfirmed);
 
     /// <summary>
-    /// What the run's one administrator mail says of its failed rows, or null when none failed: how many failed and how
+    /// What the run's one administrator mail says of its failed rows, or null when none failed - for a file refused
+    /// whole, why it was refused (<see cref="Refused"/>): how many failed and how
     /// many of those are unconfirmed, then one line per failed row - its number in the file, target, user, right and
     /// reason, and for a Send As on a synced mailbox what became of each side - the unconfirmed rows first.
     /// </summary>
@@ -32,6 +39,10 @@ public class BulkOperationResult
     /// </remarks>
     public string? AdminMailDetail()
     {
+        // A file refused whole has no rows to name: the mail says why it was refused, and that nothing was written.
+        if (Refused is not null)
+            return Refused;
+
         var failed = Entries.Select((entry, index) => (Entry: entry, Row: index + 1)).Where(row => row.Entry.Status != "SUCCESS").ToList();
         if (failed.Count == 0)
             return null;
