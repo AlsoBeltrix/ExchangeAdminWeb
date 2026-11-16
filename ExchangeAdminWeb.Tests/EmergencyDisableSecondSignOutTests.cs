@@ -89,8 +89,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var owed = Assert.Single(result.Steps, step => step.Step == "SecondSignOut");
         Assert.Equal("OWED", owed.Status);
         Assert.Equal(SecondSignOutText.Owed, owed.Detail);
-        Assert.Contains("stays enabled until the next directory sync", owed.Detail, StringComparison.Ordinal);
-        Assert.Contains("sign-in remains possible until then", owed.Detail, StringComparison.Ordinal);
+        Assert.StartsWith(SecondSignOutText.Window, owed.Detail, StringComparison.Ordinal);
+        Assert.Equal(
+            "Until the next directory sync the cloud account stays enabled: its existing cloud sessions and tokens remain valid, and new sign-in may remain possible.",
+            SecondSignOutText.Window);
         Assert.Equal("table-warning", EmergencyDisableService.RowClassFor(owed.Status));
 
         // Sessions were revoked once, and the cloud account was not written.

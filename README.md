@@ -745,9 +745,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; a cloud-only
   account is also disabled in Entra ID in the same run
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
-  from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled and
-  sign-in remains possible (how long depends on the environment's sync; the app does not know it), and a session
-  obtained in that window is not covered by the revoke made at the disable. Such a run is not shown as complete:
+  from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
+  its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
+  on how the environment signs in, and how long on its sync; the app knows neither and assumes neither), and a
+  session obtained in that window is not covered by the revoke made at the disable. Such a run is not shown as complete:
   the steps carry a `SecondSignOut` row marked OWED, the page shows a warning in place of the green banner, the audit
   log gets an `EmergencyDisable_SecondSignOutOwed` row beside the disable's own, and the security team and the
   administrators get a follow-up mail naming the account and what to do. A cloud-only account, and a synced account

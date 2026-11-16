@@ -85,8 +85,13 @@ public static class SecondSignOutText
     /// <summary>The label of the page's control; the texts below name it.</summary>
     public const string Control = "Sign out again";
 
+    /// <summary>
+    /// What stays true until the sync, in any sign-in configuration: sessions and tokens already issued in the
+    /// cloud keep working. Whether a NEW sign-in succeeds depends on how the environment signs in, which the app
+    /// neither knows nor assumes, so that half is "may".
+    /// </summary>
     public const string Window =
-        "The cloud account stays enabled until the next directory sync, and sign-in remains possible until then.";
+        "Until the next directory sync the cloud account stays enabled: its existing cloud sessions and tokens remain valid, and new sign-in may remain possible.";
 
     public const string Owed =
         Window + " A second sign-out is OWED once the cloud shows the account disabled: look the account up on the Emergency Disable page and use "
