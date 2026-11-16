@@ -522,7 +522,18 @@
             // The write takes the mailbox the check validated, never request.Mailbox: the
             // captured address is what the operator asked for, the validation's mailbox is what it is.
             activity.Step(request.State == "Disabled" ? "disabling the auto-reply" : "writing the auto-reply");
-            setResult = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox);
+            try
+            {
+                setResult = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox);
+            }
+            catch (Exception writeEx)
+            {
+                // A write that throws is a failed change like one Exchange refused: it takes the same audit row and
+                // the same administrator mail below. Left to the catch at the end of this handler it was recorded
+                // and no administrator was told.
+                Logger.LogError(writeEx, "The auto-reply write for {Target} threw", target);
+                setResult = PermissionResult.Fail(writeEx.Message);
+            }
 
             var action = request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set";
             var extra = new Dictionary<string, object?>

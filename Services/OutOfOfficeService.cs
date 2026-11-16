@@ -68,7 +68,7 @@ public class OutOfOfficeService : ExchangeServiceBase
     /// is what the operator asked for, captured before any await; this is what the check found, and
     /// exists only after it. Null refuses before a connection is borrowed.
     /// </param>
-    public Task<PermissionResult> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox)
+    public virtual Task<PermissionResult> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox)
     {
         var (emailAddress, state, internalMessage, externalMessage, startTime, endTime, zone, _) = request;
 

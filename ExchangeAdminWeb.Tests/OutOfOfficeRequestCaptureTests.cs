@@ -590,6 +590,46 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         Assert.False(GetField<bool>(page, "isSetting"));
     }
 
+    /// <summary>The service with a write that throws, as the pool does when it cannot hand out a connection.</summary>
+    private sealed class WriteThrows(ExoConnectionPool pool)
+        : OutOfOfficeService(pool, null!, NullLogger<OutOfOfficeService>.Instance, new ConfigurationBuilder().Build())
+    {
+        public const string Thrown = "Exchange service is busy. Please try again shortly.";
+
+        public override Task<PermissionResult> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox) =>
+            Task.FromException<PermissionResult>(new InvalidOperationException(Thrown));
+    }
+
+    // A write that throws is a failed change like one Exchange refused: recorded with what the change was, and mailed to
+    // the administrators. It was recorded only, by the handler's last catch, and no administrator was told. The mailbox
+    // owner is told nothing, as for any change that did not succeed.
+    [Fact]
+    public async Task AWriteThatThrows_IsRecordedAsFailed_AndTheAdministratorsAreMailed()
+    {
+        var (page, email) = BuildPage("none");
+        SetProperty(page, "OofService", new WriteThrows(_pool!));
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        var row = SingleRow(AuditRows(), "OutOfOffice_Set");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(WriteThrows.Thrown, row.GetProperty("error").GetString());
+        Assert.Equal(Ticket, row.GetProperty("ticket").GetString());
+
+        var notice = AdminNotification(email);
+        Assert.Equal("SetOutOfOffice_Scheduled", notice[2]);
+        Assert.Equal(false, notice[3]);
+        Assert.Equal(Ticket, notice[4]);
+        Assert.Equal(WriteThrows.Thrown, notice[6]);
+        Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendOofNotificationAsync));
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.Equal(WriteThrows.Thrown, shown.Message);
+        Assert.False(GetField<bool>(page, "isSetting"), "A write that throws must not leave the form disabled.");
+    }
+
     // aud-a7c, the read path's twin of aud-a7b: the status check used to take the lookup audit's
     // target from the box AFTER the read returned, so an edit during the read recorded a lookup of a
     // mailbox that was never read.
