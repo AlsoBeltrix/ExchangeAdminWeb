@@ -166,11 +166,11 @@
                                         <label class="form-label">Options</label>
                                         <div class="form-check">
                                             <input class="form-check-input" type="checkbox" @bind="singleAutoStart" disabled="@isCreating" id="singleAutoStartCheck" />
-                                            <label class="form-check-label" for="singleAutoStartCheck">Auto-start migration immediately</label>
+                                            <label class="form-check-label" for="singleAutoStartCheck" title="@AutoStartTip">Auto-start migration immediately</label>
                                         </div>
                                         <div class="form-check">
                                             <input class="form-check-input" type="checkbox" @bind="singleAutoComplete" disabled="@isCreating" id="singleAutoCompleteCheck" />
-                                            <label class="form-check-label" for="singleAutoCompleteCheck">Auto-complete migration when synced</label>
+                                            <label class="form-check-label" for="singleAutoCompleteCheck" title="@AutoCompleteTip">Auto-complete migration when synced</label>
                                         </div>
                                     </div>
                                 </div>
@@ -191,8 +191,8 @@
 
                     @if (singleCreateResult != null)
                     {
-                        <div class="alert @(singleCreateResult.Success ? "alert-success" : "alert-danger") mt-3">
-                            <strong>@(singleCreateResult.Success ? "✓" : "✗") @singleCreateResult.Message</strong>
+                        <div class="alert @CreateAlertClass(singleCreateResult) mt-3">
+                            <strong>@CreateMark(singleCreateResult) @singleCreateResult.Message</strong>
                             @if (!string.IsNullOrWhiteSpace(singleCreateResult.Detail))
                             {
                                 <p class="mb-0 mt-2">@singleCreateResult.Detail</p>
@@ -340,11 +340,11 @@
                                         <label class="form-label">Options</label>
                                         <div class="form-check">
                                             <input class="form-check-input" type="checkbox" @bind="bulkAutoStart" disabled="@isCreating" id="bulkAutoStartCheck" />
-                                            <label class="form-check-label" for="bulkAutoStartCheck">Auto-start migration immediately</label>
+                                            <label class="form-check-label" for="bulkAutoStartCheck" title="@AutoStartTip">Auto-start migration immediately</label>
                                         </div>
                                         <div class="form-check">
                                             <input class="form-check-input" type="checkbox" @bind="bulkAutoComplete" disabled="@isCreating" id="bulkAutoCompleteCheck" />
-                                            <label class="form-check-label" for="bulkAutoCompleteCheck">Auto-complete migration when synced</label>
+                                            <label class="form-check-label" for="bulkAutoCompleteCheck" title="@AutoCompleteTip">Auto-complete migration when synced</label>
                                         </div>
                                     </div>
                                 </div>
@@ -365,8 +365,8 @@
 
                     @if (createResult != null)
                     {
-                        <div class="alert @(createResult.Success ? "alert-success" : "alert-danger") mt-3">
-                            <strong>@(createResult.Success ? "✓" : "✗") @createResult.Message</strong>
+                        <div class="alert @CreateAlertClass(createResult) mt-3">
+                            <strong>@CreateMark(createResult) @createResult.Message</strong>
                             @if (!string.IsNullOrWhiteSpace(createResult.Detail))
                             {
                                 <p class="mb-0 mt-2">@createResult.Detail</p>
@@ -2125,9 +2125,11 @@
             {
                 // A serviced override succeeded, so it cannot ride errorDetail - that field is
                 // written as null on success and the record of who permitted it would vanish.
+                // A batch left behind by a failed later write is recorded as partial, and a write whose answer never
+                // came back is filed Undetermined (CreateAuditExtra): neither is the plain failure of a create that made nothing.
                 Audit.LogMigrationBatch(currentUser, ipAddress, finalBatchName, direction.ToString(),
                     singleCreatedCount, autoStart, autoComplete, ticket, singleCreateResult.Success, singleCreateResult.Message,
-                    ProtectedPrincipalServicing.Extra(singleCreateResult.ServicedNote));
+                    MigrationService.CreateAuditExtra(singleCreateResult));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
                 foreach (var excluded in singleExcluded)
@@ -2149,7 +2151,7 @@
                 ? $" | EXCLUDED (not migrated): {MigrationService.ExclusionSummary(singleExcluded, singleCreateResult.UnverifiedTargets)} {string.Join("; ", singleExcluded)}" // each kind of exclusion counted apart
                 : "";
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, $"CreateMigrationBatch_{direction}", singleCreateResult.Success, ticket,
+                currentUser, ipAddress, MigrationService.CreateMailAction(direction, singleCreateResult), singleCreateResult.Success, ticket,
                 new Dictionary<string, string> { ["Batch"] = finalBatchName, ["Mailbox"] = singleResult.EmailAddress, ["Options"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{singleExclusionNote}" },
                 singleCreateResult.Success ? null : singleCreateResult.Message); }
             catch (Exception notifyEx)
@@ -2168,6 +2170,27 @@
             activity.Complete(createFailure is null, createFailure);
         }
     }
+
+    // The hover tips of the two create options, single and bulk: what the result says when the batch is created and the
+    // option's own step then fails.
+    private const string AutoStartTip = "If the batch is created but cannot be started, the result says Partial and names the batch, which exists and has not started.";
+    private const string AutoCompleteTip = "If the batch is created but auto-complete cannot be set, the result says Partial and names the batch, which will not complete by itself.";
+
+    // A create that left a batch behind, or whose answer never came back, is a warning, not the red of "nothing was
+    // created": the batch is there to be dealt with.
+    private static string CreateAlertClass(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
+    {
+        MigrationService.BatchCreateOutcome.Created => "alert-success",
+        MigrationService.BatchCreateOutcome.Failed => "alert-danger",
+        _ => "alert-warning",
+    };
+
+    private static string CreateMark(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
+    {
+        MigrationService.BatchCreateOutcome.Created => "✓",
+        MigrationService.BatchCreateOutcome.Failed => "✗",
+        _ => "⚠",
+    };
 
     private Task HandleCsvUpload(InputFileChangeEventArgs e)
     {
@@ -2304,9 +2327,10 @@
             {
                 // A serviced override succeeded, so it cannot ride errorDetail - that field is
                 // written as null on success and the record of who permitted it would vanish.
+                // Partial and Undetermined recorded as in CreateSingleMigrationBatch.
                 Audit.LogMigrationBatch(currentUser, ipAddress, finalBatchName, direction.ToString(),
                     createdCount, autoStart, autoComplete, ticket, createResult.Success, createResult.Message,
-                    ProtectedPrincipalServicing.Extra(createResult.ServicedNote));
+                    MigrationService.CreateAuditExtra(createResult));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
                 foreach (var excluded in bulkExcluded)
@@ -2328,7 +2352,7 @@
                 ? $" | EXCLUDED (not migrated): {MigrationService.ExclusionSummary(bulkExcluded, createResult.UnverifiedTargets)} {string.Join("; ", bulkExcluded)}" // each kind of exclusion counted apart
                 : "";
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, $"CreateMigrationBatch_{direction}", createResult.Success, ticket,
+                currentUser, ipAddress, MigrationService.CreateMailAction(direction, createResult), createResult.Success, ticket,
                 new Dictionary<string, string> { ["Batch"] = finalBatchName, ["Mailboxes"] = $"{createdCount} users", ["Options"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{bulkExclusionNote}" },
                 createResult.Success ? null : createResult.Message); }
             catch (Exception notifyEx)

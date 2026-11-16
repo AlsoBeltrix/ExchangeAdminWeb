@@ -1,0 +1,297 @@
+using System.Collections;
+using System.Security.Claims;
+using System.Text.Json;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using static ExchangeAdminWeb.Tests.MigrationStubExchange;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// A create is up to three writes: New-MigrationBatch, then Start-MigrationBatch and Set-MigrationBatch -CompleteAfter
+/// when asked for. A write that fails after the batch was created leaves a batch behind, so the create is partial -
+/// naming the batch, saying it exists and what it has not done - and never the plain failure of a create that made
+/// nothing. A write whose answer never came back is undetermined, never a success and never "nothing happened".
+/// </summary>
+/// <remarks>
+/// The real service over <see cref="MigrationStubExchange"/> and the page's own create handlers. No Exchange.
+/// </remarks>
+public sealed class MigrationBatchCreateOutcomeTests : IDisposable
+{
+    private const string First = "first.mailbox@contoso.test";
+    private const string Second = "second.mailbox@contoso.test";
+    private const string BatchName = "Wave-1";
+    private const string Ticket = "INC0001";
+
+    // Exchange's own refusal: none of the words a dead session is read by.
+    private const string Refusal = "the batch has no endpoint it can start from";
+
+    // A failure of the session once the command was sent: Exchange may have accepted the write.
+    private const string Dropped = "The remote session was closed before the response arrived";
+
+    private static readonly ClaimsPrincipal Operator = new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "test"));
+
+    private readonly MigrationStubExchange _exchange = new();
+
+    public MigrationBatchCreateOutcomeTests()
+    {
+        _exchange.Protection = new Hashtable { ["*"] = "clear" };
+    }
+
+    public void Dispose() => _exchange.Dispose();
+
+    private Task<PermissionResult> Create(bool autoStart = true, bool autoComplete = false) =>
+        _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First, Second], BatchName, autoStart, autoComplete, Operator);
+
+    // ---- the service: what a create that stops part-way reports ----------------------------------
+
+    [Fact]
+    public async Task ABatchCreatedButNotStarted_IsPartial_NamesTheBatch_AndEveryMailboxInIt()
+    {
+        _exchange.Failures["Start-MigrationBatch"] = Refused(Refusal);
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Partial, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal($"Partial: migration batch '{BatchName}' was created with 2 mailbox(es) but NOT started: {Refusal}. "
+            + "The batch exists and has not started. Auto-complete was not set, so it will not complete by itself. "
+            + "Start it from Migration Status with Resume, or delete it there. Do not create it again.", result.Message);
+        Assert.Equal(["Created"], result.AppliedRights);
+        Assert.False(result.Unconfirmed);
+        Assert.Contains($"Batch Name: {BatchName}", result.Detail, StringComparison.Ordinal);
+        Assert.Contains($"Users: {First}, {Second}", result.Detail, StringComparison.Ordinal);
+        // The write after the one that failed is not sent.
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+    }
+
+    [Fact]
+    public async Task AStartWhoseAnswerNeverCameBack_IsUndetermined_NeverASuccess_NeverNothingHappened()
+    {
+        _exchange.Failures["Start-MigrationBatch"] = Dropped;
+
+        var result = await Create(autoStart: true);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: "
+            + $"the connection to Exchange failed once the command was sent ({Dropped}). The batch exists. "
+            + "Check its status in Migration Status and start it there with Resume if it has not started. Do not create it again.", result.Message);
+        Assert.Equal(["Created"], result.AppliedRights);
+        Assert.Equal(["Started"], result.UnconfirmedRights);
+        Assert.Contains($"Users: {First}, {Second}", result.Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "Partial: migration batch 'Wave-1' was created with 2 mailbox(es) and told to start, but auto-complete was NOT set: the batch has no endpoint it can start from. The batch exists and will not complete by itself. Complete it from Migration Status once it has synced. Do not create it again.")]
+    [InlineData(false, "Partial: migration batch 'Wave-1' was created with 2 mailbox(es), but auto-complete was NOT set: the batch has no endpoint it can start from. The batch exists and has not been started and will not complete by itself. Complete it from Migration Status once it has synced. Do not create it again.")]
+    public async Task ABatchCreatedWhoseAutoCompleteCouldNotBeSet_IsPartial(bool autoStart, string message)
+    {
+        _exchange.Failures["Set-MigrationBatch -CompleteAfter"] = Refused(Refusal);
+
+        var result = await Create(autoStart, autoComplete: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Partial, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal(message, result.Message);
+        string[] accepted = autoStart ? ["Created", "Started"] : ["Created"];
+        Assert.Equal(accepted, result.AppliedRights);
+    }
+
+    [Fact]
+    public async Task AnAutoCompleteWhoseAnswerNeverCameBack_IsUndetermined()
+    {
+        _exchange.Failures["Set-MigrationBatch -CompleteAfter"] = Dropped;
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.StartsWith($"Migration batch '{BatchName}' was created with 2 mailbox(es) and told to start, but whether auto-complete was set could not be confirmed: ", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["AutoCompleteSet"], result.UnconfirmedRights);
+    }
+
+    // Exchange refused the create itself: no batch exists, and the failure is the plain one it always was.
+    [Fact]
+    public async Task ACreateExchangeRefused_IsAPlainFailure_AndSendsNothingAfterIt()
+    {
+        _exchange.Failures["New-MigrationBatch"] = Refused(Refusal);
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal(Refusal, result.Message);
+        Assert.Null(result.AppliedRights);
+        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+    }
+
+    [Fact]
+    public async Task ACreateWhoseAnswerNeverCameBack_IsUndetermined_AndSaysToLookBeforeCreatingAgain()
+    {
+        _exchange.Failures["New-MigrationBatch"] = Dropped;
+
+        var result = await Create(autoStart: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: the connection to Exchange failed once the command was sent ({Dropped}). "
+            + "Look for it in Migration Status before creating it again: if it is listed, start it there with Resume or delete it.", result.Message);
+        Assert.Equal(["Created"], result.UnconfirmedRights);
+        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+    }
+
+    [Fact]
+    public async Task ACreateWhoseEveryWriteWasAccepted_IsTheSuccessItWas()
+    {
+        _exchange.Batches[BatchName] = Batch(BatchName);
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Created, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal($"Migration batch '{BatchName}' with 2 user(s) is in progress. Please monitor it in the portal.", result.Message);
+        Assert.Null(result.AppliedRights);
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {BatchName}", $"Set-MigrationBatch -CompleteAfter {BatchName}"], _exchange.CallList());
+    }
+
+    // Per mailbox: the one the protection check excluded is named as excluded, the one in the batch as in the batch that
+    // exists and has not started.
+    [Fact]
+    public async Task APartialCreate_WithAnExcludedMailbox_NamesEachMailboxForWhatBecameOfIt()
+    {
+        _exchange.Protection = new Hashtable { ["*"] = "clear", [Second] = "protected" };
+        _exchange.Failures["Start-MigrationBatch"] = Refused(Refusal);
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Partial, MigrationService.CreateOutcomeOf(result));
+        Assert.StartsWith($"Partial: migration batch '{BatchName}' was created with 1 mailbox(es) but NOT started: ", result.Message, StringComparison.Ordinal);
+        Assert.Contains($"Users: {First}", result.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain($"Users: {First}, {Second}", result.Detail, StringComparison.Ordinal);
+        Assert.StartsWith($"{Second} - ", Assert.Single(result.ExcludedTargets!), StringComparison.Ordinal);
+    }
+
+    // ---- the page: the banner, the record, the mail ----------------------------------------------
+
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task APartialCreate_IsShownRecordedAndMailedAsPartial(string handler)
+    {
+        _exchange.Failures["Start-MigrationBatch"] = Refused(Refusal);
+        var (page, email, progress) = Page(handler, autoStart: true);
+
+        await Call(page, handler);
+
+        var result = Result(page, handler);
+        Assert.False(result.Success);
+        var text = page.RenderText();
+        Assert.Contains($"⚠ Partial: migration batch '{BatchName}' was created with 1 mailbox(es) but NOT started: {Refusal}.", text, StringComparison.Ordinal);
+        Assert.Contains("The batch exists and has not started.", text, StringComparison.Ordinal);
+
+        var row = BatchRow();
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(BatchName, row.GetProperty("batchName").GetString());
+        Assert.Equal("Partial", row.GetProperty("outcome").GetString());
+        Assert.Equal(["Created"], row.GetProperty("stepsDone").EnumerateArray().Select(step => step.GetString()));
+        Assert.StartsWith($"Partial: migration batch '{BatchName}' was created", row.GetProperty("error").GetString(), StringComparison.Ordinal);
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud_PARTIAL", false, Ticket), (mail.Action, mail.Success, mail.Ticket));
+        Assert.Equal(result.Message, mail.Error);
+        Assert.Contains($"Batch={BatchName}", mail.Rows);
+
+        Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
+    }
+
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ACreateWhoseStartIsUnknown_IsShownRecordedAndMailedAsUndetermined(string handler)
+    {
+        _exchange.Failures["Start-MigrationBatch"] = Dropped;
+        var (page, email, progress) = Page(handler, autoStart: true);
+
+        await Call(page, handler);
+
+        var result = Result(page, handler);
+        Assert.False(result.Success);
+        Assert.Contains($"⚠ Migration batch '{BatchName}' was created with 1 mailbox(es), but whether it started could not be confirmed", page.RenderText(), StringComparison.Ordinal);
+
+        var row = BatchRow();
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal("Undetermined", row.GetProperty("outcome").GetString());
+        Assert.Equal(["Started"], row.GetProperty("stepsUnconfirmed").EnumerateArray().Select(step => step.GetString()));
+        Assert.Equal(result.Message, row.GetProperty("error").GetString());
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud_UNCONFIRMED", false), (mail.Action, mail.Success));
+        Assert.Equal(result.Message, mail.Error);
+
+        Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
+    }
+
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ACreateExchangeRefused_IsShownRecordedAndMailedAsThePlainFailureItIs(string handler)
+    {
+        _exchange.Failures["New-MigrationBatch"] = Refused(Refusal);
+        var (page, email, _) = Page(handler, autoStart: true);
+
+        await Call(page, handler);
+
+        Assert.Contains($"✗ {Refusal}", page.RenderText(), StringComparison.Ordinal);
+        var row = BatchRow();
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.False(row.TryGetProperty("outcome", out _));
+        Assert.Equal("CreateMigrationBatch_ToCloud", Assert.Single(email.Mails).Action);
+    }
+
+    private JsonElement BatchRow() =>
+        Assert.Single(_exchange.AuditEvents(), e => e.GetProperty("category").GetString() == "MigrationBatch");
+
+    private static PermissionResult Result(RenderableMigration page, string handler) =>
+        Assert.IsType<PermissionResult>(Field(handler == "CreateSingleMigrationBatch" ? "singleCreateResult" : "createResult").GetValue(page));
+
+    // The page with one eligible mailbox checked, on the tab the handler belongs to, its options set.
+    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart)
+    {
+        var email = _exchange.Email();
+        var progress = new RecordingProgress();
+        var page = _exchange.Page(_exchange.Service());
+        Set(page, "Email", email);
+        Set(page, "Progress", progress);
+        var eligible = new MigrationEligibilityResult { EmailAddress = First, Status = MigrationStatus.Eligible };
+        if (handler == "CreateSingleMigrationBatch")
+        {
+            Field("tabIndex").SetValue(page, 0);
+            Field("singleResult").SetValue(page, eligible);
+            Field("singleTicketNumber").SetValue(page, Ticket);
+            Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToCloud);
+            Field("singleBatchName").SetValue(page, BatchName);
+            Field("singleAutoStart").SetValue(page, autoStart);
+            Field("singleAutoComplete").SetValue(page, false);
+        }
+        else
+        {
+            Field("tabIndex").SetValue(page, 1);
+            Field("bulkResult").SetValue(page, new MigrationBatchResult
+            {
+                BatchName = "wave",
+                Success = true,
+                TotalUsers = 1,
+                EligibleUsers = 1,
+                EligibilityResults = [eligible],
+            });
+            Field("bulkTicketNumber").SetValue(page, Ticket);
+            Field("migrationDirection").SetValue(page, MigrationDirection.ToCloud);
+            Field("bulkBatchName").SetValue(page, BatchName);
+            Field("bulkAutoStart").SetValue(page, autoStart);
+            Field("bulkAutoComplete").SetValue(page, false);
+        }
+
+        return (page, email, progress);
+    }
+}
