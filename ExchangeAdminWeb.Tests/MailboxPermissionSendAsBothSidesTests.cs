@@ -1472,6 +1472,73 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(0, service.CredentialRequests);
     }
 
+    // ---- a grantee with no on-premises account, when Exchange Online is not settled: on-premises is not needed --------
+
+    [Theory]
+    [InlineData(true, "failed")]
+    [InlineData(false, "failed")]
+    [InlineData(true, "unknown")]
+    [InlineData(false, "unknown")]
+    public async Task ForAGranteeWithNoOnPremisesAccount_WhenExchangeOnlineIsNotSettled_OnPremisesIsNotNeeded_InTheSideTheMessageTheRecordAndTheMail(bool grant, string how)
+    {
+        var write = grant ? "Add-RecipientPermission" : "Remove-RecipientPermission";
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+        if (how == "failed")
+            _h.Failures[write] = "The trustee is not valid for the stand-in.";
+        else
+            _h.FailsAfterApplying[write] = "The stand-in gave up waiting for its answer.";
+        var service = new Service(_h);
+
+        var (email, result) = await Notified(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+
+        Assert.False(result.Success);
+        Assert.Equal(how == "unknown", result.Unconfirmed);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+
+        // The side: not needed - never "not attempted", which says it was owed.
+        const string noAccount = $"{Trustee} has no on-premises account, so no on-premises entry can name them";
+        var onPrem = Side(result, SendAsSide.OnPremises);
+        Assert.Equal(SendAsSideState.NotNeeded, onPrem.State);
+        Assert.Equal(noAccount, onPrem.Reason);
+        Assert.Equal(how == "unknown" ? SendAsSideState.Unknown : SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+
+        // The message, which is the detail of the administrators' mail.
+        var done = grant ? "granted" : "removed";
+        Assert.Contains(how == "failed"
+            ? $"Send As was NOT {done} in Exchange Online: The trustee is not valid for the stand-in. Nothing was written on-premises: {noAccount}. "
+            : $"Whether Send As was {done} in Exchange Online is unknown: Exchange Online reported an error for the {(grant ? "grant" : "removal")} (The stand-in gave up waiting for its answer)",
+            result.Message, StringComparison.Ordinal);
+        Assert.Contains($"Nothing was written on-premises: {noAccount}.", result.Message, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(result.Message, "Nothing was written on-premises"));
+        foreach (var untrue in new[] { "was not attempted", "NOT attempted", "left in place", "On-premises senders" })
+            Assert.DoesNotContain(untrue, result.Message, StringComparison.Ordinal);
+
+        // The mail's rights line, and no follow-up: nothing is half-applied.
+        Assert.Contains($"; on-premises: not needed ({noAccount}).)", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant), StringComparison.Ordinal);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Empty(Sent(email));
+
+        // The on-premises side's row: settled as not needed, nothing sent.
+        var row = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal("NotNeeded", row.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.Equal(noAccount, row.GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ForAGranteeWithAnOnPremisesAccount_AnExchangeOnlineFailure_StillLeavesTheOnPremisesSideNotAttempted()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal("the Exchange Online half did not succeed, so the on-premises half was not attempted", Side(result, SendAsSide.OnPremises).Reason);
+    }
+
     // ---- the records ------------------------------------------------------------------------------------------------
 
     private List<System.Text.Json.JsonElement> Record(PermissionResult result, ValidatedMailbox mailbox)

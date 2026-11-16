@@ -265,7 +265,10 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   away: when one still grants Send As on a side after the removal, the message says so for that side, and the
   removal is not failed for it.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
-  from the cloud, so only Exchange Online is written and the right is not failed for it.
+  from the cloud, so only Exchange Online is written and the right is not failed for it. The on-premises side is
+  "not needed" whatever becomes of Exchange Online: if that write fails or cannot be confirmed, the message, the
+  record and the administrator email say so of Exchange Online and say that nothing was needed on-premises, not that
+  an on-premises half was left unattempted.
 - **Refused before anything is written, on either side**: everything the on-premises half needs that can be known
   beforehand. A mailbox whose sync state could not be read; a synced mailbox or a synced grantee that cannot be bound
   to exactly one on-premises object of its kind (Graph or the directory not answering, no SID, no object or several);

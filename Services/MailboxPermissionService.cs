@@ -133,7 +133,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox.Identity, trustee, ReadBackPause, notes, bothSides ? NothingWrittenOnPremises : "", granted: true, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox.Identity, trustee, ReadBackPause, notes, bothSides && onPremHalf!.GranteeAccount is not null ? NothingWrittenOnPremises : "", granted: true, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Add-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -227,7 +227,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (sendAs)
                 {
-                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox.Identity, trustee, ReadBackPause, notes, bothSides ? NothingWrittenOnPremises : "", granted: false, TryRight(ps, tracker, "SendAs", own =>
+                    outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox.Identity, trustee, ReadBackPause, notes, bothSides && onPremHalf!.GranteeAccount is not null ? NothingWrittenOnPremises : "", granted: false, TryRight(ps, tracker, "SendAs", own =>
                     {
                         ps.AddCommand("Remove-RecipientPermission")
                           .AddParameter("Identity", mailbox.Identity)
@@ -829,14 +829,16 @@ public class MailboxPermissionService : ExchangeServiceBase
         var cloud = outcomes[index];
         var cloudSide = ExchangeOnlineSide(cloud, cloudNote);
 
+        // A grantee with no on-premises account needs no on-premises entry whatever became of Exchange Online: that
+        // side is not needed, never one that was owed and not attempted.
         SendAsSide onPremSide;
-        if (!cloud.Succeeded)
-        {
-            onPremSide = NotAttemptedAfter(cloudSide, SendAsSide.OnPremises);
-        }
-        else if (half.GranteeAccount is null)
+        if (half.GranteeAccount is null)
         {
             onPremSide = OnPremNotNeeded(user);
+        }
+        else if (!cloud.Succeeded)
+        {
+            onPremSide = NotAttemptedAfter(cloudSide, SendAsSide.OnPremises);
         }
         else
         {
@@ -851,7 +853,15 @@ public class MailboxPermissionService : ExchangeServiceBase
             details: new Dictionary<string, object?> { ["state"] = onPremSide.State.ToString() });
 
         if (cloud.Succeeded)
+        {
             outcomes[index] = SecondSideOutcome(grant, user, cloudSide, onPremSide);
+        }
+        else if (onPremSide.State == SendAsSideState.NotNeeded)
+        {
+            // Exchange Online is the only side this right has: said as that, with what is true of the side not needed.
+            var said = OtherHalfMissing(grant, user, onPremSide, cloudSide);
+            outcomes[index] = cloud.Unconfirmed ? RightOutcome.Unanswered("SendAs", said) : RightOutcome.Failed("SendAs", said);
+        }
 
         return OverBothSides(grant, targetMailbox, user, outcomes, [cloudSide, onPremSide], onPrem: false);
     }
