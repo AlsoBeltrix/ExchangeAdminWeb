@@ -58,6 +58,8 @@ public class PageAuthorizationRecheckTests
     [Theory]
     [InlineData("BlockedSenders.razor", "ConfirmUnblock",
         "await UnblockingOperatorAsync()", "ProtectionGate.EvaluateAsync(", "BlockedSenderSvc.UnblockSenderAsync(")]
+    [InlineData("MfaReset.razor", "ExecuteReset",
+        "await ResettingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "MfaService.ResetAllMethodsAsync(")]
     public void WriteHandler_AsksThePermissionAgainAfterTheProtectionCheck_AndAwaitsNothingElseBeforeTheWrite(
         string page, string handler, string recheck, string protectionCheck, string write)
     {
