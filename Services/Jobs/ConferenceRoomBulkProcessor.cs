@@ -38,6 +38,20 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     /// <summary>kd-58 A9 (3.9). A Room Finder row the host stopping stopped there: not the operator's cancel, so Failed.</summary>
     internal const string HostStoppedRow = "The service stopped before this row was written. Nothing was written.";
 
+    /// <summary>
+    /// How the message of a row whose outcome is not known opens. A job keeps three counts - succeeded, partial, failed -
+    /// and has none for such a row, so it is counted with the partial rows and says in words that it is not one.
+    /// </summary>
+    internal const string OutcomeUnknownRow = "Outcome unknown (counted as partial).";
+
+    /// <summary>Whether a recorded row is one whose outcome is not known (<see cref="OutcomeUnknownRow"/>).</summary>
+    public static bool IsOutcomeUnknown(BulkJobRow row) =>
+        row.Status == BulkJobRowStatus.Partial && row.Message?.StartsWith(OutcomeUnknownRow, StringComparison.Ordinal) == true;
+
+    // How many of this job's rows ended with their outcome not known: for the completion notice, which has only the
+    // job's three counts. The runner builds one processor for a job, so the count is the job's.
+    private int _outcomeUnknownRows;
+
     public const string ModuleName = "ConferenceRooms";
 
     public string ModuleId => ModuleName;
@@ -128,16 +142,21 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                         }
                     }
 
+                    if (r.Undetermined)
+                        Interlocked.Increment(ref _outcomeUnknownRows);
+
                     return new BulkJobRowOutcome
                     {
                         Target = target,
-                        Status = r.Partial ? BulkJobRowStatus.Partial : (r.Success ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed),
+                        // A row whose outcome is not known has no status of its own: it is counted as partial, and its
+                        // message opens by saying it is not known.
+                        Status = r.Partial || r.Undetermined ? BulkJobRowStatus.Partial : (r.Success ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed),
                         // A job shows each row's message and not its steps, so a room-list membership the
                         // on-prem read-back confirmed - not one this row is known to have written - is told
                         // in the message too, in the words the page's step and the audit use; without it the row
                         // reads as any applied add. City/State/Country the read-back found in place after
                         // Set-ADUser reported an error are told the same way, first - the order the steps ran in.
-                        Message = string.Join(" ", new[] { r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed }.OfType<string>())
+                        Message = string.Join(" ", new[] { r.Undetermined ? OutcomeUnknownRow : null, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed }.OfType<string>())
                     };
                 }
                 catch (OperationCanceledException ex) when (isFinder && cancellationToken.IsCancellationRequested)
@@ -195,8 +214,10 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // is not a success (matches the live page, which reports bulk success only when all rows
         // succeed). A cancelled/interrupted job, or any failed/partial row, notifies as not-success.
         var success = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0;
+        // The partial count holds the rows whose outcome is not known; the summary says how many of them there are.
+        var unknown = Volatile.Read(ref _outcomeUnknownRows);
         var summary =
-            $"{job.SuccessCount} succeeded, {job.PartialCount} partial, {job.FailedCount} failed " +
+            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{(unknown > 0 ? $" ({unknown} with outcome unknown)" : "")}, {job.FailedCount} failed " +
             $"of {job.TotalRows} ({job.Status}).";
 
         await _email.SendAdminNotificationAsync(

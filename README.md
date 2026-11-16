@@ -684,19 +684,36 @@ Room mailbox metadata configuration and booking policy management.
   Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
   from what Exchange reported when the room was bound:
   - *A room that is not synchronized from on-premises:* the tag, and the type's mail tip, go to Exchange Online with
-    `Set-Mailbox`. Nothing is asked on-premises and no AD credential is needed.
+    `Set-Mailbox`; a type with no mail tip clears, in that same write, the one a previous type left. Nothing is asked
+    on-premises and no AD credential is needed.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
-    was bound to by objectGUID, never on the address as typed - and read back from the same domain controller. It shows in
-    Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
-    itself; if Exchange Online refuses it for a synced room, that step is reported as failed.
+    was bound to by objectGUID, never on the address as typed. One writable domain controller of the object's own domain
+    is located when the apply starts (by the DC locator, never named or configured); the check before the write, the
+    write and the read-back all go to that one controller, and the result names it. If none can be located, or it does
+    not answer for the object, the apply is refused with "Nothing was written."; if it stops answering after the write,
+    the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
+    City/State/Country write goes the same way. The tag shows in Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
+    itself; a type with none sends the clearing of a previous tip the same way, unless the room was read as holding
+    none. If Exchange Online refuses either for a synced room, that step is reported as failed. No mail tip is written
+    on-premises.
   - *Checked before anything is written (synced room):* the AD credential is set and readable, the room has a validated AD
     object, and that object answers by its objectGUID through the server the write will use. Any of these missing refuses
     the apply with "Nothing was written."; so does a room whose sync state was not read.
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
-    steps do not complete, the on-premises write is not started and the message says so.
+    steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
+    Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
+    <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
+  - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
+    was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
+    The on-premises tag is written only when every Exchange Online step but the mail tip succeeded, so it never names a
+    configuration that is not in place; otherwise the result says the tag was not written and why, and the apply is
+    re-run. A mail tip Exchange Online refuses does not hold the tag back.
+  - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row whose on-premises outcome is not
+    known is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
+    partial)."; the job's summary and its completion notice say how many of the partial rows are such rows.
   - *Audit.* A synced room's on-premises side has a row of its own under the same action (`side` = `OnPremises`,
     `sideState`), with `writtenDirectoryObject` only when the read-back showed the write, `attemptedDirectoryObject` when
     it was sent and not confirmed, and `mutationAttempted` false when nothing was sent.

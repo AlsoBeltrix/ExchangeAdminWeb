@@ -141,6 +141,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
 
     // The domain the room's DN names (CN=Room 1,OU=Rooms,DC=contoso,DC=test): where the write and its read-back go.
     private const string RoomDomain = "contoso.test";
+    private static readonly string RoomController = ExchangeWriteHarness.DomainController(RoomDomain);
 
     private System.Collections.Hashtable RoomObject => (System.Collections.Hashtable)_h.DirectoryObjects[CheckedObject]!;
 
@@ -173,8 +174,57 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.Equal(CheckedObject, ExchangeWriteHarness.Bound(readBack, "Identity"));
         Assert.Equal(["l", "st", "co"],
             Assert.IsAssignableFrom<System.Collections.IEnumerable>(ExchangeWriteHarness.Bound(readBack, "Properties")).Cast<object?>().Select(Text));
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(write, "Server"));
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(readBack, "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(write, "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(readBack, "Server"));
+    }
+
+    // ---- the read before the write, the write and the read-back are asked of one domain controller ----
+
+    [Fact]
+    public async Task TheCityStateAndCountryWrite_AndItsReadBack_GoToTheOneControllerLocatedForTheObjectsDomain_AndTheResultNamesIt()
+    {
+        // A read-back sent to the domain's name is answered here by a controller the write has not reached. The row asks
+        // the controller that took the write, so it reads the values back and succeeds, naming that controller.
+        _h.DomainControllers[RoomDomain] = "dc7.contoso.test";
+        _h.DomainNameReadsLag = true;
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin", state: "Leinster", country: "IE");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            "Room metadata and room list configured. City/State/Country were written on-prem, read back from dc7.contoso.test, "
+            + "and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).",
+            result.Message);
+        var located = Assert.Single(_h.CallsTo("Get-ADDomainController"));
+        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(located, "DomainName"));
+        Assert.Equal("ADWS", ExchangeWriteHarness.Bound(located, "Service"));
+        Assert.True(located.ContainsKey("Discover") && located.ContainsKey("Writable"));
+        var calls = _h.Calls.Cast<System.Collections.Hashtable>().ToList();
+        var after = calls.Skip(calls.IndexOf(located) + 1).Where(c => (string)c["__Command"]! is "Get-ADUser" or "Set-ADUser").ToList();
+        Assert.Equal(4, after.Count); // the read through the controller; then, after Set-Place, the object read, the write and the read-back
+        Assert.All(after, c => Assert.Equal("dc7.contoso.test", ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
+    [Theory]
+    [InlineData("fails")]
+    [InlineData("names none")]
+    public async Task WhenNoControllerOfTheObjectsDomainCanBeLocated_TheRowIsRefused_BeforeAnyWrite_AndTheDomainNameIsNotAsked(string locator)
+    {
+        if (locator == "fails")
+            _h.Failures["Get-ADDomainController"] = "The locator is unavailable.";
+        else
+            _h.DomainControllers[RoomDomain] = null;
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(
+            $"City/State/Country could not be written for '{Typed}': its AD object {CheckedObject} is written through one domain controller of {RoomDomain}, "
+            + $"the domain its distinguished name names, and none could be located: {(locator == "fails" ? "The locator is unavailable." : "the locator named no domain controller.")} Nothing was written.",
+            result.Message);
+        Assert.DoesNotContain(_h.CallsTo("Get-ADUser"), c => ExchangeWriteHarness.Bound(c, "Server") is not null);
     }
 
     [Fact]
@@ -198,7 +248,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.NotNull(step.Error);
         Assert.Contains("was not confirmed", step.Error, StringComparison.Ordinal);
         Assert.Contains(CheckedObject, step.Error, StringComparison.Ordinal);
-        Assert.Contains($"read back from {RoomDomain}", step.Error, StringComparison.Ordinal);
+        Assert.Contains($"read back from {RoomController}", step.Error, StringComparison.Ordinal);
         Assert.Contains("l (City) is 'Cork', not 'Dublin' as written", step.Error, StringComparison.Ordinal);
         Assert.Contains("st (State) is not set, not 'Leinster' as written", step.Error, StringComparison.Ordinal);
         Assert.Contains("co (Country) is not set, not 'Ireland' as written", step.Error, StringComparison.Ordinal);
@@ -220,7 +270,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.Null(result.WrittenDirectoryObject);
         Assert.Equal("Dublin", Text(RoomObject["l"]));
         Assert.Contains("could not be confirmed", result.Message, StringComparison.Ordinal);
-        Assert.Contains($"back from {RoomDomain} failed", result.Message, StringComparison.Ordinal);
+        Assert.Contains($"back from {RoomController} failed", result.Message, StringComparison.Ordinal);
         Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
     }
 
@@ -428,7 +478,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         // DN names and the write goes to, cannot be used from here. Refused while nothing is written - no Set-Place - in
         // one step, naming the server, the room, its object and the error; the read with no -Server answered, the read
         // through the server failed.
-        _h.DirectoryServerFailures[RoomDomain] = Unreachable;
+        _h.DirectoryServerFailures[RoomController] = Unreachable;
 
         var result = await Finder(new Service(_h), Room(), city: "Dublin", state: "Leinster", country: "IE");
 
@@ -446,7 +496,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.Contains(Unreachable, result.Message, StringComparison.Ordinal);
         Assert.EndsWith("Nothing was written.", result.Message, StringComparison.Ordinal);
         Assert.False(RoomObject.ContainsKey("l"));
-        Assert.Equal(new object?[] { null, RoomDomain }, _h.CallsTo("Get-ADUser").Select(c => ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.Equal(new object?[] { null, RoomController }, _h.CallsTo("Get-ADUser").Select(c => ExchangeWriteHarness.Bound(c, "Server")));
     }
 
     [Fact]
@@ -467,10 +517,10 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
             Assert.Null(ExchangeWriteHarness.Bound(c, "Properties"));
         });
         Assert.Null(ExchangeWriteHarness.Bound(preflight[0], "Server"));
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(preflight[1], "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(preflight[1], "Server"));
         Assert.Empty(Named(before, "Set-ADUser"));
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(Assert.Single(Named(after, "Set-ADUser")), "Server"));
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(TheWriteAndItsReadBack().ReadBack, "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(Assert.Single(Named(after, "Set-ADUser")), "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(TheWriteAndItsReadBack().ReadBack, "Server"));
     }
 
     [Fact]
@@ -485,8 +535,8 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         var (write, readBack) = TheWriteAndItsReadBack();
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(write, "Server"));
-        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(readBack, "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(write, "Server"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(readBack, "Server"));
     }
 
     [Theory]
@@ -558,7 +608,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
             "import" => ("importing the ActiveDirectory module failed: ", "importing the ActiveDirectory module failed"),
             "object read" => ("reading the AD object failed: ", "reading the AD object failed"),
             "write" => ("Failed to write City/State/Country on the AD object: ", "Set-ADUser City/State/Country write failed"),
-            _ => ($"reading l, st, co back from {RoomDomain} failed: ", $"could not be confirmed from {RoomDomain}"),
+            _ => ($"reading l, st, co back from {RoomController} failed: ", $"could not be confirmed from {RoomController}"),
         };
         Assert.Contains(message, step.Error, StringComparison.Ordinal);
         Assert.Contains(logger.Entries, e => e.Level >= LogLevel.Warning && e.Message.Contains(logged, StringComparison.Ordinal));
@@ -593,7 +643,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.StartsWith(ConferenceRoomService.AttributesConfirmedAfterWriteError, detail, StringComparison.Ordinal);
         Assert.Contains(TimedOut, detail, StringComparison.Ordinal);
         Assert.Contains(CheckedObject, detail, StringComparison.Ordinal);
-        Assert.Contains($"read back from {RoomDomain}", detail, StringComparison.Ordinal);
+        Assert.Contains($"read back from {RoomController}", detail, StringComparison.Ordinal);
         var step = Assert.Single(result.Steps, s => s.Stage == "Set-ADUser (City/State/Country)");
         Assert.True(step.Success);
         Assert.Equal(detail, step.Error);
@@ -626,12 +676,12 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         TheWriteAndItsReadBack();
         if (readBackFails)
         {
-            Assert.Contains($"Reading l, st, co back from {RoomDomain} afterwards failed too: ", result.Message, StringComparison.Ordinal);
+            Assert.Contains($"Reading l, st, co back from {RoomController} afterwards failed too: ", result.Message, StringComparison.Ordinal);
             Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
         }
         else
         {
-            Assert.Contains($"Read back from {RoomDomain} afterwards, l (City) is 'Cork', not 'Dublin' as written.", result.Message, StringComparison.Ordinal);
+            Assert.Contains($"Read back from {RoomController} afterwards, l (City) is 'Cork', not 'Dublin' as written.", result.Message, StringComparison.Ordinal);
         }
         Assert.Equal("Cork", Text(RoomObject["l"]));
         Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));

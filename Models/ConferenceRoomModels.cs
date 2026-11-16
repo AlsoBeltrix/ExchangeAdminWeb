@@ -250,7 +250,7 @@ public enum RoomTypeOnPremState
     /// <summary>Set-ADUser was sent and its effect could not be read back.</summary>
     Unknown,
 
-    /// <summary>Never started: the Exchange Online side did not complete.</summary>
+    /// <summary>Never started: the Exchange Online side did not complete, or a step of it other than the mail tip failed.</summary>
     NotAttempted,
 }
 

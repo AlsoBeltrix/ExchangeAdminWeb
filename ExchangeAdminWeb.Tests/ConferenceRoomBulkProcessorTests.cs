@@ -367,8 +367,10 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
         var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
 
+        // Counted with the partial rows, the job having no status for it, and saying in words that it is not one. The audit
+        // rows carry the result's own message, without the row's opening.
         Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
-        Assert.Equal(Said, outcome.Message);
+        Assert.Equal($"Outcome unknown (counted as partial). {Said}", outcome.Message);
         f.Audit.Received(2).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
             "room1@x", false, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(),
             newValues: Arg.Any<Dictionary<string, object?>?>(), extra: Arg.Any<Dictionary<string, object?>?>());
@@ -688,6 +690,35 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetMetadata_Bulk", true, "INC1",
             Arg.Any<IReadOnlyDictionary<string, string>>(), null);
     }
+
+    [Fact]
+    public async Task AJobsSummary_SaysHowManyOfItsPartialRowsHaveAnUnknownOutcome_AndAPartialRowIsNotSaidToBeOne()
+    {
+        var f = CreateFixture();
+        f.Rooms.Result = email => email == "room1@x"
+            ? new RoomOperationResult { Email = email, Success = false, Partial = true, Undetermined = true, Message = "Not known." }
+            : new RoomOperationResult { Email = email, Success = false, Partial = true, Message = "Part written." };
+        var job = TypeJob(Group, "room1@x", "room2@x");
+
+        var unknown = await f.Processor.ProcessRowAsync(job, 0, CancellationToken.None);
+        var partial = await f.Processor.ProcessRowAsync(job, 1, CancellationToken.None);
+
+        Assert.Equal((BulkJobRowStatus.Partial, "Outcome unknown (counted as partial). Not known."), (unknown.Status, unknown.Message));
+        Assert.Equal((BulkJobRowStatus.Partial, "Part written."), (partial.Status, partial.Message));
+        Assert.True(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 0, unknown)));
+        Assert.False(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 1, partial)));
+
+        job.Status = BulkJobStatus.Completed;
+        (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed of 2 (Completed).";
+        await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", false, "INC1",
+            Arg.Is<IReadOnlyDictionary<string, string>>(d => d["Result"] == Summary), Summary);
+    }
+
+    private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
+        new() { JobId = job.Id, RowIndex = index, Target = outcome.Target, Status = outcome.Status, Message = outcome.Message };
 
     [Fact]
     public async Task PartialResult_MapsToPartialRowStatus()

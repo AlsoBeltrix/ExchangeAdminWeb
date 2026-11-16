@@ -109,6 +109,23 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Failures { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Exchange command name to error message: that stand-in records its call, then refuses it as a real cmdlet refuses a
+    /// change - a non-terminating error, and nothing changed. What becomes of it is the caller's <c>-ErrorAction</c>, as in
+    /// PowerShell: <c>Stop</c> throws it, none leaves a record in the error stream, and <c>SilentlyContinue</c> leaves
+    /// neither a throw nor a record - and here not the call's had-errors flag either (measured on this SDK; see
+    /// <see cref="Flagged"/>), so nothing at all tells the caller.
+    /// </summary>
+    public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
+    /// and suppresses an error of a cmdlet it runs in its own body, so the call is flagged as having errors whatever the
+    /// caller's <c>-ErrorAction</c>, with nothing thrown and no record left. In its own body because that is where
+    /// PowerShell sets the flag: the same suppressed error one function further down does not (measured on this SDK).
+    /// </summary>
+    public Hashtable Flagged { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
     /// carries on - as Exchange answers a permission write that changed nothing.
     /// </summary>
@@ -518,6 +535,27 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable DirectoryServerFailures { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The host the stand-in <c>Get-ADDomainController -Discover</c> names for a domain a test does not list in
+    /// <see cref="DomainControllers"/>: <c>dc1.</c> and the domain's DNS name.
+    /// </summary>
+    public static string DomainController(string domainName) => "dc1." + domainName;
+
+    /// <summary>
+    /// What the stand-in <c>Get-ADDomainController -Discover</c> names for a domain, by the domain's DNS name: a host, or
+    /// null for a locator that answers with no host. A domain of the forest not listed answers <see cref="DomainController"/>;
+    /// a domain the forest does not have is not found. A host named here is a <c>-Server</c> that reaches its domain.
+    /// <c>Failures['Get-ADDomainController']</c> fails the discovery itself.
+    /// </summary>
+    public Hashtable DomainControllers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A read-back sent to a domain's DNS name - any <c>-Server</c> that is not one controller - is answered by a controller
+    /// the write has not reached yet: it shows the object as it was before the last <c>Set-ADUser</c>. A read-back sent to
+    /// the controller that took the write is unaffected. Read when a directory runspace opens.
+    /// </summary>
+    public bool DomainNameReadsLag { get; set; }
+
+    /// <summary>
     /// aud-a2q. The stand-in <c>Set-ADUser</c> applies its <c>-Replace</c> and then throws this (a message, or an exception as
     /// it is) - the write that committed and then failed, a timeout after the server took it. Null, the default, throws
     /// nothing. Read when a directory runspace opens.
@@ -670,6 +708,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
             ["DisplayName"] = primary,
             ["Identity"] = "OBJ:" + primary,
             ["CalendarFolder"] = calendarFolder,
+            // As Get-Mailbox reports a mailbox with no mail tip: the property, empty. A test gives the entry a tip to stand
+            // for one a previous change left, or removes the key for a read that does not report the property.
+            ["MailTip"] = null,
         };
         Mailboxes[exchangeGuid.ToString("D")] = entry;
         Mailboxes[primary] = entry;
@@ -1039,6 +1080,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("Mailboxes", Mailboxes);
         rs.SessionStateProxy.SetVariable("DirectoryObjects", DirectoryObjects);
         rs.SessionStateProxy.SetVariable("Failures", Failures);
+        rs.SessionStateProxy.SetVariable("Refusals", Refusals);
+        rs.SessionStateProxy.SetVariable("Flagged", Flagged);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
@@ -1088,6 +1131,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("AttributeReadBackFailure", AttributeReadBackFailure);
         rs.SessionStateProxy.SetVariable("AttributeReadBackAnswersAs", AttributeReadBackAnswersAs);
         rs.SessionStateProxy.SetVariable("DirectoryServerFailures", DirectoryServerFailures);
+        rs.SessionStateProxy.SetVariable("DomainControllers", DomainControllers);
+        rs.SessionStateProxy.SetVariable("DomainNameReadsLag", DomainNameReadsLag);
+        rs.SessionStateProxy.SetVariable("BeforeLastWrite", new Hashtable(StringComparer.OrdinalIgnoreCase));
         rs.SessionStateProxy.SetVariable("SetAdUserFailsAfterApplying", SetAdUserFailsAfterApplying);
         rs.SessionStateProxy.SetVariable("ImportModuleFailureAfterSetPlace", ImportModuleFailureAfterSetPlace);
         rs.SessionStateProxy.SetVariable("ObjectReadFailureAfterSetPlace", ObjectReadFailureAfterSetPlace);
@@ -1116,6 +1162,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [void]$global:Calls.Add($row)
             $failure = $global:Failures[$Command]
             if ($failure) { throw $failure }
+            # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
+            # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
+            $refusal = $global:Refusals[$Command]
+            if ($refusal) { Write-Error "$refusal" }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }
@@ -1210,6 +1260,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Remove-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $Confirm)
             Write-StandInCall 'Remove-MailboxFolderPermission' $PSBoundParameters
+            if ($global:Flagged['Remove-MailboxFolderPermission']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         function global:Get-MailboxAutoReplyConfiguration {
             [CmdletBinding()] param($Identity)
@@ -1256,6 +1307,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Set-Mailbox {
             [CmdletBinding()] param($Identity, $CustomAttribute9, $MailTip)
             Write-StandInCall 'Set-Mailbox' $PSBoundParameters
+            if ($global:Flagged['Set-Mailbox']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         # A list's IsDirSynced (ListSyncState, aud-a2f) and PrimarySmtpAddress (ListAddresses, aud-a2k): False
         # and DefaultListAddress unless a test says otherwise; a null in either leaves the property out.
@@ -1517,6 +1569,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 if (-not $PSBoundParameters.ContainsKey('Properties') -and $global:ObjectReadFailureAfterSetPlace -and $afterSetPlace) { throw "$($global:ObjectReadFailureAfterSetPlace)" }
                 $readBack = $PSBoundParameters.ContainsKey('Properties') -and @($global:Calls | Where-Object { $_['__Command'] -eq 'Set-ADUser' }).Count -gt 0
                 if ($readBack -and $global:AttributeReadBackFailure) { Write-Error "$($global:AttributeReadBackFailure)"; return }
+                # A read-back sent to the domain's name, not to one controller, when another controller answers it: the object
+                # as it was before the last write.
+                if ($readBack -and $global:DomainNameReadsLag -and (Test-StandInDomainName $PSBoundParameters) -and $global:BeforeLastWrite.ContainsKey("$Identity")) { $entry = $global:BeforeLastWrite["$Identity"] }
                 $answer = New-Object psobject -Property $entry
                 if ($readBack -and $global:AttributeReadBackAnswersAs) { $answer.ObjectGUID = [guid]"$($global:AttributeReadBackAnswersAs)" }
                 $objectAs = if ($PSBoundParameters.ContainsKey('Properties')) { $null } elseif ($global:ObjectReadAnswersAsAfterSetPlace -and $afterSetPlace) { $global:ObjectReadAnswersAsAfterSetPlace } else { $global:ObjectReadAnswersAs }
@@ -1533,6 +1588,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ((Get-StandInReach $PSBoundParameters) -eq 'forest') { Write-Error 'The server is unwilling to process the request.'; return }
             $entry = $global:DirectoryObjects["$Identity"]
             if ($null -eq $entry -or -not (Test-StandInObjectReached $PSBoundParameters $entry)) { Write-Error "Cannot find an object with identity: '$Identity'"; return }
+            $global:BeforeLastWrite["$Identity"] = $entry.Clone()
             if (-not $global:SetAdUserChangesNothing -and $null -ne $Replace) { foreach ($key in @($Replace.Keys)) { $entry["$key"] = $Replace[$key] } }
             if ($global:SetAdUserReportsErrorWithoutThrowing) { Write-Error "$($global:SetAdUserReportsErrorWithoutThrowing)" -ErrorAction Continue }
             if ($null -ne $global:SetAdUserFailsAfterApplying) { throw $global:SetAdUserFailsAfterApplying }
@@ -1561,8 +1617,37 @@ internal sealed class ExchangeWriteHarness : IDisposable
             }
             foreach ($domain in @($global:DirectoryDomains)) {
                 if ($server -eq (Get-StandInDomainName "$domain")) { return "$domain" }
+                # One controller of the domain, as the locator names it, reaches that domain.
+                $controller = Get-StandInDomainController (Get-StandInDomainName "$domain")
+                if ($controller -and $server -eq $controller) { return "$domain" }
             }
             return $null
+        }
+        # The controller the locator names for a domain: DomainControllers' host for it, else 'dc1.<domain>'; $null when a
+        # test lists the domain with no host.
+        function global:Get-StandInDomainController([string] $DomainName) {
+            if ($global:DomainControllers.ContainsKey($DomainName)) { return $global:DomainControllers[$DomainName] }
+            return "dc1.$DomainName"
+        }
+        # Whether a call's -Server is a domain's DNS name - which any controller of the domain may answer - rather than
+        # one controller.
+        function global:Test-StandInDomainName($Bound) {
+            if (-not $Bound.ContainsKey('Server')) { return $false }
+            foreach ($domain in @($global:DirectoryDomains)) {
+                if ("$($Bound['Server'])" -eq (Get-StandInDomainName "$domain")) { return $true }
+            }
+            return $false
+        }
+        # The DC locator: one writable controller of the domain asked for, running the AD web services. It takes no
+        # credential and no -Server, as the real cmdlet's -Discover form takes none. A domain the forest does not have is
+        # not found (Write-Error then return, so it stays an error under any -ErrorAction); a domain listed with no host
+        # answers an object with no HostName; Failures['Get-ADDomainController'] fails the discovery.
+        function global:Get-ADDomainController {
+            [CmdletBinding()] param([switch] $Discover, [switch] $Writable, $Service, $DomainName)
+            Write-StandInCall 'Get-ADDomainController' $PSBoundParameters
+            $known = @($global:DirectoryDomains | Where-Object { (Get-StandInDomainName "$_") -eq "$DomainName" }).Count -gt 0
+            if (-not $known) { Write-Error "Unable to find a domain controller for the domain '$DomainName'."; return }
+            [pscustomobject]@{ HostName = (Get-StandInDomainController "$DomainName"); Domain = "$DomainName" }
         }
         function global:Test-StandInReaches($Reach, [string] $DomainDn) {
             if ($Reach -eq 'forest') { return $true }

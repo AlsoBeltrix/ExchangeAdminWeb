@@ -18,8 +18,8 @@ public sealed record RoomBindingRefusal(string Message, string AuditDetail);
 /// Check-then-run (Known Failure Class 1): the write is reachable only through the <c>onBound</c> delegate, invoked after
 /// the binding is complete, so a refusal never reaches a side effect. docs/ProtectedPrincipalIdentifiers-Plan.md D.2:
 /// <list type="number">
-/// <item>Exchange is asked once (<see cref="IIdentityResolver.ResolveRecipientAsync"/>). It could not be asked, or knows no
-/// such recipient: refused.</item>
+/// <item>Exchange is asked once (<see cref="IIdentityResolver.ResolveRecipientAsync"/>). It could not be asked, knows no
+/// such recipient, or answers with more than one: refused, each in its own words.</item>
 /// <item>A recipient that is not a RoomMailbox / RemoteRoomMailbox is refused, in the words the service's read-back check
 /// uses (that check stays); one with no mailbox GUID is refused as no room.</item>
 /// <item>Synced: the account is bound through the shared SID binder
@@ -70,6 +70,10 @@ public sealed class ConferenceRoomBinder
     /// <summary>What an Exchange lookup that could not be made is told as.</summary>
     internal const string ExchangeNotAsked = "Exchange Online could not be asked. Nothing was written.";
 
+    /// <summary>What an identity Exchange Online answers with more than one recipient is told as: it names no one room, and none was taken.</summary>
+    internal static string SeveralRecipients(AmbiguousRecipientException several) =>
+        $"{several.Said}, so the change cannot be bound to one room. Use an identity that names exactly one recipient. Nothing was written.";
+
     /// <summary>The room's Active Directory account could not be read - no credential, a failed read, no such account.</summary>
     internal const string AccountUnavailable =
         "The room's Active Directory account could not be identified, so the change cannot be bound to it. Nothing was written.";
@@ -103,6 +107,12 @@ public sealed class ConferenceRoomBinder
         try
         {
             recipient = await _exchange.ResolveRecipientAsync(identity);
+        }
+        catch (AmbiguousRecipientException ex)
+        {
+            // Exchange was asked, and answered with several recipients: refused all the same, saying which it was.
+            _logger.LogWarning(ex, "Exchange answered room {Identity} with {Count} recipients - nothing written", identity, ex.Count);
+            return (null, Refused(SeveralRecipients(ex)));
         }
         catch (Exception ex)
         {
