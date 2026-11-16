@@ -146,3 +146,43 @@ and no mail telling a person of a right they do not have. LOW findings, triaged 
 
 All to repair in the one round with the slice 2 review items. Overlap: the calendar audit and the numeric level
 by both passes; the rest by the general pass only. Not part of the like-for-like tally.
+
+## Repair-round merge bce60b6a (slices 2 and 3 review repairs) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 0922840d..c7e5f062, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both traced every first-side by
+second-side Send As combination, the pre-read's Deny and inherited-only handling, the LDAP escaping, the
+`DOMAIN\name` domain filter and the CSV counts as sound. Findings, triaged by the supervisor:
+
+- MEDIUM, real (`SendAsSide.Attempted` excludes Unchanged; read at `Models/SendAsSide.cs`): when an Exchange
+  Online Send As write is sent and Exchange answers "nothing changed", that side's audit row says
+  `mutationAttempted=false`, carries the mailbox GUID rather than the recipient the command named, and has no
+  `writtenRecipient`/`writtenGrantee`. Page and mails are right. Narrow pass only.
+- MEDIUM, real in mechanism, reach unconfirmed: "the grantee is not in Exchange Online" still rests on lookups
+  under names (UPN, mail, account name). A grantee Exchange Online holds under other names has the Exchange
+  Online side skipped as not needed and the change reported complete. An Invariant 7 concern (the safety rests
+  on how accounts are named). Needs a lookup anchored to the object, not its names - design first. Narrow pass.
+- MEDIUM in the general pass, LOW in the narrow, reach unconfirmed by both: a CSV row that throws after its
+  write was sent is filed and mailed as FAILED, not UNCONFIRMED (the single change files such a throw
+  Undetermined). Both passes; older, and already in section 5 from slice 3.
+- LOW, real (read at the exclusion-list load in `PermissionValidator`): several rows for one identity now throw,
+  and the exclusion-list load does not catch it, so one configured exclusion entry that Exchange answers with
+  more than one recipient fails the whole protected-user list closed, app-wide. Before, the first row was
+  taken. General pass only.
+- LOW, live behaviour unverified: "no such recipient" now needs an error record about the identity asked; a
+  not-found that arrives without one, or echoes the identity differently, reads as a failed lookup - grantee
+  binding, Conference Rooms and the exclusion-list load would refuse. Fail-closed; dev check. General pass.
+- LOW, not checked beyond quoted evidence: the pre-read can take an inherit-only explicit allow as "in place"
+  (the read-back has the same blind spot); a removal's half-owed mail says the settled side "was already in
+  place" where it was already absent; an oversized CSV's admin mail has no reason line; a succeeded CSV row
+  whose audit row was not written is not named in the run mail; `DOMAIN\name` for a same-named account of
+  another domain is refused as a self-grant, with a self-grant audit row (fail-closed; clause older); a pre-read
+  that died with its session leads to a write filed Unknown; "row N" in the run mail counts data rows, not file
+  lines.
+- Out of range, noted by the narrow pass, unconfirmed: on a synced on-premises mailbox, Full Access for a
+  grantee Exchange Online holds with no on-premises account names the grantee on-premises as typed.
+- Observation: the on-premises-only path now accepts any SID-holding object (computers, service accounts,
+  built-in groups); whether the self-grant expansion covers a primary group is unverified.
+
+All to repair in a second round after hybrid slice 4; the anchored lookup gets a short design first. Overlap:
+the CSV throw-after-write by both; the rest by one pass each. Not part of the like-for-like tally.

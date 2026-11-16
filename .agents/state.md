@@ -334,8 +334,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   All review items of both slices repaired (agent-reported with guard proofs; supervisor read the resolver change):
   the false "granted on-premises" message; an on-premises grantee found as any SID-holding object anywhere in the
   forest (catalog found at runtime), by UPN, mail, proxy address, alias, account name, common name, DN or
-  `DOMAIN\name`; an ambiguous name refuses. Blind review plus narrow pass: dispatched 2026-11-16, NOT YET BACK -
-  the range is unreviewed until recorded here.
+  `DOMAIN\name`; an ambiguous name refuses. Blind review plus narrow pass (two Opus passes, 2026-11-16): no CRITICAL or HIGH; MEDIUM: an Exchange
+  Online Send As answered "nothing changed" is audited as not attempted with the wrong identity; "not in Exchange
+  Online" still rests on name lookups (needs an object-anchored lookup, design first); a CSV row that throws
+  after its write is FAILED not UNCONFIRMED; plus LOW items - `.agents/review/reviewer-comparison.md`. All to
+  repair in a second round after hybrid slice 4.
   Behaviour beyond the findings, told to the owner 2026-11-16, no objection recorded and none asked for:
   (a) an on-premises Send As grant now reads the entry first and skips the write when the grantee's own allow is
   there with no Deny (one more remote read per grant); (b) calendar CSV level names are accepted in any case

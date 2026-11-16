@@ -524,3 +524,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 hybrid slice 3 (CSV rows by location): one Fable agent from a supervising session, 402,036 subagent tokens, 92 tool calls; sat 2026-11-13 15:26 to 2026-11-16 08:57 on an approval prompt (compound sed command). Merged a6256ab8. Review not yet run.
 - 2026-11-16 hybrid slice 3 blind review: two Opus passes (general 179,908 tokens, 36 tool calls; narrow write-path 140,021 tokens, 33 tool calls), same-family. No CRITICAL, HIGH or MEDIUM.
 - 2026-11-16 repair round for the slice 2 and 3 reviews: one Fable agent from a supervising session, resumed once; 837,149 subagent tokens, 456 tool calls. Merged bce60b6a. Review dispatched.
+- 2026-11-16 repair-round blind review: two Opus passes (general 218,496 tokens, 51 tool calls; narrow 185,061 tokens, 36 tool calls), same-family. No CRITICAL or HIGH; three MEDIUM.
