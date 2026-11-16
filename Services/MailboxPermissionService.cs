@@ -1783,6 +1783,10 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var pause = ReadBackPause;
         var sent = false;
+
+        // The recipient and the grantee the write command names, kept from the moment it is sent: a side whose call
+        // throws after that is still the side of a command that named them.
+        string? sentTo = null, sentFor = null;
         try
         {
             return await RunPooledQueryAsync((ps, tracker) =>
@@ -1805,7 +1809,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 var notes = new List<string>();
                 firstWrite.ThrowIfCancellationRequested(); // a cancel made during the reads above, when nothing has been sent yet
                 submission?.Submitting();
-                sent = true;
+                (sent, sentTo, sentFor) = (true, identity, trustee);
                 var written = ConfirmSendAsInExchangeOnline(ps, tracker, identity, trustee, pause, notes, "", granted: grant, TryRight(ps, tracker, "SendAs", own =>
                 {
                     ps.AddCommand(grant ? "Add-RecipientPermission" : "Remove-RecipientPermission")
@@ -1822,7 +1826,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             _logger.LogWarning(ex, "The Exchange Online half of a Send As on an on-premises mailbox could not be completed");
             return sent
-                ? new SendAsSide(SendAsSide.ExchangeOnline, SendAsSideState.Unknown, $"the Exchange Online write was sent and its outcome was not returned: {Reason(ex)}")
+                ? new SendAsSide(SendAsSide.ExchangeOnline, SendAsSideState.Unknown, $"the Exchange Online write was sent and its outcome was not returned: {Reason(ex)}") { DirectoryObject = sentTo, Grantee = sentFor }
                 : NotAttempted($"Exchange Online could not be reached: {Reason(ex)}");
         }
     }

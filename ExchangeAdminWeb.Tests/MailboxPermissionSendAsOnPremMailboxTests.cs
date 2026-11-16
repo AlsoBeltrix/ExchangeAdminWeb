@@ -1336,6 +1336,51 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal("Unknown", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
     }
 
+    /// <summary>An exception whose message cannot be read: reading it throws <paramref name="lost"/> in its place.</summary>
+    private sealed class Unreadable(Exception lost) : Exception
+    {
+        public override string Message => throw lost;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineCallThatThrowsOnceItsWriteWasSent_IsUnknown_AndItsRowStillNamesTheRecipientAndTheGranteeTheCommandNamed(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+
+        // Every failure of the write and of its read-back is made a result inside the pooled call. What is left is a
+        // throw out of the call itself once the write was sent: here the wait between two read-backs throws something
+        // whose own message cannot be read, so saying why the read-back failed throws in its turn.
+        _h.LostWrites[Write(grant, cloud: true)] = true;
+        var service = new Service(_h);
+        service.ReadBackPause = _ => throw new Unreadable(new InvalidOperationException("The stand-in lost the answer."));
+
+        var result = await Change(service, grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        var sent = Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+        var side = Side(result, SendAsSide.ExchangeOnline);
+        Assert.Equal(SendAsSideState.Unknown, side.State);
+        Assert.Equal("the Exchange Online write was sent and its outcome was not returned: The stand-in lost the answer", side.Reason);
+        Assert.True(side.Attempted);
+        Assert.Equal(ExchangeWriteHarness.Bound(sent, "Identity")?.ToString(), side.DirectoryObject);
+        Assert.Equal(ExchangeWriteHarness.Bound(sent, "Trustee")?.ToString(), side.Grantee);
+
+        // The Undetermined row names what the command was sent to and for - not the mailbox, which no Exchange Online
+        // command of this side named.
+        var cloud = Assert.Single(Record(result, Synced(), grant), r => r.GetProperty("action").GetString() == (grant ? "AddSendAs" : "RemoveSendAs"));
+
+        Assert.Equal("Undetermined", cloud.GetProperty("result").GetString());
+        Assert.Equal("Unknown", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.Equal(CloudObject.ToString("D"), cloud.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(CloudObject.ToString("D"), cloud.GetProperty(MailboxPermissionService.RecipientAuditKey).GetString());
+        Assert.Equal(TrusteeGuid.ToString("D"), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+        Assert.False(cloud.TryGetProperty("mutationAttempted", out _));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
