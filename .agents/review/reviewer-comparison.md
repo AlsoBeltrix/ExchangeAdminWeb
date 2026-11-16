@@ -250,3 +250,31 @@ Findings, triaged by the supervisor (none re-read in code beyond the reviewers' 
 To repair in a small third round (Full Access alone bound or refused; the pre-check refusing a domain the
 forest does not hold; the Unknown side carrying what was sent; the after-write wording). Not part of the
 like-for-like tally.
+
+## Conference Rooms repair-round merge 7601bd71 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over b1582384..c1825d44, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both traced the ledger's ordering as
+sound for writes that returned, "Configured as ..." as reached only when no step failed, the withheld tag and
+its audit row as agreeing, and the one located controller as taking the pre-check, the write and the read-back
+with no fallback to the domain name. Findings, triaged by the supervisor (taken from the reviewers' quoted
+code; none re-read):
+
+- MEDIUM (narrow): an Exchange Online write whose send threw (timeout, dropped session) stays pending and is
+  listed "Not written", or the apply "Failed", when its outcome is unknown; `InvokeBestEffort` swallows
+  transport throws and its callers settle the write as refused. The Exchange Online side has no Unknown state.
+- MEDIUM (general): on a room that is not synced, a type with no mail tip now clears ANY tip, a hand-written
+  one included, with no old value in the audit, no word in the result and a blank preview column. A consequence
+  of the supervisor's brief ("clear it in the same write"); to be narrowed to tips the module's own types set.
+- LOW: the clear bundled into the tag write can fail the tag; "Not written" can name a clear that would not
+  have been sent; `Add-MailboxFolderPermission` swallowed then reported not written; an interrupted job's
+  completion mail drops the unknown count (both passes); the locator has no rediscovery and trusts `-Writable`
+  without the RootDSE check the AD Attribute Editor precedent makes; Room Finder's unreadable read-back is a
+  plain Partial though README says it goes the room type's way; a credential lookup that throws is a plain
+  failure, not a refusal; test gaps (the `HostName` collection branch, partial removal, partial permission
+  count); the page note is silent on the mail tip and the withheld tag.
+- Unconfirmed, older, a possible environment-neutrality defect: the pre-check's first AD read passes no
+  `-Server`, so a room account in another domain of the forest may be refused before the locator is reached.
+
+All sent to the agent already working in the module (`cr2`, the synced mail tip through on-premises Exchange).
+Overlap: the interrupted-job count by both. Not part of the like-for-like tally.

@@ -419,10 +419,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   object's domain, located at run time (`Get-ADDomainController -Discover`), Room Finder included; an unknown
   bulk row is labelled; the mail tip is cleared for a type with none (synced: only when the room is read as
   holding one - the agent's choice, told to nobody yet, superseded when the mail tip moves on-premises).
-  Blind review: narrow pass back (no CRITICAL or HIGH; MEDIUM: an Exchange Online write whose send threw is
-  listed "Not written" or the apply "Failed" when its outcome is unknown; LOW: `Add-MailboxFolderPermission`
-  swallowed then reported not written; an interrupted job's completion mail drops the unknown count); general
-  pass NOT YET BACK - unreviewed until both are recorded in `.agents/review/reviewer-comparison.md`.
+  Blind review plus narrow pass (two Opus passes, 2026-11-16): no CRITICAL or HIGH; MEDIUM: an Exchange Online
+  write whose send threw is listed "Not written"/"Failed" when its outcome is unknown; a no-tip type now clears
+  ANY mail tip on a room that is not synced, a hand-written one included, unrecorded (from the supervisor's own
+  brief); LOW items and an unconfirmed other-domain refusal - `.agents/review/reviewer-comparison.md`. All sent
+  to the `cr2` agent (below) as part of its branch.
   Agent-noticed, unfixed: the on-premises room-list add still passes the domain name as `-Server`; a cloud-only
   room's tag is written before permissions and time zone; `ADAttributeEditorService.PinDomainController` falls
   back to the domain name; a credential lookup that throws in the pre-check propagates as a plain Failed row.
@@ -440,11 +441,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
   `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: Blocked Senders, MFA Reset, AD Attribute
   Editor, Risky Users, Intune Devices;
-  `dep` `fix/deploy-premirror-backup` - deploy.ps1 binaries backup before the mirror (scripts and Pester only).
+  `dep` `fix/deploy-premirror-backup` - deploy.ps1 binaries backup before the mirror (scripts and Pester only);
+  `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
+  Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
   code (master is 2.37.9). Merge one branch at a time with the master gates after each; each merged range gets
-  its blind review (and the narrow pass where it writes). Queued behind them: the synced-room mail tip through
-  on-premises Exchange (after `cr`); the third permissions round; hybrid slice 8 (after 5 to 7, it touches their
+  its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
