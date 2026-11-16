@@ -169,7 +169,7 @@ retention holds are left out.
 When a target mailbox is detected as on-premises:
 
 - **Regular users** see an escalation message directing them to contact the Exchange team.
-- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed. Send As on a directory-synced on-premises mailbox is then also written in Exchange Online (see "Send As on a synced mailbox" below).
+- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed. Send As on a directory-synced on-premises mailbox is then written on each side where the grantee exists - on-premises, and in Exchange Online when Exchange Online holds the grantee (see "Send As on a synced mailbox" below).
 - Execution uses an on-prem PowerShell remoting session (`New-PSSession`) authenticated with credentials retrieved from Delinea Secret Server at runtime.
 - Concurrency is throttled to 2 simultaneous on-prem operations.
 - The on-premises Exchange endpoint runs one command per call (no-language mode), so each step is its own command. A
@@ -225,12 +225,16 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   Send As entries on-premises). A Deny entry for the grantee overrides a grant, so a grant with one is not
   confirmed and the message names it. A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
-  not confirmed.
+  not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
+  the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
+  read fails, the grant is written and read back as usual.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
   in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
-  attempted.
+  attempted. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
+  is said as that, in the message and in the administrators' follow-up email, never as granted, removed or confirmed
+  by this change.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
   failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
   away: when one still grants Send As on a side after the removal, the message says so for that side, and the
@@ -253,7 +257,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   The rows also record who was written, beside the name typed: `writtenGrantee` (Exchange's GUID for the grantee) on
   the change's row and `writtenGranteeDirectoryObject` (the grantee's on-premises account) on the on-premises row.
   The administrator email states both sides. The grantee and the owner get the ordinary email only for a right that
-  is applied.
+  is applied, and only for what the run changed: a run that completes the missing side after a half-applied change
+  names that side (for example "SendAs (completed on-premises; already in place in Exchange Online)"), and a run that
+  changes nothing on either side emails them nothing.
 - **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
   also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
   owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
@@ -284,14 +290,20 @@ the confirmation, or a CSV row):
   fixed."; the on-premises half is left in place. An outcome that could not be read is unknown, never success.
   Removal mirrors it; an entry that was not there on a side is "nothing changed" for that side.
 - **Grantee with no on-premises account**: no on-premises entry can name them, so only Exchange Online is written.
-- **Grantee Exchange Online does not hold** (an on-premises account kept out of directory sync): no Exchange Online
-  entry can name them and they can only send from on-premises, so only on-premises is written and read back, the
-  Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not
-  written. This takes Exchange Online's own "no such recipient" answer, never a failed read: the name typed must
-  resolve to exactly one on-premises account, and Exchange Online must answer "no such recipient" for the name typed
-  and for that account's user principal name, mail address and sAMAccountName. A recipient found under one of those
-  names is used as the grantee only when it is synced from that same account (by the on-premises SID Microsoft Graph
-  reports); otherwise the change is refused.
+  With Send As alone no on-premises session is opened, the result carries no "(on-premises)" tag, and a cancel is
+  honoured up to that Exchange Online write. If the write fails, the message says so and that nothing was written
+  on-premises; it does not say the right was granted there.
+- **Grantee Exchange Online does not hold** (an on-premises account or group kept out of directory sync): no Exchange
+  Online entry can name them and they can only send from on-premises, so only on-premises is written and read back,
+  the Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not
+  written. This takes Exchange Online's own "no such recipient" answer about the name asked, never a failed read or
+  an error about something else. The name typed must match exactly one object in the forest that a right can name -
+  a user or a group, in any domain - by user principal name, mail address or sAMAccountName, read at the forest's
+  global catalog, which is found from the server's own forest. More than one such object refuses the change as
+  ambiguous; a read that fails refuses it as "could not be read". Exchange Online must also answer "no such
+  recipient" for that object's user principal name, mail address and sAMAccountName. A recipient found under one of
+  those names is used as the grantee only when it is synced from that same object (by the on-premises SID Microsoft
+  Graph reports); otherwise the change is refused.
 - **Permission**: the `MailboxPermissionsOnPrem` gate and the protection check run where they did; both permissions
   are re-checked before the Exchange Online side. No separate permission is needed for it.
 - **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and

@@ -837,6 +837,21 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Contains("@if (tabIndex == 0 && grantFullAccess)", page, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheConfirmationNote_SaysSendAsIsWrittenWhereTheGranteeExists_AndKeepsToTheNoteLimits()
+    {
+        var page = Page();
+        var start = page.IndexOf("<strong>@onPremTarget</strong>", StringComparison.Ordinal);
+        var note = page[start..page.IndexOf("<div class=\"mt-2\">", start, StringComparison.Ordinal)].Trim();
+
+        Assert.Equal("<strong>@onPremTarget</strong> is an on-premises mailbox. This will execute against the on-prem Exchange server. "
+            + "Send As on a directory-synced mailbox is written on each side where the grantee exists, on-premises and in Exchange Online, or reported as failed.", note);
+        // A grantee Exchange Online does not hold is written on-premises alone: the note may not promise Exchange Online.
+        Assert.DoesNotContain("is also written in Exchange Online", page, StringComparison.Ordinal);
+        Assert.True(note.Length < 350, "a page note is under 350 characters");
+        Assert.Equal(3, note.Count(c => c == '.'));
+    }
+
     // ---- who is mailed (owner ruling 2026-11-12), with the sides swapped ------------------------------------------------
 
     private static readonly string[] HalfAppliedMails =
