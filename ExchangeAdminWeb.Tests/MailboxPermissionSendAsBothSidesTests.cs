@@ -1472,6 +1472,41 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(0, service.CredentialRequests);
     }
 
+    // ---- the on-premises read before a grant: only an entry of the grantee's own, with no Deny, is "already in place" ---
+
+    [Theory]
+    [InlineData("an explicit Deny beside an entry of their own")]
+    [InlineData("an explicit Deny alone")]
+    public async Task AnOnPremisesGrant_WhoseReadFirstFindsADeny_IsStillWritten_AndNeverReportedAsInPlace(string found)
+    {
+        _h.SendAsDenies[OnPremEntry] = true;
+        if (found == "an explicit Deny beside an entry of their own")
+            _h.SendAsEntries[OnPremEntry] = true;
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        var onPrem = Side(result, SendAsSide.OnPremises);
+        Assert.Equal(SendAsSideState.NotConfirmed, onPrem.State);
+        Assert.Contains("a Deny entry for the grantee is on the account and overrides it", onPrem.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("on-premises: already in place", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesGrant_WhoseReadFirstFindsOnlyAnInheritedAllow_IsStillWritten_AndConfirmedByItsReadBack()
+    {
+        _h.SendAsInherited[OnPremEntry] = true;
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        Assert.True(_h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // the read before the write, and the read-back that confirms it
+    }
+
     // ---- a grantee with no on-premises account, when Exchange Online is not settled: on-premises is not needed --------
 
     [Theory]
