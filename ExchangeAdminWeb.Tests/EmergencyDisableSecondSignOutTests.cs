@@ -45,6 +45,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The cloud account as Graph answers it. A null enabled state is a read Graph refuses.
     private bool? _cloudEnabled = true;
     private bool _synced = true;
+
+    // What the answer carries for onPremisesSyncEnabled when it is neither true nor null: nothing ("absent"), or text.
+    private string? _syncStateUnanswered;
     private bool _revokeAnswers = true;
     private bool _directoryRefusesTheDisable;
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
@@ -176,6 +179,28 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.DoesNotContain(result.Steps, step => step.Step == "SecondSignOut");
         Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
         Assert.DoesNotContain(Mails(), mail => mail.Action == "EmergencyDisable_SecondSignOutOwed");
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("yes")]
+    public async Task ASyncStateEntraDoesNotReport_IsNotReadAsCloudOnly_TheDisableIsRefusedBeforeAnyWrite(string answered)
+    {
+        // Read as cloud-only, a synced account would owe no second sign-out and be sent a write Entra rejects.
+        _syncStateUnanswered = answered;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal($"Failed to read Entra pre-state: {EmergencyDisableService.SyncStateNotReported}", result.Error);
+        Assert.Equal(new DisableStepResult("ReadEntraPreState", "FAILED", result.Error), result.Steps[^1]);
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
+        Assert.Empty(Mails());
     }
 
     [Theory]
@@ -463,9 +488,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
 
         _graphCalls.Add("GET user");
-        return _cloudEnabled is { } enabled
-            ? Json(JsonSerializer.Serialize(new { accountEnabled = enabled, onPremisesSyncEnabled = _synced ? (bool?)true : null }))
-            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        if (_cloudEnabled is not { } enabled)
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+        var user = new Dictionary<string, object?> { ["accountEnabled"] = enabled };
+        if (_syncStateUnanswered is null)
+            user["onPremisesSyncEnabled"] = _synced ? true : null;
+        else if (_syncStateUnanswered != "absent")
+            user["onPremisesSyncEnabled"] = _syncStateUnanswered;
+        return Json(JsonSerializer.Serialize(user));
     }
 
     private static HttpResponseMessage Json(string body) =>

@@ -587,6 +587,10 @@ public class EmergencyDisableService
         }
     }
 
+    /// <summary>What a run is told when Entra ID's answer does not say whether the account is synced.</summary>
+    internal const string SyncStateNotReported =
+        "Entra ID did not report whether this account is synced from on-premises, and it is not assumed to be cloud-only.";
+
     private async Task<(bool Enabled, bool IsSynced)> ReadEntraEnabledState(string upn, GraphTokenClient graphClient)
     {
         var escaped = Uri.EscapeDataString(upn);
@@ -597,13 +601,18 @@ public class EmergencyDisableService
         if (!doc.RootElement.TryGetProperty("accountEnabled", out var prop))
             throw new InvalidOperationException("Graph API response missing accountEnabled property.");
 
-        // onPremisesSyncEnabled is true only for directory-synced users; absent or null means
-        // cloud-only. accountEnabled is on-prem mastered for synced users, so a direct Graph
-        // PATCH of it is rejected - see ShouldSkipEntraDisable.
-        var isSynced = doc.RootElement.TryGetProperty("onPremisesSyncEnabled", out var syncProp)
-            && syncProp.ValueKind == JsonValueKind.True;
+        // onPremisesSyncEnabled, read as three states by the one piece that reads it
+        // (CloudPasswordResetService.ClassifySyncState): true is synced, a present null or false is cloud-only,
+        // and a property that is absent or of another kind is an unanswered question. Unanswered is not
+        // "cloud-only" - that reading skips the owed second sign-out and sends a write Entra rejects for a
+        // synced account - so the read fails, and the run is refused as for any unreadable cloud state.
+        // accountEnabled is on-prem mastered for synced users, so a direct Graph PATCH of it is rejected -
+        // see ShouldSkipEntraDisable.
+        var syncState = CloudPasswordResetService.ClassifySyncState(doc.RootElement);
+        if (syncState == CloudPasswordResetService.SyncState.Unknown)
+            throw new InvalidOperationException(SyncStateNotReported);
 
-        return (prop.GetBoolean(), isSynced);
+        return (prop.GetBoolean(), syncState == CloudPasswordResetService.SyncState.Synced);
     }
 
     /// <summary>
