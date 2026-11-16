@@ -521,6 +521,8 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - Deletes all non-password authentication methods in one operation
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
+- The module permission is checked when the reset starts and again after the protected-principal check, immediately
+  before the reset is handed to Graph; an operator who lost it meanwhile is refused and the refusal is recorded
 - **Requires:** Separate Graph app registration with `UserAuthenticationMethod.ReadWrite.All` application permission (per-module registration pattern)
 - Section access key: `MfaReset`
 
@@ -780,6 +782,9 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
 - A protected-principal check runs before every write, on the risky user's Entra object
   id (see "Entra users" under Security & Compliance); the `ProtectedServicer:RiskyUsers`
   override applies
+- The remediate permission is checked when the action starts and again after the
+  protected-principal check, immediately before the write; an operator who lost it
+  meanwhile is refused and the refusal is recorded
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -853,6 +858,10 @@ wipe a device via Microsoft Graph API.
   event rather than silently sending nothing
 - A protected-principal check runs before every write, against the device's primary
   user, with the `ProtectedServicer:IntuneDevices` override
+- The action's permission is checked when the action starts and again after the
+  protected-principal check, immediately before the write; an operator who lost it
+  meanwhile is refused and the refusal is recorded. The Entra ID removal checks its own
+  permission immediately before its own write
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and
@@ -959,6 +968,9 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
 - Lists all currently blocked senders with reason and blocked date
 - Unblock a sender; the target is re-checked through the protected-principal check
   before the unblock runs
+- The unblock permission is checked when the unblock starts and again after the
+  protected-principal check, immediately before the unblock is sent; an operator who lost
+  it meanwhile is refused and the refusal is recorded
 - A configurable protected-principal servicer group can be granted access to unblock
   otherwise-protected senders for this module only (see Protected Users / Excluded Users)
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)

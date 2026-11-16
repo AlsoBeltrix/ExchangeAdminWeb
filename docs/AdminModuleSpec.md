@@ -248,7 +248,7 @@ var auth = await AuthorizationService.AuthorizeAsync(user, "MyModuleAdmin");
 if (!auth.Succeeded) { /* deny */ }
 ```
 
-The rule is the Constitution's: every mutating operation re-checks authorization immediately before the write. The code differs in seven modules, where the re-check runs before the protected-principal check, so that check stands between the re-check and the write: Blocked Senders, MFA Reset, AD Attribute Editor, Risky Users, Intune Devices, Mailbox Permissions and Calendar Permissions. Out of Office runs the protection check first and the re-check after it. A new module follows the rule, not those pages.
+The rule is the Constitution's: every mutating operation re-checks authorization immediately before the write. The code differs in three modules, where the re-check runs before the protected-principal check, so that check stands between the re-check and the write: AD Attribute Editor (the page re-checks, and the protection check runs afterwards inside its save service), Mailbox Permissions and Calendar Permissions. Blocked Senders, MFA Reset, Risky Users and Intune Devices check twice: once before anything is looked up for the operator, and again after the protected-principal check, as the last thing the page awaits before it calls the write. What a service does after that call is not re-checked: MFA Reset's service reads the user's methods and then deletes them one by one. Out of Office runs the protection check first and the re-check after it. A new module follows the rule, not those pages.
 
 Admin Bulk Jobs does not redirect on a failed re-check in `OnInitializedAsync`; it renders nothing in place.
 

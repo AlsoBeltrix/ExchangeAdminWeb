@@ -808,11 +808,16 @@ Required pattern for identity writes:
 8. Verify the immutable ID still matches.
 9. Apply the write.
 
-Step 6 is the Constitution's rule. The code differs in seven modules, where the
-re-check runs before the protection check of step 3: Blocked Senders, MFA Reset,
-AD Attribute Editor, Risky Users, Intune Devices, Mailbox Permissions and Calendar
-Permissions. Out of Office runs the steps in the order above. A new module follows
-the order above.
+Step 6 is the Constitution's rule. The code differs in three modules, where the
+re-check runs before the protection check of step 3: AD Attribute Editor (the page
+re-checks, and the protection check runs afterwards inside its save service),
+Mailbox Permissions and Calendar Permissions. Blocked Senders, MFA Reset, Risky
+Users and Intune Devices check twice: before step 1, so that nothing is looked up
+for an operator who may not act, and again at step 6, as the last thing the page
+awaits before it calls the write. What a service does after that call is not
+re-checked: MFA Reset's service reads the user's methods and then deletes them one
+by one. Out of Office runs the steps in the order above. A new module follows the
+order above.
 
 Ambiguous lookup results must fail closed.
 
