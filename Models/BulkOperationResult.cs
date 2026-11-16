@@ -29,7 +29,8 @@ public class BulkOperationResult
     /// <summary>
     /// What the run's one administrator mail says of its failed rows, or null when none failed - for a file refused
     /// whole, why it was refused (<see cref="Refused"/>): how many failed and how
-    /// many of those are unconfirmed, then one line per failed row - its number in the file, target, user, right and
+    /// many of those are unconfirmed, then one line per failed row - its number among the data rows
+    /// (<see cref="DataRowNumbering"/>), target, user, right and
     /// reason, and for a Send As on a synced mailbox what became of each side - the unconfirmed rows first.
     /// </summary>
     /// <remarks>
@@ -40,6 +41,14 @@ public class BulkOperationResult
     /// kind are named and each reason is cut at <see cref="AdminMailReasonLimit"/> characters. What is left out is counted, and
     /// the mail points to the run's downloadable report and the audit log, which carry every row whole.
     /// </remarks>
+    /// <summary>
+    /// What a row's number in the administrator mail means, said in the mail: its place among the file's data rows, as
+    /// the reader hands them over - the header line is not a data row, and a blank line is skipped and not counted. It
+    /// is the row's place in the run's report as well, and not its line number in the file.
+    /// </summary>
+    public const string DataRowNumbering =
+        "A data row's number is its place among the rows of data: the header line and blank lines are not counted. It is not the line number in the file.";
+
     public string? AdminMailDetail()
     {
         // A file refused whole has no rows to name: the mail says why it was refused, and that nothing was written.
@@ -68,7 +77,7 @@ public class BulkOperationResult
             if (reason.Length > AdminMailReasonLimit)
                 reason = reason[..AdminMailReasonLimit].TrimEnd() + " ... (cut; the report has it whole)";
             var sides = string.IsNullOrWhiteSpace(entry.SendAsSides) ? "" : $" [Send As sides - {entry.SendAsSides}]";
-            lines.Add($"{(entry.Unconfirmed ? "UNCONFIRMED" : "FAILED")} - row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {reason}{sides}");
+            lines.Add($"{(entry.Unconfirmed ? "UNCONFIRMED" : "FAILED")} - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {reason}{sides}");
         }
 
         if (failed.Count > AdminMailRowLimit)
@@ -80,11 +89,12 @@ public class BulkOperationResult
         {
             lines.Add($"{notRecorded.Count} row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.");
             foreach (var (entry, row) in notRecorded.Take(AdminMailRowLimit))
-                lines.Add($"NOT RECORDED - row {row}: {entry.Target} / {entry.User} ({entry.Permission})");
+                lines.Add($"NOT RECORDED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission})");
             if (notRecorded.Count > AdminMailRowLimit)
                 lines.Add($"... and {notRecorded.Count - AdminMailRowLimit} more such row(s), not listed here.");
         }
 
+        lines.Add(DataRowNumbering);
         lines.Add(notRecorded.Count > 0
             ? "Every row's outcome is in the run's report (Download Full Report, on the page); the audit log has every row but those not recorded."
             : "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.");

@@ -41,14 +41,15 @@ public class BulkOperationResultTests
 
         var lines = result.AdminMailDetail()!.Split('\n');
 
-        Assert.Equal(BulkOperationResult.AdminMailRowLimit + 3, lines.Length);
+        Assert.Equal(BulkOperationResult.AdminMailRowLimit + 4, lines.Length);
         Assert.Equal("30 of 40 row(s) failed; 1 of them UNCONFIRMED: the change was sent and may have been made, so check the permissions before running those rows again.", lines[0]);
-        Assert.Equal("UNCONFIRMED - row 29: box29@co.com / user@co.com (SendAs): Whether it took could not be confirmed. "
+        Assert.Equal("UNCONFIRMED - data row 29: box29@co.com / user@co.com (SendAs): Whether it took could not be confirmed. "
             + "[Send As sides - Exchange Online: granted and confirmed; on-premises: outcome unknown]", lines[1]);
-        Assert.Equal("FAILED - row 1: box1@co.com / user@co.com (SendAs): Access is denied.", lines[2]);
-        Assert.Equal($"FAILED - row 2: box2@co.com / user@co.com (SendAs): {new string('x', BulkOperationResult.AdminMailReasonLimit)} ... (cut; the report has it whole)", lines[3]);
+        Assert.Equal("FAILED - data row 1: box1@co.com / user@co.com (SendAs): Access is denied.", lines[2]);
+        Assert.Equal($"FAILED - data row 2: box2@co.com / user@co.com (SendAs): {new string('x', BulkOperationResult.AdminMailReasonLimit)} ... (cut; the report has it whole)", lines[3]);
         Assert.DoesNotContain(lines, line => line.Contains("box4@co.com", StringComparison.Ordinal)); // a row that succeeded is not named
-        Assert.Equal("... and 5 more failed row(s), not listed here.", lines[^2]);
+        Assert.Equal("... and 5 more failed row(s), not listed here.", lines[^3]);
+        Assert.Equal(BulkOperationResult.DataRowNumbering, lines[^2]);
         Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[^1]);
         Assert.True(result.AnyUnconfirmed);
     }
@@ -86,10 +87,11 @@ public class BulkOperationResultTests
         Assert.Equal(
         [
             "1 of 4 row(s) failed.",
-            "FAILED - row 3: box3@co.com / user@co.com (SendAs): Access is denied.",
+            "FAILED - data row 3: box3@co.com / user@co.com (SendAs): Access is denied.",
             "2 row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.",
-            "NOT RECORDED - row 2: box2@co.com / user@co.com (FullAccess)",
-            "NOT RECORDED - row 4: box4@co.com / user@co.com (FullAccess)",
+            "NOT RECORDED - data row 2: box2@co.com / user@co.com (FullAccess)",
+            "NOT RECORDED - data row 4: box4@co.com / user@co.com (FullAccess)",
+            BulkOperationResult.DataRowNumbering,
             "Every row's outcome is in the run's report (Download Full Report, on the page); the audit log has every row but those not recorded.",
         ], result.AdminMailDetail()!.Split('\n'));
     }
@@ -102,10 +104,10 @@ public class BulkOperationResultTests
 
         var lines = result.AdminMailDetail()!.Split('\n');
 
-        Assert.Equal(BulkOperationResult.AdminMailRowLimit + 3, lines.Length);
+        Assert.Equal(BulkOperationResult.AdminMailRowLimit + 4, lines.Length);
         Assert.Equal("30 row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.", lines[0]);
-        Assert.Equal("NOT RECORDED - row 1: box1@co.com / user@co.com (FullAccess)", lines[1]);
-        Assert.Equal("... and 5 more such row(s), not listed here.", lines[^2]);
+        Assert.Equal("NOT RECORDED - data row 1: box1@co.com / user@co.com (FullAccess)", lines[1]);
+        Assert.Equal("... and 5 more such row(s), not listed here.", lines[^3]);
         Assert.DoesNotContain(lines, line => line.Contains("failed", StringComparison.Ordinal));
     }
 

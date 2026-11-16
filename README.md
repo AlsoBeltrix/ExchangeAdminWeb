@@ -220,12 +220,15 @@ What a run does, row by row:
   the email says it was refused for its size and that nothing was written. With no failed row it reports success;
   a row that succeeded and whose audit row could not be written is still named there, apart from failed rows
   ("NOT RECORDED"), because the audit log does not show it. Otherwise it reports the run as
-  failed and lists each failed row: its number in the file, target, user, right and reason, and for a Send As on a
+  failed and lists each failed row: its data row number, target, user, right and reason, and for a Send As on a
   synced mailbox what became of each side (for example "Exchange Online: granted and confirmed; on-premises:
   FAILED"). A row whose outcome is unknown - its change was sent and the answer never came back - is listed first
   and marked UNCONFIRMED, and the email's action then ends `_UNCONFIRMED`, as a single change's does. To keep it
   one email for a file of any size, at most 25 failed rows are listed and a reason is cut at 600 characters; the
   rest are counted, and the email points to the page's Download Full Report and the audit log, which have every row.
+  "data row N" is the row's place among the rows of data - the header line is not counted, and a blank line is
+  skipped and not counted - which is also its place in the downloaded report. It is not the line number in the
+  file; the email says so.
 - **Records**: a refused row is the row's own action (`BulkAdd_<rights>`, `BulkSetCalendar`, ...), Failed, with
   `refusedAt` (`MailboxLocation` or `OnPremPermission`; `MailboxIdentity` for a row whose check validated no mailbox
   to write to) and `mutationAttempted: false`. An on-premises Mailbox

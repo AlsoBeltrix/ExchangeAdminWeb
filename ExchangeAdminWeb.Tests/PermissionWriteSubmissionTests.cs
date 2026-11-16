@@ -642,6 +642,31 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.EndsWith($": {Typed} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")})", mail[1], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRowNumberTheAdministratorMailGives_IsTheRowsPlaceAmongTheDataRows_NotItsLineInTheFile(bool mailbox)
+    {
+        // Line 1 is the header and lines 3 and 4 are blank: the second row of data is on line 5 of the file.
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var validator = _h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked));
+
+        var bulk = mailbox
+            ? await MailboxService(_h.Pool).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $",first@contoso.test,True,False,False\n\n\n,second@contoso.test,True,False,False\n"), isAdd: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
+            : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + ",first@contoso.test,Reviewer\n\n\n,second@contoso.test,Reviewer\n"), isSet: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        Assert.Equal(2, bulk.TotalRows);
+        var mail = bulk.AdminMailDetail()!.Split('\n');
+        Assert.StartsWith("FAILED - data row 1:  / first@contoso.test ", mail[1], StringComparison.Ordinal);
+        Assert.StartsWith("FAILED - data row 2:  / second@contoso.test ", mail[2], StringComparison.Ordinal);
+        Assert.Equal("A data row's number is its place among the rows of data: the header line and blank lines are not counted. It is not the line number in the file.", mail[3]);
+        Assert.Equal("second@contoso.test", bulk.Entries[1].User); // and its place in the run's report, whose rows are the entries in order
+    }
+
     /// <summary>Mailbox Permissions over <paramref name="pool"/>, its location read answered "Cloud" without asking Exchange.</summary>
     private sealed class MailboxLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
         : MailboxPermissionService(pool, null!, NullLogger<MailboxPermissionService>.Instance, h.Config, null!, h.Trace)

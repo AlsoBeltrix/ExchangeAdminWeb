@@ -2001,12 +2001,12 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("Exchange Online: granted and confirmed; on-premises: FAILED", entry.SendAsSides);
         Assert.False(entry.Unconfirmed);
         var lines = bulk.AdminMailDetail()!.Split('\n');
-        Assert.Equal(3, lines.Length);
+        Assert.Equal(4, lines.Length);
         Assert.Equal("1 of 1 row(s) failed.", lines[0]);
-        Assert.StartsWith($"FAILED - row 1: {BrokenBox} / {OtherGrantee} (SendAs): Failed on {BrokenBox}: SendAs: Send As was granted in Exchange Online but NOT on-premises: ",
+        Assert.StartsWith($"FAILED - data row 1: {BrokenBox} / {OtherGrantee} (SendAs): Failed on {BrokenBox}: SendAs: Send As was granted in Exchange Online but NOT on-premises: ",
             lines[1], StringComparison.Ordinal);
         Assert.EndsWith(" [Send As sides - Exchange Online: granted and confirmed; on-premises: FAILED]", lines[1], StringComparison.Ordinal);
-        Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[2]);
+        Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[3]);
     }
 
     [Fact]

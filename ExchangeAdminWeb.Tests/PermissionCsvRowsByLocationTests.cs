@@ -670,7 +670,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     // ---- the run's one administrator mail names the rows that failed -------------------------------------------------------
 
-    private const string ReportPointer = "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.";
+    private const string ReportPointer = BulkOperationResult.DataRowNumbering + "\n" + "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.";
 
     [Theory]
     [InlineData(true)]
@@ -687,8 +687,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var right = mailbox ? "FullAccess" : "Reviewer";
         Assert.Equal(string.Join("\n",
             "2 of 3 row(s) failed; 1 of them UNCONFIRMED: the change was sent and may have been made, so check the permissions before running those rows again.",
-            $"UNCONFIRMED - row 3: {OnPremBox} / {Trustee} ({right}): {bulk.Entries[2].Message}",
-            $"FAILED - row 2: {NowhereBox} / {Trustee} ({right}): {ExchangeServiceBase.LocationUnknown(NowhereBox)}",
+            $"UNCONFIRMED - data row 3: {OnPremBox} / {Trustee} ({right}): {bulk.Entries[2].Message}",
+            $"FAILED - data row 2: {NowhereBox} / {Trustee} ({right}): {ExchangeServiceBase.LocationUnknown(NowhereBox)}",
             ReportPointer), bulk.AdminMailDetail());
         Assert.Contains("could not be confirmed", bulk.Entries[2].Message, StringComparison.Ordinal);
     }
@@ -704,7 +704,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var refused = await Run(mailbox, grant: true, NotHeld, OnPremBox);
         Assert.False(refused.AnyUnconfirmed);
-        Assert.Equal($"1 of 1 row(s) failed.\nFAILED - row 1: {OnPremBox} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")}): {ExchangeServiceBase.OnPremEscalation(OnPremBox)}\n{ReportPointer}",
+        Assert.Equal($"1 of 1 row(s) failed.\nFAILED - data row 1: {OnPremBox} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")}): {ExchangeServiceBase.OnPremEscalation(OnPremBox)}\n{ReportPointer}",
             refused.AdminMailDetail());
     }
 
@@ -744,8 +744,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
             bulk.AdminMailDetail()], mail);
         var detail = (string)mail[8]!;
         Assert.StartsWith("2 of 3 row(s) failed; 1 of them UNCONFIRMED: ", detail, StringComparison.Ordinal);
-        Assert.Contains($"\nUNCONFIRMED - row 3: {OnPremBox} / {Trustee} (", detail, StringComparison.Ordinal);
-        Assert.Contains($"\nFAILED - row 2: {NowhereBox} / {Trustee} (", detail, StringComparison.Ordinal);
+        Assert.Contains($"\nUNCONFIRMED - data row 3: {OnPremBox} / {Trustee} (", detail, StringComparison.Ordinal);
+        Assert.Contains($"\nFAILED - data row 2: {NowhereBox} / {Trustee} (", detail, StringComparison.Ordinal);
         Assert.EndsWith("\n" + ReportPointer, detail, StringComparison.Ordinal);
     }
 
@@ -758,7 +758,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var action = mailbox ? "BulkAdd" : "BulkSetCalendar";
         await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "2 rows", false, Ticket,
             failed!.AdminMailDetail());
-        Assert.StartsWith("1 of 2 row(s) failed.\nFAILED - row 2: ", failed.AdminMailDetail(), StringComparison.Ordinal);
+        Assert.StartsWith("1 of 2 row(s) failed.\nFAILED - data row 2: ", failed.AdminMailDetail(), StringComparison.Ordinal);
 
         _email.ClearReceivedCalls();
         await ProcessBulkOnThePage(mailbox, grant: true, _ => true, Csv(mailbox, OtherCloudBox));
