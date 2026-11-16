@@ -1921,6 +1921,18 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(recipientGuid, both.ExchangeRecipient);
     }
 
+    [Fact]
+    public async Task ATargetExchangeOnlineAnswersWithSeveralRecipients_IsRefusedByTheProtectionCheck_AsAmbiguous_NotAsUnavailable()
+    {
+        var (validator, resolver, _) = ValidatorWithAnAccountKeptOutOfSync();
+        resolver.ResolveRecipientAsync("shared-name").Returns(Task.FromException<ResolvedRecipient?>(new AmbiguousRecipientException("shared-name", 2)));
+
+        var result = await validator.ValidateTargetMailboxAsync("shared-name", _h.Operator, "MailboxPermissions");
+
+        Assert.Equal("Access denied: This identity is ambiguous - it matches multiple directory objects. Contact your administrator.", result.Error);
+        Assert.Null(result.Mailbox);
+    }
+
     // ---- "not in Exchange Online" is asked by the account's own SID, never concluded from its names -----------------------
 
     private const string DirectoryObject = "ext-renamed-in-the-cloud";
