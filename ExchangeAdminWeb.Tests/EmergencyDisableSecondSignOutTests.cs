@@ -34,7 +34,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private const string Ticket = "INC0001";
     private const string Operator = @"EXAMPLE\operator";
 
-    private static readonly ResolvedDirectoryPrincipal Account = DirectoryModuleImportTests.Target;
+    private const string AccountSid = "S-1-5-21-1000000000-1000000000-1000000000-1107";
+    private const string AnotherSid = "S-1-5-21-1000000000-1000000000-1000000000-2208";
+    private const string CloudId = "9a3b2c1d-0e4f-4a5b-8c6d-7e8f9a0b1c2d";
+
+    // The validated on-premises account, with the SID the directory read for it.
+    private static readonly ResolvedDirectoryPrincipal Account = DirectoryModuleImportTests.Target with { ObjectSid = AccountSid };
 
     private readonly GraphVaultHarness _h = new();
     private readonly EmailService _email = Substitute.For<EmailService>(
@@ -42,9 +47,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private readonly List<string> _directoryCalls = [];
     private readonly List<string> _graphCalls = [];
 
+    // Each Graph request as it was addressed: the method and the path.
+    private readonly List<string> _graphPaths = [];
+
     // The cloud account as Graph answers it. A null enabled state is a read Graph refuses.
     private bool? _cloudEnabled = true;
     private bool _synced = true;
+
+    // Whether Entra ID holds the account at all, and the on-premises SID it reports for it (null: none).
+    private bool _cloudExists = true;
+    private string? _cloudSid = AccountSid;
 
     // What the answer carries for onPremisesSyncEnabled when it is neither true nor null: nothing ("absent"), or text.
     private string? _syncStateUnanswered;
@@ -201,6 +213,110 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
         Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
         Assert.Empty(Mails());
+    }
+
+    // ---- the cloud account is bound to the validated account, not named ------------------------------
+
+    [Fact]
+    public async Task TheCloudWrites_GoToTheObjectTheReadBound_ByItsId_NotToWhateverTheNameResolvesTo()
+    {
+        _synced = false;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal($"GET /v1.0/users/{Uri.EscapeDataString(Account.UserPrincipalName)}", _graphPaths[0]);
+        Assert.Equal(
+            [$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"PATCH /v1.0/users/{CloudId}"],
+            _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("another account's", "synced from another on-premises account")]
+    [InlineData("no on-premises identifier", "reports no on-premises identifier")]
+    public async Task ACloudAccountNotShownToBeTheAccountsOwn_IsNotActedOn_ByTheDisableOrTheSignOut(string cloud, string said)
+    {
+        // The same name, and not this account's copy. Disabled in the cloud, so a sign-out that acted on it would revoke.
+        _cloudSid = cloud == "another account's" ? AnotherSid : null;
+        _cloudEnabled = false;
+
+        var disable = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(disable.Success);
+        Assert.StartsWith("Failed to read Entra pre-state: ", disable.Error, StringComparison.Ordinal);
+        Assert.Contains(said, disable.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotBound, signOut.Outcome);
+        Assert.Contains(said, signOut.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was sent.", signOut.Message, StringComparison.Ordinal);
+
+        // Two reads, and no write to the object under the name.
+        Assert.Equal(["GET user", "GET user"], _graphCalls);
+        var rows = AuditRows(_h.Root);
+        Assert.Equal(["EmergencyDisable_Refused", "EmergencyDisable_SecondSignOut_Refused"], rows.Select(row => Text(row, "action")));
+        Assert.Equal("CloudAccountNotBound", Text(rows[1], "outcome"));
+    }
+
+    [Fact]
+    public async Task ACloudAccountWithNoIdentifier_IsTheAccountsOwn_WhenItIsTheObjectTheResolverBoundItTo()
+    {
+        _cloudSid = null;
+        _synced = false;
+        var boundByTheResolver = Account with { EntraObjectId = CloudId };
+
+        var result = await Service().DisableAsync(boundByTheResolver, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal($"GET /v1.0/users/{CloudId}", _graphPaths[0]);
+        Assert.Contains($"PATCH /v1.0/users/{CloudId}", _graphPaths);
+    }
+
+    [Fact]
+    public async Task ACloudAccountThatNoLongerExists_IsSaidAsThat_NotAsUnreadableAndStillOwed()
+    {
+        _cloudExists = false;
+
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotFound, signOut.Outcome);
+        Assert.Equal(
+            $"Entra ID holds no account for {Account.UserPrincipalName}: there are no cloud sessions to revoke, and no sign-out is owed for it. Nothing was sent.",
+            signOut.Message);
+        Assert.Equal(["GET user"], _graphCalls);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("CloudAccountNotFound", Text(row, "outcome"));
+
+        var disable = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.Equal($"Failed to read Entra pre-state: Entra ID holds no account under {Account.UserPrincipalName}.", disable.Error);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    // A SID on both sides decides it, either way, whatever object id the resolver holds.
+    [InlineData(AccountSid, null, AccountSid, true)]
+    [InlineData(AccountSid, null, "s-1-5-21-1000000000-1000000000-1000000000-1107", true)]
+    [InlineData(AccountSid, null, AnotherSid, false)]
+    [InlineData(AccountSid, CloudId, AnotherSid, false)]
+    // No SID to compare: only the object the resolver bound the account to.
+    [InlineData(AccountSid, null, null, false)]
+    [InlineData(AccountSid, CloudId, null, true)]
+    [InlineData(null, CloudId, null, true)]
+    [InlineData(null, "00000000-0000-4000-8000-000000000001", null, false)]
+    [InlineData(null, null, AccountSid, false)]
+    [InlineData(null, null, null, false)]
+    public void TheCloudObject_IsTheAccountsOwn_OnlyByItsOnPremisesSidOrTheObjectIdTheResolverHolds(
+        string? accountSid, string? resolverObjectId, string? cloudSid, bool bound)
+    {
+        var account = Account with { ObjectSid = accountSid, EntraObjectId = resolverObjectId };
+
+        var problem = EmergencyDisableService.CloudBindingProblem(account, CloudId, cloudSid);
+
+        Assert.Equal(bound, problem is null);
     }
 
     [Theory]
@@ -474,6 +590,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private HttpResponseMessage? AnswerGraph(HttpRequestMessage request)
     {
         var path = request.RequestUri!.AbsolutePath;
+        _graphPaths.Add($"{request.Method} {path}");
 
         if (request.Method == HttpMethod.Post && path.EndsWith("/revokeSignInSessions", StringComparison.Ordinal))
         {
@@ -488,10 +605,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
 
         _graphCalls.Add("GET user");
+        if (!_cloudExists)
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         if (_cloudEnabled is not { } enabled)
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
-        var user = new Dictionary<string, object?> { ["accountEnabled"] = enabled };
+        var user = new Dictionary<string, object?> { ["id"] = CloudId, ["accountEnabled"] = enabled };
+        if (_cloudSid is not null)
+            user["onPremisesSecurityIdentifier"] = _cloudSid;
         if (_syncStateUnanswered is null)
             user["onPremisesSyncEnabled"] = _synced ? true : null;
         else if (_syncStateUnanswered != "absent")

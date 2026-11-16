@@ -108,6 +108,35 @@ public static class SecondSignOutText
 
     public static string Done(string upn) =>
         $"The cloud shows {upn} disabled and its sign-in sessions were revoked again. The second sign-out is done.";
+
+    /// <summary>A cloud account that is gone: said as that, since there is nothing to sign out and nothing left owed.</summary>
+    public static string NoCloudAccount(string upn) =>
+        $"Entra ID holds no account for {upn}: there are no cloud sessions to revoke, and no sign-out is owed for it. Nothing was sent.";
+}
+
+/// <summary>The cloud account a run acts on: the object Entra ID holds, bound to the validated on-premises account.</summary>
+public sealed record CloudAccount(string ObjectId, bool Enabled, bool IsSynced);
+
+/// <summary>What a read of the cloud account came to.</summary>
+public enum CloudAccountStatus
+{
+    /// <summary>Read, and shown to be the validated account's own.</summary>
+    Read,
+
+    /// <summary>Entra ID answered that it holds no such account.</summary>
+    NotFound,
+
+    /// <summary>Entra ID holds an account under the name, and it is not shown to be the validated account's own.</summary>
+    NotBound,
+
+    /// <summary>No answer, a refusal, or an answer without what the run needs.</summary>
+    Unreadable
+}
+
+/// <summary>A read of the cloud account: the account when the status is <see cref="CloudAccountStatus.Read"/>, else why not.</summary>
+public sealed record CloudAccountRead(CloudAccountStatus Status, CloudAccount? Account, string? Problem)
+{
+    public static CloudAccountRead Unreadable(string problem) => new(CloudAccountStatus.Unreadable, null, problem);
 }
 
 /// <summary>How one run of the second sign-out ended. Only <see cref="Done"/> revoked sessions.</summary>
@@ -115,6 +144,8 @@ public enum SecondSignOutOutcome
 {
     Refused,
     CloudStateUnreadable,
+    CloudAccountNotFound,
+    CloudAccountNotBound,
     CloudStillEnabled,
     RevokeFailed,
     Done
@@ -331,8 +362,6 @@ public class EmergencyDisableService
 
         // 4. Build pre-action snapshot
         bool preAdEnabled;
-        bool preEntraEnabled;
-        bool isSynced;
 
         try
         {
@@ -348,19 +377,23 @@ public class EmergencyDisableService
             return new EmergencyDisableResult(false, msg, null, steps);
         }
 
-        try
+        // The cloud account every cloud step of this run acts on: read once, shown to be the copy of the
+        // validated on-premises account, and addressed by its object id from here on. One that cannot be read,
+        // does not exist or is another account's refuses the run here, before anything is written.
+        var preCloud = await ReadCloudAccountAsync(target, graphClient);
+        if (preCloud.Account is not { } cloud)
         {
-            (preEntraEnabled, isSynced) = await ReadEntraEnabledState(target.UserPrincipalName, graphClient);
-        }
-        catch (Exception ex)
-        {
-            var msg = $"Failed to read Entra pre-state: {ex.Message}";
-            _operationTrace.Step("ReadEntraPreState", "Failed", backend: "MicrosoftGraph", exception: ex);
+            var msg = $"Failed to read Entra pre-state: {preCloud.Problem}";
+            _operationTrace.Step("ReadEntraPreState", "Failed", backend: "MicrosoftGraph",
+                details: new Dictionary<string, object?> { ["reason"] = preCloud.Status.ToString() });
             steps.Add(new DisableStepResult("ReadEntraPreState", "FAILED", msg));
             opScope.Complete(false, msg);
             LogRefusal(target, performedBy, ip, ticket, "ReadEntraPreState", msg);
             return new EmergencyDisableResult(false, msg, null, steps);
         }
+
+        var preEntraEnabled = cloud.Enabled;
+        var isSynced = cloud.IsSynced;
 
         steps.Add(new DisableStepResult("ReadPreState", "OK", $"AD={preAdEnabled}, Entra={preEntraEnabled}, Synced={isSynced}"));
 
@@ -452,7 +485,7 @@ public class EmergencyDisableService
         }
 
         // 6c. Revoke Entra sign-in sessions
-        var revokeResult = await ExecuteRevokeEntraSessions(target.UserPrincipalName, graphClient);
+        var revokeResult = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
         steps.Add(revokeResult);
 
         // 6d. Disable Entra account. For synced users accountEnabled is on-prem mastered and
@@ -467,7 +500,7 @@ public class EmergencyDisableService
         }
         else
         {
-            disableEntraResult = await ExecuteDisableEntra(target.UserPrincipalName, graphClient);
+            disableEntraResult = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
         }
         steps.Add(disableEntraResult);
 
@@ -591,28 +624,111 @@ public class EmergencyDisableService
     internal const string SyncStateNotReported =
         "Entra ID did not report whether this account is synced from on-premises, and it is not assumed to be cloud-only.";
 
-    private async Task<(bool Enabled, bool IsSynced)> ReadEntraEnabledState(string upn, GraphTokenClient graphClient)
+    /// <summary>
+    /// Reads the cloud account a run acts on and binds it to the validated on-premises account.
+    /// </summary>
+    /// <remarks>
+    /// The account is asked for by the object id when one is known - <paramref name="objectId"/>, which a run
+    /// passes once it has bound the account, or the id the resolver holds - and by the user principal name
+    /// otherwise. A name is not an identifier: the object Entra ID answers with under it is acted on only when
+    /// <see cref="CloudBindingProblem"/> finds it to be the validated account's own. Nothing here throws: an
+    /// answer that is missing, refused, incomplete or another account's is its status and its reason, and only
+    /// <see cref="CloudAccountStatus.Read"/> carries an account.
+    /// </remarks>
+    private async Task<CloudAccountRead> ReadCloudAccountAsync(
+        ResolvedDirectoryPrincipal target, GraphTokenClient graphClient, string? objectId = null)
     {
-        var escaped = Uri.EscapeDataString(upn);
-        using var doc = await graphClient.GetAsync($"/users/{escaped}?$select=accountEnabled,onPremisesSyncEnabled");
-        if (doc == null)
-            throw new InvalidOperationException("Graph API returned non-success reading user state.");
+        var address = !string.IsNullOrWhiteSpace(objectId) ? objectId
+            : !string.IsNullOrWhiteSpace(target.EntraObjectId) ? target.EntraObjectId
+            : target.UserPrincipalName;
 
-        if (!doc.RootElement.TryGetProperty("accountEnabled", out var prop))
-            throw new InvalidOperationException("Graph API response missing accountEnabled property.");
+        JsonDocument? doc;
+        System.Net.HttpStatusCode status;
+        try
+        {
+            (doc, status) = await graphClient.GetWithStatusAsync(
+                $"/users/{Uri.EscapeDataString(address)}?$select=id,accountEnabled,onPremisesSyncEnabled,onPremisesSecurityIdentifier");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The cloud account of {Upn} could not be read", target.UserPrincipalName);
+            return CloudAccountRead.Unreadable(ex.Message);
+        }
 
-        // onPremisesSyncEnabled, read as three states by the one piece that reads it
-        // (CloudPasswordResetService.ClassifySyncState): true is synced, a present null or false is cloud-only,
-        // and a property that is absent or of another kind is an unanswered question. Unanswered is not
-        // "cloud-only" - that reading skips the owed second sign-out and sends a write Entra rejects for a
-        // synced account - so the read fails, and the run is refused as for any unreadable cloud state.
-        // accountEnabled is on-prem mastered for synced users, so a direct Graph PATCH of it is rejected -
-        // see ShouldSkipEntraDisable.
-        var syncState = CloudPasswordResetService.ClassifySyncState(doc.RootElement);
-        if (syncState == CloudPasswordResetService.SyncState.Unknown)
-            throw new InvalidOperationException(SyncStateNotReported);
+        if (doc is null)
+        {
+            return status == System.Net.HttpStatusCode.NotFound
+                ? new CloudAccountRead(CloudAccountStatus.NotFound, null, $"Entra ID holds no account under {address}.")
+                : CloudAccountRead.Unreadable($"Graph API returned {(int)status} reading user state.");
+        }
 
-        return (prop.GetBoolean(), syncState == CloudPasswordResetService.SyncState.Synced);
+        using (doc)
+        {
+            var root = doc.RootElement;
+
+            var id = root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String ? idProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(id))
+                return CloudAccountRead.Unreadable("Graph API response missing the account's object id.");
+
+            if (!root.TryGetProperty("accountEnabled", out var enabledProp)
+                || enabledProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return CloudAccountRead.Unreadable("Graph API response missing accountEnabled property.");
+
+            // onPremisesSyncEnabled, read as three states by the one piece that reads it
+            // (CloudPasswordResetService.ClassifySyncState): true is synced, a present null or false is cloud-only,
+            // and a property that is absent or of another kind is an unanswered question. Unanswered is not
+            // "cloud-only" - that reading skips the owed second sign-out and sends a write Entra rejects for a
+            // synced account - so the read fails, and the run is refused as for any unreadable cloud state.
+            // accountEnabled is on-prem mastered for synced users, so a direct Graph PATCH of it is rejected -
+            // see ShouldSkipEntraDisable.
+            var syncState = CloudPasswordResetService.ClassifySyncState(root);
+            if (syncState == CloudPasswordResetService.SyncState.Unknown)
+                return CloudAccountRead.Unreadable(SyncStateNotReported);
+
+            var cloudSid = root.TryGetProperty("onPremisesSecurityIdentifier", out var sidProp) && sidProp.ValueKind == JsonValueKind.String
+                ? sidProp.GetString()
+                : null;
+            if (CloudBindingProblem(target, id, cloudSid) is { } notBound)
+                return new CloudAccountRead(CloudAccountStatus.NotBound, null, notBound);
+
+            return new CloudAccountRead(
+                CloudAccountStatus.Read,
+                new CloudAccount(id, enabledProp.GetBoolean(), syncState == CloudPasswordResetService.SyncState.Synced),
+                null);
+        }
+    }
+
+    /// <summary>
+    /// Why the cloud object Entra ID answered with is not shown to be the validated account's own, or null when
+    /// it is. Pure for testing.
+    /// </summary>
+    /// <remarks>
+    /// The on-premises SID decides it whenever both sides carry one - the SID the directory read for the
+    /// validated account, and the <c>onPremisesSecurityIdentifier</c> Entra ID reports for the cloud object -
+    /// either way: equal is the account's copy, different is another account's, whatever name they share. With
+    /// no SID to compare, the cloud object is the account's only when it is the object the resolver bound the
+    /// account to, by object id. Anything else is not bound: a same-named cloud object is not acted on because
+    /// of its name.
+    /// </remarks>
+    internal static string? CloudBindingProblem(ResolvedDirectoryPrincipal target, string cloudObjectId, string? cloudOnPremisesSid)
+    {
+        var wanted = ProtectedPrincipalIdEntry.CanonicalSid(target.ObjectSid);
+        var reported = ProtectedPrincipalIdEntry.CanonicalSid(cloudOnPremisesSid);
+
+        if (wanted is not null && reported is not null)
+        {
+            return string.Equals(wanted, reported, StringComparison.Ordinal)
+                ? null
+                : "The cloud account under this name is synced from another on-premises account, so it is not this account's copy.";
+        }
+
+        if (ProtectedPrincipalIdEntry.CanonicalGuid(target.EntraObjectId) is { } bound
+            && string.Equals(bound, ProtectedPrincipalIdEntry.CanonicalGuid(cloudObjectId), StringComparison.Ordinal))
+            return null;
+
+        return wanted is null
+            ? "The on-premises account's SID was not read, so the cloud account under this name cannot be shown to be its copy."
+            : "Entra ID reports no on-premises identifier for the cloud account under this name, so it cannot be shown to be this account's copy.";
     }
 
     /// <summary>
@@ -1030,19 +1146,24 @@ public class EmergencyDisableService
         }
     }
 
-    private async Task<DisableStepResult> ExecuteRevokeEntraSessions(string upn, GraphTokenClient graphClient)
+    /// <summary>
+    /// Revokes the sign-in sessions of the cloud account a run has bound, addressed by its object id: the
+    /// object signed out is the one that was read and shown to be the account's own, not whatever a name
+    /// resolves to at the moment of the write.
+    /// </summary>
+    private async Task<DisableStepResult> ExecuteRevokeEntraSessions(CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
         try
         {
-            var escaped = Uri.EscapeDataString(upn);
+            var escaped = Uri.EscapeDataString(cloud.ObjectId);
             var success = await graphClient.PostNoContentAsync($"/users/{escaped}/revokeSignInSessions");
             if (!success)
             {
-                _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: "POST /users/{upn}/revokeSignInSessions");
+                _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: "POST /users/{id}/revokeSignInSessions");
                 return new DisableStepResult("RevokeEntraSessions", "FAILED", "Graph API returned non-success for revokeSignInSessions.");
             }
 
-            _operationTrace.Step("RevokeEntraSessions", "Success", backend: "MicrosoftGraph", command: "POST /users/{upn}/revokeSignInSessions", target: upn);
+            _operationTrace.Step("RevokeEntraSessions", "Success", backend: "MicrosoftGraph", command: "POST /users/{id}/revokeSignInSessions", target: upn);
             return new DisableStepResult("RevokeEntraSessions", "OK", null);
         }
         catch (Exception ex)
@@ -1126,24 +1247,26 @@ public class EmergencyDisableService
             return NotRevoked(SecondSignOutOutcome.Refused, "GetGraphCredentials",
                 SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
 
-        bool cloudEnabled;
-        try
-        {
-            (cloudEnabled, _) = await ReadEntraEnabledState(upn, graphClient);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "The cloud state of {Upn} could not be read for the second sign-out", upn);
+        // The cloud account, read now and bound to the validated account, as the disable binds it. One that
+        // no longer exists is said as that - there is nothing to sign out, and nothing left owed for it - and
+        // one that is another account's is not acted on.
+        var cloudRead = await ReadCloudAccountAsync(target, graphClient);
+        if (cloudRead.Status == CloudAccountStatus.NotFound)
+            return NotRevoked(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState",
+                SecondSignOutText.NoCloudAccount(upn), servicedNote);
+        if (cloudRead.Status == CloudAccountStatus.NotBound)
+            return NotRevoked(SecondSignOutOutcome.CloudAccountNotBound, "ReadEntraState",
+                $"{cloudRead.Problem} Nothing was sent.", servicedNote);
+        if (cloudRead.Account is not { } cloud)
             return NotRevoked(SecondSignOutOutcome.CloudStateUnreadable, "ReadEntraState",
-                SecondSignOutText.StillOwed($"The cloud state of {upn} could not be read: {ex.Message}"), servicedNote);
-        }
+                SecondSignOutText.StillOwed($"The cloud state of {upn} could not be read: {cloudRead.Problem}"), servicedNote);
 
-        if (cloudEnabled)
+        if (cloud.Enabled)
             return NotRevoked(SecondSignOutOutcome.CloudStillEnabled, "ReadEntraState",
                 SecondSignOutText.StillOwed($"The cloud still shows {upn} enabled") + " Try again after the next directory sync.",
                 servicedNote);
 
-        var revokeResult = await ExecuteRevokeEntraSessions(upn, graphClient);
+        var revokeResult = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
         var done = revokeResult.Status == "OK";
         var outcome = done ? SecondSignOutOutcome.Done : SecondSignOutOutcome.RevokeFailed;
         var message = done
@@ -1208,22 +1331,23 @@ public class EmergencyDisableService
             extra);
     }
 
-    private async Task<DisableStepResult> ExecuteDisableEntra(string upn, GraphTokenClient graphClient)
+    /// <summary>Disables the cloud account a run has bound, addressed by its object id, as the revoke is.</summary>
+    private async Task<DisableStepResult> ExecuteDisableEntra(CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
         try
         {
-            var escaped = Uri.EscapeDataString(upn);
+            var escaped = Uri.EscapeDataString(cloud.ObjectId);
             var (success, status, safeError) = await graphClient.PatchWithStatusAsync($"/users/{escaped}", new { accountEnabled = false });
             if (!success)
             {
                 var detail = $"Graph PATCH disable returned {(int)status} {status}"
                     + (string.IsNullOrWhiteSpace(safeError) ? "." : $": {safeError}");
-                _operationTrace.Step("DisableEntra", "Failed", backend: "MicrosoftGraph", command: "PATCH /users/{upn} accountEnabled=false",
+                _operationTrace.Step("DisableEntra", "Failed", backend: "MicrosoftGraph", command: "PATCH /users/{id} accountEnabled=false",
                     details: new Dictionary<string, object?> { ["status"] = (int)status, ["graphError"] = safeError });
                 return new DisableStepResult("DisableEntra", "FAILED", detail);
             }
 
-            _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: "PATCH /users/{upn} accountEnabled=false", target: upn);
+            _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: "PATCH /users/{id} accountEnabled=false", target: upn);
             return new DisableStepResult("DisableEntra", "OK", null);
         }
         catch (Exception ex)
