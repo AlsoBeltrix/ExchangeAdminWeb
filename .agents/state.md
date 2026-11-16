@@ -310,7 +310,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
 - Hybrid slice 3 (CSV rows by location, Mailbox and Calendar Permissions) merged a6256ab8 (2026-11-16; Mailbox
   Permissions 1.8.2, Calendar Permissions 1.4.17, app 2.37.6; 9657 xUnit, 19 warnings, format, diff-check and
   ASCII clean on master, run by the supervisor; worktree and branch removed). Range 616be2a0..1039551f. Blind
-  review plus the narrow write-path pass: NOT YET RUN - the range is unreviewed. Triage of the hand-back against
+  review plus the narrow write-path pass (two Opus passes, 2026-11-16): no CRITICAL, HIGH or MEDIUM; LOW items in `.agents/review/reviewer-comparison.md`, all into the repair round. Triage of the hand-back against
   the diff (supervisor): the two edited tests keep their assertions (a location seam and a longer pinned string);
   an unreadable or unknown location and an unreadable permission each refuse the row and the loop goes on.
   Left open, to repair in the round with the slice 2 review items (same files):
@@ -328,7 +328,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   single pooled session" does not match the code. Dev checks to add to section 2: a CSV with one cloud and one
   on-premises row, operator with and without the on-premises group, both pages; Exchange Online
   `Get-Mailbox <GUID>` answers not-found for a mailbox that lives on-premises.
-  NEXT ACTION: dispatch the blind Opus review and the narrow write-path pass over 616be2a0..1039551f; then the
+  NEXT ACTION: the
   repair round (slice 2 review items plus 1-3 above); then hybrid slice 4.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.

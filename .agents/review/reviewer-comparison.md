@@ -117,3 +117,32 @@ Two Claude Opus passes, blind and read-only, 2026-11-13: the general pass and th
 Overlap: the first MEDIUM, the cancel token, the four-names inference and the re-authorization gap were found by
 both passes; the group refusal by the general pass only; the already-in-place wording and the repeat mail by the
 narrow pass only. Not part of the like-for-like tally.
+
+## Hybrid slice 3 merge a6256ab8 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 616be2a0..1039551f, 2026-11-16: a general
+defect hunt and the narrow write-path pass. Neither found a CRITICAL, HIGH or MEDIUM. Both traced routing as
+fail-closed, the counts as adding up, the on-premises rows as calling the single change's own writes and bindings,
+and no mail telling a person of a right they do not have. LOW findings, triaged by the supervisor:
+
+- LOW, real (read at `CalendarPermissionService` bulk loop; `LogCalendarPermission` returns a `JsonlWriteOutcome`
+  that the loop throws away): a calendar CSV row whose audit record was not written is shown as a plain success;
+  the single calendar change and the Mailbox CSV loop both say it. Older for cloud rows; the range extends it to
+  on-premises rows. Found by both passes (the general pass as a possible throw, unconfirmed).
+- LOW, real (`CalendarAccessRight` has no explicit values; `Enum.Parse` takes numeric text): a level typed as a
+  number is written as the named level, or sent to Exchange as a number it refuses, while the audit row, the
+  entry and the mail carry the typed text. Older. Found by both passes.
+- LOW, not checked beyond the reviewer's quoted evidence: a CSV row whose outcome is unknown gets no unconfirmed
+  alert to the admins, only the summary's "N failures" (older; joins the supervisor's item on the run's admin
+  mail); a throw before an on-premises write is recorded as a generic `Bulk..._Error` row, not the single
+  change's nothing-written record (older, fail-safe); a recipient with no validated mailbox is now refused in
+  the "no mailbox was found" words rather than "no mailbox identity was validated" (new, still a refusal); the
+  Calendar tests never show a later row WRITTEN after a failed on-premises row, and the page wiring is a source
+  pin (new); the page note and README say "handled as the same single change would be" where the CSV run has
+  no confirmation prompt, no per-row admin mail and no unconfirmed alert (new).
+- Inherited, unconfirmed, not this range: a raw throw after a cloud bulk write is filed Failed, not
+  Undetermined; an on-premises Send As removal that leaves an inherited entry mails "removed" (same on the
+  single change).
+
+All to repair in the one round with the slice 2 review items. Overlap: the calendar audit and the numeric level
+by both passes; the rest by the general pass only. Not part of the like-for-like tally.
