@@ -108,6 +108,13 @@ internal static class SelfGrantRefusalRecord
     }
 
     /// <summary>
+    /// <see cref="Recorded"/> for a record whose outcome is only said: nothing when the row was written, otherwise
+    /// <see cref="AuditRowNotWritten"/> with its leading space, to end the message of the row it was for.
+    /// </summary>
+    internal static string NotRecordedSuffix(Func<JsonlWriteOutcome> write, ILogger logger, string target, string record) =>
+        Recorded(write, logger, target, record) ? "" : " " + AuditRowNotWritten;
+
+    /// <summary>
     /// aud-a70 (1). <paramref name="result"/> as its banner shows it: as it is when its record was <paramref name="written"/>,
     /// else saying the audit row could not be written (<see cref="AuditRowNotWritten"/>) - its outcome unchanged either way.
     /// </summary>

@@ -1277,24 +1277,31 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         foreach (var row in records)
         {
+            // Every record of a row is written in a guard of its own: a writer that throws ends neither the row nor the
+            // run, and the row's entry says its audit row was not written.
+            string Unrecorded(Func<JsonlWriteOutcome> write) => SelfGrantRefusalRecord.NotRecordedSuffix(write, _logger, row.Target, BulkRowRecord);
+
+            // Where the row is, as the single change names it, so a throw is read as the single change reads one: before
+            // the write nothing was written; once the write was sent its outcome is unknown.
+            var step = PermissionChangeFailure.BeforeTheWrite;
             try
             {
                 // aud-a59. A row that names no target is an invalid row too, refused first: it went on to the protected-target
                 // check with '' and was recorded under that check's action.
                 if (string.IsNullOrWhiteSpace(row.Target))
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_NoTarget",
                         row.Target, row.User, "Mailbox", false, ticketNumber,
-                        errorDetail: BulkRowNamesNoTarget);
-                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoTarget}");
+                        errorDetail: BulkRowNamesNoTarget));
+                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoTarget}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Mailbox",
                         Status = "FAILED",
-                        Message = "No target specified"
+                        Message = "No target specified" + unrecorded
                     });
                     continue;
                 }
@@ -1304,18 +1311,18 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // write. It is recorded as what it is, and the next row is processed.
                 if (string.IsNullOrWhiteSpace(row.User))
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_NoUser",
                         row.Target, row.User, "Mailbox", false, ticketNumber,
-                        errorDetail: BulkRowNamesNoUser);
-                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoUser}");
+                        errorDetail: BulkRowNamesNoUser));
+                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoUser}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Mailbox",
                         Status = "FAILED",
-                        Message = "No user specified"
+                        Message = "No user specified" + unrecorded
                     });
                     continue;
                 }
@@ -1326,18 +1333,18 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (!fullAccess && !sendAs)
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_NoPermissions",
                         row.Target, row.User, "None", false, ticketNumber,
-                        errorDetail: "No permissions specified (FullAccess and SendAs are both false)");
-                    errors.Add($"{row.Target}/{row.User}: No permissions specified (FullAccess and SendAs are both false)");
+                        errorDetail: "No permissions specified (FullAccess and SendAs are both false)"));
+                    errors.Add($"{row.Target}/{row.User}: No permissions specified (FullAccess and SendAs are both false){unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "None",
                         Status = "FAILED",
-                        Message = "No permissions specified"
+                        Message = "No permissions specified" + unrecorded
                     });
                     continue;
                 }
@@ -1356,18 +1363,18 @@ public class MailboxPermissionService : ExchangeServiceBase
                 var validationError = targetValidation.Error;
                 if (validationError is not null)
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_ExcludedTarget",
                         row.Target, row.User, permType, false, ticketNumber,
-                        errorDetail: validationError);
-                    errors.Add($"{row.Target}/{row.User}: {validationError}");
+                        errorDetail: validationError));
+                    errors.Add($"{row.Target}/{row.User}: {validationError}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Mailbox",
                         Status = "FAILED",
-                        Message = validationError
+                        Message = validationError + unrecorded
                     });
                     continue;
                 }
@@ -1379,19 +1386,19 @@ public class MailboxPermissionService : ExchangeServiceBase
                     if (selfGrantError is not null)
                     {
                         // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
-                        audit.LogMailboxPermission(
+                        var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                             currentUser, ipAddress, $"BulkAdd{permType}_SelfGrantAttempt",
                             row.Target, row.User, permType, false, ticketNumber, autoMap,
-                            errorDetail: selfGrantError);
+                            errorDetail: selfGrantError));
 
-                        errors.Add($"{row.Target}/{row.User}: {selfGrantError}");
+                        errors.Add($"{row.Target}/{row.User}: {selfGrantError}{unrecorded}");
                         entries.Add(new BulkOperationEntry
                         {
                             Target = row.Target,
                             User = row.User,
                             Permission = "Mailbox",
                             Status = "FAILED",
-                            Message = selfGrantError
+                            Message = selfGrantError + unrecorded
                         });
                         continue;
                     }
@@ -1405,18 +1412,18 @@ public class MailboxPermissionService : ExchangeServiceBase
                 var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
                 if (route.Refusal is { } notRouted)
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, action, row.Target, row.User, permType, false, ticketNumber,
                         errorDetail: notRouted,
-                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!));
-                    errors.Add($"{row.Target}/{row.User}: {notRouted}");
+                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!)));
+                    errors.Add($"{row.Target}/{row.User}: {notRouted}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = notRouted
+                        Message = notRouted + unrecorded
                     });
                     continue;
                 }
@@ -1430,9 +1437,11 @@ public class MailboxPermissionService : ExchangeServiceBase
                     var sendAsExchangeOnline = sendAs && reauthorizeOnPrem is not null && targetValidation.Mailbox?.Synced == true
                         ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
+                    step = PermissionChangeFailure.TheWrite;
                     result = isAdd
                         ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap)
                         : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline);
+                    step = PermissionChangeFailure.AfterTheWrite;
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
                 }
@@ -1445,9 +1454,11 @@ public class MailboxPermissionService : ExchangeServiceBase
                     var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
                         ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
                         : null;
+                    step = PermissionChangeFailure.TheWrite;
                     result = isAdd
                         ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem)
                         : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem);
+                    step = PermissionChangeFailure.AfterTheWrite;
 
                     // Per row, because servicing is decided per row: a batch can mix serviced and
                     // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -1509,18 +1520,20 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
             catch (Exception ex)
             {
-                audit.LogMailboxPermission(
+                var (said, filedAs, sent) = PermissionChangeFailure.BulkRowThrow(step, ex);
+                var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                     currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_Error",
                     row.Target, row.User, "Mailbox", false, ticketNumber,
-                    errorDetail: ex.Message);
-                errors.Add($"{row.Target}/{row.User}: {ex.Message}");
+                    errorDetail: said, filedAs: filedAs));
+                errors.Add($"{row.Target}/{row.User}: {said}{unrecorded}");
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,
                     User = row.User,
                     Permission = "Mailbox",
                     Status = "ERROR",
-                    Message = ex.Message
+                    Message = said + unrecorded,
+                    Unconfirmed = sent,
                 });
             }
         }

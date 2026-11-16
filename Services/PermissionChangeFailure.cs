@@ -109,6 +109,21 @@ internal static class PermissionChangeFailure
     internal static AuditResult? FiledAs(PermissionResult result, string? right = null) =>
         (right is null ? result.Unconfirmed : result.UnconfirmedRights?.Contains(right) == true) ? AuditResult.Undetermined : null;
 
+    /// <summary>
+    /// What a CSV row is said and filed as when a step of it threw at <paramref name="step"/>, read as the single change
+    /// reads a throw (<see cref="StageOf"/>). Before the write, and for a write the service says was never sent, nothing
+    /// was written: the row failed, in the throw's own words. From the write on, the change was sent and the row's entry
+    /// does not carry its result: the row's outcome is unknown, said with <see cref="Banner"/>, filed Undetermined and
+    /// flagged unconfirmed for the run's administrator mail.
+    /// </summary>
+    internal static (string Said, AuditResult? FiledAs, bool Sent) BulkRowThrow(string step, Exception ex)
+    {
+        var stage = StageOf(step, ex);
+        return stage is TheWrite or AfterTheWrite
+            ? (Banner(stage, ex), AuditResult.Undetermined, true)
+            : (ex.Message, null, false);
+    }
+
     // aud-a70 (17). The banner is one line, and so is the record's error it becomes: a cause's line breaks and runs of white
     // space read as one space. The pool's "stopped" refusal is an ObjectDisposedException, whose message puts the object's
     // name on a line of its own.

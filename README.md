@@ -210,8 +210,12 @@ What a run does, row by row:
 - **Results**: a refused or failed row never stops the run, and a run with one is never reported clean. The summary
   counts it, the row's entry and the downloaded report carry its reason, and a Send As row confirmed on one side only
   is a failed row naming the side written and the side missing, with the same follow-up emails as a single change.
-  A row that was written and whose audit record could not be written stays the row it was - a success stays a
-  success - and its entry ends "The audit row could not be written."; the run goes on.
+  A row whose audit record could not be written stays the row it was - a success stays a success, a refusal a
+  refusal - and its entry ends "The audit row could not be written."; the run goes on. A row that fails with an
+  error before its change was sent is a failed row with nothing written. One that fails with an error once its
+  change was sent is not a plain failure: its outcome is unknown, so its entry says "Whether the change was made
+  could not be confirmed ...", its record (`Bulk..._Error`) is filed Undetermined, and the administrator email marks
+  it UNCONFIRMED.
 - **Administrator email**: one per run. With no failed row it reports success. Otherwise it reports the run as
   failed and lists each failed row: its number in the file, target, user, right and reason, and for a Send As on a
   synced mailbox what became of each side (for example "Exchange Online: granted and confirmed; on-premises:
