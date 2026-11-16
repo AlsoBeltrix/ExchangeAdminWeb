@@ -320,8 +320,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   shape, because the page's single handler is pinned by source-text tests - against the shared-pieces rule; the
   page handler is to call the one helper;
   (3) no executed page-level test drives `ProcessBulk`; the page wiring rests on a source pin.
-  OWNER QUESTION, not yet put: an on-premises CSV row is written with no per-row "Continue" prompt, where the
-  single on-premises change shows one (the agent: "uploading the file is the confirmation").
+  Owner ruling 2026-11-16 (`.agents/decisions.md`): no confirmation prompt for on-premises CSV rows; closed.
   Agent-stated, unverified: two on-premises sessions per on-premises row, no reuse, run time not measured; a throw
   during a bulk row write is filed `Bulk..._Error` Failed where the single path files Undetermined (predates the
   slice); the Calendar bulk loop writes its audit row unguarded (predates); README "Bulk CSV Optimization ...

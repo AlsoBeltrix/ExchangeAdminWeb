@@ -5,6 +5,13 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-16 - Owner ruling: a CSV run asks no confirmation for on-premises rows
+
+Asked whether a CSV run on Mailbox Permissions or Calendar Permissions that contains rows for on-premises
+mailboxes should pause once and ask before writing them, as a single on-premises change shows a Continue prompt:
+"no confirmation." Uploading the file is the confirmation. The behaviour merged at a6256ab8 stands; the page
+note and README describe it. The single change's prompt is unchanged.
+
 ### 2026-11-13 - Owner rulings: session re-check retries another domain controller; one time-zone rule, shown on the page
 
 1. Session re-check (owner: "go"). A failed membership read is retried at once against a different domain
