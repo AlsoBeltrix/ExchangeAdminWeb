@@ -221,3 +221,32 @@ value this run asked for, and a cloud-only room as opening nothing on-premises. 
 
 All to repair in a Conference Rooms round after the second permissions repair round. Overlap: the mail tip and
 the inverted status by both; the HIGH by the narrow pass (and the author). Not part of the like-for-like tally.
+
+## Second repair-round merge b1582384 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over d6fb9993..955c8caa, 2026-11-16: a general
+defect hunt (told the self-grant narrowing is security-sensitive) and the narrow write-path pass. No CRITICAL or
+HIGH from either; no MEDIUM from the general pass. Both traced "Exchange Online not needed" as reached only on a
+full, determinate answer; every caller of the typed ambiguous-recipient exception as still refusing; the
+self-grant narrowing as refused by the directory half under every spelling tried; no new credential use.
+Findings, triaged by the supervisor (none re-read in code beyond the reviewers' quotes):
+
+- MEDIUM (narrow), unconfirmed, older in kind: a synced security group that is not mail-enabled has no
+  Exchange Online recipient, so its Send As is on-premises only and reported complete. Correct only if Exchange
+  Online cannot name such a group as a Send As trustee - a dev check, not a code change on a guess.
+- LOW (both): a throw after the write stage of a CSV row whose result was a refusal says "the change was
+  written" and UNCONFIRMED; near unreachable (every record write there is guarded).
+- LOW (general), real, older: Full Access ALONE for a grantee with no on-premises account on a synced
+  on-premises mailbox is still written for the name as typed, while the combined change is now refused for that
+  very reason, and README says the typed name is never handed to on-premises Exchange.
+- LOW (general), unconfirmed: the self-grant string pre-check no longer refuses `X\name` for a domain spelling
+  the forest does not match (trailing dot, alias suffix, external trust); the refusal then rests on the
+  directory half. No exploit found.
+- LOW (general), policy: the protected-user list failure names the ambiguous entry to any operator. Owner asked
+  2026-11-16 whether that list is confidential.
+- LOW (narrow): an Exchange Online side that ends Unknown through the outer catch carries no recipient or
+  grantee, so its Undetermined audit row names the mailbox, not the recipient the command named.
+
+To repair in a small third round (Full Access alone bound or refused; the pre-check refusing a domain the
+forest does not hold; the Unknown side carrying what was sent; the after-write wording). Not part of the
+like-for-like tally.

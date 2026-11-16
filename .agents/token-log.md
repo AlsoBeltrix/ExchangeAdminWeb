@@ -527,3 +527,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 repair-round blind review: two Opus passes (general 218,496 tokens, 51 tool calls; narrow 185,061 tokens, 36 tool calls), same-family. No CRITICAL or HIGH; three MEDIUM.
 - 2026-11-16 hybrid slice 4 (Conference Rooms room type on-premises): one Fable agent from a supervising session, 392,769 subagent tokens, 138 tool calls. Merged 0b3d7bc3. Review dispatched.
 - 2026-11-16 hybrid slice 4 blind review: two Opus passes (general 171,799 tokens, 41 tool calls; narrow 101,198 tokens, 26 tool calls), same-family. One HIGH (older, carried), four MEDIUM.
+- 2026-11-16 second repair round: one Fable agent from a supervising session, 615,722 subagent tokens, 403 tool calls. Merged b1582384. Blind review: two Opus passes (general 207,370 tokens, 59 tool calls; narrow 203,490 tokens, 42 tool calls), same-family; no CRITICAL or HIGH.

@@ -1,6 +1,6 @@
 # Hybrid completeness: a change is done on both sides, or the page says which side is missing
 
-Status: In progress - slice 1 merged 390da741 2026-11-12 (owner: "fix this", P0), not deployed; slices 2 to 8 approved 2026-11-13 by the owner's ruling "do the correct thing, regardless of time or effort" (`.agents/decisions.md`); slice 2 merged 767d77ef 2026-11-13 (single changes; CSV routing is slice 3), not deployed; slice 3 merged a6256ab8 and reviewed; review repairs for slices 2 and 3 merged bce60b6a (reviewed; second repair round in progress); slice 4 merged 0b3d7bc3 (review pending). Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
+Status: In progress - slice 1 merged 390da741 2026-11-12 (owner: "fix this", P0), not deployed; slices 2 to 8 approved 2026-11-13 by the owner's ruling "do the correct thing, regardless of time or effort" (`.agents/decisions.md`); slice 2 merged 767d77ef 2026-11-13 (single changes; CSV routing is slice 3), not deployed; slice 3 merged a6256ab8 and reviewed; review repairs for slices 2 and 3 merged bce60b6a and b1582384 (reviewed; a small third round queued); slice 4 merged 0b3d7bc3 (reviewed; repair round in progress). Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
 Owner: Michael
 Last verified against code: `e359aa12` / 2026-11-12
 Evidence: `.agents/review/hybrid-gaps-survey.md` (13 gaps, each with file and line; what is proven from code and what

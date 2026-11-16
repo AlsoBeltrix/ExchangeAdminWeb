@@ -378,8 +378,40 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Dev checks to add to section 2: `extensionAttribute9` written on-premises reaches the cloud mailbox's
   CustomAttribute9 after a sync; the module's AD account may write `extensionAttribute9` on room accounts;
   whether Exchange Online accepts `Set-Mailbox -MailTip` on a synced room.
-- IN PROGRESS (2026-11-16): second repair round (findings of the repair-round review), one Fable agent, worktree
-  `D:\source\ExchangeAdminWeb-wt\r2`, branch `fix/hybrid-review-repairs-2`, baseline 9806. Then hybrid slice 5.
+- Second repair round merged b1582384 (2026-11-16; Mailbox Permissions 1.8.4, Calendar Permissions 1.4.19, app
+  2.37.8; 19 warnings, format, diff-check and ASCII clean on master; xUnit 9878: first run 1 failed (a Message Trace timing test, below), re-run all
+  passed; worktree and branch removed). Range d6fb9993..955c8caa, 16 commits, one Fable agent.
+  Repaired (agent-reported with guard proofs): presence in Exchange Online decided by the account's own SID
+  (Graph `onPremisesSecurityIdentifier`, then `Get-Recipient` by directory object id; anything not a full
+  determinate answer refuses); an answered Exchange Online Send As write audited as sent; a CSV row that throws
+  after its write filed Undetermined and mailed UNCONFIRMED, refusal-path audit calls guarded; a typed
+  ambiguous-recipient refusal that names the entry (four other modules' protection checks now read Ambiguous,
+  still refusing); child-only directory entries not counted; a pre-read that lost its session stops the grant;
+  `DOMAIN\name` self-grant check honours the domain; run-mail wording. Blind review plus narrow pass (two Opus
+  passes, 2026-11-16): no CRITICAL or HIGH; one unconfirmed MEDIUM (a synced non-mail-enabled group is
+  on-premises only - dev check) and LOW items - `.agents/review/reviewer-comparison.md`; a small third round is
+  queued.
+  Behaviour told to the owner 2026-11-16, no objection recorded and none asked for: Full Access WITH Send As for
+  a grantee with no on-premises account on a synced on-premises mailbox is refused (was written for the typed
+  name); `OTHERDOMAIN\name` sharing the operator's account name is no longer refused as a self-grant by string;
+  the protected-user list failure names the entry to operators (owner asked whether the list is confidential).
+  Dev checks to add to section 2: Graph accepts `$filter=onPremisesSecurityIdentifier eq` on users and groups;
+  Exchange Online `Get-Recipient -Filter` accepts `ExternalDirectoryObjectId`; on-premises `Get-ADPermission`
+  rows carry `InheritanceType` over remoting; whether Exchange Online can name a non-mail-enabled security
+  group as a Send As trustee.
+- MESSAGE TRACE TIMING TESTS (a defect to fix, its own slice): `MessageTraceDetailJobProcessorTests`
+  `Runner_AJobThatNeverRanARow_AndMayNoLongerRun_DeliversNothing` (atStartUp True; `ExportAudit()` finds no row:
+  "Sequence contains no matching element") failed CI on 2026-11-11 (44263b70) and 2026-11-16 (bce60b6a) and once
+  locally; `MessageTraceSubmittedValueTests`
+  `FillTraceFormOrAKeystrokeLandingWhileATraceRuns_LeavesTheAuditRowOnTheSearchRun` failed once on master at
+  b1582384 under load. CI has been red since 2026-11-11 for this.
+- PUSH NOT MADE BY THE SUPERVISOR: both remotes were updated to bce60b6a at 2026-11-16 12:25 local (reflog
+  "update by push"). The supervisor ran no push; the owner was asked whether it was his. Until answered, briefs
+  say "never run git push".
+- IN PROGRESS (2026-11-16): Conference Rooms repair round (slice 4 review findings; the synced mail tip's home
+  excluded, owner decision pending), one Fable agent, worktree `D:\source\ExchangeAdminWeb-wt\cr`, branch
+  `fix/conference-rooms-review-repairs`, baseline 9878. Then: Message Trace timing tests; third permissions
+  round; hybrid slices 5 to 8.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
   Briefs must say: temporary test mutations go through the file-edit tool, the test run is a separate plain
