@@ -748,7 +748,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Step 2: Set-ADUser (on-prem AD) - City/State/Country are dir-synced AD attributes
         // that EXO Set-User rejects. Written on the on-prem object instead (the bug fix).
         _operationTrace?.Step("SetADUser", backend: "AD", command: "Set-ADUser", target: room.DirectoryObjectGuid ?? roomEmail);
-        var (adError, adWritten, adConfirmed) = await SetSyncedAttributesViaAdAsync(room, roomEmail, city, state, countryOrRegion, adServer, directory);
+        var (adError, adWritten, adConfirmed, adUnknown) = await SetSyncedAttributesViaAdAsync(room, roomEmail, city, state, countryOrRegion, adServer, directory);
         // aud-a2g. The object Set-ADUser wrote, if it wrote one - recorded now, so a later step
         // failing cannot hide it, and only from the write itself, so a row that wrote nothing in
         // Active Directory cannot claim it did.
@@ -758,10 +758,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.DirectoryAttributesConfirmed = adConfirmed;
         if (adError != null)
         {
-            // Set-Place already committed EXO metadata; this row is now half-configured.
+            // Set-Place already committed EXO metadata; this row is now half-configured. A write that was sent and whose
+            // read-back could not be made is not a write known to have failed: whether the values are there is not
+            // known, and the row is filed Undetermined, as the room type's is.
             result.Success = false;
             result.Partial = true;
-            result.Message = $"Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: {adError} Re-run this row after fixing the cause.";
+            result.Undetermined = adUnknown;
+            result.Message = adUnknown
+                ? $"Partial: Building/Capacity/Floor were set in Exchange Online. Whether City/State/Country were written on-premises is not known: {Sentence(adError)} Check the room's City, State and Country ({string.Join(", ", SyncedAttributesReadBack)}) on-premises before re-running."
+                : $"Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: {adError} Re-run this row after fixing the cause.";
             result.Steps.Add(new RoomOperationStep { Stage = "Set-ADUser (City/State/Country)", Success = false, Error = adError });
             return result;
         }
@@ -2426,7 +2431,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         });
     }
 
-    private async Task<(string? error, string? written, string? confirmed)> SetSyncedAttributesViaAdAsync(ValidatedMailbox room, string roomEmail, string city, string state, string countryOrRegion, string? server, ConferenceRoomDirectorySession directory)
+    // Also returns whether the write was sent and its effect could not be read back: the outcome is then not known,
+    // and the caller tells and files it so.
+    private async Task<(string? error, string? written, string? confirmed, bool unknown)> SetSyncedAttributesViaAdAsync(ValidatedMailbox room, string roomEmail, string city, string state, string countryOrRegion, string? server, ConferenceRoomDirectorySession directory)
     {
         // aud-a2u. The two refusals below, unlike the preflight's, are not logged: nothing reaches them. The row runs this
         // only after the preflight passed on the same room and the same fields, and BuildSyncedUserAttributes is pure, so
@@ -2439,15 +2446,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
         catch (ArgumentException ex)
         {
-            return (ex.Message, null, null); // unmappable country - fail the row closed
+            return (ex.Message, null, null, false); // unmappable country - fail the row closed
         }
 
         if (attrs.Count == 0)
-            return (null, null, null); // nothing synced to write for this row - and nothing written
+            return (null, null, null, false); // nothing synced to write for this row - and nothing written
 
         var write = await WriteDirectoryAttributesAsync(room, roomEmail, attrs, SyncedAttributesReadBack, LocationWords,
             $"Set-ADUser synced attributes for {roomEmail}", NoDirectoryObject(roomEmail, "City/State/Country could not be written"), server, directory);
-        return (write.Error, write.Written, write.Confirmed);
+        return (write.Error, write.Written, write.Confirmed, write.Unknown);
     }
 
     /// <summary>

@@ -225,7 +225,7 @@
             <div class="card mt-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <strong>Results — @JobKindLabel(finderJob)</strong>
-                    <small class="text-muted">@finderJob.SuccessCount ok, @finderJob.PartialCount partial, @finderJob.FailedCount failed of @finderJob.TotalRows</small>
+                    <small class="text-muted">@finderJob.SuccessCount ok, @finderJob.PartialCount partial@(OutcomeUnknownNote(finderRows)), @finderJob.FailedCount failed of @finderJob.TotalRows</small>
                 </div>
                 <div class="card-body p-0" style="overflow-x:auto">
                     <table class="table table-sm mb-0">
@@ -1154,7 +1154,8 @@
 
                     op.Complete(r.Success, r.Message);
 
-                    AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed);
+                    AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
+                        undetermined: r.Undetermined); // a City/State/Country write whose read-back could not be made is filed Undetermined
                     await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed);
                     return r;
                 });
@@ -1864,16 +1865,19 @@
     } // kd-52/kd-29: a refusal before any write, the aud-a28 fields
     private void AuditFinderAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
-        ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false)
+        ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false,
+        bool undetermined = false)
     {
         try
         {
-            var extra = ConferenceRoomService.WithRefusal(
-                ConferenceRoomService.WithAttributesConfirmed(
-                    ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
-                        membershipConfirmed),
-                    attributesConfirmed),
-                refusedAt);
+            var extra = ConferenceRoomService.WithUndetermined(
+                ConferenceRoomService.WithRefusal(
+                    ConferenceRoomService.WithAttributesConfirmed(
+                        ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
+                            membershipConfirmed),
+                        attributesConfirmed),
+                    refusedAt),
+                undetermined);
             Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: cancelled ? AuditService.FiledCancelled(extra) : extra);

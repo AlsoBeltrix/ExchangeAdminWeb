@@ -133,6 +133,50 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
     [Theory]
     [InlineData("page")]
     [InlineData("bulk")]
+    public async Task ACityWriteWhoseReadBackCannotBeMade_IsOutcomeUnknown_FiledUndetermined_AndLabelledUnknownInAJob(string surface)
+    {
+        // Set-ADUser was sent and accepted, and its read-back could not be made: whether City/State/Country are there is
+        // not known. The row says so, is filed Undetermined on both surfaces, names no object written, and a job labels it
+        // UNKNOWN - as a room type whose read-back could not be made goes.
+        _h.AttributeReadBackFailure = "The server is not operational.";
+
+        var row = await ApplyAndReadAudit(surface, city: "Dublin");
+
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Single(_h.CallsTo("Set-ADUser"));
+        Assert.False(row.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _), row.ToString());
+        var said = row.GetProperty("error").GetString()!;
+        Assert.StartsWith("Partial: Building/Capacity/Floor were set in Exchange Online. Whether City/State/Country were written on-premises is not known: ", said, StringComparison.Ordinal);
+        Assert.Contains("The server is not operational.", said, StringComparison.Ordinal);
+        Assert.EndsWith(" Check the room's City, State and Country (l, st, co) on-premises before re-running.", said, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        if (surface == "bulk")
+        {
+            var outcome = Assert.IsType<BulkJobRowOutcome>(_bulkRow);
+            Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
+            Assert.Equal($"{ConferenceRoomBulkProcessor.OutcomeUnknownRow} {said}", outcome.Message);
+            Assert.True(ConferenceRoomBulkProcessor.IsOutcomeUnknown(new BulkJobRow { JobId = "j", RowIndex = 0, Target = Typed, Status = outcome.Status, Message = outcome.Message }));
+        }
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("bulk")]
+    public async Task ACityWriteTheReadBackDoesNotShow_IsAPartialRow_FiledFailed_NotUndetermined(string surface)
+    {
+        _h.SetAdUserChangesNothing = true;
+
+        var row = await ApplyAndReadAudit(surface, city: "Dublin");
+
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.StartsWith("Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: ", row.GetProperty("error").GetString(), StringComparison.Ordinal);
+        if (surface == "bulk")
+            Assert.False(Assert.IsType<BulkJobRowOutcome>(_bulkRow).Message!.StartsWith(ConferenceRoomBulkProcessor.OutcomeUnknownRow, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("bulk")]
     public async Task ASetADUserThatAppliedThenFailed_IsASuccess_RecordedAsConfirmed_NotAsWritten(string surface)
     {
         // aud-a2q, aud-a2n's rule on this write: Set-ADUser applied City/State/Country, then reported a timeout. The

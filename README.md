@@ -693,7 +693,9 @@ Room mailbox metadata configuration and booking policy management.
     write and the read-back all go to that one controller, and the result names it. If none can be located, or it does
     not answer for the object, the apply is refused with "Nothing was written."; if it stops answering after the write,
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
-    City/State/Country write goes the same way. The tag shows in Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
+    City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
+    City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
+    UNKNOWN. The tag shows in Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
     itself; a type with none sends the clearing of a previous tip the same way, unless the room was read as holding
     none. If Exchange Online refuses either for a synced room, that step is reported as failed. No mail tip is written
     on-premises.
