@@ -2208,6 +2208,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private string DirectoryCredentialRefusal(ModuleCredentialLookup lookup) =>
         DirectoryCredentialRefusal(lookup.Failure, _moduleConfig?.SecretIdFieldName("AD Delinea Secret ID") ?? "AD Delinea Secret ID");
 
+    /// <summary>
+    /// The clause a pre-check's refusal opens with when the credential lookup itself threw: the credential could not be
+    /// read. It carries nothing of the throw - a secret store's own words stay in the application log, where the pre-check
+    /// writes them with the room and the purpose.
+    /// </summary>
+    internal const string DirectoryCredentialLookupFailed =
+        "The on-prem AD credential for Conference Rooms could not be read: the lookup failed (the application log has its reason)";
+
     // Refusal for an AD step with no validated object to write. A cloud-only room has none: the
     // gate found no on-premises object behind it, so there is nothing City/State/Country or an
     // on-prem list membership could be written to.
@@ -2313,8 +2321,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // asked with, which ties it to theirs.
         // aud-a2x. And the refusal opens with why there is none (DirectoryCredentialRefusal), so an ID that is set is not
         // asked for again; for no ID its words are as before. The three paths below take the same clause.
-        var lookup = await directory.LookupAsync(() => LookupDirectoryCredentialAsync(purpose, cancellationToken)); // sweep item 28: the row's one lookup
-        // kd-59: before Set-Place, so the page's cancel ends the row here
+        // A lookup that throws is a credential that could not be read, refused as one that came back as none is: nothing
+        // has been written, and the refusal says so. The throw's own words go to the application log, not to the operator.
+        ModuleCredentialLookup lookup;
+        try
+        {
+            lookup = await directory.LookupAsync(() => LookupDirectoryCredentialAsync(purpose, cancellationToken)); // sweep item 28: the row's one lookup
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // kd-59: before Set-Place, so the page's cancel ends the row here
+        {
+            var refusal = $"{DirectoryCredentialLookupFailed}. {words.Start} could not be written.";
+            _logger.LogWarning(ex, "Set-ADUser preflight for {Room} refused the row; nothing was written: the AD credential lookup for {Purpose} failed: {Refusal}", roomEmail, purpose, refusal);
+            return ($"{refusal} Nothing was written.", null);
+        }
         var creds = lookup.Credentials;
         if (creds is null)
         {
@@ -2655,8 +2674,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // refusal is built without its " Nothing was written.", as the three above, and the message is unchanged - but for
         // its opening clause, which since aud-a2x says why the lookup returned none, as the City/State/Country preflight's.
         var purpose = $"on-prem room-list membership preflight for {roomEmail}";
-        var lookup = await directory.LookupAsync(() => LookupDirectoryCredentialAsync(purpose, cancellationToken)); // sweep item 28: the row's one lookup
-        // kd-59: before Set-Place, as the City/State/Country preflight's
+        // A lookup that throws is refused as the City/State/Country preflight refuses it: a credential that could not be read.
+        ModuleCredentialLookup lookup;
+        try
+        {
+            lookup = await directory.LookupAsync(() => LookupDirectoryCredentialAsync(purpose, cancellationToken)); // sweep item 28: the row's one lookup
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // kd-59: before Set-Place, as the City/State/Country preflight's
+        {
+            var refusal = $"{DirectoryCredentialLookupFailed}, and room list '{list.Name}' is synchronized from on-premises, so the room cannot be added to it.";
+            _logger.LogWarning(ex, "On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: the AD credential lookup for {Purpose} failed: {Refusal}", roomEmail, list.Name, purpose, refusal);
+            return $"{refusal} Nothing was written.";
+        }
         var creds = lookup.Credentials;
         if (creds is null)
         {

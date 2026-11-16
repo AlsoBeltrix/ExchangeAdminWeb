@@ -150,24 +150,53 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
     }
 
     [Fact]
-    public async Task ACredentialLookupThatThrowsDuringThePreCheck_WritesNothing_AndIsFiledAsAFailure_WithTheError()
+    public async Task ACredentialLookupThatThrowsDuringThePreCheck_WritesNothing_AndIsFiledAsARefusal_AsACredentialThatCameBackAsNoneIs()
     {
-        var service = new Service(_h) { CredentialLookupThrows = new InvalidOperationException("The vault could not be reached.") };
+        var logger = new ThrownLog();
+        var service = new Service(_h, logger) { CredentialLookupThrows = new InvalidOperationException("The vault could not be reached.") };
 
         var banner = await Apply(service);
 
+        // A refusal before any write, in the pre-check's own words: the credential could not be read. The throw's words are
+        // the secret store's, and go to the application log, with the room, not to the banner or the audit.
+        const string Refusal = "The on-prem AD credential for Conference Rooms could not be read: the lookup failed (the application log has its reason). "
+            + "The room type could not be written. Nothing was written.";
         Assert.False(banner.Success);
         Assert.False(banner.Partial);
-        Assert.Equal("The vault could not be reached.", banner.Message);
+        Assert.False(banner.Undetermined);
+        Assert.Equal(Refusal, banner.Message);
+        Assert.Equal(ConferenceRoomService.OnPremPreflightRefusalStep, banner.RefusedBeforeWrite);
         Assert.Empty(_h.Writes);
         Assert.Equal(0, _h.DirectoryRunspacesOpened);
         var (main, side) = Rows();
         Assert.Null(side);
         Assert.Equal("Failed", Field(main, "result"));
-        Assert.Equal("The vault could not be reached.", Field(main, "error"));
+        Assert.Equal(Refusal, Field(main, "error"));
+        Assert.Equal(ConferenceRoomService.OnPremPreflightRefusalStep, Field(main, "refusedAt"));
+        Assert.Equal("False", Field(main, "mutationAttempted"));
         var (success, _, error) = Notification();
         Assert.False(success);
-        Assert.Equal("The vault could not be reached.", error);
+        Assert.Equal(Refusal, error);
+        var logged = Assert.Single(logger.Thrown);
+        Assert.Equal("The vault could not be reached.", logged.Exception.Message);
+        Assert.Contains(Typed, logged.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The service's log lines that carry an exception: what a pre-check's refusal keeps from the operator.</summary>
+    private sealed class ThrownLog : Microsoft.Extensions.Logging.ILogger<ConferenceRoomService>
+    {
+        public List<(string Message, Exception Exception)> Thrown { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (exception is not null)
+                lock (Thrown) Thrown.Add((formatter(state, exception), exception));
+        }
     }
 
     // ---- what the page tells the administrators ----
@@ -207,8 +236,8 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
     {
         private readonly ExchangeWriteHarness _h;
 
-        public Service(ExchangeWriteHarness h)
-            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance) => _h = h;
+        public Service(ExchangeWriteHarness h, Microsoft.Extensions.Logging.ILogger<ConferenceRoomService>? logger = null)
+            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, logger ?? NullLogger<ConferenceRoomService>.Instance) => _h = h;
 
         public bool NoCredential;
         public Exception? CredentialLookupThrows;
