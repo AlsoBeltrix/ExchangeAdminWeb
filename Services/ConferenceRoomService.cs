@@ -1288,7 +1288,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 ps.AddCommand("Set-Mailbox")
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("MailTip", mailTip)
-                  .AddParameter("ErrorAction", "SilentlyContinue");
+                  .AddParameter("ErrorAction", "Stop"); // an error is thrown, and the best-effort invoke takes the throw for the step's error
                 InvokeBestEffort(ps, tracker, out var mailTipErrors);
 
                 result.Steps.Add(mailTipErrors.Count == 0

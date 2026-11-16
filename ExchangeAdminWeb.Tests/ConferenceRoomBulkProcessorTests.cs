@@ -348,6 +348,67 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
     }
 
     [Fact]
+    public async Task ATypeRowOnASyncedRoom_AuditsItsOnPremisesSideOnARowOfItsOwn_AndFilesAnUnknownOutcomeUndetermined()
+    {
+        // The row's own audit row, filed Undetermined when the on-premises outcome is not known, and a second row for the
+        // on-premises side, naming the object the write was sent to and not one written.
+        const string Said = "Configured as Standard in Exchange Online. Whether the room type was written on-premises is not known: stand-in.";
+        const string Sent = "5a5a5a5a-0000-4000-8000-000000000001";
+        var f = CreateFixture();
+        f.Rooms.Result = email => new RoomOperationResult
+        {
+            Email = email,
+            Success = false,
+            Partial = true,
+            Undetermined = true,
+            Message = Said,
+            OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.Unknown, Sent: true, "stand-in", Sent),
+        };
+
+        var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
+
+        Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
+        Assert.Equal(Said, outcome.Message);
+        f.Audit.Received(2).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", false, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(), extra: Arg.Any<Dictionary<string, object?>?>());
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", false, "INC1", errorDetail: Said, oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && (string?)e["result"] == "Undetermined" && !e.ContainsKey(ConferenceRoomService.SideAuditKey)));
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", false, "INC1", errorDetail: "stand-in", oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && (string?)e["result"] == "Undetermined"
+                && (string?)e[ConferenceRoomService.SideAuditKey] == ConferenceRoomService.OnPremisesSide
+                && (string?)e[ConferenceRoomService.AttemptedDirectoryObjectAuditKey] == Sent
+                && !e.ContainsKey(ValidatedMailbox.DirectoryAuditKey)));
+    }
+
+    [Fact]
+    public async Task ATypeRowRefusedBeforeAnyWrite_IsAuditedAsNothingSent_OnOneRow()
+    {
+        const string Refusal = "On-prem AD credential is not configured for Conference Rooms. Nothing was written.";
+        var f = CreateFixture();
+        f.Rooms.Result = email => new RoomOperationResult
+        {
+            Email = email,
+            Success = false,
+            Message = Refusal,
+            RefusedBeforeWrite = ConferenceRoomService.OnPremPreflightRefusalStep,
+        };
+
+        var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
+
+        Assert.Equal(BulkJobRowStatus.Failed, outcome.Status);
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", false, "INC1", errorDetail: Refusal, oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null
+                && (string?)e["refusedAt"] == ConferenceRoomService.OnPremPreflightRefusalStep && Equals(e["mutationAttempted"], false)));
+    }
+
+    [Fact]
     public async Task ATypeRowWhoseTypeDoesNotParse_IsRefused_SayingNothingWasWritten()
     {
         // aud-a2y (3). Refused before the service is called, so its message - on the row and in its audit - ends "Nothing
