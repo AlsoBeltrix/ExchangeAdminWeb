@@ -2370,7 +2370,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
                 step = "reading the AD object";
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
-                var objectError = ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out var roomDn);
+                var objectError = FindDirectoryObject(ps, objectGuid, roomEmail, credential, out var roomDn, out var foundThroughCatalog);
                 // Before any write, so the refusal says nothing was written: ConfirmDirectoryObject leaves that to its
                 // caller (aud-a2r), its callers on the write paths coming after Set-Place - and leaves the log line to
                 // it as well (aud-a2u).
@@ -2387,6 +2387,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // fallback is explicit, and logged; there is nothing further to prove.
                 if (domain is null)
                 {
+                    // An object the default domain did not answer for was not read on the default route: nothing
+                    // proved that route for it, and with no domain named there is no controller to locate.
+                    if (foundThroughCatalog)
+                    {
+                        var refusal = $"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} was found through the forest's global catalog with no distinguished name naming its domain ({roomDn ?? "none"}), so no domain controller can be located to write it through.";
+                        _logger.LogWarning("Set-ADUser preflight for {Room} refused the row; nothing was written: {Refusal}", roomEmail, refusal);
+                        return ($"{refusal} Nothing was written.", null);
+                    }
+
                     _logger.LogWarning("Set-ADUser preflight for {Room}: the AD object {Object} was read with no distinguished name naming its domain ({Dn}), so {What} {Go} to the default domain controller, the route that read took", roomEmail, objectGuid, roomDn ?? "none", words.Mid, words.Go);
                     return (null, null);
                 }
@@ -2726,7 +2735,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // group - each read here exactly as the add will read them, without writing.
                 step = "reading the room's AD object";
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
-                var roomError = ConfirmDirectoryObject(ps, roomGuid, roomEmail, credential, out var roomDn);
+                var roomError = FindDirectoryObject(ps, roomGuid, roomEmail, credential, out var roomDn, out _);
                 // Before any write: the refusal says so, as the resolver's and the membership read's below do (aud-a2r),
                 // and is logged, as theirs are (aud-a2t, aud-a2u).
                 if (roomError != null)
@@ -2840,7 +2849,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // BOTH objects by immutable GUID, fail-closed, before any write - so the wrong
                 // member is never added to the wrong group. The room's is the validated one.
                 step = "reading the room's AD object";
-                var roomError = ConfirmDirectoryObject(ps, roomGuid, roomEmail, credential, out var roomDn);
+                var roomError = FindDirectoryObject(ps, roomGuid, roomEmail, credential, out var roomDn, out _);
                 // After Set-Place and the timezone, inside the row's partial: the refusal is returned as it is, with no
                 // "Nothing was written." (aud-a2r), and logged as the resolver's below (aud-a2t, aud-a2u).
                 if (roomError != null)
@@ -3030,6 +3039,52 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         distinguishedName = found[0].Properties["DistinguishedName"]?.Value?.ToString();
         return null;
+    }
+
+    // The validated room's AD object, found in whichever domain of the forest it lives in: no domain is the room's by
+    // assumption (Architectural Invariant 7). It is read by its objectGUID with no server first - the module's default
+    // domain, which answers for an object of its own, and for no other: a read with no server never leaves that domain,
+    // so a room account in another domain used to be refused here as not found. When that read fails, the object is
+    // read by the same objectGUID through the forest's global catalog, which holds every domain's objects and is
+    // discovered from the forest itself, never named or configured; an objectGUID names one object forest-wide, so the
+    // catalog can answer with that object or with none. Its distinguished name there names the domain it lives in,
+    // which is where an attribute write is then routed and the object read again (PreflightDirectoryWriteAsync).
+    // Returns ConfirmDirectoryObject's refusal for an object that answered wrongly, or null with the distinguished name
+    // and whether the catalog found it. Throws, in both reads' words, when neither read finds it: the caller's catch
+    // names the step, as it does for the one read this replaces.
+    private static string? FindDirectoryObject(PowerShell ps, string objectGuid, string roomEmail, PSCredential credential, out string? distinguishedName, out bool throughCatalog)
+    {
+        throughCatalog = false;
+        string notHere;
+        try
+        {
+            return ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out distinguishedName);
+        }
+        catch (Exception ex)
+        {
+            // The read's command stays queued when it throws, and its record in the stream: neither is the next read's.
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            notHere = ex.Message;
+        }
+
+        var (catalog, catalogError) = ResolveForestGlobalCatalog(ps, credential);
+        ps.Streams.Error.Clear();
+        if (catalog is null)
+            throw new InvalidOperationException($"{Sentence(notHere)} It could not be looked for in the forest's other domains: the forest's global catalog could not be resolved ({catalogError}).");
+
+        try
+        {
+            var error = ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out distinguishedName, catalog);
+            throughCatalog = error is null;
+            return error;
+        }
+        catch (Exception ex)
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            throw new InvalidOperationException($"{Sentence(notHere)} Looked for in the forest's other domains through the global catalog {catalog}, it could not be read there either: {Sentence(ex.Message)}", ex);
+        }
     }
 
     // aud-a2q. The validated object read by its objectGUID through server - the route the City/State/Country write and

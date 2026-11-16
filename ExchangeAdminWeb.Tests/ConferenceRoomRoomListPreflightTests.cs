@@ -218,6 +218,33 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     }
 
     [Fact]
+    public async Task ARoomAccountInAnotherDomainOfTheForest_IsAddedToItsSyncedList_ByTheNameTheForestsCatalogGaveForIt()
+    {
+        // The room's account lives in the forest's other domain. The default domain does not answer for it, so the
+        // preflight and the add both find it through the forest's own catalog, by its objectGUID, and the member written
+        // is its distinguished name there. It used to be refused at that first read, as not found.
+        const string OtherDomainRoom = "5a5a5a5a-0000-4000-8000-000000000002";
+        const string OtherDomainRoomDn = "CN=Room 2,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn;
+        _h.DirectoryObjects[OtherDomainRoom] = new Hashtable
+        {
+            ["ObjectGUID"] = Guid.Parse(OtherDomainRoom),
+            ["DistinguishedName"] = OtherDomainRoomDn,
+        };
+        _h.ListSyncState[List] = true;
+        _h.Failures["Add-DistributionGroupMember"] = OnPremMastered;
+
+        var result = await Apply(new Service(_h), Room(OtherDomainRoom));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(OtherDomainRoom, result.WrittenDirectoryObject);
+        Assert.Equal(OtherDomainRoomDn, ExchangeWriteHarness.AddedMember(Assert.Single(_h.CallsTo("Set-ADGroup"))));
+        var reads = _h.CallsTo("Get-ADUser");
+        Assert.All(reads, c => Assert.Equal(OtherDomainRoom, ExchangeWriteHarness.Bound(c, "Identity")));
+        Assert.Contains(reads, c => ExchangeWriteHarness.GlobalCatalogEndpoint.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.DoesNotContain(reads, c => ExchangeWriteHarness.Bound(c, "Filter") is not null);
+    }
+
+    [Fact]
     public async Task ACloudOnlyRoom_ForACloudRoomList_IsStillWritten()
     {
         // The refusal belongs to the synced list, not to the cloud-only room: on a list Exchange

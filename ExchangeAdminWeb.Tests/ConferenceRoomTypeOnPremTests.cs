@@ -90,6 +90,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     private int IndexOf(string command) => AllCalls.FindIndex(c => (string)c["__Command"]! == command);
 
+    /// <summary>Each time the DC locator was asked, in order.</summary>
+    private List<Hashtable> Locates => _h.CallsTo("Get-ADDomainController").ToList();
+
     private static Hashtable Replace(Hashtable setAdUser) => Assert.IsType<Hashtable>(ExchangeWriteHarness.Bound(setAdUser, "Replace"));
 
     // ---- rule 1: a synced room's tag is written on-premises, bound by objectGUID, and read back ----
@@ -806,6 +809,65 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Contains($"reading {Tag} back from {RoomController} failed: ", result.Message, StringComparison.Ordinal);
         Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(AllCalls, c => RoomDomain.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
+    // ---- a room account in another domain of the forest is found through the forest's catalog, and written in its own domain ----
+
+    private const string OtherDomain = "fabrikam.test";
+    private static readonly string OtherDomainController = ExchangeWriteHarness.DomainController(OtherDomain);
+
+    private void TheRoomAccountLivesInTheForestsOtherDomain() =>
+        RoomObject["DistinguishedName"] = "CN=Room 1,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn;
+
+    [Fact]
+    public async Task ARoomAccountInAnotherDomainOfTheForest_IsFoundThroughTheForestsCatalog_AndWrittenThroughAControllerOfItsOwnDomain()
+    {
+        TheRoomAccountLivesInTheForestsOtherDomain();
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {OtherDomainController}, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        var reads = _h.CallsTo("Get-ADUser");
+        Assert.All(reads, c => Assert.Equal(CheckedObject, ExchangeWriteHarness.Bound(c, "Identity")));
+        // The default domain is asked first and does not hold it; the forest's own catalog finds it; from then on one
+        // controller of the domain its distinguished name names is asked, and written.
+        Assert.Null(ExchangeWriteHarness.Bound(reads[0], "Server"));
+        Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(reads[1], "Server"));
+        Assert.All(reads.Skip(2), c => Assert.Equal(OtherDomainController, ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.Equal(OtherDomain, ExchangeWriteHarness.Bound(Assert.Single(Locates), "DomainName"));
+        Assert.Equal(OtherDomainController, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Server"));
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+        Assert.True(IndexOf("Get-ADForest") < IndexOf("Set-CalendarProcessing"), "the object is found before the first write");
+    }
+
+    [Theory]
+    [InlineData("no domain of the forest holds it")]
+    [InlineData("the forest reports no catalog")]
+    public async Task ARoomAccountTheForestCannotBeAskedFor_OrDoesNotHold_IsRefused_BeforeAnyWrite_InBothReadsWords(string why)
+    {
+        if (why == "the forest reports no catalog")
+        {
+            TheRoomAccountLivesInTheForestsOtherDomain();
+            _h.GlobalCatalogs.Clear();
+        }
+        else
+        {
+            _h.DirectoryObjects.Remove(CheckedObject);
+        }
+
+        var result = await Apply(new Service(_h), Synced());
+
+        AssertRefusedBeforeAnyWrite(result);
+        var notHere = $"Cannot find an object with identity: '{CheckedObject}'.";
+        Assert.Equal(
+            $"The room type could not be validated before writing on the AD object {CheckedObject}: reading the AD object failed: {notHere} "
+            + (why == "the forest reports no catalog"
+                ? "It could not be looked for in the forest's other domains: the forest's global catalog could not be resolved (the forest reported no global catalog)."
+                : $"Looked for in the forest's other domains through the global catalog {ExchangeWriteHarness.GlobalCatalogEndpoint}, it could not be read there either: {notHere}")
+            + " Nothing was written.",
+            result.Message);
+        Assert.Empty(Locates);
     }
 
     // ---- rule 3: what is knowable beforehand refuses before the first write ----

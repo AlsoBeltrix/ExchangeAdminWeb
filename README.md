@@ -688,7 +688,9 @@ Room mailbox metadata configuration and booking policy management.
     on-premises and no AD credential is needed.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
-    was bound to by objectGUID, never on the address as typed. One writable domain controller of the object's own domain
+    was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it
+    lives in: the module's default domain is asked first and, when it does not hold the object, the forest's global
+    catalog (discovered from the forest itself) is asked for the same objectGUID. One writable domain controller of the object's own domain
     is located when the apply starts (by the DC locator, never named or configured); the check before the write, the
     write and the read-back all go to that one controller, and the result names it. If none can be located, or it does
     not answer for the object, the apply is refused with "Nothing was written."; if it stops answering after the write,
