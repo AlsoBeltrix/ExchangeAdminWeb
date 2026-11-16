@@ -439,6 +439,7 @@
                 }
             }
             var step = PermissionChangeFailure.BeforeTheWrite;
+            PermissionResult? written = null; // the write's own result once it has returned: a throw after that leaves it standing, and the catch below says it
             string Refused(string refusal) => SelfGrantRefusalRecord.Banner(refusal,
                 () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                     isSet ? access.ToString() : null, false, ticket, errorDetail: refusal,
@@ -507,6 +508,7 @@
                     level = null;
                 }
                 step = PermissionChangeFailure.AfterTheWrite;
+                written = opResult;
                 var ipAddress = clientIpAddress;
 
                 // Serviced note in `extra`, not errorDetail: this is the SUCCESS path and the error
@@ -586,7 +588,7 @@
             catch (Exception ex)
             {
                 step = PermissionChangeFailure.StageOf(step, ex);
-                var failure = PermissionChangeFailure.Banner(step, ex);
+                var failure = PermissionChangeFailure.Banner(step, ex, written); // a write that returned refused or failed is said in its own words, never as written
                 Logger.LogWarning(ex, "The permission change on {Target} failed at {Step}", target, step); // aud-a71: recorded as ExecuteOnPrem's catch records - a write that threw may have applied, so its row is filed Undetermined, a throw before or after it Failed (aud-a73), and a write the service says was never sent Failed, nothing written (aud-a76)
                 var failed = SelfGrantRefusalRecord.Banner(failure,
                     () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
@@ -755,6 +757,7 @@
         // no await happens to sit between the last write and the read.
         PermissionResult? outcome = null; Dictionary<string, object?>? onPremExtra = null; // aud-a70 (4): what the write is bound to and the servicer note, for the catch's row as for the success row
         var step = PermissionChangeFailure.BeforeTheWrite; // aud-a59: the stage a throw in the try below came from
+        PermissionResult? written = null; // the write's own result once it has returned, as SubmitSingle keeps it for its catch
         try
         {
             var authCheck = await AuthorizationService.AuthorizeAsync(
@@ -802,6 +805,7 @@
             else
                 opResult = await CalendarService.RemoveCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, onPremActivity.CancellationToken);
             step = PermissionChangeFailure.AfterTheWrite;
+            written = opResult;
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,
@@ -854,7 +858,7 @@
         catch (Exception ex)
         {
             step = PermissionChangeFailure.StageOf(step, ex);
-            var failure = PermissionChangeFailure.Banner(step, ex);
+            var failure = PermissionChangeFailure.Banner(step, ex, written);
             Logger.LogWarning(ex, "The on-premises permission change on {Target} failed at {Step}", target, step); // aud-a76: a write the service says was never sent is the connection's failure - Failed, nothing written
             result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(failure, () => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,

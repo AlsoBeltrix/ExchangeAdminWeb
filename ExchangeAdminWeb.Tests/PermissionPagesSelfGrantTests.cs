@@ -692,6 +692,62 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     }
 
     [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task AThrowAfterAWriteThatExchangeRefused_LeavesTheRefusalInItsOwnWords_AndNeverSaysTheChangeWasWritten(string page)
+    {
+        // The write returned Exchange's refusal, and then the activity's completion threw. The banner and the catch's row
+        // said "The change was written, but a step after the write failed": a refused change read as one that was made.
+        const string refusal = "Access is denied for the stand-in.";
+        _h.Failures[page == MailboxPage ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
+        var progress = Substitute.For<IActivityProgress>();
+        var activity = Substitute.For<IActivityHandle>();
+        progress.Begin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ActivitySize>()).Returns(activity);
+        var failure = new InvalidOperationException("the progress panel is gone");
+        activity.When(handle => handle.Complete(false, Arg.Is<string?>(said => said != null && !said.Contains("A later step", StringComparison.Ordinal))))
+            .Do(_ => throw failure);
+
+        var (result, warnings) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, progress: progress);
+
+        Assert.False(result.Success);
+        Assert.DoesNotContain("The change was written", result.Message, StringComparison.Ordinal);
+        Assert.Contains(refusal.TrimEnd('.'), result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(". A later step also failed: the progress panel is gone.", result.Message, StringComparison.Ordinal);
+        activity.Received(1).Complete(false, result.Message);
+        Assert.Same(failure, Assert.Single(warnings).Exception);
+        Assert.Single(_h.Writes);
+
+        // Two Failed rows under the change's action: the write's own, in Exchange's words, and the later step's, which
+        // says them again - neither says anything was written.
+        var rows = _h.AuditRows();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal("Failed", Text(row, "result")));
+        Assert.Single(rows.Select(row => Text(row, "action")).Distinct());
+        Assert.All(rows, row => Assert.DoesNotContain("The change was written", Text(row, "error"), StringComparison.Ordinal));
+        Assert.Equal(result.Message, Text(rows[1], "error"));
+        Assert.Equal(result.Message, $"{Text(rows[0], "error").TrimEnd('.')}. A later step also failed: the progress panel is gone.");
+    }
+
+    [Theory]
+    [InlineData("MailboxPermissions.razor")]
+    [InlineData("CalendarPermissions.razor")]
+    public void BothHandlersOfASingleChange_HandTheirCatchTheWritesOwnResult_SoAThrowAfterItSaysThatResult(string page)
+    {
+        // SubmitSingle and ExecuteOnPrem keep the result from the moment the write returns and give it to the banner of
+        // a later throw: neither says a change that was refused or failed as written.
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ExchangeAdminWeb.slnx")))
+            directory = directory.Parent;
+        var source = File.ReadAllText(Path.Combine(directory!.FullName, "Components", "Pages", page));
+
+        static int Count(string text, string part) => text.Split(part).Length - 1;
+        Assert.Equal(2, Count(source, "PermissionResult? written = null;"));
+        Assert.Equal(2, Count(source, "step = PermissionChangeFailure.AfterTheWrite;"));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source, @"step = PermissionChangeFailure\.AfterTheWrite;\s+written = opResult;").Count);
+        Assert.Equal(2, Count(source, "PermissionChangeFailure.Banner(step, ex, written)"));
+        Assert.Equal(0, Count(source, "PermissionChangeFailure.Banner(step, ex)"));
+    }
+
+    [Theory]
     [MemberData(nameof(PagesAndNotifications))]
     public async Task AnOnPremChange_WhenANotificationThrows_StandsAsWritten(string page, string which)
     {

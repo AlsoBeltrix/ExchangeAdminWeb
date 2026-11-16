@@ -1351,8 +1351,14 @@ public class MailboxPermissionService : ExchangeServiceBase
             string Unrecorded(Func<JsonlWriteOutcome> write) => SelfGrantRefusalRecord.NotRecordedSuffix(write, _logger, row.Target, BulkRowRecord);
 
             // Where the row is, as the single change names it, so a throw is read as the single change reads one: before
-            // the write nothing was written; once the write was sent its outcome is unknown.
+            // the write nothing was written; during it - sent, and not returned - its outcome is unknown.
             var step = PermissionChangeFailure.BeforeTheWrite;
+
+            // The row's result once its write has returned, the rights it asked for and whether its own records were
+            // written: a throw after that changes none of them, and the catch below says the row from them.
+            PermissionResult? written = null;
+            var writtenRights = "Mailbox";
+            var recorded = false;
             try
             {
                 // aud-a59. A row that names no target is an invalid row too, refused first: it went on to the protected-target
@@ -1498,7 +1504,6 @@ public class MailboxPermissionService : ExchangeServiceBase
                 }
 
                 PermissionResult result;
-                bool recorded;
                 if (route.OnPrem)
                 {
                     // A mailbox that lives on-premises: the single on-premises change's own write, with what its Send As
@@ -1510,7 +1515,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     result = isAdd
                         ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap)
                         : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline);
-                    step = PermissionChangeFailure.AfterTheWrite;
+                    (written, writtenRights, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
                 }
@@ -1527,7 +1532,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     result = isAdd
                         ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem)
                         : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem);
-                    step = PermissionChangeFailure.AfterTheWrite;
+                    (written, writtenRights, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
 
                     // Per row, because servicing is decided per row: a batch can mix serviced and
                     // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -1557,9 +1562,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // mails are owed all the same, and are sent after the loop with the digest.
                 halfApplied.Add((result, row.Target, row.User));
 
+                // The row is counted once its entry is in the report, so a throw while the entry is made leaves it
+                // uncounted for the catch below, which counts it then.
                 if (result.Success)
                 {
-                    successCount++;
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
@@ -1569,10 +1575,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                         Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded,
                         AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                     });
+                    successCount++;
                 }
                 else
                 {
-                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
@@ -1586,25 +1592,34 @@ public class MailboxPermissionService : ExchangeServiceBase
                             ? string.Join("; ", sides.Select(side => (side with { Reason = null, Note = null }).Describe(isAdd)))
                             : null,
                     });
+                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                 }
             }
             catch (Exception ex)
             {
-                var (said, filedAs, sent) = PermissionChangeFailure.BulkRowThrow(step, ex);
+                // Once the write has returned, its result is the row's: a throw after it changes nothing of what the row
+                // says about the write - a row that was written stays a success, one that was refused or failed stays that,
+                // and the entry adds the step that failed after it. Only a throw during the write leaves a row unconfirmed.
+                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex, written);
                 var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                     currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_Error",
                     row.Target, row.User, "Mailbox", false, ticketNumber,
-                    errorDetail: said, filedAs: filedAs));
-                errors.Add($"{row.Target}/{row.User}: {said}{unrecorded}");
+                    errorDetail: thrown.Said, filedAs: thrown.FiledAs));
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,
                     User = row.User,
-                    Permission = "Mailbox",
-                    Status = "ERROR",
-                    Message = said + unrecorded,
-                    Unconfirmed = sent,
+                    Permission = written is null ? "Mailbox" : writtenRights,
+                    Status = thrown.Status,
+                    Message = thrown.Said + unrecorded,
+                    Unconfirmed = thrown.Unconfirmed,
+                    // A row that was written, with neither its own record nor this one in the audit log.
+                    AuditRowNotWritten = written is { Success: true } && !recorded && unrecorded.Length > 0,
                 });
+                if (written is { Success: true })
+                    successCount++;
+                else
+                    errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
             }
         }
 
