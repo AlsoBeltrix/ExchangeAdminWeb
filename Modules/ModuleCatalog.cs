@@ -368,7 +368,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -476,7 +476,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -667,7 +667,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -804,7 +804,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
