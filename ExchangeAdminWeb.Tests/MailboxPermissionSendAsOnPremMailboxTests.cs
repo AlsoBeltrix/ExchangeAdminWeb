@@ -2015,7 +2015,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(grantee.NotInExchangeOnline);
         Assert.Equal(account.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
         Assert.Equal(recipientGuid, grantee.ExchangeRecipient);
-        Assert.Equal([account.Sid], _h.GraphSidSearches);
+        Assert.Equal([account.Sid!], _h.GraphSidSearches);
         await resolver.Received(1).ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject);
     }
 
@@ -2041,7 +2041,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
 
         Assert.True(grantee.NotInExchangeOnline);
-        Assert.Equal([account.Sid], _h.GraphSidSearches);
+        Assert.Equal([account.Sid!], _h.GraphSidSearches);
         await resolver.DidNotReceiveWithAnyArgs().ResolveRecipientByDirectoryObjectIdAsync(default!);
     }
 
