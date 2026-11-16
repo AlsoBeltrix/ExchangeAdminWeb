@@ -1939,6 +1939,28 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(_h.Writes);
     }
 
+    [Fact]
+    public async Task ThePage_HandsItsCsvRunItsOwnReAuthorization_WhichASyncedSendAsRowAsksBeforeEachSide()
+    {
+        var validator = HybridValidator();
+        _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
+        _h.Calls.Clear();
+
+        // The operator may use the module as the run starts and as the row's Exchange Online side is written, and no
+        // longer when its on-premises side is about to be: the page's own re-check, run through its compiled code.
+        var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, new Service(_h), validator, Mail(), grant: true,
+            (policy, before) => policy != "MailboxPermissions" || before < 2,
+            $"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n");
+
+        var entry = Assert.Single(run.Bulk!.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization was refused before the on-premises write "
+            + $"({SelfGrantRefusalRecord.ReauthorizationDenied.TrimEnd('.')}). Nothing was written on-premises.", entry.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(["MailboxPermissions", "MailboxPermissions", "MailboxPermissions"], run.PoliciesAsked);
+    }
+
     // ---- the page hands the service what the on-premises half needs ------------------------------------------------
 
     [Fact]

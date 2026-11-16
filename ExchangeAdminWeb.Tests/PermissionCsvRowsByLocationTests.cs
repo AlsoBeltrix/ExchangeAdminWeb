@@ -485,63 +485,17 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     // ---- the pages' own CSV handler, run through its compiled code --------------------------------------------------------
 
-    private const System.Reflection.BindingFlags PageMembers = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
-
     /// <summary>
-    /// The page's <c>ProcessBulk</c> over <paramref name="csv"/>, its injected services set by reflection: the real
-    /// validator and audit, this file's services over the stand-in cmdlets, the substitute mail service, and an
-    /// authorization service that answers each policy as <paramref name="holds"/> says and keeps what it was asked.
+    /// The page's <c>ProcessBulk</c> over <paramref name="csv"/>, run through its compiled code (<see cref="PermissionPagesCsvRunner"/>)
+    /// with this file's services over the stand-in cmdlets and an authorization service that answers each policy as
+    /// <paramref name="holds"/> says.
     /// </summary>
-    private async Task<(BulkOperationResult? Bulk, PermissionResult? Banner, List<string> PoliciesAsked)> ProcessBulkOnThePage(bool mailbox, bool grant,
+    private async Task<(BulkOperationResult? Bulk, PermissionResult? Banner, IReadOnlyList<string> PoliciesAsked)> ProcessBulkOnThePage(bool mailbox, bool grant,
         Func<string, bool> holds, string csv)
     {
-        var asked = new List<string>();
-        var auth = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
-        auth.GetAuthenticationStateAsync().Returns(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(_h.Operator));
-        var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
-        authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(call =>
-            {
-                var policy = call.ArgAt<string>(2);
-                lock (asked)
-                    asked.Add(policy);
-                return holds(policy)
-                    ? Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()
-                    : Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed();
-            });
-        var file = Substitute.For<Microsoft.AspNetCore.Components.Forms.IBrowserFile>();
-        file.Name.Returns("rows.csv");
-        file.OpenReadStream(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream(Encoding.UTF8.GetBytes(csv)));
-
-        Microsoft.AspNetCore.Components.ComponentBase page = mailbox
-            ? new ExchangeAdminWeb.Components.Pages.MailboxPermissions()
-            : new ExchangeAdminWeb.Components.Pages.CalendarPermissions();
-        void Set(string property, object? value) => page.GetType().GetProperty(property, PageMembers)!.SetValue(page, value);
-        void SetField(string field, object? value) => page.GetType().GetField(field, PageMembers)!.SetValue(page, value);
-
-        Set("AuthStateProvider", auth);
-        Set("AuthorizationService", authorization);
-        Set("Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
-        Set("Validator", _validator);
-        Set("Audit", _h.Audit);
-        Set("Email", _email);
-        Set("ClientInfo", new ClientInfoService());
-        Set("Logger", mailbox
-            ? NullLogger<ExchangeAdminWeb.Components.Pages.MailboxPermissions>.Instance
-            : NullLogger<ExchangeAdminWeb.Components.Pages.CalendarPermissions>.Instance);
-        Set("Progress", new ExchangeAdminWeb.Services.Progress.ActivityProgressService());
-        Set(mailbox ? "MailboxService" : "CalendarService", mailbox ? new MailboxService(_h, _rig) : new CalendarService(_h, _rig));
-        SetField("currentUser", ExchangeWriteHarness.OperatorLogonName);
-        SetField("clientIpAddress", Ip);
-        SetField(mailbox ? "bulkIsAdd" : "bulkIsSet", grant);
-        SetField("bulkTicketNumber", Ticket);
-        SetField("csvFile", file);
-
-        await (Task)page.GetType().GetMethod("ProcessBulk", PageMembers)!.Invoke(page, null)!;
-
-        Assert.False((bool)page.GetType().GetField("isLoading", PageMembers)!.GetValue(page)!);
-        return ((BulkOperationResult?)page.GetType().GetField("bulkResult", PageMembers)!.GetValue(page),
-            (PermissionResult?)page.GetType().GetField("result", PageMembers)!.GetValue(page), asked);
+        var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, mailbox ? new MailboxService(_h, _rig) : new CalendarService(_h, _rig), _validator, _email,
+            grant, (policy, _) => holds(policy), csv, Ip, Ticket);
+        return (run.Bulk, run.Banner, run.PoliciesAsked);
     }
 
     private static string Csv(bool mailbox, params string[] targets) =>
@@ -584,6 +538,62 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         _email.ClearReceivedCalls();
         await ProcessBulkOnThePage(mailbox, grant: true, _ => true, Csv(mailbox, OtherCloudBox));
         await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "1 rows", true, Ticket, null);
+    }
+
+    // ---- the page asks its own on-premises policy for each on-premises row, and hands the run the means to ask it --------
+
+    private static string ModulePolicy(bool mailbox) => mailbox ? "MailboxPermissions" : "CalendarPermissions";
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ThePage_AsksItsOwnOnPremisesPolicy_OncePerOnPremisesRow_AndARowWithoutItIsRefused_WhileTheOthersRun(bool mailbox, bool grant)
+    {
+        var onPremPolicy = ModulePolicy(mailbox) + "OnPrem";
+
+        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, policy => policy != onPremPolicy,
+            Csv(mailbox, OnPremBox, CloudBox, OtherOnPremBox, OtherCloudBox));
+
+        Assert.Null(banner);
+        Assert.Equal(["FAILED", "SUCCESS", "FAILED", "SUCCESS"], bulk!.Entries.Select(entry => entry.Status));
+        Assert.Equal(ExchangeServiceBase.OnPremEscalation(OnPremBox), bulk.Entries[0].Message);
+        Assert.Equal(ExchangeServiceBase.OnPremEscalation(OtherOnPremBox), bulk.Entries[2].Message);
+        Assert.Empty(OnPremWrites());
+        Assert.Equal(2, _h.CallsTo(Write(mailbox, grant)).Count);
+
+        // The run's own re-authorization, then this module's on-premises policy once for each on-premises row - asked by
+        // the page of its own authorization service - and never the other module's, nor for a cloud row.
+        Assert.Equal([ModulePolicy(mailbox), onPremPolicy, onPremPolicy], asked);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ThePage_WritesAnOnPremisesRow_ForAnOperatorWhoHoldsItsOnPremisesPolicy_AndAsksNothingOfItForACloudRow(bool mailbox, bool grant)
+    {
+        var (bulk, _, asked) = await ProcessBulkOnThePage(mailbox, grant, _ => true, Csv(mailbox, CloudBox, OnPremBox));
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk!.Entries.Select(entry => entry.Status));
+        Assert.Single(OnPremWrites());
+        Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
+        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox) + "OnPrem"], asked);
+
+        _h.Calls.Clear();
+        var (cloudOnly, _, askedForCloud) = await ProcessBulkOnThePage(mailbox, grant, _ => true, Csv(mailbox, OtherCloudBox));
+        Assert.Equal("SUCCESS", Assert.Single(cloudOnly!.Entries).Status);
+        Assert.Equal([ModulePolicy(mailbox)], askedForCloud);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePage_RefusesTheWholeRun_BeforeTheFileIsRead_WhenTheOperatorMayNoLongerUseTheModule(bool mailbox)
+    {
+        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant: true, _ => false, Csv(mailbox, CloudBox, OnPremBox));
+
+        Assert.Null(bulk);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, banner!.Message);
+        Assert.Equal([ModulePolicy(mailbox)], asked);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _rig.Connects);
     }
 
     // ---- the pages hand the run what an on-premises row needs, and say the single change's words -----------------------

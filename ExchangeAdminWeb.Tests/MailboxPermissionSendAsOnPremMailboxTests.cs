@@ -1990,6 +1990,27 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal("Failed", row.GetProperty("result").GetString());
     }
 
+    [Fact]
+    public async Task ThePage_HandsItsCsvRunTheReCheckOfBothPermissions_WhichASyncedOnPremisesSendAsRowAsksBeforeItsExchangeOnlineSide()
+    {
+        var (validator, _, onPremEntry) = await CsvWorld();
+
+        // The operator holds the on-premises permission when the row is routed, and no longer when its Exchange Online
+        // side is about to be written: the page's own re-check of both permissions, run through its compiled code.
+        var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, new Service(_h), validator, Mail(), grant: true,
+            (policy, before) => policy != "MailboxPermissionsOnPrem" || before < 1,
+            $"Target,User,FullAccess,SendAs,AutoMapping\n{OnPremBox},{SyncedGrantee},False,True,False\n");
+
+        var entry = Assert.Single(run.Bulk!.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains("Send As was granted on-premises but NOT in Exchange Online: authorization was refused before the Exchange Online write "
+            + $"({SelfGrantRefusalRecord.OnPremNotAuthorized.TrimEnd('.')}). Nothing was written in Exchange Online.", entry.Message, StringComparison.Ordinal);
+        Assert.True(_h.SendAsEntries.ContainsKey(onPremEntry));
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(["MailboxPermissions", "MailboxPermissionsOnPrem", "MailboxPermissions", "MailboxPermissionsOnPrem"], run.PoliciesAsked);
+    }
+
     // ---- the page hands the service what the Exchange Online half needs --------------------------------------------------
 
     [Fact]
