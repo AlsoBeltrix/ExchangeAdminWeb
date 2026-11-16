@@ -613,6 +613,25 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOnPremisesReadBeforeTheGrant_ThatFailsBecauseTheSessionIsGone_SendsNoGrantOnPremises_AndFailsTheRight_NotUnknown()
+    {
+        _h.OnPremTransportFailures["Get-ADPermission"] = "Processing data from the stand-in server failed.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: the on-premises session failed while the account's Send As entries were read, "
+            + "so the grant was not sent: Processing data from the stand-in server failed. Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        var onPrem = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal("Failed", onPrem.GetProperty("result").GetString());
+        Assert.False(onPrem.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
     public async Task ARevoke_WhoseOnPremisesEntriesCannotBeRead_FailsTheRight_AndRemovesNothingOnPremises()
     {
         _h.SendAsEntries[ExoEntry] = true;

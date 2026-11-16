@@ -1038,7 +1038,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [Fact]
     public async Task AnOnPremisesReadBeforeTheGrantThatFails_SettlesNothing_AndTheGrantIsWrittenAndReadBack_AsBefore()
     {
-        _h.OnPremTransportFailures["Get-ADPermission"] = "The stand-in read was interrupted.";
+        // On-premises Exchange's own refusal of the read: the session is sound, so the grant is still sent.
+        _h.Failures["Get-ADPermission"] = "The stand-in could not read the entries.";
         var service = new Service(_h);
 
         var result = await Change(service, grant: true, Synced(), Bound());
@@ -1046,6 +1047,25 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Single(_h.CallsTo("Add-ADPermission"));
         Assert.NotEqual(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
         Assert.NotEqual(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesReadBeforeTheGrant_ThatFailsBecauseTheSessionIsGone_SendsNoGrant_AndTheSideIsNotWritten_NeverUnknown()
+    {
+        _h.OnPremTransportFailures["Get-ADPermission"] = "Processing data from the stand-in server failed.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Empty(_h.CallsTo(Write(grant: true, cloud: true)));
+        Assert.Empty(_h.SendAsEntries);
+        var side = Side(result, SendAsSide.OnPremises);
+        Assert.Equal(SendAsSideState.NotAttempted, side.State);
+        Assert.Equal("the on-premises session failed while the account's Send As entries were read, so the grant was not sent: Processing data from the stand-in server failed", side.Reason);
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains("so the grant was not sent: Processing data from the stand-in server failed. Nothing was written in Exchange Online", result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
     }
 
     [Fact]

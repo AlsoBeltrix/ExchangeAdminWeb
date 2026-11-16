@@ -262,7 +262,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
   the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
-  read fails, the grant is written and read back as usual. On-premises, both reads count only entries that apply
+  read fails, the grant is written and read back as usual - unless it failed because the on-premises session
+  itself is gone: then the grant is not sent, and that side is "NOT attempted", nothing written, rather than a write
+  whose outcome is unknown. On-premises, both reads count only entries that apply
   to the account itself: one that applies only to the objects below it (`InheritanceType` `Descendents` or
   `Children`) lets nobody send as the mailbox, so it is neither "already in place" nor a confirmation.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has

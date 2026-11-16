@@ -1042,12 +1042,20 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         // Read first, as the removal does: an entry of the grantee's own that is already in place is nothing to grant,
         // and is said as that - a run after a half-applied change did not grant it again. A read that cannot be made
-        // here settles nothing: the write is sent all the same, and its own read-back decides.
+        // here settles nothing: the write is sent all the same, and its own read-back decides - unless the read failed
+        // because the session itself is gone. A write sent on a dead session reaches nothing and would be read as one
+        // whose outcome is unknown, so it is not sent: nothing was written, and the side says so.
+        var read = new ConnectionErrorTracker();
         try
         {
-            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
+            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid, read);
             if (before.Allows && !before.Denies)
                 return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged);
+        }
+        catch (Exception ex) when (SessionFailed(ex, read))
+        {
+            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted,
+                $"the on-premises session failed while the account's Send As entries were read, so the grant was not sent: {Reason(ex)}");
         }
         catch (Exception)
         {
@@ -1109,6 +1117,33 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
     }
 
+    /// <summary>
+    /// Whether a read's failure is its session's - a dead or broken connection, or a remoting transport failure, as
+    /// <see cref="ExchangeServiceBase.OutcomeUnknown"/> reads one for a write - and not on-premises Exchange's own answer.
+    /// </summary>
+    /// <remarks>
+    /// A read stops on its first error, so the session's failure arrives as the error record the stop carries, not on
+    /// the error stream a write's is read from: each exception in the chain is looked at, and the record it carries.
+    /// </remarks>
+    private static bool SessionFailed(Exception ex, ConnectionErrorTracker read)
+    {
+        if (read.HasConnectionError)
+            return true;
+
+        for (var (at, depth) = ((Exception?)ex, 0); at is not null && depth < 16; at = at.InnerException, depth++)
+        {
+            if (IsConnectionError(at) || IsTransportFailure(at))
+                return true;
+            if (at is IContainsErrorRecord { ErrorRecord.Exception: { } carried } && !ReferenceEquals(carried, at)
+                && (IsConnectionError(carried) || IsTransportFailure(carried)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Sends one on-premises Send As write. Null when on-premises Exchange accepted it; otherwise what became of it.</summary>
     private static SendAsSide? SendOnPremSendAs(PowerShell ps, object? session, string script, string mailboxObjectGuid, string granteeObjectGuid)
     {
@@ -1147,12 +1182,14 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// What the on-premises account's entries for the grantee show of Send As: one read, its rows judged here because the
     /// endpoint runs no filter script.
     /// </summary>
-    private static SendAsReading ReadOnPremSendAs(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid)
+    /// <param name="read">What the read's invoke classified of its own failure, for a caller that asks whether the session failed.</param>
+    private static SendAsReading ReadOnPremSendAs(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid,
+        ConnectionErrorTracker? read = null)
     {
         AddOnPremSendAsCommand(ps, session, OnPremSendAsReadScript, mailboxObjectGuid, granteeObjectGuid, read: true);
         try
         {
-            return OnPremReading(Invoke(ps, new ConnectionErrorTracker()));
+            return OnPremReading(Invoke(ps, read ?? new ConnectionErrorTracker()));
         }
         catch
         {
