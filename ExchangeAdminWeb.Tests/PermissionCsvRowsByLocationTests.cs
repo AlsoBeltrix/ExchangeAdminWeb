@@ -821,6 +821,53 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(0, _rig.Connects);
     }
 
+    // ---- the bulk pane's note and README say what a run does, and where it differs from a single change ------------------
+
+    [Theory]
+    [InlineData("MailboxPermissions.razor")]
+    [InlineData("CalendarPermissions.razor")]
+    public void TheBulkPanesNote_SaysWhatARunDoes_WhereItDiffersFromASingleChange_AndKeepsToTheNoteLimits(string file)
+    {
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file));
+        const string open = "<p class=\"text-muted small\">";
+        var start = page.IndexOf(open, StringComparison.Ordinal) + open.Length;
+        var note = page[start..page.IndexOf("</p>", start, StringComparison.Ordinal)];
+
+        Assert.Equal("Each row is checked and written as a single change is, on the side its mailbox lives on. "
+            + "A row for an on-premises mailbox needs the on-premises permission and runs with no confirmation prompt; a refused or failed row does not stop the others. "
+            + "A run cannot be cancelled once started; README has the rest.", note);
+        Assert.True(note.Length < 350, "a pane note is under 350 characters");
+        Assert.Equal(3, note.Count(c => c == '.'));
+        // A run is not "the same single change": it asks no confirmation for an on-premises row and takes no cancel.
+        Assert.DoesNotContain("handled as the same single change would be", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void README_SaysWhereACsvRunDiffersFromASingleChange_AndWhatItsAdministratorEmailCarries()
+    {
+        var readme = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("README.md"));
+        var section = readme[readme.IndexOf("#### CSV rows for on-premises mailboxes", StringComparison.Ordinal)..];
+        section = section[..section.IndexOf("### Send As on a synced mailbox", StringComparison.Ordinal)];
+
+        foreach (var said in new[]
+        {
+            "- **No confirmation prompt** for a row whose mailbox is on-premises: uploading the file is the confirmation.",
+            "- **No cancel**: once started, a run goes through every row.",
+            "- **One email per person, after the run**",
+            "- **One administrator email for the whole run**",
+            "`BulkSetCalendar_InvalidAccessRight`",
+            "marked UNCONFIRMED",
+            $"at most {BulkOperationResult.AdminMailRowLimit} failed rows are listed and a reason is cut at {BulkOperationResult.AdminMailReasonLimit} characters",
+            "\"The audit row could not be written.\"",
+            "`MailboxIdentity`",
+        })
+        {
+            Assert.Contains(said, section, StringComparison.Ordinal);
+        }
+        Assert.All(Enum.GetNames<CalendarAccessRight>(), level => Assert.Contains($"`{level}`", section, StringComparison.Ordinal));
+        Assert.DoesNotContain("handles each row as the same single change would be", section, StringComparison.Ordinal);
+    }
+
     // ---- the pages hand the run what an on-premises row needs, and say the single change's words -----------------------
 
     [Theory]

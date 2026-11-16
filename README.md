@@ -179,8 +179,23 @@ When a target mailbox is detected as on-premises:
 
 #### CSV rows for on-premises mailboxes
 
-A CSV run of Mailbox Permissions or Calendar Permissions handles each row as the same single change would be:
+A CSV run of Mailbox Permissions or Calendar Permissions checks and writes each row as the same single change would
+be, on the side the row's mailbox lives on. It differs from a single change in four ways:
 
+- **No confirmation prompt** for a row whose mailbox is on-premises: uploading the file is the confirmation.
+- **No cancel**: once started, a run goes through every row. A single change can be cancelled up to its first write.
+- **One email per person, after the run**, not one per row, and none for a row that changed nothing (see User
+  Notifications).
+- **One administrator email for the whole run**, naming the rows that failed (below).
+
+What a run does, row by row:
+
+- **Invalid rows** are refused before anything is asked of Exchange for them: no target, no user, no right asked for
+  (Mailbox Permissions), or - Calendar Permissions - an `AccessRight` that is not one of the level names (`None`,
+  `Owner`, `PublishingEditor`, `Editor`, `PublishingAuthor`, `Author`, `NonEditingAuthor`, `Reviewer`,
+  `Contributor`, `AvailabilityOnly`, `LimitedDetails`, in any letter case). A number or a list is not a level: the
+  row is refused (`BulkSetCalendar_InvalidAccessRight`) and nothing is written. The row's record, its entry and the
+  emails name the level that was written.
 - **Location, per row**: after the row's protection and self-grant checks, the mailbox's location is read by the read a
   single change uses. A cloud mailbox is written in Exchange Online as before, and no on-premises session is opened
   for it. A location that cannot be read, or a mailbox neither side holds, refuses that row with nothing written; a
@@ -195,8 +210,18 @@ A CSV run of Mailbox Permissions or Calendar Permissions handles each row as the
 - **Results**: a refused or failed row never stops the run, and a run with one is never reported clean. The summary
   counts it, the row's entry and the downloaded report carry its reason, and a Send As row confirmed on one side only
   is a failed row naming the side written and the side missing, with the same follow-up emails as a single change.
+  A row that was written and whose audit record could not be written stays the row it was - a success stays a
+  success - and its entry ends "The audit row could not be written."; the run goes on.
+- **Administrator email**: one per run. With no failed row it reports success. Otherwise it reports the run as
+  failed and lists each failed row: its number in the file, target, user, right and reason, and for a Send As on a
+  synced mailbox what became of each side (for example "Exchange Online: granted and confirmed; on-premises:
+  FAILED"). A row whose outcome is unknown - its change was sent and the answer never came back - is listed first
+  and marked UNCONFIRMED, and the email's action then ends `_UNCONFIRMED`, as a single change's does. To keep it
+  one email for a file of any size, at most 25 failed rows are listed and a reason is cut at 600 characters; the
+  rest are counted, and the email points to the page's Download Full Report and the audit log, which have every row.
 - **Records**: a refused row is the row's own action (`BulkAdd_<rights>`, `BulkSetCalendar`, ...), Failed, with
-  `refusedAt` (`MailboxLocation` or `OnPremPermission`) and `mutationAttempted: false`. An on-premises Mailbox
+  `refusedAt` (`MailboxLocation` or `OnPremPermission`; `MailboxIdentity` for a row whose check validated no mailbox
+  to write to) and `mutationAttempted: false`. An on-premises Mailbox
   Permissions row has one row per right, `BulkAdd_OnPrem_FullAccess` / `BulkAdd_OnPrem_SendAs` (`BulkRemove_...` for a
   removal), and on a synced mailbox the Exchange Online side's own `BulkAdd_SendAs` / `BulkRemove_SendAs` row. An
   on-premises Calendar Permissions row is `BulkSetCalendar_OnPrem` / `BulkRemoveCalendar_OnPrem`.
@@ -1758,7 +1783,9 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
   the trustee gets one mail listing every mailbox or calendar the run changed for them, and each owner one mail listing
   every user whose access to their mailbox or calendar changed. A person with a single change gets the same mail a
   single change sends. A row Exchange answers as changing nothing (the right already in place, already absent, or the
-  calendar entry already at that level) is shown as "No change" in the run's results and mails nobody.
+  calendar entry already at that level) is shown as "No change" in the run's results and mails nobody. A Send As row
+  on a synced mailbox that completes one side after a half-applied change names that side in the mail, and says the
+  other was already in place.
 
 **Boolean settings:** `Email:SmtpUseSsl`, `Email:NotifyUsersOnPermissionGrant` and `ServiceNow:Enabled`
 take `true` or `false`, in any case. Left out or blank, each is `false`. A value that is neither -
