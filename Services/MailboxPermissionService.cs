@@ -792,7 +792,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (result.SendAsSides is not { } sides)
             return rights;
 
-        var changed =sides.FirstOrDefault(side => side.State == SendAsSideState.Confirmed);
+        var changed = sides.FirstOrDefault(side => side.State == SendAsSideState.Confirmed);
         var already = sides.FirstOrDefault(side => side.State == SendAsSideState.Unchanged);
         var told = new List<string>();
         foreach (var right in rights)
