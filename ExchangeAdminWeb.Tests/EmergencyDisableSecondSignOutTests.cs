@@ -202,9 +202,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(["GET user"], _graphCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
-        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("ReadEntraState", Text(row, "refusedAt"));
         Assert.Equal("CloudStillEnabled", Text(row, "outcome"));
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
         Assert.Empty(Mails());
@@ -224,10 +225,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(["GET user"], _graphCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
-        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("ReadEntraState", Text(row, "refusedAt"));
+        Assert.Equal("CloudStateUnreadable", Text(row, "outcome"));
         Assert.Equal("NotDone", Text(row, "secondSignOut"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
     }
 
     [Fact]
@@ -247,7 +252,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("Success", Text(row, "result"));
         Assert.Equal(Account.UserPrincipalName, Text(row, "target"));
         Assert.Equal("Done", Text(row, "secondSignOut"));
-        Assert.True(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.False(row.TryGetProperty("refusedAt", out _));
 
         var mails = Mails();
         Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
@@ -271,9 +276,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.False(result.Done);
         Assert.EndsWith("The second sign-out is still owed.", result.Message, StringComparison.Ordinal);
 
+        // A revoke was sent, so this is the sign-out's own row, failed - not a refusal's.
         var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
-        Assert.True(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("NotDone", Text(row, "secondSignOut"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
         Assert.All(Mails(), mail =>
         {
             Assert.False(mail.Success);

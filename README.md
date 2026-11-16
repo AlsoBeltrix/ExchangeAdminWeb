@@ -738,9 +738,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket): reads
   the cloud account's state and revokes its sessions again only when the cloud shows it disabled. While the cloud
   still shows it enabled, or the state cannot be read, nothing is revoked and the page says the second sign-out is
-  still owed. Every run is audited (`EmergencyDisable_SecondSignOut`, or `EmergencyDisable_SecondSignOut_Refused`
-  for a missing ticket, a protected account or an unavailable Graph secret); a run that sent a revoke is mailed as
-  a disable is. It runs under the module's permission, protected-principal check and Graph secret. Nothing runs it
+  still owed. Every run is audited: `EmergencyDisable_SecondSignOut` for a run that sent the revoke, and
+  `EmergencyDisable_SecondSignOut_Refused`, naming the step, for one that sent none (a missing ticket, a protected
+  account, an unavailable Graph secret, a cloud state that is still enabled or unreadable); a run that sent a
+  revoke is mailed as a disable is. It runs under the module's permission, protected-principal check and Graph secret. Nothing runs it
   unattended: the app has no background worker, so the second sign-out is an operator's action
 - Notice on every disable action to the security team (`NotifySecurityTeam`) and to the administrators
   (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list may be comma- or

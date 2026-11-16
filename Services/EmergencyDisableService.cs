@@ -1071,13 +1071,12 @@ public class EmergencyDisableService
             target: upn,
             ticket: ticket);
 
-        // One exit for every run that sent no revoke: the trace, the audit row, the answer.
+        // One exit for every run that sent no revoke: the trace, the refusal's audit row, the answer.
         SecondSignOutResult NotRevoked(SecondSignOutOutcome outcome, string step, string message, string? note = null)
         {
             _operationTrace.Step(step, "Failed", details: new Dictionary<string, object?> { ["reason"] = message });
             opScope.Complete(false, message);
-            LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, mutationAttempted: false, note,
-                refusedAt: outcome == SecondSignOutOutcome.Refused ? step : null);
+            LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, note, refusedAt: step);
             return new SecondSignOutResult(outcome, message);
         }
 
@@ -1135,9 +1134,9 @@ public class EmergencyDisableService
         var outcome = done ? SecondSignOutOutcome.Done : SecondSignOutOutcome.RevokeFailed;
         var message = done
             ? SecondSignOutText.Done(upn)
-            : $"The cloud shows {upn} disabled, but revoking its sessions failed: {revokeResult.Detail?.Trim().TrimEnd('.')}. The second sign-out is still owed.";
+            : $"The cloud shows {upn} disabled, but revoking its sessions failed ({revokeResult.Detail}). The second sign-out is still owed.";
 
-        LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, mutationAttempted: true, servicedNote, refusedAt: null);
+        LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null);
 
         var details = new Dictionary<string, string>
         {
@@ -1158,8 +1157,8 @@ public class EmergencyDisableService
 
     /// <summary>
     /// The audit row of one run of the second sign-out. Successful only when sessions were revoked with the
-    /// cloud showing the account disabled; every other row says what stopped it and that nothing, or what,
-    /// was sent.
+    /// cloud showing the account disabled. A run that sent no revoke is a refusal row, as a refused disable
+    /// is: it names the step that stopped it (<paramref name="refusedAt"/>) and that nothing was sent.
     /// </summary>
     private void LogSecondSignOut(
         ResolvedDirectoryPrincipal target,
@@ -1168,22 +1167,25 @@ public class EmergencyDisableService
         string ticket,
         SecondSignOutOutcome outcome,
         string message,
-        bool mutationAttempted,
         string? servicedNote,
         string? refusedAt)
     {
         var done = outcome == SecondSignOutOutcome.Done;
-        var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? new Dictionary<string, object?>();
+        var extra = refusedAt != null
+            ? SelfGrantRefusalRecord.RefusalExtra(refusedAt)
+            : new Dictionary<string, object?>();
+        if (ProtectedPrincipalServicing.Extra(servicedNote) is { } serviced)
+        {
+            foreach (var (key, value) in serviced)
+                extra[key] = value;
+        }
         extra["outcome"] = outcome.ToString();
-        extra["mutationAttempted"] = mutationAttempted;
         extra["secondSignOut"] = done ? "Done" : "NotDone";
-        if (refusedAt != null)
-            extra["refusedAt"] = refusedAt;
 
         _audit.LogModuleAction(
             performedBy,
             ip,
-            outcome == SecondSignOutOutcome.Refused ? SecondSignOutAction + "_Refused" : SecondSignOutAction,
+            refusedAt != null ? SecondSignOutAction + "_Refused" : SecondSignOutAction,
             "EmergencyDisable",
             target.UserPrincipalName,
             done,
