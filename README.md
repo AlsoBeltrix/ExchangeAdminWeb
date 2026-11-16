@@ -653,6 +653,26 @@ Room mailbox metadata configuration and booking policy management.
   - **Exception** — Restricted to an exception group, 1080-day window
   - **CEO** — CEO-group only; always clears existing calendar permissions, 1080-day window
   - **Executive** — Exec VP/admin groups, 1080-day window
+- **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
+  Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
+  from what Exchange reported when the room was bound:
+  - *A room that is not synchronized from on-premises:* the tag, and the type's mail tip, go to Exchange Online with
+    `Set-Mailbox`. Nothing is asked on-premises and no AD credential is needed.
+  - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
+    Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
+    was bound to by objectGUID, never on the address as typed - and read back from the same domain controller. It shows in
+    Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
+    itself; if Exchange Online refuses it for a synced room, that step is reported as failed.
+  - *Checked before anything is written (synced room):* the AD credential is set and readable, the room has a validated AD
+    object, and that object answers by its objectGUID through the server the write will use. Any of these missing refuses
+    the apply with "Nothing was written."; so does a room whose sync state was not read.
+  - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
+    as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
+    be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
+    steps do not complete, the on-premises write is not started and the message says so.
+  - *Audit.* A synced room's on-premises side has a row of its own under the same action (`side` = `OnPremises`,
+    `sideState`), with `writtenDirectoryObject` only when the read-back showed the write, `attemptedDirectoryObject` when
+    it was sent and not confirmed, and `mutationAttempted` false when nothing was sent.
 - CSV bulk upload for multi-room setup
 - Room list management (add/remove rooms from room lists)
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.

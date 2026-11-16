@@ -113,7 +113,20 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                     Audit(job, actionAudit, target, r.Success, ticket, r.Success ? null : r.Message,
                         newValues: isFinder ? FinderNewValues(payload.FinderRows![rowIndex]) : TypeNewValues(payload.TypeRows![rowIndex]),
                         room: room, writtenDirectoryObject: r.WrittenDirectoryObject, membershipConfirmed: r.DirectoryMembershipConfirmed,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined);
+                    // A synced room's on-premises side of a Room Type row has a row of its own, as on the page.
+                    if (!isFinder)
+                    {
+                        try
+                        {
+                            ConferenceRoomService.LogOnPremRoomType(_audit, job.SubmittedBy, job.SubmittedIp, actionAudit, target, ticket, room, r,
+                                TypeNewValues(payload.TypeRows![rowIndex]));
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex, "Audit failed for bulk job {Job} target {Target}", job.Id, target);
+                        }
+                    }
 
                     return new BulkJobRowOutcome
                     {
@@ -253,7 +266,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     private void Audit(BulkJob job, string action, string target, bool success, string ticket,
         string? error = null, Dictionary<string, object?>? newValues = null, ValidatedMailbox? room = null,
         string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null,
-        bool cancelled = false)
+        bool cancelled = false, string? refusedAt = null, bool undetermined = false)
     {
         try
         {
@@ -265,9 +278,9 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
                 errorDetail: error, newValues: newValues,
-                extra: Filed(ConferenceRoomService.WithAttributesConfirmed(
+                extra: Filed(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
-                    attributesConfirmed), cancelled));
+                    attributesConfirmed), refusedAt), undetermined), cancelled));
         }
         catch (Exception ex)
         {
