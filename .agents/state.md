@@ -364,7 +364,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   by the validated object GUID and read back; the "decommissioned" stub removed) merged 0b3d7bc3 (2026-11-16;
   Conference Rooms 2.21.0, no base app bump; 9806 xUnit, 19 warnings, format, diff-check and ASCII clean on
   master, run by the supervisor; worktree and branch removed). Range 70accfd1..11be0873. Blind review plus narrow
-  pass: dispatched 2026-11-16, NOT YET BACK - unreviewed until recorded here.
+  pass (two Opus passes, 2026-11-16): one HIGH, older and carried - a cloud-only room whose tag write Exchange
+  refuses is reported as configured (`-ErrorAction SilentlyContinue` through a best-effort invoke); MEDIUM: the
+  synced mail tip, a cloud-only failure after the tag step not saying what was written, inverted Failed/Partial
+  status, README's "same domain controller"; LOW items - `.agents/review/reviewer-comparison.md`. All to repair
+  in a Conference Rooms round after the second permissions repair round.
   OPEN, settled by a dev check, not a ruling yet: the MAIL TIP of a synced room (Video, Restricted, Executive)
   is still sent to Exchange Online alone; if Exchange Online refuses it, those types end "Partially configured"
   on synced rooms, and the owner then chooses between `Set-RemoteMailbox -MailTip` (the module's account would

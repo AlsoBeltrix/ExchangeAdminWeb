@@ -186,3 +186,38 @@ second-side Send As combination, the pre-read's Deny and inherited-only handling
 
 All to repair in a second round after hybrid slice 4; the anchored lookup gets a short design first. Overlap:
 the CSV throw-after-write by both; the rest by one pass each. Not part of the like-for-like tally.
+
+## Hybrid slice 4 merge 0b3d7bc3 (Conference Rooms room type) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 70accfd1..11be0873, 2026-11-16: a general
+defect hunt and the narrow write-path pass. The narrow pass disclosed that a grep showed it two one-line matches
+in `.agents/state.md` (one naming its first finding as known); it opened neither file. Both passes traced the
+refusals as coming before any write, the AD write as bound to the validated object GUID and read back for the
+value this run asked for, and a cloud-only room as opening nothing on-premises. Findings, triaged by the supervisor:
+
+- HIGH (narrow pass), real, older and carried: on a room that is not synced, the Exchange Online `Set-Mailbox`
+  that writes the room type tag and mail tip runs with `-ErrorAction SilentlyContinue` through
+  `InvokeBestEffort`, which reads only the error stream; a suppressed error leaves none (the base's own
+  `ErrorNotSurfaced` comment records it), so a refused write is a successful step and the room is reported
+  "Configured as ...", bulk row Success, audit Success. The slice 4 agent reported the same, unfixed. Supervisor:
+  mechanism read in `ExchangeServiceBase`; the call site taken from the two independent reports.
+- MEDIUM (both passes): a synced room's mail tip is sent only to Exchange Online, where it is expected to be
+  refused; every synced Video, Restricted or Executive apply then ends not-success and can never go green. If
+  Exchange Online accepts it, a later sync may undo it. Live behaviour unconfirmed; the owner's dev check and
+  ruling decide where the mail tip is written.
+- MEDIUM (narrow): on a cloud-only room, a terminating failure after the tag step reports only the error; the
+  message, status and audit do not say the tag and earlier steps were already written.
+- MEDIUM (narrow) / LOW (general): status inverted - a synced row whose tag WAS written but an Exchange Online
+  step failed softly is Failed (red), while one whose tag failed is Partial (amber); the tag is written
+  on-premises even after soft Exchange Online failures, so it can name a configuration not fully in place.
+- MEDIUM (general): README says the read-back is "from the same domain controller"; the write and the read-back
+  each pass the domain's DNS name as `-Server`, so two controllers may answer and a write that landed can read
+  back as not confirmed (fails safe; same on the older Room Finder path). README claim untrue as written.
+- LOW: an Undetermined row counts as partial in bulk totals; the page's admin mail for "confirmed in place"
+  drops the qualifier; a mail tip from a previous type is never cleared; one operation now writes two audit rows
+  under one action; the sync interval "typically ~30 min" is stated in the message (older pattern); a synced
+  room with no AD credential is now refused before the Exchange Online steps (deliberate, documented); no test
+  of the page wiring, of a write-time refusal after a passing pre-check, or of a credential lookup that throws.
+
+All to repair in a Conference Rooms round after the second permissions repair round. Overlap: the mail tip and
+the inverted status by both; the HIGH by the narrow pass (and the author). Not part of the like-for-like tally.
