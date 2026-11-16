@@ -447,17 +447,36 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Noticed: `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...` failed once in a baseline run
   (another load-sensitive test). Dev checks to add to section 2: `accountEnabled` flips after the sync and Sign
   out again then reports done; a revoke with the cloud account disabled ends sessions obtained in the window.
+- Hybrid slice 6 (Migration) merged 7dd04d11, app 2.37.11 at b892dbf6 by the supervisor (2026-11-16; Migration
+  1.27.12; 9968 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor). Range
+  a785b652..cfd99294; worktree `h6` kept for its review repairs. Eligible mailboxes get a non-blocking warning
+  naming who holds Send As on the side the mailbox lives on (the Mailbox Permissions reading pieces generalised
+  in place and reused; a failed read is never "no holders"); a batch created but not started, or without its
+  auto-complete, is Partial; a lost answer is Undetermined. Blind review: narrow pass back - no CRITICAL or
+  HIGH; MEDIUM: (1) APP-WIDE - `OutcomeUnknown` / `IsConnectionError` tell a lost answer from a refusal by
+  words in the error text ("connection", "session", "runspace"); in REST mode a timeout or dropped request
+  without those words is read as a refusal, so a write that may have landed is a plain failure - queued as its
+  own shared-rule fix (classify by exception type); (2) an unknown create does not say auto-start and
+  auto-complete were not sent; LOW items. General pass NOT YET BACK - unreviewed until recorded in
+  `.agents/review/reviewer-comparison.md`. Agent choices told to the owner: Partial is filed Failed with an
+  `outcome` extra; each eligible move to Exchange Online opens a second on-premises session (bulk checks take
+  about twice as long on-premises). Noticed: `ExtendedLogServiceTests` has load-sensitive tests (two different
+  ones failed once each in agents' runs); a create that throws before any write leaves no audit row or mail.
+  Dev checks to add to section 2: the Migration on-premises account may run `Get-Mailbox | Get-ADPermission`;
+  the rows carry `User`, `ExtendedRights`, `Deny`, `IsInherited`, `InheritanceType`; Exchange Online
+  `Get-RecipientPermission -AccessRights SendAs` works for the app; Resume starts a batch sitting at Created.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
   `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
-  `h6` `fix/hybrid-6-migration` - Send As holders warned at eligibility; batch created but not started is partial;
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
   `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
-  `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: Blocked Senders, MFA Reset, AD Attribute
-  Editor, Risky Users, Intune Devices;
+  `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: four pages done at ba3bf9c8 (Blocked Senders,
+  MFA Reset, Risky Users, Intune Devices; 9925 xUnit agent-reported), not merged; the agent resumed on the same branch for
+  AD Attribute Editor (save split into prepare and write, the re-check between; the Event Log undo passes its own) and
+  MFA Reset's per-delete re-check (a reset stopped part-way is Partial and mailed) - supervisor rulings under 2026-11-13;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
   deploy restores a MIX and starts the pool over it) and one MEDIUM (fresh-install rollback), both regressions, plus LOW items -
@@ -467,7 +486,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.10). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.11). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
