@@ -308,7 +308,9 @@ the confirmation, or a CSV row):
   are re-checked before the Exchange Online side. No separate permission is needed for it.
 - **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and
   `AddSendAs` / `RemoveSendAs` for the Exchange Online side, each with `sendAsSide`, `sendAsSideState` and its own
-  result; the Exchange Online row carries `writtenRecipient` (the recipient written on) and `writtenGrantee`. The
+  result; the Exchange Online row's `writtenIdentity` and `writtenRecipient` are the recipient its write named (the
+  mail user that stands for the mailbox), not the mailbox's own GUID, which is on the on-premises row; it also
+  carries `writtenGrantee`. The
   administrator email states both sides. With on-premises confirmed and Exchange Online not, the administrators get
   the separate follow-up and the grantee and the owner are emailed that the right works from on-premises mailboxes
   now and not yet from cloud ones; the same exceptions apply as above.

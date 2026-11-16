@@ -1174,7 +1174,11 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal("SendAs", cloud.GetProperty("permissionType").GetString());
         Assert.Equal(SendAsSide.ExchangeOnline, cloud.GetProperty(MailboxPermissionService.SendAsSideAuditKey).GetString());
         Assert.Equal("Confirmed", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
-        Assert.Equal(Mailbox.ToString("D"), cloud.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        // The identity written is the one the Exchange Online commands named: the recipient that stands for the mailbox,
+        // never the mailbox's own GUID, which no Exchange Online command of this side was sent.
+        Assert.Equal(CloudObject.ToString("D"), cloud.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(grant, cloud: true))), "Identity")?.ToString(),
+            cloud.GetProperty(ValidatedMailbox.AuditKey).GetString());
         Assert.Equal(CloudObject.ToString("D"), cloud.GetProperty(MailboxPermissionService.RecipientAuditKey).GetString());
         Assert.Equal(TrusteeGuid.ToString("D"), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
         Assert.False(cloud.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _));

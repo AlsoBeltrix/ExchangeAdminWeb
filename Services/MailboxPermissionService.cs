@@ -697,7 +697,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (side.Attempted && side.Grantee is not null)
             extra[onPrem ? GranteeDirectoryAuditKey : GranteeAuditKey] = side.Grantee;
         if (!onPrem && side.Attempted && side.DirectoryObject is not null)
+        {
+            // This side's write named the recipient that stands for the mailbox, not the mailbox's own GUID - Exchange
+            // Online holds no mailbox under that - so the recipient is the identity written.
+            extra[ValidatedMailbox.AuditKey] = side.DirectoryObject;
             extra[RecipientAuditKey] = side.DirectoryObject;
+        }
         if (!side.Attempted)
             extra["mutationAttempted"] = false;
 
