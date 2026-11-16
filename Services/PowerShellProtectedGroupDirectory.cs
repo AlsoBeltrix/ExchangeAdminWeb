@@ -65,6 +65,16 @@ internal sealed class PowerShellProtectedGroupDirectory : IProtectedGroupDirecto
 
     public string ResolveDomainServer(string domain)
     {
+        return FindDomainDnsRoot(domain)
+            ?? throw new InvalidOperationException(ExchangeAdminWeb.Authorization.SectionAccessDirectoryReading.PartitionMatchProblem(domain, 0));
+    }
+
+    /// <summary>
+    /// The DNS name of the one domain of this forest that <paramref name="domain"/> names, by NetBIOS or DNS name, or
+    /// null when the forest holds no such domain. Throws when the read fails or the name matches more than one.
+    /// </summary>
+    internal string? FindDomainDnsRoot(string domain)
+    {
         // The NetBIOS-to-DNS mapping lives in the forest's CN=Partitions crossRefs - the same
         // read SectionAccessGroupDirectory.ResolveDomainServer makes - rather than being guessed
         // from the name, which is wrong whenever the two differ.
@@ -80,6 +90,8 @@ internal sealed class PowerShellProtectedGroupDirectory : IProtectedGroupDirecto
             ["Properties"] = new[] { "nETBIOSName", "dnsRoot" },
         });
 
+        if (partitions.Count == 0)
+            return null;
         var problem = ExchangeAdminWeb.Authorization.SectionAccessDirectoryReading.PartitionMatchProblem(domain, partitions.Count);
         if (problem is not null)
             throw new InvalidOperationException(problem);

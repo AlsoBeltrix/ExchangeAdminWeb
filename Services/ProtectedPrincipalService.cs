@@ -1433,27 +1433,48 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// </remarks>
     // virtual: test seam, the same shape as ResolveWithStatusAsync.
     public virtual Task<(bool answered, IReadOnlyList<DirectorySidObject> found)> FindObjectsBySidAsync(string sid) =>
-        FindObjectsAtCatalogAsync(ADDirectorySearchService.BuildSidFilter(sid), "the read by SID");
+        FindObjectsAtCatalogAsync(directory => directory.FindObjectsAtCatalog(ADDirectorySearchService.BuildSidFilter(sid)), "the read by SID");
 
     /// <summary>
     /// The one object in the forest a right can be granted to under <paramref name="identity"/>: any object that holds a
-    /// SID - a user, a group, a computer - whose userPrincipalName, mail or sAMAccountName is exactly that, read at a
-    /// global catalog with the directory-read credential. No protection rule is read.
+    /// SID - a user, a group, a computer - that the identity names, read at a global catalog with the directory-read
+    /// credential. No protection rule is read.
     /// </summary>
     /// <remarks>
-    /// <see cref="ResolveWithStatusAsync"/> reads user objects in one domain, which is what the protection checks bind
-    /// from; a grantee may be a group, or an account in another domain. This is <see cref="FindObjectsBySidAsync"/>'s
-    /// read with a filter on the three names: the same catalog, discovered from the host's own forest, searched across
-    /// every partition. <c>NotFound</c> only when the catalog answered and holds no such object; more than one is
-    /// <c>Ambiguous</c>; a read that could not be made, or an object read without its objectGUID, is <c>Unavailable</c>.
-    /// An object without a SID - a contact - is not one a right can name, and is not counted.
+    /// <see cref="ResolveWithStatusAsync"/> reads user objects in one domain by three names, which is what the protection
+    /// checks bind from; a grantee may be a group, or an account in another domain, and may be typed in any form
+    /// Exchange takes for one. The forms are the self-grant check's (<see cref="SelfGrantDirectory.GranteeFilter"/>):
+    /// userPrincipalName, mail, an SMTP proxy address, the alias, sAMAccountName, the name, a distinguished name, and
+    /// <c>DOMAIN\name</c>. This is <see cref="FindObjectsBySidAsync"/>'s read with that filter: the same catalog,
+    /// discovered from the host's own forest, searched across every partition.
+    /// <para>
+    /// The filter matches the name half of <c>DOMAIN\name</c> in every domain, so for that form the domain half is
+    /// resolved against the forest's own domains - its partition cross-references, by NetBIOS or DNS name - and an
+    /// account of that name in any other domain is not the one named. A domain the forest does not hold names nothing.
+    /// </para>
+    /// <c>NotFound</c> only when the catalog answered and holds no such object; more than one is <c>Ambiguous</c>; a
+    /// read that could not be made, or an object read without its objectGUID, is <c>Unavailable</c>. An object without a
+    /// SID - a contact - is not one a right can name, and is not counted.
     /// </remarks>
     // virtual: test seam, the same shape as ResolveWithStatusAsync.
     public virtual async Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> ResolveSecurityPrincipalInForestAsync(string identity)
     {
-        var escaped = EscapeLdapFilter(identity);
-        var (answered, found) = await FindObjectsAtCatalogAsync(
-            $"(|(userPrincipalName={escaped})(mail={escaped})(sAMAccountName={escaped}))", "the read by name");
+        if (string.IsNullOrWhiteSpace(identity))
+            return (null, ResolutionStatus.NotFound);
+
+        var filter = SelfGrantDirectory.GranteeFilter(identity, canonicalAddress: null);
+        var qualified = SelfGrantDirectory.DomainQualified(identity);
+        var (answered, found) = await FindObjectsAtCatalogAsync(directory =>
+        {
+            var named = directory.FindObjectsAtCatalog(filter);
+            if (qualified is not { } account || !named.Any(candidate => NamedByAccountNameAlone(candidate, identity, account.Name)))
+                return named;
+
+            // Only now is the domain half needed: which of the forest's domains it is, or none.
+            var domain = directory.FindDomainDnsRoot(account.Domain) is { } dnsRoot ? DomainDn(dnsRoot) : null;
+            return named.Where(candidate => !NamedByAccountNameAlone(candidate, identity, account.Name)
+                || (domain is not null && string.Equals(DomainOf(candidate.DistinguishedName), domain, StringComparison.OrdinalIgnoreCase))).ToList();
+        }, "the read by name");
         if (!answered)
             return (null, ResolutionStatus.Unavailable);
 
@@ -1486,11 +1507,36 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     /// <summary>
-    /// Every object the forest holds that <paramref name="ldapFilter"/> matches - an equality filter on indexed keys - read
-    /// at a global catalog. <paramref name="read"/> names the read in the log. <c>answered</c> is false when the read
-    /// could not run, as <see cref="FindObjectsBySidAsync"/> says.
+    /// Whether <paramref name="candidate"/> was matched only as the account-name half of a <c>DOMAIN\name</c> identity:
+    /// its sAMAccountName is that half, and nothing else of it is the identity as typed.
     /// </summary>
-    private async Task<(bool answered, IReadOnlyList<DirectorySidObject> found)> FindObjectsAtCatalogAsync(string ldapFilter, string read)
+    private static bool NamedByAccountNameAlone(DirectorySidObject candidate, string typed, string accountName) =>
+        string.Equals(candidate.SamAccountName, accountName, StringComparison.OrdinalIgnoreCase)
+        && new[] { candidate.UserPrincipalName, candidate.Mail, candidate.DistinguishedName }
+            .All(value => !string.Equals(value, typed.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The distinguished name of the domain whose DNS name is <paramref name="dnsRoot"/>: one DC component per label.</summary>
+    internal static string DomainDn(string dnsRoot) =>
+        string.Join(",", dnsRoot.Trim().TrimEnd('.').Split('.').Select(label => "DC=" + label));
+
+    /// <summary>The domain an object's distinguished name puts it in: its trailing DC components; null when it has none.</summary>
+    internal static string? DomainOf(string? distinguishedName)
+    {
+        if (string.IsNullOrWhiteSpace(distinguishedName))
+            return null;
+        if (distinguishedName.StartsWith("DC=", StringComparison.OrdinalIgnoreCase))
+            return distinguishedName;
+        var at = distinguishedName.IndexOf(",DC=", StringComparison.OrdinalIgnoreCase);
+        return at < 0 ? null : distinguishedName[(at + 1)..];
+    }
+
+    /// <summary>
+    /// What <paramref name="reads"/> finds in the forest - equality reads on indexed keys at a global catalog, in one
+    /// warm session under the directory-read credential. <paramref name="read"/> names the read in the log.
+    /// <c>answered</c> is false when the read could not run, as <see cref="FindObjectsBySidAsync"/> says.
+    /// </summary>
+    private async Task<(bool answered, IReadOnlyList<DirectorySidObject> found)> FindObjectsAtCatalogAsync(
+        Func<PowerShellProtectedGroupDirectory, IReadOnlyList<DirectorySidObject>> reads, string read)
     {
         if (DateTime.UtcNow - _lastCredentialFailure < CredentialFailureTtl)
         {
@@ -1528,7 +1574,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                 try
                 {
                     var found = await Task.Run(() => FindObjectsAtCatalog(
-                        ldapFilter, creds.Value.username, creds.Value.password, creds.Value.domain));
+                        reads, creds.Value.username, creds.Value.password, creds.Value.domain));
                     return (true, found);
                 }
                 finally
@@ -1548,7 +1594,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     // The global catalog the reads there last reached, host:3268; null until discovered, and after a read that failed.
     private string? _globalCatalog;
 
-    private IReadOnlyList<DirectorySidObject> FindObjectsAtCatalog(string ldapFilter, string username, string password, string domain)
+    private IReadOnlyList<DirectorySidObject> FindObjectsAtCatalog(
+        Func<PowerShellProtectedGroupDirectory, IReadOnlyList<DirectorySidObject>> reads, string username, string password, string domain)
     {
         // kd-88: a warm session, lent for this read and given back.
         using var session = DirectorySessions.Lease(SessionWait);
@@ -1556,7 +1603,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         {
             var directory = new PowerShellProtectedGroupDirectory(
                 session.PowerShell, VaultCredential.ToPSCredential(username, password, domain), Volatile.Read(ref _globalCatalog));
-            var found = directory.FindObjectsAtCatalog(ldapFilter);
+            var found = reads(directory);
             Volatile.Write(ref _globalCatalog, directory.KnownGlobalCatalog);
             return found;
         }

@@ -144,6 +144,10 @@ internal sealed class SelfGrantDirectoryStandIn
         public string? Sid { get; init; }
         public int? PrimaryGroupId { get; init; }
 
+        /// <summary>A partition cross-reference's NetBIOS name and DNS name, for the object that is one (<see cref="AddDomainCrossRefs"/>).</summary>
+        public string? NetBiosName { get; init; }
+        public string? DnsRoot { get; init; }
+
         /// <summary>kd-88. The mailbox GUID the object carries in msExchMailboxGuid, when it holds one.</summary>
         public Guid? MailboxGuid { get; init; }
         public List<string> Proxies { get; init; } = [];
@@ -235,6 +239,29 @@ internal sealed class SelfGrantDirectoryStandIn
         return entry;
     }
 
+    /// <summary>The NetBIOS names of the stand-in forest's two domains.</summary>
+    public const string NetBiosName = "CONTOSO";
+    public const string OtherNetBiosName = "FABRIKAM";
+
+    /// <summary>
+    /// The forest's partition cross-references for its two domains, under <c>CN=Partitions</c> of the configuration
+    /// partition <c>Get-ADRootDSE</c> names: what a <c>DOMAIN\name</c> is resolved against. Not there unless a test adds
+    /// them, so no other test's searches see two more objects.
+    /// </summary>
+    public void AddDomainCrossRefs()
+    {
+        foreach (var (netBios, domainDn) in new[] { (NetBiosName, DomainDn), (OtherNetBiosName, OtherDomainDn) })
+        {
+            _objects.Add(new Entry
+            {
+                Dn = $"CN={netBios},CN=Partitions,CN=Configuration,{DomainDn}",
+                Class = "crossRef",
+                NetBiosName = netBios,
+                DnsRoot = DomainName(domainDn),
+            });
+        }
+    }
+
     /// <summary>Any other directory object, as given.</summary>
     public Entry Add(Entry entry)
     {
@@ -265,6 +292,14 @@ internal sealed class SelfGrantDirectoryStandIn
             [void]$SelfGrantIdentities.Add('')
             $problem = $SelfGrantProblem.Invoke('Import-Module', '', '')
             if ($problem) { Write-Error $problem }
+            """),
+        ("Get-ADRootDSE", """
+            [CmdletBinding()] param([string] $Server, [System.Management.Automation.PSCredential] $Credential)
+            [void]$SelfGrantCalls.Add('Get-ADRootDSE')
+            [void]$SelfGrantIdentities.Add($(if ($Credential) { $Credential.UserName } else { '' }))
+            $problem = $SelfGrantProblem.Invoke('Get-ADRootDSE', '', '')
+            if ($problem) { Write-Error $problem; return }
+            [pscustomobject]@{ configurationNamingContext = $SelfGrantConfigurationNc }
             """),
         ("Get-ADForest", """
             [CmdletBinding()] param([System.Management.Automation.PSCredential] $Credential)
@@ -324,6 +359,7 @@ internal sealed class SelfGrantDirectoryStandIn
         state.Variables.Add(new SessionStateVariableEntry("SelfGrantSearch",
             (Func<string, string, string, bool, string?, bool, string?, string[]?, object[]>)Search, null));
         state.Variables.Add(new SessionStateVariableEntry("SelfGrantAsked", (Func<string[]?, string>)Asked, null));
+        state.Variables.Add(new SessionStateVariableEntry("SelfGrantConfigurationNc", "CN=Configuration," + DomainDn, null));
         foreach (var (name, body) in Stubs)
             state.Commands.Add(new SessionStateFunctionEntry(name, body));
         return RunspaceFactory.CreateRunspace(state);
@@ -462,6 +498,8 @@ internal sealed class SelfGrantDirectoryStandIn
         "member" => LinksSeen(reach, entry, credentialed) ? entry.Members : [],
         MemberChain => LinksSeen(reach, entry, credentialed) ? Chain(entry, reach, credentialed) : [],
         "grouptype" => entry.GroupType is int type ? [type.ToString(CultureInfo.InvariantCulture)] : [],
+        "netbiosname" => One(entry.NetBiosName),
+        "dnsroot" => One(entry.DnsRoot),
         _ => throw new InvalidOperationException($"stand-in: the filter names '{attribute}', which it does not hold"),
     };
 
@@ -562,6 +600,11 @@ internal sealed class SelfGrantDirectoryStandIn
         row.Properties.Add(new PSNoteProperty("SamAccountName", entry.Sam));
         if (entry.MailboxGuid is Guid mailboxGuid)
             row.Properties.Add(new PSNoteProperty("msExchMailboxGuid", mailboxGuid.ToByteArray()));
+        if (entry.NetBiosName is not null)
+        {
+            row.Properties.Add(new PSNoteProperty("nETBIOSName", entry.NetBiosName));
+            row.Properties.Add(new PSNoteProperty("dnsRoot", entry.DnsRoot));
+        }
         if (entry.GroupType is not null)
         {
             row.Properties.Add(new PSNoteProperty("GroupScope", entry.Scope));
@@ -645,6 +688,13 @@ internal sealed class SelfGrantDirectoryStandIn
                 throw new InvalidOperationException($"stand-in: does not evaluate '{attribute}=' in '{s}'");
             }
             at = equals + 1;
+
+            // A presence test - "attribute=*" and nothing more - as the partition lookup asks of nETBIOSName.
+            if (at + 1 < s.Length && s[at] == '*' && s[at + 1] == ')' && !bitAnd)
+            {
+                at++;
+                return values => values(attribute).Any();
+            }
 
             var value = new StringBuilder();
             while (at < s.Length && s[at] != ')')

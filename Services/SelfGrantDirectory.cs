@@ -153,9 +153,8 @@ internal sealed class SelfGrantDirectory : IDisposable
             $"(name={escaped})",
         };
 
-        var slash = value.IndexOf('\\');
-        if (slash > 0 && slash < value.Length - 1 && !value.AsSpan(0, slash).Contains('='))
-            clauses.Add($"(sAMAccountName={Escape(value[(slash + 1)..].Trim())})");
+        if (DomainQualified(value) is { } account)
+            clauses.Add($"(sAMAccountName={Escape(account.Name)})");
 
         if (value.Contains('='))
             clauses.Add($"(distinguishedName={escaped})");
@@ -169,6 +168,21 @@ internal sealed class SelfGrantDirectory : IDisposable
         }
 
         return "(|" + string.Concat(clauses) + ")";
+    }
+
+    /// <summary>
+    /// The two halves of a <c>DOMAIN\name</c> identity, or null when it is not one: a backslash with something on each
+    /// side, and no '=' before it - a distinguished name carries '=' before any backslash.
+    /// </summary>
+    internal static (string Domain, string Name)? DomainQualified(string? identity)
+    {
+        var value = identity?.Trim() ?? "";
+        var slash = value.IndexOf('\\');
+        if (slash <= 0 || slash >= value.Length - 1 || value.AsSpan(0, slash).Contains('='))
+            return null;
+
+        var (domain, name) = (value[..slash].Trim(), value[(slash + 1)..].Trim());
+        return domain.Length == 0 || name.Length == 0 ? null : (domain, name);
     }
 
     private static string Escape(string value) => ProtectedPrincipalService.EscapeLdapFilter(value);

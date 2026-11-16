@@ -1622,12 +1622,112 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Null(grantee.ExchangeRecipient);
         Assert.Equal((group ? relay : far).Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
 
-        // One read of any class of object, by the three names, at the catalog the host's own forest reports - never a
-        // user-only read of one domain.
+        // One read of any class of object, by the names a grantee can be typed under, at the catalog the host's own
+        // forest reports - never a user-only read of one domain.
         Assert.Contains("Get-ADForest", _h.Forest.Calls.Cast<string>());
-        Assert.Equal($"Get-ADObject {SelfGrantDirectoryStandIn.GlobalCatalogEndpoint} (|(userPrincipalName={typed})(mail={typed})(sAMAccountName={typed}))",
+        Assert.Equal($"Get-ADObject {SelfGrantDirectoryStandIn.GlobalCatalogEndpoint} {SelfGrantDirectory.GranteeFilter(typed, null)}",
             Assert.Single(_h.Forest.Searches));
+        Assert.Equal($"(|(userPrincipalName={typed})(mail={typed})(proxyAddresses=smtp:{typed})(mailNickname={typed})(sAMAccountName={typed})(name={typed}))",
+            SelfGrantDirectory.GranteeFilter(typed, null));
         Assert.Empty(_h.Forest.Errors);
+    }
+
+    // ---- the forms a grantee can be typed in: each binds one object, or the change is refused ---------------------------
+
+    private const string FormsUpn = "svc-forms@fabrikam.test";
+    private const string FormsDn = "CN=Forms Service,OU=Staff," + SelfGrantDirectoryStandIn.OtherDomainDn;
+
+    /// <summary>An account of the other domain whose every name differs, so each form is matched by its own attribute.</summary>
+    private SelfGrantDirectoryStandIn.Entry AnAccountWithEveryName() => _h.Forest.Add(new SelfGrantDirectoryStandIn.Entry
+    {
+        Dn = FormsDn,
+        Class = "user",
+        Upn = FormsUpn,
+        Mail = "forms.primary@fabrikam.test",
+        Sam = "svc-forms",
+        Nickname = "formsalias",
+        DisplayName = "Forms Display Name",
+        Sid = $"{SelfGrantDirectoryStandIn.OtherDomainSid}-7001",
+        PrimaryGroupId = SelfGrantDirectoryStandIn.DomainUsersRid,
+        Proxies = ["SMTP:forms.primary@fabrikam.test", "smtp:forms.second@fabrikam.test"],
+    });
+
+    [Theory]
+    [InlineData(FormsUpn)]
+    [InlineData("forms.primary@fabrikam.test")]
+    [InlineData("forms.second@fabrikam.test")]
+    [InlineData("formsalias")]
+    [InlineData("svc-forms")]
+    [InlineData("Forms Service")]
+    [InlineData(FormsDn)]
+    [InlineData(@"FABRIKAM\svc-forms")]
+    [InlineData(@"fabrikam.test\svc-forms")]
+    [InlineData(@"fabrikam\SVC-FORMS")]
+    public async Task EveryFormAGranteeCanBeTypedIn_BindsTheOneObjectItNames(string typed)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddDomainCrossRefs();
+        var account = AnAccountWithEveryName();
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.Null(grantee.Problem);
+        Assert.True(grantee.NotInExchangeOnline);
+        Assert.Equal(account.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+        Assert.Empty(_h.Forest.Errors);
+        // The forest's domains are asked for only by a name that carries one.
+        Assert.Equal(typed.Contains('\\') && !typed.Contains('='), _h.Forest.Calls.Cast<string>().Contains("Get-ADRootDSE"));
+    }
+
+    [Fact]
+    public async Task ADomainQualifiedName_BindsTheAccountOfThatDomain_WhereTheBareNameIsAmbiguous()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddDomainCrossRefs();
+        var here = _h.Forest.AddUser("twin", upn: "twin@contoso.test");
+        var there = _h.Forest.AddUser("twin", upn: "twin@fabrikam.test", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn,
+            domainSid: SelfGrantDirectoryStandIn.OtherDomainSid);
+
+        Assert.Equal(here.Guid, Guid.Parse((await validator.BindGranteeOnBothSidesAsync($@"{SelfGrantDirectoryStandIn.NetBiosName}\twin")).DirectoryObjectGuid!));
+        Assert.Equal(there.Guid, Guid.Parse((await validator.BindGranteeOnBothSidesAsync($@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\twin")).DirectoryObjectGuid!));
+
+        var bare = await validator.BindGranteeOnBothSidesAsync("twin");
+        Assert.Null(bare.DirectoryObjectGuid);
+        Assert.Equal("Exchange Online holds no recipient for 'twin', and the name matches more than one on-premises object", bare.Problem);
+    }
+
+    [Theory]
+    [InlineData(@"NOSUCHDOMAIN\twin", "neither Exchange Online nor the on-premises directory holds 'NOSUCHDOMAIN\\twin'")]
+    [InlineData("Forms Display Name", "neither Exchange Online nor the on-premises directory holds 'Forms Display Name'")]
+    [InlineData("*", "neither Exchange Online nor the on-premises directory holds '*'")]
+    [InlineData("svc-forms)(objectClass=*", "neither Exchange Online nor the on-premises directory holds 'svc-forms)(objectClass=*'")]
+    public async Task ANameThatNamesNoObject_BindsNothing_ADomainTheForestDoesNotHold_ADisplayName_AndFilterCharactersTakenLiterally(string typed, string problem)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddDomainCrossRefs();
+        AnAccountWithEveryName();
+        _h.Forest.AddUser("twin", upn: "twin@contoso.test");
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Equal(problem, grantee.Problem);
+        Assert.Empty(_h.Forest.Errors); // the filter was read as sent: nothing typed became a wildcard or a clause
+    }
+
+    [Fact]
+    public async Task AForestWhoseDomainsCannotBeRead_IsADomainQualifiedNameThatCouldNotBeRead_NeverOneBoundByItsNameHalf()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddDomainCrossRefs();
+        _h.Forest.AddUser("twin", upn: "twin@contoso.test");
+        _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync($@"{SelfGrantDirectoryStandIn.NetBiosName}\twin");
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal(@"Exchange Online holds no recipient for 'CONTOSO\twin', and its on-premises account could not be read", grantee.Problem);
     }
 
     [Theory]
