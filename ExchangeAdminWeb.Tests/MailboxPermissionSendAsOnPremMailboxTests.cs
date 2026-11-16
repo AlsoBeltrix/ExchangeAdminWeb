@@ -147,7 +147,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         // On-premises: the account by its objectGUID, the grantee by theirs, written and read back.
         var remote = _h.CallsTo("Invoke-Command");
         Assert.Equal(grant
-            ? [MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript]
+            ? [MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript]
             : new[] { MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsRevokeScript, MailboxPermissionService.OnPremSendAsReadScript },
             remote.Select(call => call["Script"]));
         Assert.All(remote, call =>
@@ -866,6 +866,51 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(MailboxPermissionService.PeopleNotToldOnPremAlreadyInPlace, FollowUp(email)[7]);
     }
 
+    // ---- a run after a half-applied change tells the people only what it changed ----------------------------------------
+
+    [Fact]
+    public async Task ARunAfterAHalfAppliedGrant_FindsTheOnPremisesEntryInPlace_WritesExchangeOnlineAlone_AndTellsThePeopleOfThatSide()
+    {
+        _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";
+        var first = await Change(new Service(_h), grant: true, Synced(), Bound());
+        Assert.Equal(["SendAs"], first.HalfAppliedRights);
+        Assert.Equal(SendAsSideState.Confirmed, Side(first, SendAsSide.OnPremises).State);
+
+        _h.Failures.Clear();
+        _h.Calls.Clear();
+        var again = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(again.Success, again.Message);
+        Assert.Equal(SendAsSideState.Unchanged, Side(again, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.Confirmed, Side(again, SendAsSide.ExchangeOnline).State);
+        Assert.Empty(_h.CallsTo("Add-ADPermission")); // the entry is read as in place, and not written again
+        Assert.Equal(MailboxPermissionService.OnPremSendAsReadScript, Assert.Single(_h.CallsTo("Invoke-Command"))["Script"]);
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Contains("Send As - on-premises: already in place, nothing changed; Exchange Online: granted and confirmed.", again.Message, StringComparison.Ordinal);
+        Assert.Equal(["SendAs (completed in Exchange Online; already in place on-premises)"],
+            MailboxPermissionService.RightsToTellPeopleOf(again.AppliedRights!, again, grant: true));
+
+        // A third run changes nothing on-premises, and Exchange Online says so of its side too: nothing to tell.
+        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+        var third = await Change(new Service(_h), grant: true, Synced(), Bound());
+        Assert.True(third.Success, third.Message);
+        Assert.Equal(["SendAs"], third.UnchangedRights);
+        Assert.Empty(MailboxPermissionService.RightsToTellPeopleOf(third.AppliedRights!, third, grant: true));
+    }
+
+    [Fact]
+    public async Task AnOnPremisesReadBeforeTheGrantThatFails_SettlesNothing_AndTheGrantIsWrittenAndReadBack_AsBefore()
+    {
+        _h.OnPremTransportFailures["Get-ADPermission"] = "The stand-in read was interrupted.";
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        Assert.NotEqual(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.NotEqual(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+    }
+
     [Fact]
     public async Task AnOnPremisesSideThatHadNothingToRemove_IsSaidAsItWasFound_NeverAsRemovedOrConfirmed_InTheMessageAndTheFollowUp()
     {
@@ -1218,7 +1263,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(0, _h.Connects);
         var remote = _h.CallsTo("Invoke-Command");
         Assert.Equal(grant
-            ? [MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript]
+            ? [MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript]
             : new[] { MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsRevokeScript, MailboxPermissionService.OnPremSendAsReadScript },
             remote.Select(call => call["Script"]));
         Assert.All(remote, call =>
@@ -1685,7 +1730,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var scripts = OnPremScripts();
         if (isAdd)
         {
-            Assert.Equal([MailboxPermissionService.OnPremFullAccessGrantScript, MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript], scripts);
+            Assert.Equal([MailboxPermissionService.OnPremFullAccessGrantScript, MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript], scripts);
             var fullAccess = Assert.Single(_h.CallsTo("Invoke-Command"), call => (string)call["Script"]! == MailboxPermissionService.OnPremFullAccessGrantScript);
             Assert.Equal(OnPremBoxGuid.ToString("D"), ExchangeWriteHarness.Argument(fullAccess, 0));
             Assert.Equal("False", ExchangeWriteHarness.Argument(fullAccess, 2));

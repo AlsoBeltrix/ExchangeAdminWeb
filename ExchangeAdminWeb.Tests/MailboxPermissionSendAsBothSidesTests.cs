@@ -208,9 +208,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         // On-premises: one pipeline for the write and one for the read, each bound to the two objectGUIDs.
         var remote = _h.CallsTo("Invoke-Command");
-        Assert.Equal(2, remote.Count);
-        Assert.Equal(MailboxPermissionService.OnPremSendAsGrantScript, remote[0]["Script"]);
-        Assert.Equal(MailboxPermissionService.OnPremSendAsReadScript, remote[1]["Script"]);
+        Assert.Equal([MailboxPermissionService.OnPremSendAsReadScript, MailboxPermissionService.OnPremSendAsGrantScript, MailboxPermissionService.OnPremSendAsReadScript],
+            remote.Select(call => call["Script"]));
         Assert.All(remote, call =>
         {
             Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0));
@@ -482,8 +481,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             _h.SendAsEntries[ExoEntry] = true;
             _h.SendAsEntries[OnPremEntry] = true;
         }
-        // A removal reads once before it writes; that read and the first read-back are the stale ones.
-        _h.StaleReads["Get-ADPermission"] = grant ? 1 : 2;
+        // A grant and a removal each read once before they write; that read and the first read-back are the stale ones.
+        _h.StaleReads["Get-ADPermission"] = 2;
         _h.StaleReadsShow["Get-ADPermission"] = !grant;
         var service = new Service(_h);
 
@@ -491,7 +490,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
-        Assert.Equal(grant ? 2 : 3, _h.CallsTo("Get-ADPermission").Count);
+        Assert.Equal(3, _h.CallsTo("Get-ADPermission").Count);
         Assert.Equal([MailboxPermissionService.ReadBackInterval], service.Pauses);
         Assert.Single(_h.CallsTo(grant ? "Add-ADPermission" : "Remove-ADPermission"));
     }
@@ -682,7 +681,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains("Send As was granted in Exchange Online but is NOT confirmed on-premises: on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it.",
             result.Message, StringComparison.Ordinal);
         Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
-        Assert.Single(_h.CallsTo("Get-ADPermission"));
+        Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // the read before the write, and one read-back: a Deny ends it
         Assert.Empty(service.Pauses);
     }
 
@@ -1033,6 +1032,86 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         foreach (var overclaimed in new[] { "and confirmed", $"was granted {doneWhere}", $"was removed {doneWhere}" })
             Assert.DoesNotContain(overclaimed, body, StringComparison.Ordinal);
         Assert.All(body, c => Assert.True(c < 128, "the mail is plain ASCII"));
+    }
+
+    // ---- a run after a half-applied change tells the people only what it changed ----------------------------------------
+
+    [Fact]
+    public async Task ARunAfterAHalfAppliedGrant_TellsThePeopleOfTheSideItCompleted_NotOfAGrantAsIfNew()
+    {
+        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        var first = await Change(new Service(_h), grant: true, Synced(), Bound());
+        Assert.Equal(["SendAs"], first.HalfAppliedRights);
+        Assert.Empty(MailboxPermissionService.RightsToTellPeopleOf(first.AppliedRights ?? [], first, grant: true));
+
+        // The cause is fixed and the change is run again: Exchange Online answers that the entry is already there.
+        _h.Failures.Clear();
+        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+        var again = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(again.Success, again.Message);
+        Assert.Equal(["SendAs"], again.AppliedRights);
+        Assert.Equal(SendAsSideState.Unchanged, Side(again, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.Confirmed, Side(again, SendAsSide.OnPremises).State);
+        Assert.Equal(["SendAs (completed on-premises; already in place in Exchange Online)"],
+            MailboxPermissionService.RightsToTellPeopleOf(again.AppliedRights!, again, grant: true));
+
+        // A third run changes nothing on either side: there is nothing to tell them.
+        _h.Calls.Clear();
+        var third = await Change(new Service(_h), grant: true, Synced(), Bound());
+        Assert.True(third.Success, third.Message);
+        Assert.Equal(SendAsSideState.Unchanged, Side(third, SendAsSide.ExchangeOnline).State);
+        Assert.Empty(MailboxPermissionService.RightsToTellPeopleOf(third.AppliedRights!, third, grant: true));
+    }
+
+    [Fact]
+    public async Task ARunAfterAHalfAppliedRemoval_TellsThePeopleOfTheSideItRemoved()
+    {
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs (removed on-premises; already absent in Exchange Online)"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.AppliedRights!, result, grant: false));
+    }
+
+    [Fact]
+    public async Task AChangeThatWroteBothSides_OrThatHasNoSides_TellsThePeopleOfItsRightsAsBefore()
+    {
+        var both = await Change(new Service(_h), grant: true, Synced(), Bound());
+        Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(both.AppliedRights!, both, grant: true));
+
+        _h.SendAsEntries.Clear();
+        var cloudOnlyGrantee = await Change(new Service(_h), grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(cloudOnlyGrantee.AppliedRights!, cloudOnlyGrantee, grant: true));
+
+        _h.SendAsEntries.Clear();
+        var oneSide = await Change(new Service(_h), grant: true, CloudOnly(), onPrem: null);
+        Assert.Null(oneSide.SendAsSides);
+        Assert.Equal(["FullAccess", "SendAs"], MailboxPermissionService.RightsToTellPeopleOf(["FullAccess", "SendAs"], oneSide, grant: true));
+    }
+
+    [Fact]
+    public async Task ACsvRowRunAgainAfterAHalfAppliedGrant_MailsItsPeopleTheSideItCompleted_NotAGrantAsIfNew()
+    {
+        var validator = HybridValidator();
+        var email = Mail();
+        _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
+        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+        _h.Calls.Clear();
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n")),
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Single(_h.CallsTo("Add-ADPermission"));
+        const string completed = "SendAs (completed on-premises; already in place in Exchange Online)";
+        await email.Received(1).SendUserNotificationAsync(SyncedGrantee, SyncedBox, ExchangeWriteHarness.OperatorLogonName, completed, true);
+        await email.Received(1).SendOwnerNotificationAsync(SyncedBox, SyncedGrantee, ExchangeWriteHarness.OperatorLogonName, completed, true);
     }
 
     [Fact]

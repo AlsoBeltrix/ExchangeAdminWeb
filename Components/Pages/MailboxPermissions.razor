@@ -577,10 +577,12 @@
                 var applied = opResult.AppliedRights ?? [];
                 if (applied.Count > 0)
                 {
-                    var notifyPerm = string.Join("+", applied);
+                    // A Send As side that was already as asked is not news to them: only what this run changed is told.
+                    var notifyPerm = string.Join("+", MailboxPermissionService.RightsToTellPeopleOf(applied, opResult, isAdd));
                     try
                     {
-                        await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isAdd);
+                        if (notifyPerm.Length > 0)
+                            await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isAdd);
                     }
                     catch (Exception notifyEx)
                     {
@@ -589,7 +591,8 @@
                     }
                     try
                     {
-                        await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isAdd);
+                        if (notifyPerm.Length > 0)
+                            await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isAdd);
                     }
                     catch (Exception notifyEx)
                     {
@@ -919,9 +922,12 @@
             {
                 var isGrant = isAdd;
                 var notifyPerm = string.Join("+", applied.Count > 0 ? applied : new[] { permType });
+                // A Send As side that was already as asked is not news to them: only what this run changed is told.
+                notifyPerm = string.Join("+", MailboxPermissionService.RightsToTellPeopleOf(notifyPerm.Split('+'), opResult, isAdd));
                 try
                 {
-                    await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isGrant);
+                    if (notifyPerm.Length > 0)
+                        await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isGrant);
                 }
                 catch (Exception notifyEx)
                 {
@@ -930,7 +936,8 @@
                 }
                 try
                 {
-                    await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isGrant);
+                    if (notifyPerm.Length > 0)
+                        await Email.SendOwnerNotificationAsync(target, user, currentUser, notifyPerm, isGrant);
                 }
                 catch (Exception notifyEx)
                 {

@@ -777,6 +777,30 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
+    /// The rights of a change its grantee and the mailbox owner are told of, as their mail names them:
+    /// <paramref name="rights"/>, with a Send As on a synced mailbox told by what this run changed. A side that was
+    /// already as asked is not news to them, so a Send As this run changed on no side is left out, and one it completed
+    /// on one side - a run after a half-applied change - says which side, and that the other was already so.
+    /// </summary>
+    internal static IReadOnlyList<string> RightsToTellPeopleOf(IReadOnlyList<string> rights, PermissionResult result, bool grant)
+    {
+        if (result.SendAsSides is not { } sides)
+            return rights;
+
+        var changed =sides.FirstOrDefault(side => side.State == SendAsSideState.Confirmed);
+        var already = sides.FirstOrDefault(side => side.State == SendAsSideState.Unchanged);
+        var told = new List<string>();
+        foreach (var right in rights)
+        {
+            if (right != "SendAs" || (changed is not null && already is null))
+                told.Add(right);
+            else if (changed is not null)
+                told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; already {(grant ? "in place" : "absent")} {SendAsSide.In(already!.Side)})");
+        }
+        return told;
+    }
+
+    /// <summary>
     /// The rights line of the administrator mail: <paramref name="rights"/>, and for a Send As on a synced mailbox what
     /// became of each side.
     /// </summary>
@@ -986,6 +1010,20 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     private static SendAsSide GrantSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause)
     {
+        // Read first, as the removal does: an entry of the grantee's own that is already in place is nothing to grant,
+        // and is said as that - a run after a half-applied change did not grant it again. A read that cannot be made
+        // here settles nothing: the write is sent as before, and its own read-back decides.
+        try
+        {
+            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
+            if (before.Allows && !before.Denies)
+                return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged);
+        }
+        catch (Exception)
+        {
+            // Not an answer: the write below is the change, and it is read back.
+        }
+
         if (SendOnPremSendAs(ps, session, OnPremSendAsGrantScript, mailboxObjectGuid, granteeObjectGuid) is { } notWritten)
             return notWritten;
 
@@ -1416,7 +1454,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
                 // changing nothing (sweep item 21). Recorded here and sent once per person after the loop.
-                digest.Record(result.ChangedRights, row.Target, row.Target, row.User);
+                digest.Record(RightsToTellPeopleOf(result.ChangedRights, result, isAdd), row.Target, row.Target, row.User);
 
                 // A Send As row that Exchange Online has and the on-premises side does not is still a failed row; its own
                 // mails are owed all the same, and are sent after the loop with the digest.
