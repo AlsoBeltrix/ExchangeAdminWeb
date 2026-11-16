@@ -152,10 +152,16 @@ public class MailboxPartialNotificationTests
 
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", body, StringComparison.Ordinal);
 
-        // Every rights decision reads the applied set: both per-right audit rows, the _PARTIAL
-        // marker on the admin notice, the notification gate, and the rights the notice names.
-        Assert.Contains("opResult.Success || applied.Contains(\"FullAccess\")", body, StringComparison.Ordinal);
-        Assert.Contains("opResult.Success || applied.Contains(\"SendAs\")", body, StringComparison.Ordinal);
+        // Every rights decision reads the applied set: both per-right audit rows - written by the piece the handler
+        // hands the result to - the _PARTIAL marker on the admin notice, the notification gate, and the rights the
+        // notice names.
+        Assert.Contains("MailboxPermissionService.RecordOnPremChange(Audit, Logger, SelfGrantRefusalRecord.OnPremChangeRecord,", body, StringComparison.Ordinal);
+        var rows = AuditCategoryFilingTests.MethodBody(
+            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "MailboxPermissionService.cs")), "internal static bool RecordOnPremChange(");
+        Assert.Contains("var applied = result.AppliedRights ?? [];", rows, StringComparison.Ordinal);
+        Assert.Contains("result.Success || applied.Contains(\"FullAccess\")", rows, StringComparison.Ordinal);
+        Assert.Contains("result.Success || applied.Contains(\"SendAs\")", rows, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\.\s*Detail\b", RazorSyntax.CodeView(rows));
         Assert.Contains("var isPartial = !opResult.Success && applied.Count > 0;", body, StringComparison.Ordinal);
         Assert.Contains("if (opResult.Success || applied.Count > 0)", body, StringComparison.Ordinal);
         Assert.Contains("string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType })", body, StringComparison.Ordinal);

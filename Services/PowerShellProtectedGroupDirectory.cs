@@ -65,6 +65,16 @@ internal sealed class PowerShellProtectedGroupDirectory : IProtectedGroupDirecto
 
     public string ResolveDomainServer(string domain)
     {
+        return FindDomainDnsRoot(domain)
+            ?? throw new InvalidOperationException(ExchangeAdminWeb.Authorization.SectionAccessDirectoryReading.PartitionMatchProblem(domain, 0));
+    }
+
+    /// <summary>
+    /// The DNS name of the one domain of this forest that <paramref name="domain"/> names, by NetBIOS or DNS name, or
+    /// null when the forest holds no such domain. Throws when the read fails or the name matches more than one.
+    /// </summary>
+    internal string? FindDomainDnsRoot(string domain)
+    {
         // The NetBIOS-to-DNS mapping lives in the forest's CN=Partitions crossRefs - the same
         // read SectionAccessGroupDirectory.ResolveDomainServer makes - rather than being guessed
         // from the name, which is wrong whenever the two differ.
@@ -80,6 +90,8 @@ internal sealed class PowerShellProtectedGroupDirectory : IProtectedGroupDirecto
             ["Properties"] = new[] { "nETBIOSName", "dnsRoot" },
         });
 
+        if (partitions.Count == 0)
+            return null;
         var problem = ExchangeAdminWeb.Authorization.SectionAccessDirectoryReading.PartitionMatchProblem(domain, partitions.Count);
         if (problem is not null)
             throw new InvalidOperationException(problem);
@@ -201,18 +213,26 @@ internal sealed class PowerShellProtectedGroupDirectory : IProtectedGroupDirecto
     /// <paramref name="sid"/>: one indexed equality read, the properties the binding needs - all in the partial attribute set.
     /// Not on <see cref="IProtectedGroupDirectory"/>: the protected-principal service's binding is its only caller.
     /// </summary>
-    internal IReadOnlyList<DirectorySidObject> FindObjectsBySidAtCatalog(string sid)
+    internal IReadOnlyList<DirectorySidObject> FindObjectsBySidAtCatalog(string sid) =>
+        FindObjectsAtCatalog(ADDirectorySearchService.BuildSidFilter(sid));
+
+    /// <summary>
+    /// Every object the global catalog holds that <paramref name="ldapFilter"/> matches - an equality filter on indexed
+    /// keys: an objectSid, or the names a grantee is looked up by - across every partition of the forest, with the
+    /// properties a binding needs, all in the partial attribute set.
+    /// </summary>
+    internal IReadOnlyList<DirectorySidObject> FindObjectsAtCatalog(string ldapFilter)
     {
         var found = new List<DirectorySidObject>();
         foreach (var row in RunAt("Get-ADObject", null, new Dictionary<string, object>
         {
-            ["LDAPFilter"] = ADDirectorySearchService.BuildSidFilter(sid),
+            ["LDAPFilter"] = ldapFilter,
             ["Properties"] = new[] { "objectSid", "objectGUID", "objectClass", "sAMAccountName", "userPrincipalName", "mail", "displayName" },
         }))
         {
             // A row that cannot be read is a failed read, never a missing object: dropping it would turn "two" into "one".
             if (row is null)
-                throw new InvalidOperationException("The directory returned an empty row for a read by SID.");
+                throw new InvalidOperationException("The directory returned an empty row for a read at the global catalog.");
             found.Add(new DirectorySidObject(
                 DistinguishedName: Text(row, "DistinguishedName"),
                 ObjectGuid: Text(row, "ObjectGUID"),

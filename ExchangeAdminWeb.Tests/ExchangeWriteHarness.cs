@@ -64,14 +64,24 @@ internal sealed class ExchangeWriteHarness : IDisposable
     private int _directoryRunspacesOpened;
     private readonly List<Runspace> _directoryRunspaces = [];
 
-    /// <summary>The call list: every call recorded, and a Set-Place call running <see cref="AtSetPlace"/>.</summary>
+    /// <summary>
+    /// Run as any call is recorded, with the command's name: where a test acts at a point inside a change - cancels as a
+    /// read is made, say.
+    /// </summary>
+    public Action<string>? AtCall { get; set; }
+
+    /// <summary>The call list: every call recorded, running <see cref="AtCall"/>, and a Set-Place call running <see cref="AtSetPlace"/>.</summary>
     private sealed class CallList(ExchangeWriteHarness harness) : ArrayList
     {
         public override int Add(object? value)
         {
             var index = base.Add(value);
-            if (value is Hashtable { } call && call["__Command"] as string == "Set-Place")
-                harness.AtSetPlace?.Invoke();
+            if (value is Hashtable { } call && call["__Command"] is string command)
+            {
+                harness.AtCall?.Invoke(command);
+                if (command == "Set-Place")
+                    harness.AtSetPlace?.Invoke();
+            }
             return index;
         }
     }
