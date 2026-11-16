@@ -237,7 +237,7 @@ public class BulkPermissionNotificationTests
         // "Calendar <level>" and "Calendar Access"; this pins the same wording, and the "(Calendar)" trustee label.
         var body = Body("CalendarPermissionService.cs", "ProcessCalendarPermissionsCsvAsync");
 
-        Assert.Contains("$\"Calendar {row.AccessRight}\" : \"Calendar Access\"", body, StringComparison.Ordinal);
+        Assert.Contains("$\"Calendar {level}\" : \"Calendar Access\"", body, StringComparison.Ordinal);
         Assert.Contains("(Calendar)", body, StringComparison.Ordinal);
         Assert.DoesNotContain("? [permType]", body, StringComparison.Ordinal);
     }

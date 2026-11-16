@@ -420,11 +420,33 @@ public class CalendarPermissionService : ExchangeServiceBase
                     }
                 }
 
-                var permType = isSet ? row.AccessRight : "Remove";
                 var action = $"Bulk{(isSet ? "Set" : "Remove")}Calendar";
 
-                // A level that is not one is the row's own error, before anything is asked of Exchange for it.
-                var access = isSet ? Enum.Parse<CalendarAccessRight>(row.AccessRight) : default;
+                // A level that is not one of the level names is the row's own refusal, before anything is asked of Exchange
+                // for it: a number or a list would be written as a level the row does not say, or sent on as it is.
+                var access = default(CalendarAccessRight);
+                if (isSet && !TryParseLevel(row.AccessRight, out access))
+                {
+                    var notALevel = NotACalendarLevel(row.AccessRight);
+                    audit.LogCalendarPermission(
+                        currentUser, ipAddress, "BulkSetCalendar_InvalidAccessRight",
+                        row.Target, row.User, row.AccessRight, false, ticketNumber,
+                        errorDetail: notALevel);
+                    errors.Add($"{row.Target}/{row.User}: {notALevel}");
+                    entries.Add(new BulkOperationEntry
+                    {
+                        Target = row.Target,
+                        User = row.User,
+                        Permission = "Calendar",
+                        Status = "FAILED",
+                        Message = notALevel
+                    });
+                    continue;
+                }
+
+                // The level as it is written, which is what the row's record, entry and mail name - not the text typed.
+                var level = access.ToString();
+                var permType = isSet ? level : "Remove";
 
                 // Where this row's mailbox lives decides which side it is written on, as it does for a single change:
                 // read per row, and a mailbox that lives on-premises needs the on-premises permission. A location or a
@@ -434,7 +456,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     audit.LogCalendarPermission(
                         currentUser, ipAddress, action, row.Target, row.User,
-                        isSet ? row.AccessRight : null, false, ticketNumber,
+                        isSet ? level : null, false, ticketNumber,
                         extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!),
                         errorDetail: notRouted);
                     errors.Add($"{row.Target}/{row.User}: {notRouted}");
@@ -456,7 +478,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     action += "_OnPrem";
                     result = isSet
-                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, access.ToString())
+                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, level)
                         : await RemoveCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User);
                 }
                 else
@@ -474,7 +496,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // so a record the writer drops or that throws leaves the row's result standing and is said in its entry.
                 var recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, action, row.Target, row.User,
-                    isSet ? row.AccessRight : null, result.Success, ticketNumber,
+                    isSet ? level : null, result.Success, ticketNumber,
                     extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox),
                     errorDetail: result.Success ? null : result.Message,
                     filedAs: PermissionChangeFailure.FiledAs(result)), // aud-a70 (14): a write whose outcome is unknown files the row Undetermined
@@ -493,7 +515,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // permType is left alone so the audit and the table are unchanged.
                 // Sweep item 21: recorded here and sent once per person after the loop, and nothing for a Set Exchange
                 // answered as changing nothing (the entry already at that level).
-                var notifyPermType = isSet ? $"Calendar {row.AccessRight}" : "Calendar Access";
+                var notifyPermType = isSet ? $"Calendar {level}" : "Calendar Access";
                 var changedNothing = result.UnchangedRights is { Count: > 0 };
                 digest.Record(result.Success && !changedNothing ? [notifyPermType] : [], $"{row.Target} (Calendar)",
                     row.Target, row.User);
@@ -508,7 +530,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                         Permission = permType,
                         Status = "SUCCESS",
                         Message = (changedNothing
-                            ? $"No change: {row.User} already had {row.AccessRight} on the calendar of {row.Target} (Exchange reported nothing to set)."
+                            ? $"No change: {row.User} already had {level} on the calendar of {row.Target} (Exchange reported nothing to set)."
                             : result.Message) + notRecorded
                     });
                 }
@@ -556,6 +578,23 @@ public class CalendarPermissionService : ExchangeServiceBase
             Entries = entries
         };
     }
+
+    /// <summary>
+    /// The calendar level a CSV row names: exactly one of the level names, in any letter case - never a number, which
+    /// would be read as whichever level holds that position (or sent on as it is when none does), and never a list.
+    /// </summary>
+    internal static bool TryParseLevel(string? typed, out CalendarAccessRight level)
+    {
+        level = default;
+        var name = typed?.Trim();
+        return !string.IsNullOrEmpty(name)
+            && Enum.GetNames<CalendarAccessRight>().FirstOrDefault(known => string.Equals(known, name, StringComparison.OrdinalIgnoreCase)) is { } match
+            && Enum.TryParse(match, out level);
+    }
+
+    /// <summary>What a CSV row whose AccessRight is not a level name is refused with. Nothing is written for it.</summary>
+    internal static string NotACalendarLevel(string? typed) =>
+        $"'{typed}' is not a calendar permission level. Use one of: {string.Join(", ", Enum.GetNames<CalendarAccessRight>())}. Nothing was written.";
 
     /// <summary>
     /// The on-premises grant, on the validated mailbox's calendar (aud-a2d): the remote script

@@ -443,6 +443,82 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Empty(PeopleTold());
     }
 
+    // ---- a calendar level is one of the level names, and the level written is the level recorded --------------------------
+
+    private Task<BulkOperationResult> RunCalendarLevels(params (string Target, string Level)[] rows) =>
+        new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + string.Concat(rows.Select(row => $"{row.Target},{Trustee},\"{row.Level}\"\n")))),
+            isSet: true, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, Ip, Ticket, actingUser: _h.Operator, onPremPermission: Held);
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("99")]
+    [InlineData("-1")]
+    [InlineData("Editor,Reviewer")]
+    [InlineData("Reviewer, 2")]
+    [InlineData("Reviewr")]
+    [InlineData("")]
+    public async Task ACalendarLevelThatIsNotALevelName_IsRefusedAsTheRowsOwnError_WithNothingWritten_OnEitherSide_AndTheNextRowRuns(string typed)
+    {
+        var bulk = await RunCalendarLevels((CloudBox, typed), (OnPremBox, typed), (OtherCloudBox, "Reviewer"));
+
+        Assert.Equal(["FAILED", "FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        var refusal = $"'{typed}' is not a calendar permission level. Use one of: None, Owner, PublishingEditor, Editor, PublishingAuthor, Author, "
+            + "NonEditingAuthor, Reviewer, Contributor, AvailabilityOnly, LimitedDetails. Nothing was written.";
+        Assert.Equal(refusal, bulk.Entries[0].Message);
+        Assert.Equal(refusal, bulk.Entries[1].Message);
+        Assert.Equal(2, bulk.FailedCount);
+
+        // Nothing of the refused rows reached Exchange on either side: one write, the last row's, at the level it names.
+        var write = Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Contains(OtherCloudGuid.ToString("D"), ExchangeWriteHarness.Bound(write, "Identity")!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("Reviewer", ExchangeWriteHarness.Bound(write, "AccessRights")?.ToString());
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Empty(OnPremWrites());
+        Assert.Equal(0, _rig.Connects);
+
+        var refused = Rows("BulkSetCalendar_InvalidAccessRight");
+        Assert.Equal(2, refused.Count);
+        Assert.All(refused, row =>
+        {
+            Assert.Equal("Failed", row.GetProperty("result").GetString());
+            Assert.Equal(refusal, row.GetProperty("error").GetString());
+        });
+        Assert.DoesNotContain(PeopleTold(), text => new[] { CloudBox, OnPremBox }.Any(refusedBox =>
+            text == refusedBox || text.StartsWith(refusedBox + " ", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Reviewer")]
+    [InlineData("reviewer")]
+    [InlineData("REVIEWER")]
+    [InlineData(" Reviewer ")]
+    public async Task ACalendarLevelName_InAnyCase_IsWrittenAsThatLevel_AndTheRecordTheEntryAndTheMailNameTheLevelWritten(string typed)
+    {
+        var bulk = await RunCalendarLevels((CloudBox, typed), (OnPremBox, typed));
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal("Reviewer", entry.Permission));
+        Assert.All(_h.CallsTo("Set-MailboxFolderPermission"), call => Assert.Equal("Reviewer", ExchangeWriteHarness.Bound(call, "AccessRights")?.ToString()));
+        Assert.Equal(2, _h.CallsTo("Set-MailboxFolderPermission").Count);
+        Assert.Equal("Reviewer", Assert.Single(Rows("BulkSetCalendar")).GetProperty("accessRight").GetString());
+        Assert.Equal("Reviewer", Assert.Single(Rows("BulkSetCalendar_OnPrem")).GetProperty("accessRight").GetString());
+        Assert.Contains("Calendar Reviewer", PeopleTold());
+        Assert.DoesNotContain(PeopleTold(), text => text.StartsWith("Calendar ", StringComparison.Ordinal) && text != "Calendar Reviewer");
+    }
+
+    [Fact]
+    public void TheLevelNames_AreTheOnlyLevels_ANumberIsNotOne()
+    {
+        Assert.All(Enum.GetNames<CalendarAccessRight>(), name =>
+        {
+            Assert.True(CalendarPermissionService.TryParseLevel(name.ToLowerInvariant(), out var level));
+            Assert.Equal(name, level.ToString());
+        });
+        foreach (var notALevel in new[] { "0", "1", "10", "11", "Owner,Editor", "Owner Editor", null, " " })
+            Assert.False(CalendarPermissionService.TryParseLevel(notALevel, out _));
+    }
+
     // ---- a row whose audit record was not written says so, and stays what it was ------------------------------------------
 
     [Theory]
