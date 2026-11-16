@@ -443,6 +443,59 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Empty(PeopleTold());
     }
 
+    // ---- a row whose audit record was not written says so, and stays what it was ------------------------------------------
+
+    [Theory]
+    [InlineData(true, "dropped")]
+    [InlineData(false, "dropped")]
+    [InlineData(true, "throws")]
+    [InlineData(false, "throws")]
+    public async Task ACalendarCsvRowWhoseAuditRecordWasNotWritten_SaysSoInItsEntry_IsNeverAnErrorEntry_AndTheRunGoesOn(bool grant, string how)
+    {
+        // A written cloud row, a written on-premises row and another written cloud row: no row's record is written.
+        var csv = new MemoryStream(Encoding.UTF8.GetBytes(
+            $"Target,User,AccessRight\n{CloudBox},{Trustee},Reviewer\n{OnPremBox},{Trustee},Reviewer\n{OtherCloudBox},{Trustee},Reviewer\n"));
+        var held = new List<FileStream>();
+        var audit = _h.Audit;
+        if (how == "dropped")
+        {
+            // The audit file of this minute and the next held with no sharing: the writer drops each row and says so.
+            var now = DateTime.Now;
+            held.AddRange(new[] { now, now.AddMinutes(1) }.Select(date => _h.Jsonl.GetAuditLogPaths(date).Last()).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(path => new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)));
+        }
+        else
+        {
+            audit = new AuditService(null!, _h.Trace); // no writer: every record throws, as a writer that throws would
+        }
+
+        BulkOperationResult bulk;
+        try
+        {
+            bulk = await new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(csv, grant, _validator, ExchangeWriteHarness.OperatorLogonName, audit,
+                _email, Ip, Ticket, actingUser: _h.Operator, onPremPermission: Held);
+        }
+        finally
+        {
+            held.ForEach(stream => stream.Dispose());
+        }
+
+        // Every row ran; each written row is still a success saying its record was not written, and none became an error entry.
+        Assert.Equal(["SUCCESS", "SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(3, bulk.SuccessCount);
+        Assert.Equal(0, bulk.FailedCount);
+        Assert.Empty(bulk.Errors);
+        Assert.Equal(3, _h.CallsTo(Write(mailbox: false, grant)).Count);
+        Assert.All(bulk.Entries, entry => Assert.EndsWith(" " + SelfGrantRefusalRecord.AuditRowNotWritten, entry.Message, StringComparison.Ordinal));
+        Assert.StartsWith(grant ? $"{Trustee} granted Reviewer permission on the calendar of {CloudBox}" : $"Calendar permission removed for {Trustee} on the calendar of {CloudBox}",
+            bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Empty(_h.AuditRows());
+
+        // The people of the written rows are still told: their change was made.
+        Assert.Contains(PeopleTold(), text => text.Contains(CloudBox, StringComparison.Ordinal));
+        Assert.Contains(PeopleTold(), text => text.Contains(OnPremBox, StringComparison.Ordinal));
+    }
+
     // ---- the run's one administrator mail names the rows that failed -------------------------------------------------------
 
     private const string ReportPointer = "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.";

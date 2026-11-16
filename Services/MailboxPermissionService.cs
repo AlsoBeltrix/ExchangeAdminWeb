@@ -20,8 +20,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string BulkRowNamesNoUser = "No user specified (the User column is empty)";
 
     /// <summary>aud-a59. The error a bulk row that names no target is refused with, in both permission loops.</summary>
-    /// <summary>What a failed write of a CSV row's own audit rows is logged as.</summary>
-    private const string BulkRowRecord = "the record of a CSV row's change";
+    /// <summary>What a failed write of a CSV row's own audit rows is logged as, in both permission loops.</summary>
+    internal const string BulkRowRecord = "the record of a CSV row's change";
 
     internal const string BulkRowNamesNoTarget = "No target specified (the Target column is empty)";
 

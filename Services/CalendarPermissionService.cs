@@ -470,12 +470,16 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
                 // is written as null on success, so the record of who permitted it would vanish.
                 // The identity written rides beside it; `target` stays the row as typed.
-                audit.LogCalendarPermission(
+                // In its own guard, as the single change's and the Mailbox Permissions loop's are: the row's write is done,
+                // so a record the writer drops or that throws leaves the row's result standing and is said in its entry.
+                var recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, action, row.Target, row.User,
                     isSet ? row.AccessRight : null, result.Success, ticketNumber,
                     extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox),
                     errorDetail: result.Success ? null : result.Message,
-                    filedAs: PermissionChangeFailure.FiledAs(result)); // aud-a70 (14): a write whose outcome is unknown files the row Undetermined
+                    filedAs: PermissionChangeFailure.FiledAs(result)), // aud-a70 (14): a write whose outcome is unknown files the row Undetermined
+                    _logger, row.Target, MailboxPermissionService.BulkRowRecord);
+                var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
 
                 // Audit finding A24, and the trustee label matches the single-target path: a
                 // calendar notice names the target as "<address> (Calendar)". A calendar row
@@ -503,21 +507,21 @@ public class CalendarPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "SUCCESS",
-                        Message = changedNothing
+                        Message = (changedNothing
                             ? $"No change: {row.User} already had {row.AccessRight} on the calendar of {row.Target} (Exchange reported nothing to set)."
-                            : result.Message
+                            : result.Message) + notRecorded
                     });
                 }
                 else
                 {
-                    errors.Add($"{row.Target}/{row.User}: {result.Message}");
+                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = result.Message,
+                        Message = result.Message + notRecorded,
                         Unconfirmed = result.Unconfirmed, // for the run's administrator mail: a row whose outcome is unknown
                     });
                 }
