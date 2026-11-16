@@ -325,6 +325,78 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal($"previous.editor@contoso.test: {ExchangeServiceBase.ErrorNotSurfaced}", step.Error);
     }
 
+    // ---- an apply that stops after Exchange Online took earlier writes is partial, and says what was and was not written ----
+
+    [Fact]
+    public async Task AnApplyThatStopsAtTheTimeZone_OnARoomThatIsNotSynced_IsPartial_NamingWhatWasWrittenAndWhatWasNot()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
+            + "Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions. "
+            + "Not written: the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+        var stopped = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal("Stopped at the time zone", stopped.Stage);
+        Assert.Equal("The regional settings could not be saved.", stopped.Error);
+        Assert.Null(result.OnPremRoomType);
+    }
+
+    [Fact]
+    public async Task AnApplyThatStopsAtTheWorkingHours_OnASyncedRoom_IsPartial_AndTheOnPremisesSideIsNotStarted()
+    {
+        _h.Failures["Set-MailboxCalendarConfiguration"] = "The calendar settings are locked.";
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: The calendar settings are locked. "
+            + "Written before that: the booking policy, the calendar permissions, the time zone. "
+            + "Not written: the working hours. The room type was not written on-premises, because the Exchange Online changes did not complete. "
+            + "Re-run after fixing the cause.",
+            result.Message);
+        Assert.Empty(_h.CallsTo("Set-ADUser"));
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, "the Exchange Online changes did not complete", null), result.OnPremRoomType);
+    }
+
+    [Fact]
+    public async Task AnApplyThatStopsAtTheBookingPolicy_AfterRemovingExistingPermissions_IsPartial_AndSaysTheyWereRemoved()
+    {
+        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the booking policy: The calendar settings could not be saved. "
+            + "Written before that: the removal of the existing calendar permissions. "
+            + "Not written: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+    }
+
+    [Fact]
+    public async Task AnApplyThatStopsBeforeExchangeOnlineTookAnything_IsAFailure_NotPartial()
+    {
+        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Equal("The calendar settings could not be saved.", result.Message);
+        Assert.DoesNotContain(result.Steps, s => !s.Success);
+    }
+
     // ---- rule 3: what is knowable beforehand refuses before the first write ----
 
     private void AssertRefusedBeforeAnyWrite(RoomOperationResult result)

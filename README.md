@@ -696,7 +696,9 @@ Room mailbox metadata configuration and booking policy management.
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
-    steps do not complete, the on-premises write is not started and the message says so.
+    steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
+    Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
+    <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
   - *Audit.* A synced room's on-premises side has a row of its own under the same action (`side` = `OnPremises`,
     `sideState`), with `writtenDirectoryObject` only when the read-back showed the write, `attemptedDirectoryObject` when
     it was sent and not confirmed, and `mutationAttempted` false when nothing was sent.
