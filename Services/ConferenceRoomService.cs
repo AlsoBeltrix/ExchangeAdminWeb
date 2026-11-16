@@ -1259,27 +1259,31 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
             // Step 5: CustomAttribute9 (the room type tag) + MailTip on the cloud mailbox, for a room that is not
             // synchronized from on-premises. Best-effort, so a failed command is not left queued on the shared pipeline;
-            // any error is a failed step. A synced room's tag is not sent here: Exchange Online refuses it, and it is
-            // written on the room's AD account in Step 9. Its mail tip, when the type has one, is still sent here, by
-            // itself, and a refusal of it is a failed step that says so.
+            // any error is a failed step that names what was not set. Sent with -ErrorAction Stop, so a refusal is thrown
+            // and the best-effort invoke takes the throw for the step's error: an error suppressed by SilentlyContinue
+            // leaves no record to take, and the step would read as done. A synced room's tag is not sent here: Exchange
+            // Online refuses it, and it is written on the room's AD account in Step 9. Its mail tip, when the type has
+            // one, is still sent here, by itself, and a refusal of it is a failed step that says so.
             if (!synced)
             {
                 _operationTrace?.Step("SetMailbox", backend: "EXO", command: "Set-Mailbox", target: room.Identity);
                 var mbxCmd = ps.AddCommand("Set-Mailbox")
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("CustomAttribute9", customAttr9)
-                  .AddParameter("ErrorAction", "SilentlyContinue");
+                  .AddParameter("ErrorAction", "Stop");
                 if (mailTip != null)
                     mbxCmd.AddParameter("MailTip", mailTip);
                 InvokeBestEffort(ps, tracker, out var setMbxErrors);
 
                 result.Steps.Add(setMbxErrors.Count == 0
-                    ? new RoomOperationStep { Stage = "Set-Mailbox (CustomAttribute9/MailTip)", Success = true }
+                    ? new RoomOperationStep { Stage = TagAndMailTipStage, Success = true }
                     : new RoomOperationStep
                     {
-                        Stage = "Set-Mailbox (CustomAttribute9/MailTip)",
+                        Stage = TagAndMailTipStage,
                         Success = false,
-                        Error = string.Join(" | ", setMbxErrors)
+                        Error = (mailTip != null
+                            ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
+                            : "The room type tag (CustomAttribute9) was not set: ") + string.Join(" | ", setMbxErrors)
                     });
             }
             else if (mailTip != null)
@@ -1408,6 +1412,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     /// <summary>The step a synced room's on-premises room type write is shown as.</summary>
     internal const string RoomTypeOnPremStage = "Room type on-premises (Set-ADUser)";
+
+    /// <summary>The step the room type tag and mail tip of a room that is not synced, sent to Exchange Online together, are shown as.</summary>
+    internal const string TagAndMailTipStage = "Set-Mailbox (CustomAttribute9/MailTip)";
 
     /// <summary>The step a synced room's mail tip, sent to Exchange Online by itself, is shown as.</summary>
     internal const string MailTipStage = "Set-Mailbox (MailTip)";

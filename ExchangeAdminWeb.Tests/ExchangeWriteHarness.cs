@@ -109,6 +109,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Failures { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Exchange command name to error message: that stand-in records its call, then refuses it as a real cmdlet refuses a
+    /// change - a non-terminating error, and nothing changed. What becomes of it is the caller's <c>-ErrorAction</c>, as in
+    /// PowerShell: <c>Stop</c> throws it, none leaves a record in the error stream, and <c>SilentlyContinue</c> leaves
+    /// neither - only the call's had-errors flag, the shape <c>ExchangeServiceBase.ErrorNotSurfaced</c> records.
+    /// </summary>
+    public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
     /// carries on - as Exchange answers a permission write that changed nothing.
     /// </summary>
@@ -1039,6 +1047,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("Mailboxes", Mailboxes);
         rs.SessionStateProxy.SetVariable("DirectoryObjects", DirectoryObjects);
         rs.SessionStateProxy.SetVariable("Failures", Failures);
+        rs.SessionStateProxy.SetVariable("Refusals", Refusals);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
@@ -1116,6 +1125,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [void]$global:Calls.Add($row)
             $failure = $global:Failures[$Command]
             if ($failure) { throw $failure }
+            # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
+            # whether it is thrown (Stop), recorded (none) or left as the had-errors flag alone (SilentlyContinue).
+            $refusal = $global:Refusals[$Command]
+            if ($refusal) { Write-Error "$refusal" }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }

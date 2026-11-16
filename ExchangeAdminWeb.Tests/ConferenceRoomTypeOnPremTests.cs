@@ -279,6 +279,26 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.DoesNotContain(result.Steps.Select(s => s.Error).Append(result.Message), t => t is not null && t.Contains("decommission", StringComparison.OrdinalIgnoreCase));
     }
 
+    // ---- a write Exchange Online refuses is a failed step, never a step counted as done ----
+
+    [Theory]
+    [InlineData(RoomType.Video, "The room type tag (CustomAttribute9) and the mail tip were not set: ")]
+    [InlineData(RoomType.Standard, "The room type tag (CustomAttribute9) was not set: ")]
+    public async Task ATagWriteExchangeOnlineRefuses_OnARoomThatIsNotSynced_IsAFailedStep_NamingWhatWasNotSet(RoomType type, string notSet)
+    {
+        _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), type);
+
+        Assert.False(result.Success);
+        Assert.Single(_h.CallsTo("Set-Mailbox"));
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
+        Assert.False(step.Success);
+        Assert.StartsWith(notSet, step.Error, StringComparison.Ordinal);
+        Assert.Contains("The mailbox is locked for changes.", step.Error, StringComparison.Ordinal);
+        Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}.", result.Message, StringComparison.Ordinal);
+    }
+
     // ---- rule 3: what is knowable beforehand refuses before the first write ----
 
     private void AssertRefusedBeforeAnyWrite(RoomOperationResult result)
