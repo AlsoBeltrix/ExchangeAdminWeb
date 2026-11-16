@@ -986,7 +986,21 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
         Assert.Empty(result.HalfAppliedRights);
         Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
-        Assert.Equal(MailboxPermissionService.PeopleNotToldOnPremAlreadyInPlace, FollowUp(email)[7]);
+        Assert.Equal("the on-premises half was already absent, so nothing changed for them", FollowUp(email)[7]);
+        Assert.Equal(MailboxPermissionService.PeopleNotToldOnPremAlreadyAbsent, FollowUp(email)[7]);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesHalfThatWasAlreadyInPlace_SaysSoOfAGrant_NeverAbsent()
+    {
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.Failures["Add-RecipientPermission"] = "The stand-in refused the grant.";
+
+        var (email, result) = await Notified(grant: true);
+
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal("the on-premises half was already in place, so nothing changed for them", FollowUp(email)[7]);
     }
 
     // ---- a run after a half-applied change tells the people only what it changed ----------------------------------------

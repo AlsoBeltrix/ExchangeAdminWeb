@@ -960,6 +960,22 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(MailboxPermissionService.PeopleNotToldAlreadyInPlace, FollowUpSaidOfThePeople(email));
     }
 
+    [Fact]
+    public async Task AnExchangeOnlineHalfThatWasAlreadyAbsent_SaysAbsentOfARemoval_NeverInPlace()
+    {
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+        _h.Failures["Remove-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal("the Exchange Online half was already absent, so nothing changed for them", FollowUpSaidOfThePeople(email));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

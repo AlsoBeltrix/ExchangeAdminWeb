@@ -716,7 +716,21 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string PeopleNotToldAlreadyInPlace = "the Exchange Online half was already in place, so nothing changed for them";
     internal const string PeopleNotToldExchangeOnlineOutcomeUnknown = "the Exchange Online outcome is not yet known";
     internal const string PeopleNotToldOnPremAlreadyInPlace = "the on-premises half was already in place, so nothing changed for them";
+    internal const string PeopleNotToldAlreadyAbsent = "the Exchange Online half was already absent, so nothing changed for them";
+    internal const string PeopleNotToldOnPremAlreadyAbsent = "the on-premises half was already absent, so nothing changed for them";
     internal const string PeopleNotToldNotificationsOff = "user notifications are switched off";
+
+    /// <summary>
+    /// Why the people are not mailed when the settled side changed nothing: it was already as the change wants it - in
+    /// place for a grant, absent for a removal - on the side that is not owed.
+    /// </summary>
+    internal static string PeopleNotToldNothingChanged(bool grant, bool exchangeOnlineOwed) => (grant, exchangeOnlineOwed) switch
+    {
+        (true, true) => PeopleNotToldOnPremAlreadyInPlace,
+        (true, false) => PeopleNotToldAlreadyInPlace,
+        (false, true) => PeopleNotToldOnPremAlreadyAbsent,
+        (false, false) => PeopleNotToldAlreadyAbsent,
+    };
 
     /// <summary>
     /// The mails owed for a Send As that one side of a synced mailbox has and the other does not (owner ruling
@@ -727,8 +741,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     /// <remarks>
     /// A second half whose outcome is unknown tells the administrators only: the people are told when it is known (the
-    /// rule for every unconfirmed change). A first half that was already in place changed nothing for the people, so they
-    /// are not mailed again; the administrators still are, because the other half is still owed. A first side that was
+    /// rule for every unconfirmed change). A first half that was already in place - already absent, for a removal -
+    /// changed nothing for the people, so they are not mailed again, and the follow-up says which it was; the administrators still are, because the other half is still owed. A first side that was
     /// not needed put nothing in place, so nothing is half-applied and the change's ordinary failure says it all.
     /// </remarks>
     internal static async Task NotifyHalfOwedAsync(EmailService email, PermissionResult result, string performedBy, string ipAddress,
@@ -744,7 +758,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
         var peopleNotTold = owed.State == SendAsSideState.Unknown ? (exchangeOnlineOwed ? PeopleNotToldExchangeOnlineOutcomeUnknown : PeopleNotToldOutcomeUnknown)
-            : result.HalfAppliedRights.Count == 0 ? (exchangeOnlineOwed ? PeopleNotToldOnPremAlreadyInPlace : PeopleNotToldAlreadyInPlace)
+            : result.HalfAppliedRights.Count == 0 ? PeopleNotToldNothingChanged(grant, exchangeOnlineOwed)
             : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
             : null;
 

@@ -297,8 +297,8 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
   not work until IT completes it (for a removal: that an on-premises entry may still allow it until IT completes the
   removal). A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
-  Exchange Online half was already in place, only the administrators' follow-up goes. Nothing is sent when the
-  Exchange Online half is not confirmed.
+  Exchange Online half was already in place (already absent, for a removal), only the administrators' follow-up
+  goes, and it says which of those it was. Nothing is sent when the Exchange Online half is not confirmed.
 
 **A mailbox that lives on-premises** (by an operator in the `MailboxPermissionsOnPrem` group: a single change after
 the confirmation, or a CSV row):
