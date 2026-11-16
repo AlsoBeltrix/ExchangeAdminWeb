@@ -811,6 +811,104 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.DoesNotContain(AllCalls, c => RoomDomain.Equals(ExchangeWriteHarness.Bound(c, "Server")));
     }
 
+    // ---- a located controller that cannot be used is replaced once, before any write, by a freshly discovered one ----
+
+    private const string Unreachable = "Unable to contact the server.";
+    private const string Rediscovered = "dc2.contoso.test";
+
+    [Theory]
+    [InlineData("unreachable")]
+    [InlineData("read-only")]
+    [InlineData("RootDSE unreadable")]
+    public async Task ALocatedControllerThatCannotBeUsed_IsReplacedOnceByAFreshlyDiscoveredDifferentOne_AndEverythingGoesThroughThatOne(string why)
+    {
+        switch (why)
+        {
+            case "unreachable": _h.DirectoryServerFailures[RoomController] = Unreachable; break;
+            case "read-only": _h.ReadOnlyDomainControllers.Add(RoomController); break;
+            default:
+                _h.AtCall = command =>
+                {
+                    // The first controller's RootDSE cannot be read; the one discovered afresh answers.
+                    if (command == "Get-ADRootDSE" && Locates.Count == 1)
+                        throw new InvalidOperationException("The RootDSE could not be read.");
+                };
+                break;
+        }
+        _h.RediscoveredDomainControllers[RoomDomain] = Rediscovered;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {Rediscovered}, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        Assert.Equal(2, Locates.Count);
+        Assert.False(Locates[0].ContainsKey("ForceDiscover"));
+        Assert.True(Locates[1].ContainsKey("ForceDiscover") && Locates[1].ContainsKey("Writable"));
+        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(Locates[1], "DomainName"));
+        var calls = AllCalls;
+        Assert.True(calls.IndexOf(Locates[1]) < IndexOf("Set-CalendarProcessing"), "the controller is replaced before the first write");
+        var after = calls.Skip(calls.IndexOf(Locates[1]) + 1).Where(c => (string)c["__Command"]! is "Get-ADUser" or "Set-ADUser" or "Get-ADRootDSE").ToList();
+        Assert.All(after, c => Assert.Equal(Rediscovered, ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.Equal(Rediscovered, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Server"));
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+    }
+
+    [Theory]
+    [InlineData("the same one", " A fresh discovery named no other domain controller of contoso.test. Nothing was written.")]
+    [InlineData("none", " A fresh discovery named no other domain controller of contoso.test: the locator named no domain controller. Nothing was written.")]
+    [InlineData("another that fails too", " dc2.contoso.test, freshly discovered in its place, was tried once and could not be read there: Unable to contact the server. Nothing was written.")]
+    public async Task WhenTheFreshDiscoveryGivesNoControllerThatCanBeUsed_TheRoomIsRefused_BeforeAnyWrite_NamingEach(string rediscovery, string ending)
+    {
+        _h.DirectoryServerFailures[RoomController] = Unreachable;
+        if (rediscovery == "none")
+            _h.RediscoveredDomainControllers[RoomDomain] = null;
+        if (rediscovery == "another that fails too")
+        {
+            _h.RediscoveredDomainControllers[RoomDomain] = Rediscovered;
+            _h.DirectoryServerFailures[Rediscovered] = Unreachable;
+        }
+
+        var result = await Apply(new Service(_h), Synced());
+
+        AssertRefusedBeforeAnyWrite(result);
+        Assert.Equal(
+            $"The room type could not be written for '{Typed}': its AD object {CheckedObject} is written through {RoomController}, a domain controller of {RoomDomain}, "
+            + $"the domain its distinguished name names, and could not be read there: {Unreachable}{ending}",
+            result.Message);
+        Assert.Equal(2, Locates.Count);
+        Assert.True(Locates[1].ContainsKey("ForceDiscover"));
+    }
+
+    [Fact]
+    public async Task AReadOnlyControllerWithNoOtherToReplaceIt_RefusesTheRoom_SayingItTakesNoWrite()
+    {
+        _h.ReadOnlyDomainControllers.Add(RoomController);
+
+        var result = await Apply(new Service(_h), Synced());
+
+        AssertRefusedBeforeAnyWrite(result);
+        Assert.Equal(
+            $"The room type could not be written for '{Typed}': its AD object {CheckedObject} is written through {RoomController}, a domain controller of {RoomDomain}, "
+            + "the domain its distinguished name names, and reports itself a read-only domain controller, which takes no write. "
+            + $"A fresh discovery named no other domain controller of {RoomDomain}. Nothing was written.",
+            result.Message);
+        var rootDse = Assert.Single(_h.CallsTo("Get-ADRootDSE"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(rootDse, "Server"));
+    }
+
+    [Fact]
+    public async Task AControllerThatStopsAnsweringOnceTheWriteWasSent_IsNeverReplaced()
+    {
+        _h.AttributeReadBackFailure = "The server is not operational.";
+        _h.RediscoveredDomainControllers[RoomDomain] = Rediscovered;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Undetermined);
+        Assert.Single(Locates);
+        Assert.DoesNotContain(AllCalls, c => Rediscovered.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
     // ---- a room account in another domain of the forest is found through the forest's catalog, and written in its own domain ----
 
     private const string OtherDomain = "fabrikam.test";

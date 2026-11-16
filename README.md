@@ -691,9 +691,13 @@ Room mailbox metadata configuration and booking policy management.
     was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it
     lives in: the module's default domain is asked first and, when it does not hold the object, the forest's global
     catalog (discovered from the forest itself) is asked for the same objectGUID. One writable domain controller of the object's own domain
-    is located when the apply starts (by the DC locator, never named or configured); the check before the write, the
-    write and the read-back all go to that one controller, and the result names it. If none can be located, or it does
-    not answer for the object, the apply is refused with "Nothing was written."; if it stops answering after the write,
+    is located when the apply starts (by the DC locator, never named or configured) and confirmed writable by its own
+    RootDSE, which must not report a read-only domain controller; the check before the write, the
+    write and the read-back all go to that one controller, and the result names it. A located controller that does not
+    answer for the object, or is not confirmed writable, is replaced once - while nothing has been written - by a freshly
+    discovered different one, which must pass the same checks. If none can be located, or the replacement fails too or
+    is the same controller, the apply is refused with "Nothing was written.", naming each. Once the write has been sent
+    the controller is never swapped: if it stops answering after the write,
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled

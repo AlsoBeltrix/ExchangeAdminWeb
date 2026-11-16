@@ -549,6 +549,26 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable DomainControllers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// What the stand-in <c>Get-ADDomainController -Discover -ForceDiscover</c> names for a domain, by the domain's DNS
+    /// name: another host, or null for a fresh discovery that answers with no host. A domain not listed answers a forced
+    /// discovery as it answers any other - the same controller again. A host named here is a <c>-Server</c> that reaches
+    /// its domain.
+    /// </summary>
+    public Hashtable RediscoveredDomainControllers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The <c>-Server</c> values whose stand-in <c>Get-ADRootDSE</c> carries the read-only domain controller capability
+    /// in <c>supportedCapabilities</c>: a controller that answers every read and takes no write.
+    /// </summary>
+    public IList ReadOnlyDomainControllers { get; } = ArrayList.Synchronized(new ArrayList());
+
+    /// <summary>
+    /// The stand-in <c>Get-ADDomainController -Discover</c> answers <c>HostName</c> as a plain string. Unset, the default,
+    /// it answers as the real cmdlet's discovery does: a collection holding the name. Read when a directory runspace opens.
+    /// </summary>
+    public bool DomainControllerHostNameAsString { get; set; }
+
+    /// <summary>
     /// A read-back sent to a domain's DNS name - any <c>-Server</c> that is not one controller - is answered by a controller
     /// the write has not reached yet: it shows the object as it was before the last <c>Set-ADUser</c>. A read-back sent to
     /// the controller that took the write is unaffected. Read when a directory runspace opens.
@@ -1132,6 +1152,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("AttributeReadBackAnswersAs", AttributeReadBackAnswersAs);
         rs.SessionStateProxy.SetVariable("DirectoryServerFailures", DirectoryServerFailures);
         rs.SessionStateProxy.SetVariable("DomainControllers", DomainControllers);
+        rs.SessionStateProxy.SetVariable("RediscoveredDomainControllers", RediscoveredDomainControllers);
+        rs.SessionStateProxy.SetVariable("ReadOnlyDomainControllers", ReadOnlyDomainControllers);
+        rs.SessionStateProxy.SetVariable("DomainControllerHostNameAsString", DomainControllerHostNameAsString);
         rs.SessionStateProxy.SetVariable("DomainNameReadsLag", DomainNameReadsLag);
         rs.SessionStateProxy.SetVariable("BeforeLastWrite", new Hashtable(StringComparer.OrdinalIgnoreCase));
         rs.SessionStateProxy.SetVariable("SetAdUserFailsAfterApplying", SetAdUserFailsAfterApplying);
@@ -1620,6 +1643,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 # One controller of the domain, as the locator names it, reaches that domain.
                 $controller = Get-StandInDomainController (Get-StandInDomainName "$domain")
                 if ($controller -and $server -eq $controller) { return "$domain" }
+                # And so does the one a forced discovery names for it.
+                $again = $global:RediscoveredDomainControllers[(Get-StandInDomainName "$domain")]
+                if ($again -and $server -eq "$again") { return "$domain" }
             }
             return $null
         }
@@ -1641,13 +1667,34 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # The DC locator: one writable controller of the domain asked for, running the AD web services. It takes no
         # credential and no -Server, as the real cmdlet's -Discover form takes none. A domain the forest does not have is
         # not found (Write-Error then return, so it stays an error under any -ErrorAction); a domain listed with no host
-        # answers an object with no HostName; Failures['Get-ADDomainController'] fails the discovery.
+        # answers an object with no HostName; Failures['Get-ADDomainController'] fails the discovery. -ForceDiscover
+        # answers RediscoveredDomainControllers' host for the domain when a test lists one, else the same controller
+        # again. HostName is a collection holding the name, as the real discovery answers it, unless
+        # DomainControllerHostNameAsString; a discovery with no host answers an empty one.
         function global:Get-ADDomainController {
-            [CmdletBinding()] param([switch] $Discover, [switch] $Writable, $Service, $DomainName)
+            [CmdletBinding()] param([switch] $Discover, [switch] $ForceDiscover, [switch] $Writable, $Service, $DomainName)
             Write-StandInCall 'Get-ADDomainController' $PSBoundParameters
             $known = @($global:DirectoryDomains | Where-Object { (Get-StandInDomainName "$_") -eq "$DomainName" }).Count -gt 0
             if (-not $known) { Write-Error "Unable to find a domain controller for the domain '$DomainName'."; return }
-            [pscustomobject]@{ HostName = (Get-StandInDomainController "$DomainName"); Domain = "$DomainName" }
+            $name = if ($ForceDiscover -and $global:RediscoveredDomainControllers.ContainsKey("$DomainName")) { $global:RediscoveredDomainControllers["$DomainName"] } else { Get-StandInDomainController "$DomainName" }
+            if (-not $global:DomainControllerHostNameAsString) {
+                $names = [System.Collections.ArrayList]::new()
+                if ($name) { [void]$names.Add("$name") }
+                $name = $names
+            }
+            [pscustomobject]@{ HostName = $name; Domain = "$DomainName" }
+        }
+        # The RootDSE of the controller a call is sent to: its own name, and its capabilities - with the read-only
+        # domain controller capability for a -Server in ReadOnlyDomainControllers. A -Server that cannot be used
+        # (Get-StandInServerFailure) fails it, as it fails Get-ADUser; Failures['Get-ADRootDSE'] fails the read itself.
+        function global:Get-ADRootDSE {
+            [CmdletBinding()] param($Server, $Credential)
+            Write-StandInCall 'Get-ADRootDSE' $PSBoundParameters
+            $unusable = Get-StandInServerFailure $PSBoundParameters
+            if ($unusable) { Write-Error $unusable; return }
+            $capabilities = @('1.2.840.113556.1.4.800', '1.2.840.113556.1.4.1670')
+            if ($PSBoundParameters.ContainsKey('Server') -and @($global:ReadOnlyDomainControllers | Where-Object { "$_" -ieq "$Server" }).Count -gt 0) { $capabilities += '1.2.840.113556.1.4.1920' }
+            [pscustomobject]@{ dnsHostName = "$Server"; supportedCapabilities = [string[]]$capabilities }
         }
         function global:Test-StandInReaches($Reach, [string] $DomainDn) {
             if ($Reach -eq 'forest') { return $true }

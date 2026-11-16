@@ -2412,25 +2412,36 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return ($"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} is written through one domain controller of {domain}, the domain its distinguished name names, and none could be located: {Sentence(locateError ?? "the locator named none")} Nothing was written.", null);
                 }
 
-                // Exactly the object, through exactly that server. Any failure - unreachable, refused,
-                // another object or none answering - refuses the row while nothing is written, naming the
-                // server. No other server is tried: only this one is where the write goes.
+                // Exactly the object, through exactly that server, and that server confirmed writable. A controller that
+                // fails either - unreachable, refused, another object or none answering, read-only - is replaced once,
+                // while nothing has been written, by a freshly discovered different one, which must pass the same checks:
+                // the locator can go on naming a controller that has stopped answering. Only when that fails too, or the
+                // fresh discovery names no other controller, is the row refused, naming each. Once a write has been sent
+                // the controller is never swapped: the write and its read-back keep the one this returns.
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
-                string? routeError;
-                try
+                var problem = DomainControllerProblem(ps, objectGuid, server, credential);
+                if (problem is null)
+                    return (null, server);
+
+                var through = $"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} is written through {server}, a domain controller of {domain}, the domain its distinguished name names, and {problem}";
+                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
+                var (another, relocateError) = LocateDomainController(ps, domain, afresh: true);
+                if (another is null || string.Equals(another, server, StringComparison.OrdinalIgnoreCase))
                 {
-                    routeError = ReadObjectThrough(ps, objectGuid, server, credential);
+                    _logger.LogWarning("Set-ADUser preflight for {Room}: the domain controller {Server}, where {What} would be written on the AD object {Object}, cannot be used ({Problem}) and a fresh discovery named no other controller of {Domain}: {Error}", roomEmail, server, words.Mid, objectGuid, problem, domain, relocateError ?? "it named the same one");
+                    return ($"{through} A fresh discovery named no other domain controller of {domain}{(another is null ? $": {Sentence(relocateError ?? "the locator named none")}" : ".")} Nothing was written.", null);
                 }
-                catch (Exception ex)
+
+                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
+                var anotherProblem = DomainControllerProblem(ps, objectGuid, another, credential);
+                if (anotherProblem is not null)
                 {
-                    routeError = ex.Message;
+                    _logger.LogWarning("Set-ADUser preflight for {Room}: neither {Server} ({Problem}) nor the freshly discovered {Another} ({AnotherProblem}) can be used to write {What} on the AD object {Object}", roomEmail, server, problem, another, anotherProblem, words.Mid, objectGuid);
+                    return ($"{through} {another}, freshly discovered in its place, was tried once and {anotherProblem} Nothing was written.", null);
                 }
-                if (routeError != null)
-                {
-                    _logger.LogWarning("Set-ADUser preflight for {Room}: the AD object {Object} could not be read through {Server}, where {What} would be written: {Error}", roomEmail, objectGuid, server, words.Mid, routeError);
-                    return ($"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} is written through {server}, a domain controller of {domain}, the domain its distinguished name names, and could not be read there: {Sentence(routeError)} Nothing was written.", null);
-                }
-                return (null, server);
+
+                _logger.LogWarning("Set-ADUser preflight for {Room}: the domain controller {Server} cannot be used ({Problem}); {What} {Go} through the freshly discovered {Another} instead", roomEmail, server, problem, words.Mid, words.Go, another);
+                return (null, another);
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // kd-58 A8: the operator's cancel is no failed step
             {
@@ -3109,6 +3120,72 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             : $"{found.Count} object(s) answered, ObjectGUID {answered ?? "none"}";
     }
 
+    // Why a located domain controller cannot take the write, as the end of a sentence that names it, or null when it can:
+    // the validated object must answer through it by its objectGUID (ReadObjectThrough), and its own RootDSE, read through
+    // it with the module's credential, must not carry the read-only domain controller capability. The locator was asked
+    // for a writable controller; its word alone is not taken for it, because a read-only controller answers every read
+    // and refuses every write - the check AD Attribute Editor makes before it pins a controller
+    // (ADAttributeEditorService.PinDomainController). A RootDSE that cannot be read confirms nothing, so it fails the
+    // controller too. Never throws.
+    private static string? DomainControllerProblem(PowerShell ps, string objectGuid, string server, PSCredential credential)
+    {
+        string? routeError;
+        try
+        {
+            routeError = ReadObjectThrough(ps, objectGuid, server, credential);
+        }
+        catch (Exception ex)
+        {
+            routeError = ResolveFailure(ex).primary; // the cmdlet's own words, not the wrapper -ErrorAction Stop puts on them
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
+        if (routeError != null)
+            return $"could not be read there: {Sentence(routeError)}";
+
+        try
+        {
+            ps.AddCommand("Get-ADRootDSE")
+              .AddParameter("Server", server)
+              .AddParameter("Credential", credential)
+              .AddParameter("ErrorAction", "Stop");
+            var root = ps.Invoke();
+            if (ps.HadErrors)
+                return $"is not confirmed writable: its RootDSE could not be read: {Sentence(FirstError(ps) ?? "Get-ADRootDSE reported an error")}";
+            if (root.Count != 1 || root[0] is null)
+                return $"is not confirmed writable: reading its RootDSE answered {root.Count} object(s).";
+            return IsReadOnlyDomainController(root[0])
+                ? "reports itself a read-only domain controller, which takes no write."
+                : null;
+        }
+        catch (Exception ex)
+        {
+            return $"is not confirmed writable: its RootDSE could not be read: {Sentence(ResolveFailure(ex).primary)}";
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
+    }
+
+    // Whether a RootDSE is a read-only domain controller's: its supportedCapabilities carries the capability AD Attribute
+    // Editor reads for the same purpose (ADAttributeEditorService.ReadOnlyDcCapability), as one string or a collection.
+    private static bool IsReadOnlyDomainController(PSObject rootDse)
+    {
+        IEnumerable<string?> capabilities = Unwrapped(rootDse.Properties["supportedCapabilities"]?.Value) switch
+        {
+            null => [],
+            string single => [single],
+            System.Collections.IEnumerable many => many.Cast<object?>().Select(v => Unwrapped(v)?.ToString()),
+            var other => [other.ToString()],
+        };
+        return capabilities.Any(capability => string.Equals(capability?.Trim(), ADAttributeEditorService.ReadOnlyDcCapability, StringComparison.Ordinal));
+    }
+
     // The server an attribute write on the room's AD account was sent to and read back from, as a result names it: the
     // domain controller its preflight located, or - for an object whose distinguished name names no domain - the default.
     private static string DirectoryServerSaid(string? server) => server ?? "the default domain controller";
@@ -3118,7 +3195,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // Invariant 7). Writable, because a read-only controller answers reads and refuses every write; the web services,
     // because that is what these cmdlets speak to. Returns the host, or null and why; it never throws. In the fail-closed
     // shape this file's global-catalog discovery has: the caller refuses on none, and no other server stands in.
-    private static (string? host, string? error) LocateDomainController(PowerShell ps, string domain)
+    // afresh asks the locator to discover again rather than answer from what it remembers (-ForceDiscover): for the one
+    // replacement of a controller that was located and cannot be used.
+    private static (string? host, string? error) LocateDomainController(PowerShell ps, string domain, bool afresh = false)
     {
         try
         {
@@ -3128,6 +3207,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
               .AddParameter("Service", "ADWS")
               .AddParameter("DomainName", domain)
               .AddParameter("ErrorAction", "Stop");
+            if (afresh)
+                ps.AddParameter("ForceDiscover");
             var found = ps.Invoke();
             if (ps.HadErrors)
                 return (null, FirstError(ps) ?? "Get-ADDomainController reported an error");
