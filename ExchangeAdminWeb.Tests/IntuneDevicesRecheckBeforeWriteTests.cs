@@ -1,0 +1,103 @@
+using System.Net;
+using System.Reflection;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
+using Page = ExchangeAdminWeb.Components.Pages.IntuneDevices;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// An Intune device action's granular policy is asked again after the protected-principal check on the device's
+/// primary user, as the last thing awaited before the write: an operator whose grant is withdrawn while that check
+/// runs sends nothing to Graph and is refused as an operator without the grant is.
+/// </summary>
+/// <remarks>
+/// The compiled page's ExecuteActionAsync, driven by reflection over the real <see cref="IntuneDeviceService"/> and a
+/// stand-in Graph that accepts the retire.
+/// </remarks>
+public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
+{
+    private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+    private const string Policy = "IntuneDevicesPrivileged";
+    private const string DeviceId = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+    private const string Retire = $"POST /deviceManagement/managedDevices/{DeviceId}/retire";
+
+    private readonly RecheckBeforeWriteHarness _h = new();
+
+    public void Dispose() => _h.Dispose();
+
+    private static IntuneDevice Laptop() => new()
+    {
+        Id = DeviceId,
+        DeviceName = "LAPTOP-FIN-0042",
+        UserPrincipalName = "jo.doe@contoso.com",
+        UserId = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f60718293",
+    };
+
+    [Fact]
+    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        _h.DuringTheProtectionCheck = () => _h.Permitted = false;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal("IntuneDevices", Text(row, "category"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"LAPTOP-FIN-0042 ({DeviceId})", Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+        Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization denied. Retire requires the Intune Devices Privileged permission.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    [Fact]
+    public async Task GrantHeldThroughTheProtectionCheck_IsAskedAgainAfterIt_AndTheRetireIsSent()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
+        Assert.Equal([Retire], _h.Graph.Requests);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        Assert.Equal(1, _h.AdminNotifications());
+    }
+
+    /// <summary>The verdict the page shows for the device.</summary>
+    private static (bool Success, string Message) Shown(Page page)
+    {
+        var outcomes = (System.Collections.IDictionary)typeof(Page).GetField("deviceOutcomes", PrivateInstance)!.GetValue(page)!;
+        var outcome = outcomes[DeviceId]!;
+        return ((bool)outcome.GetType().GetProperty("Success")!.GetValue(outcome)!,
+            (string)outcome.GetType().GetProperty("Message")!.GetValue(outcome)!);
+    }
+
+    /// <summary>The page with its confirm bar open for a retire of the device, as BeginAction leaves it, and a ticket typed.</summary>
+    private Page PageConfirmingRetire(IntuneDevice device)
+    {
+        _h.Graph[Retire] = (HttpStatusCode.NoContent, "");
+
+        var page = new Page();
+        _h.Inject(page);
+        SetProperty(page, "IntuneDeviceService", new IntuneDeviceService(() => Task.FromResult<GraphTokenClient?>(_h.GraphClient())));
+        typeof(Page).GetMethod("BeginAction", PrivateInstance)!.Invoke(page, [device, IntuneDeviceAction.Retire]);
+        SetField(page, "actionTicket", Ticket);
+        return page;
+    }
+}

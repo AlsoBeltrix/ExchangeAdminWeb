@@ -62,6 +62,8 @@ public class PageAuthorizationRecheckTests
         "await ResettingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "MfaService.ResetAllMethodsAsync(")]
     [InlineData("RiskyUsers.razor", "ExecuteActionAsync",
         "await RemediatingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "RiskyUsersService.ApplyActionAsync(")]
+    [InlineData("IntuneDevices.razor", "ExecuteActionAsync",
+        "await ActingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "PerformActionAsync(action")]
     public void WriteHandler_AsksThePermissionAgainAfterTheProtectionCheck_AndAwaitsNothingElseBeforeTheWrite(
         string page, string handler, string recheck, string protectionCheck, string write)
     {
