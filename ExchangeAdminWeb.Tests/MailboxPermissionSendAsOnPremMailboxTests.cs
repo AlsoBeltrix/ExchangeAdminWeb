@@ -1281,6 +1281,58 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal("Unknown", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineWriteAnsweredNothingChanged_IsRecordedAsSent_NamingTheRecipientAndTheGranteeTheCommandNamed(bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[OnPremEntry] = true;
+        _h.Warnings[Write(grant, cloud: true)] = grant
+            ? "The appropriate access control entry is already present on the object."
+            : "Can't remove the access control entry on the object because the ACE isn't present.";
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        var side = Side(result, SendAsSide.ExchangeOnline);
+        Assert.Equal(SendAsSideState.Unchanged, side.State);
+        Assert.True(side.Attempted);
+        var sent = Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+
+        var cloud = Assert.Single(Record(result, Synced(), grant), r => r.GetProperty("action").GetString() == (grant ? "AddSendAs" : "RemoveSendAs"));
+
+        Assert.Equal("Success", cloud.GetProperty("result").GetString());
+        Assert.Equal("Unchanged", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.False(cloud.TryGetProperty("mutationAttempted", out _));
+        Assert.Equal(ExchangeWriteHarness.Bound(sent, "Identity")?.ToString(), cloud.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(CloudObject.ToString("D"), cloud.GetProperty(MailboxPermissionService.RecipientAuditKey).GetString());
+        Assert.Equal(ExchangeWriteHarness.Bound(sent, "Trustee")?.ToString(), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+        Assert.Equal(TrusteeGuid.ToString("D"), cloud.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesSideTheReadFoundAsAsked_IsRecordedAsNotAttempted_NamingNoObjectWritten(bool grant)
+    {
+        if (grant)
+            _h.SendAsEntries[OnPremEntry] = true;
+        else
+            _h.SendAsEntries[ExoEntry] = true;
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: false)));
+        Assert.False(Side(result, SendAsSide.OnPremises).Attempted);
+
+        var onPrem = Assert.Single(Record(result, Synced(), grant), r => r.GetProperty("action").GetString() == (grant ? "OnPrem_AddSendAs" : "OnPrem_RemoveSendAs"));
+
+        Assert.Equal("Unchanged", onPrem.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.False(onPrem.GetProperty("mutationAttempted").GetBoolean());
+        Assert.False(onPrem.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _));
+        Assert.False(onPrem.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+    }
+
     [Fact]
     public async Task AMailboxThatIsNotSynced_HasNoSideRows()
     {
