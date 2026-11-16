@@ -608,7 +608,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.11",
+            Version = "1.8.0",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
