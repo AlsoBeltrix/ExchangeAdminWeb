@@ -344,7 +344,7 @@ public sealed class ModuleCatalog
         {
             Id = "OutOfOffice",
             DisplayName = "Out of Office",
-            Description = "View or configure automatic reply (out of office) settings for Exchange Online mailboxes.",
+            Description = "View or configure automatic reply (out of office) settings for Exchange Online and on-premises mailboxes.",
             Route = "out-of-office",
             IconCss = "bi bi-clock-fill-nav-menu",
             Category = ModuleCategories.Exchange,
@@ -355,8 +355,11 @@ public sealed class ModuleCatalog
             MainPermission = new(
                 "Access",
                 "OutOfOffice",
-                "Open the module and read or change any mailbox's automatic reply state, schedule and reply text.",
-                FailClosed: true)
+                "Open the module and read or change any mailbox's automatic reply state, schedule and reply text, whether the mailbox lives in Exchange Online or on the on-premises Exchange servers.",
+                FailClosed: true),
+            ConfigFields = [
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential used to read and set auto-replies on on-premises mailboxes; until it is set, an on-premises mailbox is refused.", Required: false)
+            ]
         },
         new()
         {

@@ -1,0 +1,743 @@
+using System.Collections;
+using System.Management.Automation;
+using System.Reflection;
+using System.Security.Claims;
+using System.Text.Json;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Modules;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Progress;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Page = ExchangeAdminWeb.Components.Pages.OutOfOffice;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Out of Office in a hybrid environment: where the mailbox lives is read before its auto-reply is read or written, a
+/// mailbox that lives on-premises is read from and written to on-premises Exchange with the module's own credential,
+/// and a location that cannot be read is never taken for a cloud mailbox.
+/// </summary>
+/// <remarks>
+/// The service's real reads and writes, driven against <see cref="ExchangeWriteHarness"/>'s stand-in cmdlets on both
+/// sides; the page tests drive a real page instance over the same service. The on-premises connect and the credential
+/// lookup are replaced in every service made here, so no remoting session, vault or directory is reached.
+/// </remarks>
+public sealed class OutOfOfficeOnPremTests : IDisposable
+{
+    private const string Typed = "sales";
+    private const string CloudAddress = "cloud@contoso.test";
+    private const string OnPremAddress = "onprem@contoso.test";
+    private const string Ticket = "INC100";
+    private static readonly Guid Cloud = Guid.Parse("0a0a0a0a-1111-4222-8333-444444444444");
+    private static readonly Guid OnPrem = Guid.Parse("0b0b0b0b-1111-4222-8333-444444444444");
+    private static readonly Guid Vip = Guid.Parse("0c0c0c0c-5555-4666-8777-888888888888");
+    private static readonly Guid Nowhere = Guid.Parse("0d0d0d0d-9999-4aaa-8bbb-cccccccccccc");
+
+    private readonly ExchangeWriteHarness _h = new();
+    private readonly ActivityProgressService _progress = new();
+
+    public OutOfOfficeOnPremTests()
+    {
+        _h.AddMailbox(CloudAddress, Cloud);
+        _h.AddOnPremMailbox(OnPremAddress, OnPrem);
+        // On-premises, the string the operator typed names another mailbox than the one the check validated.
+        _h.AddOnPremMailbox("vip@contoso.test", Vip);
+        _h.OnPremMailboxes[Typed] = _h.OnPremMailboxes["vip@contoso.test"];
+    }
+
+    public void Dispose()
+    {
+        _progress.Dispose();
+        _h.Dispose();
+    }
+
+    private static IConfiguration Configuration(bool serverSet) => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["OnPremExchange:ServerUri"] = serverSet ? "http://onprem.invalid/PowerShell" : "" })
+        .Build();
+
+    /// <summary>The service with its on-premises credential lookup and connect replaced, each counted.</summary>
+    private sealed class Service(ExchangeWriteHarness h, bool serverSet = true)
+        : OutOfOfficeService(h.Pool, null!, NullLogger<OutOfOfficeService>.Instance, Configuration(serverSet), null!, h.Trace)
+    {
+        public int Connects;
+        public int CredentialLookups;
+
+        /// <summary>What the module's credential lookup answers; a credential unless a test says otherwise.</summary>
+        public ModuleCredentialLookup Credential = new(("svc", "secret", "CONTOSO"), ModuleCredentialFailure.None);
+
+        /// <summary>The connect, counted from one, from which every connect fails; none fails unless a test says so.</summary>
+        public int? ConnectFailsFrom;
+
+        internal override Task<ModuleCredentialLookup> LookupOnPremCredentialAsync(string purpose, CancellationToken cancellationToken)
+        {
+            CredentialLookups++;
+            return Task.FromResult(Credential);
+        }
+
+        protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
+        {
+            if (++Connects >= ConnectFailsFrom)
+                throw new InvalidOperationException("Failed to connect to on-prem Exchange at the stand-in after 3 attempts");
+            h.DefineOnPremSession(ps);
+        }
+    }
+
+    /// <summary>The module's real credential lookup over the harness's settings store, with only the connect replaced.</summary>
+    private sealed class RealLookup(ExchangeWriteHarness h)
+        : OutOfOfficeService(h.Pool, null!, NullLogger<OutOfOfficeService>.Instance, Configuration(serverSet: true),
+            new ModuleCredentialService(h.ModuleConfig, null!, NullLogger<ModuleCredentialService>.Instance), h.Trace)
+    {
+        public int Connects;
+
+        protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
+        {
+            Connects++;
+            h.DefineOnPremSession(ps);
+        }
+    }
+
+    private static OutOfOfficeRequest Request(string state = "Enabled", string mailbox = Typed) =>
+        OutOfOfficeRequest.FromForm(mailbox, state, "Away until Friday", "Away (external)", new DateTime(2026, 11, 2, 9, 0, 0),
+            new DateTime(2026, 11, 6, 17, 0, 0), TimeZoneInfo.Utc, Ticket);
+
+    private static ValidatedMailbox Validated(Guid mailbox) => ExchangeWriteHarness.Validated(mailbox);
+
+    // ---- where the mailbox lives ----------------------------------------------------------------
+
+    [Fact]
+    public async Task ACloudMailbox_IsReadAndWrittenInExchangeOnline_AndOpensNoOnPremSession()
+    {
+        var service = new Service(_h);
+
+        var location = await service.ReadLocationAsync(CloudAddress, Validated(Cloud));
+        var before = await service.GetOutOfOfficeAsync(Validated(Cloud), location);
+        var write = await service.SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), location);
+        var checkedStatus = await service.GetOutOfOfficeAsync(CloudAddress);
+
+        Assert.Equal(OutOfOfficeSide.ExchangeOnline, location.Side);
+        Assert.Null(before!.Error);
+        Assert.True(write.Result.Success, write.Result.Message);
+        Assert.Equal($"Auto-reply set to Enabled for {CloudAddress}.", write.Result.Message);
+        Assert.Null(checkedStatus.Error);
+        Assert.False(checkedStatus.OnPrem);
+        Assert.Equal("Enabled", checkedStatus.State);
+        Assert.Equal(Cloud.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration")), "Identity"));
+        // Nothing of it went on-premises: no credential was asked for, no session opened, no remote command sent.
+        Assert.Equal(0, service.CredentialLookups);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    [Fact]
+    public async Task AMailboxExchangeOnlineDoesNotHold_AndOnPremisesDoes_LivesOnPremises()
+    {
+        var service = new Service(_h);
+
+        var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));
+
+        Assert.Equal(OutOfOfficeSide.OnPremises, location.Side);
+        Assert.Null(location.Refusal);
+        // Asked by the validated mailbox's GUID on both sides, never by the string typed.
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Bound(_h.CallsTo("Get-Mailbox")[0], "Identity"));
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Argument(Assert.Single(_h.CallsTo("Invoke-Command")), 0));
+    }
+
+    [Fact]
+    public async Task AMailboxNeitherSideHolds_IsRefused()
+    {
+        var location = await new Service(_h).ReadLocationAsync(Typed, Validated(Nowhere));
+
+        Assert.Null(location.Side);
+        Assert.Equal(ExchangeServiceBase.LocationUnknown(Typed), location.Refusal);
+    }
+
+    [Fact]
+    public async Task WithoutAValidatedMailbox_NoLocationIsRead()
+    {
+        var location = await new Service(_h).ReadLocationAsync(Typed, null);
+
+        Assert.Null(location.Side);
+        Assert.Equal(ValidatedMailbox.Refusal(Typed), location.Refusal);
+        Assert.Empty(_h.Calls);
+    }
+
+    // The location could not be read - Exchange Online did not answer, or on-premises Exchange did not. That is not an
+    // answer of "cloud": the change is refused, and with the refusal in hand nothing is read or written on either side.
+    [Theory]
+    [InlineData("Get-Mailbox", "Exchange Online could not be asked")]
+    [InlineData("Get-RemoteMailbox", "on-premises Exchange could not be asked")]
+    public async Task ALocationThatCannotBeRead_Refuses_AndIsNeverTakenForACloudMailbox(string failingRead, string names)
+    {
+        _h.Failures[failingRead] = "The server is busy.";
+        var service = new Service(_h);
+        // A mailbox neither side holds reaches the on-premises remote-mailbox read; a cloud one stops at the first.
+        var mailbox = Validated(failingRead == "Get-Mailbox" ? Cloud : Nowhere);
+
+        var location = await service.ReadLocationAsync(Typed, mailbox);
+        var before = await service.GetOutOfOfficeAsync(mailbox, location);
+        var write = await service.SetOutOfOfficeAsync(Request(), mailbox, location);
+
+        Assert.Null(location.Side);
+        Assert.StartsWith($"Could not determine mailbox location for {Typed}: {names}", location.Refusal, StringComparison.Ordinal);
+        Assert.Contains("The server is busy", location.Refusal, StringComparison.Ordinal);
+        Assert.EndsWith(ExchangeServiceBase.NothingWritten, location.Refusal, StringComparison.Ordinal);
+        Assert.Equal(location.Refusal, before!.Error);
+        Assert.False(write.Result.Success);
+        Assert.Equal(location.Refusal, write.Result.Message);
+        Assert.False(write.Sent);
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    [Fact]
+    public async Task AStatusCheckOfAMailboxWhoseLocationCannotBeRead_ReadsNothing_AndSaysSo()
+    {
+        _h.Failures["Get-Mailbox"] = "The server is busy.";
+
+        var result = await new Service(_h).GetOutOfOfficeAsync(CloudAddress);
+
+        Assert.StartsWith($"Could not determine mailbox location for {CloudAddress}: Exchange Online could not be asked", result.Error, StringComparison.Ordinal);
+        Assert.EndsWith(OutOfOfficeService.NothingRead, result.Error, StringComparison.Ordinal);
+        Assert.Equal("Unknown", result.State);
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+    }
+
+    [Fact]
+    public async Task AWriteOrAReadHandedNoLocation_IsRefused_NotTakenForACloudMailbox()
+    {
+        var service = new Service(_h);
+
+        var write = await service.SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), null);
+        var read = await service.GetOutOfOfficeAsync(Validated(Cloud), null);
+
+        Assert.False(write.Result.Success);
+        Assert.Equal(OutOfOfficeService.LocationNotRead(CloudAddress, ExchangeServiceBase.NothingWritten), write.Result.Message);
+        Assert.False(write.Sent);
+        Assert.Equal(OutOfOfficeService.LocationNotRead(Cloud.ToString("D"), OutOfOfficeService.NothingRead), read!.Error);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _h.Connects);
+    }
+
+    // ---- the module's own credential, and the server setting -------------------------------------
+
+    public static TheoryData<ModuleCredentialFailure> CredentialFailures =>
+        [ModuleCredentialFailure.SecretIdNotSet, ModuleCredentialFailure.ConfigUnreadable, ModuleCredentialFailure.NotReturned];
+
+    [Theory]
+    [MemberData(nameof(CredentialFailures))]
+    public async Task WithNoOnPremCredential_AnOnPremMailboxIsRefused_SayingWhatIsMissing_AndNoSessionIsOpened(ModuleCredentialFailure failure)
+    {
+        var service = new Service(_h) { Credential = new ModuleCredentialLookup(null, failure) };
+        var reason = OutOfOfficeService.OnPremCredentialUnavailable(failure);
+
+        var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));
+        var checkedStatus = await service.GetOutOfOfficeAsync(OnPremAddress);
+        // And a write that reaches the on-premises side all the same - its credential gone since the location was read.
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var read = await service.GetOutOfOfficeAsync(Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.Null(location.Side);
+        Assert.Equal(OutOfOfficeService.OnPremNotAsked(Typed, reason, ExchangeServiceBase.NothingWritten), location.Refusal);
+        Assert.Equal(OutOfOfficeService.OnPremNotAsked(OnPremAddress, reason, OutOfOfficeService.NothingRead), checkedStatus.Error);
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.False(write.Sent);
+        Assert.Equal($"{Typed} is an on-premises mailbox, and its auto-reply was not changed: {reason}. Nothing was written.", write.Result.Message);
+        Assert.Contains(reason, read!.Error, StringComparison.Ordinal);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    [Fact]
+    public void EachReasonThereIsNoCredential_HasItsOwnWords_AndAnUnreadableSettingIsNotCalledUnset()
+    {
+        var notSet = OutOfOfficeService.OnPremCredentialUnavailable(ModuleCredentialFailure.SecretIdNotSet);
+        var unreadable = OutOfOfficeService.OnPremCredentialUnavailable(ModuleCredentialFailure.ConfigUnreadable);
+        var notReturned = OutOfOfficeService.OnPremCredentialUnavailable(ModuleCredentialFailure.NotReturned);
+
+        Assert.Equal("Out of Office has no on-premises Exchange credential (set the DelineaSecretId in its Module Config)", notSet);
+        Assert.Contains("could not be read", unreadable, StringComparison.Ordinal);
+        Assert.DoesNotContain("has no on-premises Exchange credential", unreadable, StringComparison.Ordinal);
+        Assert.Contains("is set, but Delinea returned no credential", notReturned, StringComparison.Ordinal);
+        Assert.DoesNotContain("has no on-premises Exchange credential", notReturned, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithNoOnPremServerSet_AnOnPremMailboxIsRefused_NamingTheSetting_AndNoCredentialIsAsked()
+    {
+        var service = new Service(_h, serverSet: false);
+
+        var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.Null(location.Side);
+        Assert.Equal(OutOfOfficeService.OnPremNotAsked(Typed, ExchangeServiceBase.OnPremNotConfigured, ExchangeServiceBase.NothingWritten), location.Refusal);
+        Assert.False(write.Result.Success);
+        Assert.False(write.Sent);
+        Assert.Contains(ExchangeServiceBase.OnPremNotConfigured, write.Result.Message, StringComparison.Ordinal);
+        Assert.Equal(0, service.CredentialLookups);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    // The module's credential is its own: the secret ID is read from the Out of Office settings, where the catalog
+    // declares the field, and a module with none stored is refused as having none - whatever another module holds.
+    [Fact]
+    public async Task TheCredentialIsTheModulesOwn_ReadFromItsOwnSetting_AndUnsetUntilAnAdministratorSetsIt()
+    {
+        var field = Assert.Single(new ModuleCatalog().GetById(OutOfOfficeService.ModuleId)!.ConfigFields, f => f.Key == "DelineaSecretId");
+        Assert.False(field.Required);
+        _h.ModuleConfig.SaveModuleConfig("CalendarPermissions", new Dictionary<string, string> { ["DelineaSecretId"] = "4711" });
+        var service = new RealLookup(_h);
+
+        var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));
+
+        Assert.Null(location.Side);
+        Assert.Equal(OutOfOfficeService.OnPremNotAsked(Typed,
+            OutOfOfficeService.OnPremCredentialUnavailable(ModuleCredentialFailure.SecretIdNotSet), ExchangeServiceBase.NothingWritten), location.Refusal);
+        Assert.Equal(0, service.Connects);
+    }
+
+    // ---- the on-premises read and write -----------------------------------------------------------
+
+    [Theory]
+    [InlineData("Enabled")]
+    [InlineData("Scheduled")]
+    [InlineData("Disabled")]
+    public async Task AnOnPremWrite_IsBoundToTheValidatedMailbox_NotTheStringTyped_AndSucceedsOnItsReadBack(string state)
+    {
+        var service = new Service(_h);
+
+        var write = await service.SetOutOfOfficeAsync(Request(state), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.True(write.Result.Success, write.Result.Message);
+        Assert.True(write.Sent);
+        Assert.Equal(state == "Disabled" ? $"Auto-reply disabled for {Typed} (on-premises)." : $"Auto-reply set to {state} for {Typed} (on-premises).",
+            write.Result.Message);
+
+        // One session of the module's own credential: the write, then its read-back, each one command, each naming the
+        // validated mailbox - on-premises the typed string is another mailbox.
+        Assert.Equal(1, service.Connects);
+        Assert.Equal(1, service.CredentialLookups);
+        var sent = _h.CallsTo("Invoke-Command");
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Argument(sent[0], 0));
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Argument(sent[1], 0));
+        var written = Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Bound(written, "Identity")?.ToString());
+        Assert.Equal(state, ExchangeWriteHarness.Bound(written, "AutoReplyState")?.ToString());
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-MailboxAutoReplyConfiguration")), "Identity")?.ToString());
+
+        // What the state sends, and nothing else.
+        Assert.Equal(state != "Disabled", written.ContainsKey("InternalMessage"));
+        Assert.Equal(state != "Disabled", written.ContainsKey("ExternalMessage"));
+        Assert.Equal(state == "Scheduled", written.ContainsKey("StartTime"));
+        if (state == "Scheduled")
+        {
+            Assert.Equal(new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc), ExchangeWriteHarness.Bound(written, "StartTime"));
+            Assert.Equal(new DateTime(2026, 11, 6, 17, 0, 0, DateTimeKind.Utc), ExchangeWriteHarness.Bound(written, "EndTime"));
+        }
+
+        // The Exchange Online pool was not borrowed for it.
+        Assert.Equal(0, _h.Connects);
+    }
+
+    [Fact]
+    public async Task AnOnPremStatusCheck_ReadsTheSettingsFromOnPremises_AndSaysWhichSide()
+    {
+        var service = new Service(_h);
+        await service.SetOutOfOfficeAsync(Request(mailbox: OnPremAddress), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        var before = await service.GetOutOfOfficeAsync(Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var checkedStatus = await service.GetOutOfOfficeAsync(OnPremAddress);
+
+        Assert.Null(before!.Error);
+        Assert.Equal("Enabled", before.State);
+        Assert.Null(checkedStatus.Error);
+        Assert.True(checkedStatus.OnPrem);
+        Assert.Equal("Enabled", checkedStatus.State);
+        Assert.Equal("Away until Friday", OutOfOfficeService.StripHtml(checkedStatus.InternalMessage));
+    }
+
+    // Exchange accepted the write and a read of the mailbox afterwards does not show it: not a success.
+    [Fact]
+    public async Task AnOnPremWriteItsReadBackDoesNotShow_IsAFailedChange_NotASuccess()
+    {
+        _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.True(write.Sent);
+        Assert.Equal($"The auto-reply change for {Typed} (on-premises) is not confirmed: on-premises Exchange accepted it, but reading it back "
+            + "shows the state Disabled, not Enabled. Check its auto-reply before trying again.", write.Result.Message);
+    }
+
+    [Fact]
+    public async Task AnOnPremWriteThatCannotBeReadBack_IsAnUnknownOutcome_NotASuccess()
+    {
+        _h.Failures["Get-MailboxAutoReplyConfiguration"] = "The mailbox database is temporarily unavailable.";
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed);
+        Assert.Equal(OutOfOfficeService.AutoReplyRight, Assert.Single(write.Result.UnconfirmedRights!));
+        Assert.True(write.Sent);
+        Assert.Contains("could not be read back to confirm it: The mailbox database is temporarily unavailable", write.Result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    [Fact]
+    public async Task AnOnPremWriteExchangeRefuses_IsAFailedChange_AndIsNotReadBack()
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = "The auto-reply could not be saved.";
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.True(write.Sent);
+        Assert.Equal($"Failed to change the auto-reply of {Typed} (on-premises): The auto-reply could not be saved.", write.Result.Message);
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+    }
+
+    [Fact]
+    public async Task AnOnPremWriteWhoseSessionBreaksOnceSent_IsAnUnknownOutcome()
+    {
+        _h.OnPremTransportFailures["Set-MailboxAutoReplyConfiguration"] = "Processing data from remote server stand-in failed.";
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed);
+        Assert.True(write.Sent);
+        Assert.StartsWith($"Whether the auto-reply of {Typed} (on-premises) was changed could not be confirmed:", write.Result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOnPremWriteWhoseSessionCannotBeOpened_WroteNothing_AndSaysSo()
+    {
+        var service = new Service(_h) { ConnectFailsFrom = 1 };
+
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.False(write.Sent);
+        Assert.Equal($"{Typed} is an on-premises mailbox, and its auto-reply was not changed: Failed to connect to on-prem Exchange at the stand-in after 3 attempts. Nothing was written.",
+            write.Result.Message);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    // ---- what a read-back is compared with ----------------------------------------------------------
+
+    private static readonly DateTime StartUtc = new(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime EndUtc = new(2026, 11, 6, 17, 0, 0, DateTimeKind.Utc);
+
+    private static readonly (string? Difference, bool Unknown) Same = (null, false);
+
+    private static AutoReplyChange Scheduled => new("Scheduled", "Away until Friday", "Away (external)", StartUtc, EndUtc);
+
+    private static OutOfOfficeResult ReadBack(string state = "Scheduled", string? internalMessage = "<html>\n<body>\nAway until Friday\n</body>\n</html>",
+        string? externalMessage = "<html><body><p>Away&nbsp;(external)</p></body></html>", object? start = null, object? end = null) => new()
+        {
+            EmailAddress = Typed,
+            State = state,
+            InternalMessage = internalMessage,
+            ExternalMessage = externalMessage,
+            StartTime = ReportedTime.Read(start ?? StartUtc),
+            EndTime = ReportedTime.Read(end ?? EndUtc),
+        };
+
+    [Fact]
+    public void AReadBackShowingWhatWasSent_IsNoDifference_HoweverExchangeLaysTheMessageOut()
+    {
+        // The messages inside the HTML document Exchange keeps them as; the times to the second, as a local time with
+        // its offset, and as an instant with one.
+        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack()));
+        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(Scheduled,
+            ReadBack(start: StartUtc.AddSeconds(30), end: new DateTimeOffset(2026, 11, 6, 12, 0, 0, TimeSpan.FromHours(-5)))));
+        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(start: StartUtc.ToLocalTime())));
+    }
+
+    [Fact]
+    public void AReadBackShowingSomethingElse_IsADifference_ThatSaysWhat()
+    {
+        Assert.Equal(("shows the state Enabled, not Scheduled", false), OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(state: "Enabled")));
+        Assert.Equal(("shows a different internal message", false),
+            OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(internalMessage: "<html><body>Back on Monday</body></html>")));
+        Assert.Equal(("shows a different external message", false), OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(externalMessage: null)));
+        // An hour out: the time read in another zone than the one it was sent in.
+        Assert.Equal(("shows the start time 2026-11-02 10:00 UTC, not the 2026-11-02 09:00 UTC that was sent", false),
+            OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(start: StartUtc.AddHours(1))));
+
+        var noEnd = ReadBack();
+        noEnd.EndTime = null;
+        Assert.Equal(("shows no end time, not the 2026-11-06 17:00 UTC that was sent", false), OutOfOfficeService.ReadBackDifference(Scheduled, noEnd));
+    }
+
+    // A time reported with no zone names no instant, and one in a form this app cannot read names nothing: neither can
+    // be said to be the time sent or another one, so the outcome is unknown rather than failed or confirmed.
+    [Fact]
+    public void AReadBackWhoseTimeCannotBeCompared_IsAnUnknownOutcome()
+    {
+        var zoneless = OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(start: new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Unspecified)));
+        var unreadable = OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(end: "06/11/2026 17:00"));
+
+        Assert.Equal(("shows the start time 2026-11-02 09:00 with no time zone, so it could not be compared with the 2026-11-02 09:00 UTC that was sent", true), zoneless);
+        Assert.True(unreadable.Unknown);
+        Assert.StartsWith("shows the end time reported in a form this app cannot read", unreadable.Difference, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADisabledWrite_IsComparedByItsStateAlone()
+    {
+        var disabled = new AutoReplyChange("Disabled", "ignored", "ignored", StartUtc, EndUtc);
+        var read = new OutOfOfficeResult { EmailAddress = Typed, State = "Disabled", InternalMessage = "<html><body>An older message</body></html>" };
+
+        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(disabled, read));
+        Assert.Equal(new[] { ("AutoReplyState", (object)"Disabled") }, disabled.Parameters());
+    }
+
+    // The on-premises endpoint runs in no-language mode: Invoke-Command sends a script block as a command only when
+    // it converts to one pipeline, so every shape the write can take must convert to exactly one command.
+    [Theory]
+    [InlineData("Enabled", "Away", null)]
+    [InlineData("Enabled", "Away", "Away (external)")]
+    [InlineData("Scheduled", "Away", "Away (external)")]
+    [InlineData("Scheduled", "Away", null)]
+    [InlineData("Disabled", null, null)]
+    public void EachOnPremWriteScript_ConvertsToOneCommand_AsTheNoLanguageEndpointRequires(string state, string? internalMessage, string? externalMessage)
+    {
+        var parameters = new AutoReplyChange(state, internalMessage, externalMessage, StartUtc, EndUtc).Parameters().ToList();
+        var script = OutOfOfficeService.OnPremSetScript(parameters.Select(parameter => parameter.Name));
+        object[] arguments = [OnPrem.ToString("D"), .. parameters.Select(parameter => parameter.Value)];
+
+        using var ps = PowerShell.Create();
+        ps.AddScript("param($s, $a) [scriptblock]::Create($s).GetPowerShell($a).Commands.Commands.Count").AddArgument(script).AddArgument(arguments);
+        var converted = ps.Invoke();
+
+        Assert.False(ps.HadErrors, string.Join(" | ", ps.Streams.Error.Select(e => e.ToString())));
+        Assert.Equal(1, (int)Assert.Single(converted).BaseObject);
+        Assert.StartsWith("param($Identity, $AutoReplyState", script, StringComparison.Ordinal);
+        Assert.EndsWith("-ErrorAction Stop", script, StringComparison.Ordinal);
+    }
+
+    // ---- the page ---------------------------------------------------------------------------------
+
+    private (Page Page, EmailService Email, Service Service) BuildPage(string primary, Guid mailbox, string state = "Enabled")
+    {
+        var service = new Service(_h);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var authentication = Substitute.For<AuthenticationStateProvider>();
+        authentication.GetAuthenticationStateAsync().Returns(Task.FromResult(new AuthenticationState(_h.Operator)));
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(AuthorizationResult.Success());
+
+        var page = new Page();
+        SetProperty(page, "OofService", service);
+        SetProperty(page, "Progress", _progress);
+        SetProperty(page, "Audit", _h.Audit);
+        SetProperty(page, "Email", email);
+        SetProperty(page, "Validator", _h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows(Typed, primary, mailbox)));
+        SetProperty(page, "AuthStateProvider", authentication);
+        SetProperty(page, "AuthorizationService", authorization);
+        SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
+        SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        SetField(page, "currentUser", ExchangeWriteHarness.OperatorLogonName);
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "setEmail", Typed);
+        SetField(page, "oofState", state);
+        SetField(page, "internalMessage", "Away until Friday");
+        SetField(page, "externalMessage", "Away (external)");
+        SetField(page, "ticketNumber", Ticket);
+        return (page, email, service);
+    }
+
+    private static void SetProperty(Page page, string name, object value) =>
+        typeof(Page).GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
+
+    private static void SetField(Page page, string name, object? value) =>
+        typeof(Page).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
+
+    private static T GetField<T>(Page page, string name) =>
+        (T)typeof(Page).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+
+    private static Task SetOof(Page page) =>
+        (Task)typeof(Page).GetMethod("SetOof", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+
+    private JsonElement SingleRow(string action) =>
+        Assert.Single(_h.AuditRows(), row => row.GetProperty("action").GetString() == action);
+
+    private static IEnumerable<object?[]> Mails(EmailService email, string method) =>
+        email.ReceivedCalls().Where(call => call.GetMethodInfo().Name == method).Select(call => call.GetArguments());
+
+    [Theory]
+    [InlineData("Enabled", "OnPrem_OutOfOffice_Set", "OnPrem_SetOutOfOffice_Enabled")]
+    [InlineData("Disabled", "OnPrem_OutOfOffice_Disable", "OnPrem_DisableOutOfOffice")]
+    public async Task AChangeToAnOnPremMailbox_IsWrittenOnPremises_RecordedUnderItsOnPremAction_AndMailed(string state, string action, string mailAction)
+    {
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem, state);
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.True(shown.Success, shown.Message);
+        Assert.Contains("(on-premises)", shown.Message, StringComparison.Ordinal);
+        Assert.Equal(OnPrem.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration")), "Identity")?.ToString());
+        // The location, the state before, and the write with its read-back: three sessions.
+        Assert.Equal(3, service.Connects);
+
+        var row = SingleRow(action);
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal(Typed, row.GetProperty("target").GetString());
+        Assert.Equal(OnPrem.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.Equal(Ticket, row.GetProperty("ticket").GetString());
+        Assert.Equal("Disabled", row.GetProperty("previousState").GetString());
+        Assert.Equal(state, row.GetProperty("newState").GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
+
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal(mailAction, notice[2]);
+        Assert.Equal(true, notice[3]);
+        var owner = Assert.Single(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+        Assert.Equal(Typed, owner[0]);
+        Assert.False(GetField<bool>(page, "isSetting"));
+    }
+
+    [Fact]
+    public async Task ALocationThatCannotBeRead_RefusesTheChange_BeforeAnythingIsReadOrWritten_AndRecordsTheRefusal()
+    {
+        var (page, email, service) = BuildPage(CloudAddress, Cloud);
+        _h.Failures["Get-Mailbox"] = "The server is busy.";
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.StartsWith($"Could not determine mailbox location for {Typed}: Exchange Online could not be asked", shown.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was written.", shown.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal(0, service.Connects);
+
+        var row = SingleRow("OutOfOffice_Denied");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        Assert.Equal(ExchangeServiceBase.LocationRefusalStep, row.GetProperty("refusedAt").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(email.ReceivedCalls());
+        Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
+    }
+
+    [Fact]
+    public async Task AnOnPremMailbox_WhileTheModuleHasNoCredential_IsRefusedInPlainWords_AndNothingIsWritten()
+    {
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        service.Credential = new ModuleCredentialLookup(null, ModuleCredentialFailure.SecretIdNotSet);
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.Equal($"{Typed} has no mailbox in Exchange Online, and on-premises Exchange could not be asked about it: "
+            + "Out of Office has no on-premises Exchange credential (set the DelineaSecretId in its Module Config). Nothing was written.", shown.Message);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var row = SingleRow("OutOfOffice_Denied");
+        Assert.Equal(ExchangeServiceBase.LocationRefusalStep, row.GetProperty("refusedAt").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(email.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task AnOnPremWriteWhoseOutcomeIsUnknown_IsFiledUndetermined_AndOnlyTheAdministratorsAreMailed()
+    {
+        var (page, email, _) = BuildPage(OnPremAddress, OnPrem);
+        _h.OnPremTransportFailures["Set-MailboxAutoReplyConfiguration"] = "Processing data from remote server stand-in failed.";
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        var row = SingleRow("OnPrem_OutOfOffice_Set");
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        Assert.Equal(OnPrem.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
+
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal("OnPrem_SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
+        Assert.Equal(false, notice[3]);
+        Assert.Equal(shown.Message, notice[6]);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    [Fact]
+    public async Task AnOnPremWriteItsReadBackDoesNotShow_IsRecordedAsFailed_AndTheOwnerIsNotTold()
+    {
+        var (page, email, _) = BuildPage(OnPremAddress, OnPrem);
+        _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.Contains("is not confirmed", shown.Message, StringComparison.Ordinal);
+        var row = SingleRow("OnPrem_OutOfOffice_Set");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal("OnPrem_SetOutOfOffice_Enabled", notice[2]);
+        Assert.Equal(false, notice[3]);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    // The session for the write could not be opened - the location and the state before were read in sessions that
+    // could. Nothing was sent: the row says no change was attempted and names no identity written.
+    [Fact]
+    public async Task AnOnPremWriteThatWasNeverSent_IsRecordedAsNotAttempted_WithNoIdentityWritten()
+    {
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        service.ConnectFailsFrom = 3;
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.EndsWith("Nothing was written.", shown.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var row = SingleRow("OnPrem_OutOfOffice_Set");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.False(row.TryGetProperty(ValidatedMailbox.AuditKey, out _));
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal(false, notice[3]);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    [Fact]
+    public async Task AChangeToACloudMailbox_OpensNoOnPremSession_AndIsRecordedAsBefore()
+    {
+        var (page, email, service) = BuildPage(CloudAddress, Cloud);
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success);
+        Assert.Equal(0, service.Connects);
+        Assert.Equal(0, service.CredentialLookups);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        var row = SingleRow("OutOfOffice_Set");
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal(Cloud.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
+        Assert.Equal("SetOutOfOffice_Enabled", Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)))[2]);
+    }
+}

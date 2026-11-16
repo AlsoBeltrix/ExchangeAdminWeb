@@ -256,6 +256,9 @@ public class OutOfOfficeResult
     public ReportedTime? StartTime { get; set; }
     public ReportedTime? EndTime { get; set; }
     public string? Error { get; set; }
+
+    /// <summary>The settings were read from on-premises Exchange, where the mailbox lives; false for a cloud mailbox.</summary>
+    public bool OnPrem { get; set; }
 }
 
 /// <summary>

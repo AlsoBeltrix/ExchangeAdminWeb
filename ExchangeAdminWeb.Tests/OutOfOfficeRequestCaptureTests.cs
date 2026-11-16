@@ -119,7 +119,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         var email = Substitute.For<EmailService>(config, Substitute.For<ILogger<EmailService>>());
 
         var page = new Page();
-        SetProperty(page, "OofService", new OutOfOfficeService(_pool, null!, Substitute.For<ILogger<OutOfOfficeService>>(), config));
+        SetProperty(page, "OofService", new OutOfOfficeService(_pool, null!, Substitute.For<ILogger<OutOfOfficeService>>(), config, null!, trace));
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Audit", new AuditService(_jsonl, trace));
         SetProperty(page, "Email", email);
@@ -225,6 +225,12 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         state.Variables.Add(new SessionStateVariableEntry("HoldAt", holdAt, null));
         state.Variables.Add(new SessionStateVariableEntry("Entered", _entered, null));
         state.Variables.Add(new SessionStateVariableEntry("Released", _released, null));
+        // The location read: every mailbox this harness is asked about lives in Exchange Online.
+        state.Commands.Add(new SessionStateFunctionEntry("Get-Mailbox", """
+            [CmdletBinding()]
+            param([string] $Identity)
+            [pscustomobject]@{ Identity = $Identity }
+            """));
         state.Commands.Add(new SessionStateFunctionEntry("Get-MailboxAutoReplyConfiguration", """
             [CmdletBinding()]
             param([string] $Identity)
@@ -591,34 +597,40 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
     }
 
     /// <summary>The service with a write that throws, as the pool does when it cannot hand out a connection.</summary>
-    private sealed class WriteThrows(ExoConnectionPool pool)
-        : OutOfOfficeService(pool, null!, NullLogger<OutOfOfficeService>.Instance, new ConfigurationBuilder().Build())
+    private sealed class WriteThrows(ExoConnectionPool pool, OutOfOfficeLocation location)
+        : OutOfOfficeService(pool, null!, NullLogger<OutOfOfficeService>.Instance, new ConfigurationBuilder().Build(), null!, null!)
     {
         public const string Thrown = "Exchange service is busy. Please try again shortly.";
 
-        public override Task<PermissionResult> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox) =>
-            Task.FromException<PermissionResult>(new InvalidOperationException(Thrown));
+        // The side is given, not read: on-premises without a session, since nothing here may open one.
+        public override Task<OutOfOfficeLocation> ReadLocationAsync(string target, ValidatedMailbox? mailbox) => Task.FromResult(location);
+
+        public override Task<OutOfOfficeWrite> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox, OutOfOfficeLocation? location) =>
+            Task.FromException<OutOfOfficeWrite>(new InvalidOperationException(Thrown));
     }
 
     // A write that throws is a failed change like one Exchange refused: recorded with what the change was, and mailed to
-    // the administrators. It was recorded only, by the handler's last catch, and no administrator was told. The mailbox
-    // owner is told nothing, as for any change that did not succeed.
-    [Fact]
-    public async Task AWriteThatThrows_IsRecordedAsFailed_AndTheAdministratorsAreMailed()
+    // the administrators, on either side. The handler's last catch records a throw and mails no one, so the throw must be
+    // taken at the write. The mailbox owner is told nothing, as for any change that did not succeed.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWriteThatThrows_IsRecordedAsFailed_AndTheAdministratorsAreMailed(bool onPrem)
     {
         var (page, email) = BuildPage("none");
-        SetProperty(page, "OofService", new WriteThrows(_pool!));
+        SetProperty(page, "OofService", new WriteThrows(_pool!, onPrem ? OutOfOfficeLocation.OnPremises : OutOfOfficeLocation.ExchangeOnline));
+        var side = onPrem ? "OnPrem_" : "";
 
         await SetOof(page);
 
         Assert.Empty(_setCalls);
-        var row = SingleRow(AuditRows(), "OutOfOffice_Set");
+        var row = SingleRow(AuditRows(), side + "OutOfOffice_Set");
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal(WriteThrows.Thrown, row.GetProperty("error").GetString());
         Assert.Equal(Ticket, row.GetProperty("ticket").GetString());
 
         var notice = AdminNotification(email);
-        Assert.Equal("SetOutOfOffice_Scheduled", notice[2]);
+        Assert.Equal(side + "SetOutOfOffice_Scheduled", notice[2]);
         Assert.Equal(false, notice[3]);
         Assert.Equal(Ticket, notice[4]);
         Assert.Equal(WriteThrows.Thrown, notice[6]);

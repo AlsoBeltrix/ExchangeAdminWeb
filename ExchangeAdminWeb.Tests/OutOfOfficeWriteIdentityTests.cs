@@ -25,7 +25,7 @@ public sealed class OutOfOfficeWriteIdentityTests : IDisposable
 
     public void Dispose() => _h.Dispose();
 
-    private OutOfOfficeService Service() => new(_h.Pool, null!, NullLogger<OutOfOfficeService>.Instance, _h.Config);
+    private OutOfOfficeService Service() => new(_h.Pool, null!, NullLogger<OutOfOfficeService>.Instance, _h.Config, null!, _h.Trace);
 
     private static OutOfOfficeRequest Request(string state = "Enabled") =>
         OutOfOfficeRequest.FromForm(Typed, state, "Away", "Away (external)", DateTime.Today, DateTime.Today.AddDays(1),
@@ -36,7 +36,7 @@ public sealed class OutOfOfficeWriteIdentityTests : IDisposable
     [InlineData("Disabled")]
     public async Task TheWrite_IsBoundToTheValidatedMailbox_NotTheStringTyped(string state)
     {
-        var result = await Service().SetOutOfOfficeAsync(Request(state), ExchangeWriteHarness.Validated(Checked));
+        var result = (await Service().SetOutOfOfficeAsync(Request(state), ExchangeWriteHarness.Validated(Checked), OutOfOfficeLocation.ExchangeOnline)).Result;
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(Checked.ToString("D"),
@@ -48,7 +48,7 @@ public sealed class OutOfOfficeWriteIdentityTests : IDisposable
     [Fact]
     public async Task WithoutAValidatedMailbox_NothingIsWritten_AndNoConnectionIsBorrowed()
     {
-        var result = await Service().SetOutOfOfficeAsync(Request(), null);
+        var result = (await Service().SetOutOfOfficeAsync(Request(), null, OutOfOfficeLocation.ExchangeOnline)).Result;
 
         Assert.False(result.Success);
         Assert.Equal(ValidatedMailbox.Refusal(Typed), result.Message);
@@ -71,7 +71,7 @@ public sealed class OutOfOfficeWriteIdentityTests : IDisposable
         var request = OutOfOfficeRequest.FromForm(Typed, "Scheduled", "Away", "Away (external)",
             startTime, startTime.AddDays(4), zone, "INC100");
 
-        var result = await Service().SetOutOfOfficeAsync(request, ExchangeWriteHarness.Validated(Checked));
+        var result = (await Service().SetOutOfOfficeAsync(request, ExchangeWriteHarness.Validated(Checked), OutOfOfficeLocation.ExchangeOnline)).Result;
 
         Assert.False(result.Success);
         Assert.Empty(_h.Calls);
@@ -87,7 +87,7 @@ public sealed class OutOfOfficeWriteIdentityTests : IDisposable
         var request = OutOfOfficeRequest.FromForm(Typed, "Scheduled", "Away", "Away (external)",
             new DateTime(2026, 10, 30, 9, 0, 0), new DateTime(2026, 11, 1, 1, 30, 0), zone, "INC100");
 
-        var result = await Service().SetOutOfOfficeAsync(request, ExchangeWriteHarness.Validated(Checked));
+        var result = (await Service().SetOutOfOfficeAsync(request, ExchangeWriteHarness.Validated(Checked), OutOfOfficeLocation.ExchangeOnline)).Result;
 
         Assert.False(result.Success);
         Assert.Contains("2026-11-01 01:30", result.Message, StringComparison.Ordinal);
@@ -100,8 +100,8 @@ public sealed class OutOfOfficeWriteIdentityTests : IDisposable
     public async Task ThePreviousStateRead_IsOfTheValidatedMailbox_AndWithoutOneReadsNothing()
     {
         // The audit's previousState must describe the mailbox that is about to be written.
-        var read = await Service().GetOutOfOfficeAsync(ExchangeWriteHarness.Validated(Checked));
-        var none = await Service().GetOutOfOfficeAsync((ValidatedMailbox?)null);
+        var read = await Service().GetOutOfOfficeAsync(ExchangeWriteHarness.Validated(Checked), OutOfOfficeLocation.ExchangeOnline);
+        var none = await Service().GetOutOfOfficeAsync(null, OutOfOfficeLocation.ExchangeOnline);
 
         Assert.NotNull(read);
         Assert.Null(read!.Error);
