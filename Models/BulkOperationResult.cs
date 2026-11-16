@@ -33,8 +33,11 @@ public class BulkOperationResult
     /// reason, and for a Send As on a synced mailbox what became of each side - the unconfirmed rows first.
     /// </summary>
     /// <remarks>
-    /// Bounded, so one mail stays one mail for a file of any size: at most <see cref="AdminMailRowLimit"/> rows are
-    /// named and each reason is cut at <see cref="AdminMailReasonLimit"/> characters. What is left out is counted, and
+    /// After the failed rows, and when there are none: the rows that succeeded and whose audit row could not be written,
+    /// each by its number, target, user and right. A run with neither kind of row has nothing to say, and the mail
+    /// reports success alone.
+    /// Bounded, so one mail stays one mail for a file of any size: at most <see cref="AdminMailRowLimit"/> rows of each
+    /// kind are named and each reason is cut at <see cref="AdminMailReasonLimit"/> characters. What is left out is counted, and
     /// the mail points to the run's downloadable report and the audit log, which carry every row whole.
     /// </remarks>
     public string? AdminMailDetail()
@@ -43,18 +46,21 @@ public class BulkOperationResult
         if (Refused is not null)
             return Refused;
 
-        var failed = Entries.Select((entry, index) => (Entry: entry, Row: index + 1)).Where(row => row.Entry.Status != "SUCCESS").ToList();
-        if (failed.Count == 0)
+        var rows = Entries.Select((entry, index) => (Entry: entry, Row: index + 1)).ToList();
+        var failed = rows.Where(row => row.Entry.Status != "SUCCESS").ToList();
+        var notRecorded = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.AuditRowNotWritten).ToList();
+        if (failed.Count == 0 && notRecorded.Count == 0)
             return null;
 
+        var lines = new List<string>();
         var unconfirmed = failed.Count(row => row.Entry.Unconfirmed);
-        var lines = new List<string>
+        if (failed.Count > 0)
         {
-            $"{failed.Count} of {TotalRows} row(s) failed"
-            + (unconfirmed > 0
-                ? $"; {unconfirmed} of them UNCONFIRMED: the change was sent and may have been made, so check the permissions before running those rows again."
-                : "."),
-        };
+            lines.Add($"{failed.Count} of {TotalRows} row(s) failed"
+                + (unconfirmed > 0
+                    ? $"; {unconfirmed} of them UNCONFIRMED: the change was sent and may have been made, so check the permissions before running those rows again."
+                    : "."));
+        }
 
         foreach (var (entry, row) in failed.OrderByDescending(row => row.Entry.Unconfirmed).Take(AdminMailRowLimit))
         {
@@ -67,7 +73,21 @@ public class BulkOperationResult
 
         if (failed.Count > AdminMailRowLimit)
             lines.Add($"... and {failed.Count - AdminMailRowLimit} more failed row(s), not listed here.");
-        lines.Add("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.");
+
+        // Apart from the failed rows: a row that was written and whose audit row was not. Its change stands, and the
+        // audit log does not show it, so the mail is where it is said.
+        if (notRecorded.Count > 0)
+        {
+            lines.Add($"{notRecorded.Count} row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.");
+            foreach (var (entry, row) in notRecorded.Take(AdminMailRowLimit))
+                lines.Add($"NOT RECORDED - row {row}: {entry.Target} / {entry.User} ({entry.Permission})");
+            if (notRecorded.Count > AdminMailRowLimit)
+                lines.Add($"... and {notRecorded.Count - AdminMailRowLimit} more such row(s), not listed here.");
+        }
+
+        lines.Add(notRecorded.Count > 0
+            ? "Every row's outcome is in the run's report (Download Full Report, on the page); the audit log has every row but those not recorded."
+            : "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.");
         return string.Join("\n", lines);
     }
 
@@ -113,6 +133,12 @@ public class BulkOperationEntry
     /// have been made. The run's administrator mail flags such a row as unconfirmed.
     /// </summary>
     public bool Unconfirmed { get; init; }
+
+    /// <summary>
+    /// True for a row whose change was made and whose own audit row could not be written. The run's administrator mail
+    /// names such a row apart from the failed ones: the audit log does not show it.
+    /// </summary>
+    public bool AuditRowNotWritten { get; init; }
 
     /// <summary>
     /// For a Send As row on a directory-synced mailbox, what became of each side, in a few words; null for every other

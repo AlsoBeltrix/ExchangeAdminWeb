@@ -537,7 +537,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                         Status = "SUCCESS",
                         Message = (changedNothing
                             ? $"No change: {row.User} already had {level} on the calendar of {row.Target} (Exchange reported nothing to set)."
-                            : result.Message) + notRecorded
+                            : result.Message) + notRecorded,
+                        AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                     });
                 }
                 else

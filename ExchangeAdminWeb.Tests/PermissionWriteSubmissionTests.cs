@@ -611,6 +611,37 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.False(bulk.AnyUnconfirmed);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABulkRowThatSucceeds_WhoseAuditRowIsNotWritten_StaysASuccess_AndIsNamedInTheRunsAdministratorMail(bool mailbox)
+    {
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        var validator = _h.NothingProtectedValidator(resolver);
+        AuditService throws = null!; // every record throws a NullReferenceException where it is written
+
+        var bulk = mailbox
+            ? await MailboxService(_h.Pool).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
+            : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Equal(0, bulk.FailedCount);
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        Assert.True(entry.AuditRowNotWritten);
+        Assert.EndsWith(" The audit row could not be written.", entry.Message, StringComparison.Ordinal);
+        var mail = bulk.AdminMailDetail()!.Split('\n');
+        Assert.Equal("1 row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.", mail[0]);
+        Assert.StartsWith("NOT RECORDED - ", mail[1], StringComparison.Ordinal);
+        Assert.EndsWith($": {Typed} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")})", mail[1], StringComparison.Ordinal);
+    }
+
     /// <summary>Mailbox Permissions over <paramref name="pool"/>, its location read answered "Cloud" without asking Exchange.</summary>
     private sealed class MailboxLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
         : MailboxPermissionService(pool, null!, NullLogger<MailboxPermissionService>.Instance, h.Config, null!, h.Trace)

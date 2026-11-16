@@ -1511,7 +1511,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "SUCCESS",
-                        Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded
+                        Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded,
+                        AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                     });
                 }
                 else

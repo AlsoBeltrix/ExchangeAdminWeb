@@ -62,6 +62,53 @@ public class BulkOperationResultTests
         Assert.False(result.AnyUnconfirmed);
     }
 
+    private static BulkOperationEntry NotRecorded(int number) => new()
+    {
+        Target = $"box{number}@co.com",
+        User = "user@co.com",
+        Permission = "FullAccess",
+        Status = "SUCCESS",
+        Message = "done The audit row could not be written.",
+        AuditRowNotWritten = true,
+    };
+
+    [Fact]
+    public void AdminMailDetail_NamesTheRowsThatSucceededWithoutAnAuditRow_ApartFromTheFailedRows()
+    {
+        var result = new BulkOperationResult
+        {
+            TotalRows = 4,
+            SuccessCount = 3,
+            FailedCount = 1,
+            Entries = [Row(1, "SUCCESS", "done"), NotRecorded(2), Row(3, "FAILED"), NotRecorded(4)],
+        };
+
+        Assert.Equal(
+        [
+            "1 of 4 row(s) failed.",
+            "FAILED - row 3: box3@co.com / user@co.com (SendAs): Access is denied.",
+            "2 row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.",
+            "NOT RECORDED - row 2: box2@co.com / user@co.com (FullAccess)",
+            "NOT RECORDED - row 4: box4@co.com / user@co.com (FullAccess)",
+            "Every row's outcome is in the run's report (Download Full Report, on the page); the audit log has every row but those not recorded.",
+        ], result.AdminMailDetail()!.Split('\n'));
+    }
+
+    [Fact]
+    public void AdminMailDetail_OfARunWhoseOnlyTroubleIsAnUnwrittenAuditRow_StillNamesIt_Bounded()
+    {
+        var entries = Enumerable.Range(1, BulkOperationResult.AdminMailRowLimit + 5).Select(NotRecorded).ToList();
+        var result = new BulkOperationResult { TotalRows = entries.Count, SuccessCount = entries.Count, Entries = entries };
+
+        var lines = result.AdminMailDetail()!.Split('\n');
+
+        Assert.Equal(BulkOperationResult.AdminMailRowLimit + 3, lines.Length);
+        Assert.Equal("30 row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.", lines[0]);
+        Assert.Equal("NOT RECORDED - row 1: box1@co.com / user@co.com (FullAccess)", lines[1]);
+        Assert.Equal("... and 5 more such row(s), not listed here.", lines[^2]);
+        Assert.DoesNotContain(lines, line => line.Contains("failed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void TheAdministratorMail_ShowsADetailOfSeveralLines_OneUnderAnother_Encoded()
     {
