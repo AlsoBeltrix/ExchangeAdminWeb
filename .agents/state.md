@@ -405,9 +405,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   locally; `MessageTraceSubmittedValueTests`
   `FillTraceFormOrAKeystrokeLandingWhileATraceRuns_LeavesTheAuditRowOnTheSearchRun` failed once on master at
   b1582384 under load. CI has been red since 2026-11-11 for this.
-- PUSH NOT MADE BY THE SUPERVISOR: both remotes were updated to bce60b6a at 2026-11-16 12:25 local (reflog
-  "update by push"). The supervisor ran no push; the owner was asked whether it was his. Until answered, briefs
-  say "never run git push".
+- Owner answers 2026-11-16 (`.agents/decisions.md`): the 12:25 push of bce60b6a was his own (remotes hold
+  bce60b6a; everything later is local); the protected-user list is not confidential (item closed); a synced
+  room's mail tip is to be written through on-premises Exchange (`Set-RemoteMailbox -MailTip`) - queued, needs
+  its plan; the account needs on-premises Exchange recipient rights (a dev check).
 - IN PROGRESS (2026-11-16): Conference Rooms repair round (slice 4 review findings; the synced mail tip's home
   excluded, owner decision pending), one Fable agent, worktree `D:\source\ExchangeAdminWeb-wt\cr`, branch
   `fix/conference-rooms-review-repairs`, baseline 9878. Then: Message Trace timing tests; third permissions

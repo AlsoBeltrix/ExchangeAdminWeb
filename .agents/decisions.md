@@ -5,6 +5,21 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-16 - Owner answers: the push was his; the protected-user list is not confidential; the synced mail tip goes the correct way
+
+- The push of bce60b6a to both remotes on 2026-11-16 12:25 was the owner's own. No agent pushed. The standing
+  rule is unchanged: agents and the supervisor do not push.
+- Asked whether the protected-user list is confidential from ordinary operators: "no". A refusal may name the
+  list entry that cannot be resolved; that review item is closed.
+- Asked which way a synced room's mail tip should be written on-premises (through on-premises Exchange, or as a
+  raw attribute on the AD account): "why the option". Read under the 2026-11-13 ruling (the correct thing,
+  regardless of time or effort): it is written through on-premises Exchange (`Set-RemoteMailbox -MailTip`), the
+  supported route; the raw attribute write is dropped. What remains his is an environment fact, not a design
+  choice: the Conference Rooms account needs on-premises Exchange recipient rights for it to work, and where it
+  lacks them the page must say so plainly. Needs its plan (how the module reaches on-premises Exchange with its
+  existing credential; `ModuleCatalogTests.Catalog_ConferenceRooms_HasNoOnPremCredentialField` forbids a second
+  secret field).
+
 ### 2026-11-16 - Owner ruling: a CSV run asks no confirmation for on-premises rows
 
 Asked whether a CSV run on Mailbox Permissions or Calendar Permissions that contains rows for on-premises
