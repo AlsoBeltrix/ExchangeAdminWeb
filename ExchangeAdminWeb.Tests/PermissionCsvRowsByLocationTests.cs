@@ -482,6 +482,46 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task TheRowsAfterAFailedOnPremisesRow_AreStillWritten_OnEachSide_AndRecordedAsWritten(bool mailbox, bool grant)
+    {
+        // On-premises Exchange refuses the first row's write, and only that one: the stand-in stops refusing as the
+        // second write is sent.
+        var writes = 0;
+        _h.Failures[Write(mailbox, grant)] = "Access is denied for the stand-in.";
+        _h.AtCall = command =>
+        {
+            if (command == Write(mailbox, grant) && ++writes == 2)
+                _h.Failures.Remove(Write(mailbox, grant));
+        };
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox, CloudBox, OtherOnPremBox);
+
+        Assert.Equal(["FAILED", "SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(2, bulk.SuccessCount);
+        Assert.Equal(1, bulk.FailedCount);
+        Assert.Contains("Access is denied for the stand-in", bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Contains("(on-premises)", bulk.Entries[0].Message, StringComparison.Ordinal);
+
+        // All three writes were sent, each to its own mailbox: the failed row's, then the cloud row's in Exchange Online
+        // and the second on-premises row's in the on-premises session.
+        Assert.Equal([OnPremGuid, CloudGuid, OtherOnPremGuid], _h.CallsTo(Write(mailbox, grant)).Select(call =>
+            new[] { OnPremGuid, CloudGuid, OtherOnPremGuid }.Single(guid =>
+                ExchangeWriteHarness.Bound(call, "Identity")!.ToString()!.Contains(guid.ToString("D"), StringComparison.Ordinal))));
+        Assert.Equal(2, OnPremWrites().Count);
+
+        Assert.Equal(["Failed", "Success"], Rows(Action(mailbox, grant, onPrem: true)).Select(row => row.GetProperty("result").GetString()));
+        Assert.Equal([OnPremBox, OtherOnPremBox], Rows(Action(mailbox, grant, onPrem: true)).Select(row => row.GetProperty("target").GetString()));
+        Assert.Equal("Success", Assert.Single(Rows(Action(mailbox, grant))).GetProperty("result").GetString());
+
+        // The written rows' people are told; the failed row's are not.
+        var told = PeopleTold();
+        Assert.Contains(told, text => text == CloudBox || text.StartsWith(CloudBox + " ", StringComparison.Ordinal));
+        Assert.Contains(told, text => text == OtherOnPremBox || text.StartsWith(OtherOnPremBox + " ", StringComparison.Ordinal));
+        Assert.DoesNotContain(told, text => text == OnPremBox || text.StartsWith(OnPremBox + " ", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AnOnPremisesRowWhoseSessionBreaksOnceSent_IsRecordedAsUndetermined_NeverAsApplied(bool mailbox)
