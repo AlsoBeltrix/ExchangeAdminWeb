@@ -9,8 +9,8 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - **Send As** - Grant/revoke Send As. On a directory-synced mailbox, wherever it lives, the right is written and
   read back on both sides - Exchange Online and the mailbox's on-premises account - and counts as applied only when
   both are confirmed (see "Send As on a synced mailbox" below)
-- Single operations and bulk CSV upload support; every CSV row for a cloud mailbox follows the same rules as a single
-  change. A CSV row naming a mailbox that lives on-premises is not written; make that change one at a time
+- Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
+  its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied; a
   bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
 - On-premises mailbox support for authorized power users (see below)
@@ -20,7 +20,8 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Remove calendar permissions
 - Automatic calendar folder detection (supports international/localized folder names)
 - A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add that Exchange refuses is reported as the Add's
-- Single operations and bulk CSV upload support
+- Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
+  its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - On-premises mailbox support for authorized power users (see below)
 
 ### Exchange Migration (`/migration`)
@@ -176,6 +177,32 @@ When a target mailbox is detected as on-premises:
   written as such; a failed read writes nothing), then sets the permission, and adds it only when Exchange answers that
   the user holds no entry on the folder. Any other refusal is reported as that failure.
 
+#### CSV rows for on-premises mailboxes
+
+A CSV run of Mailbox Permissions or Calendar Permissions handles each row as the same single change would be:
+
+- **Location, per row**: after the row's protection and self-grant checks, the mailbox's location is read by the read a
+  single change uses. A cloud mailbox is written in Exchange Online as before, and no on-premises session is opened
+  for it. A location that cannot be read, or a mailbox neither side holds, refuses that row with nothing written; a
+  row is never taken for a cloud mailbox because the read failed.
+- **On-premises rows**: the operator must hold `MailboxPermissionsOnPrem` (or `CalendarPermissionsOnPrem`), asked for
+  each such row immediately before it is written. Without it the row is refused with the single change's escalation
+  message; if the permission cannot be read the row is refused. There is no per-row confirmation prompt: uploading
+  the file is the confirmation. The row then runs the single on-premises write itself - for Mailbox Permissions
+  including auto-mapping and, on a directory-synced mailbox, Send As on both sides with read-back.
+- **Missing credential or server**: with the module's on-premises secret or `OnPremExchange:ServerUri` unset, every
+  on-premises row is refused with that reason and nothing written; cloud rows are unaffected.
+- **Results**: a refused or failed row never stops the run, and a run with one is never reported clean. The summary
+  counts it, the row's entry and the downloaded report carry its reason, and a Send As row confirmed on one side only
+  is a failed row naming the side written and the side missing, with the same follow-up emails as a single change.
+- **Records**: a refused row is the row's own action (`BulkAdd_<rights>`, `BulkSetCalendar`, ...), Failed, with
+  `refusedAt` (`MailboxLocation` or `OnPremPermission`) and `mutationAttempted: false`. An on-premises Mailbox
+  Permissions row has one row per right, `BulkAdd_OnPrem_FullAccess` / `BulkAdd_OnPrem_SendAs` (`BulkRemove_...` for a
+  removal), and on a synced mailbox the Exchange Online side's own `BulkAdd_SendAs` / `BulkRemove_SendAs` row. An
+  on-premises Calendar Permissions row is `BulkSetCalendar_OnPrem` / `BulkRemoveCalendar_OnPrem`.
+- **Sessions**: each on-premises row opens one on-premises session for its location read and one for its write, two at
+  a time at most, as a single change does.
+
 ### Send As on a synced mailbox
 
 Directory sync does not carry Send As. A right granted on one side alone leaves a sender on the other side refused,
@@ -235,8 +262,8 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   Exchange Online half was already in place, only the administrators' follow-up goes. Nothing is sent when the
   Exchange Online half is not confirmed.
 
-**A mailbox that lives on-premises** (single changes, by an operator in the `MailboxPermissionsOnPrem` group, after
-the confirmation):
+**A mailbox that lives on-premises** (by an operator in the `MailboxPermissionsOnPrem` group: a single change after
+the confirmation, or a CSV row):
 
 - **Not synced**: written on-premises only, as before, and Exchange Online is not called.
 - **Synced**: Send As is written on-premises first - on the mailbox's on-premises account, by its objectGUID, for the
