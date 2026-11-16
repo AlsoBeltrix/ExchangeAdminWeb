@@ -711,6 +711,9 @@ Room mailbox metadata configuration and booking policy management.
     apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed, and ends "Check the room in
     Exchange Online before re-running." A refusal Exchange Online answered, and the pre-flight error that proves no
     cmdlet ran, stay "Not written".
+  - *A calendar permission* is sent as `Add-MailboxFolderPermission`, then `Set-MailboxFolderPermission`, and each
+    command's answer is read. A permission the Add granted is in place whatever the Set then answers (its step says
+    what the Set answered); one that already existed refuses the Add and is decided by the Set.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
     The on-premises tag is written only when every Exchange Online step but the mail tip succeeded, so it never names a

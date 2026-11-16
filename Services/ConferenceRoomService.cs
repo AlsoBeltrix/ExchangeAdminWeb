@@ -1406,20 +1406,22 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // Step 6: Calendar folder permissions
             sent.Begin(CalendarPermissions);
             _operationTrace?.Step("SetCalendarPermissions", backend: "EXO", command: "Set-MailboxFolderPermission", target: calFolderPath);
-            var (permissionsSet, permissionsTotal, unansweredPermission) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
+            var (permissionsSet, permissionsTotal, unansweredPermission, sessionFailed) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
                 arbiterEmail, result);
 
             // Step 7: ExecConfCoordinators for all non-CEO rooms
             if (roomType != RoomType.CEO)
             {
                 permissionsTotal++;
-                if (unansweredPermission is null)
+                if (unansweredPermission is null && sessionFailed is null)
                 {
                     var coordinators = SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result);
                     if (coordinators.Answer == WriteAnswer.Taken)
                         permissionsSet++;
                     if (coordinators.Answer == WriteAnswer.Unanswered)
                         unansweredPermission = (ExecCoordinatorsGroup, coordinators.Error!);
+                    if (coordinators.SessionFailed)
+                        sessionFailed = coordinators.Error;
                 }
             }
             if (unansweredPermission is { } notAnswered)
@@ -1437,6 +1439,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             sent.Settle(CalendarPermissions,
                 permissionsFailed == 0 ? CalendarPermissions : permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
                 permissionsFailed == 0 ? null : permissionsSet > 0 ? $"the other {permissionsFailed} calendar permission(s)" : CalendarPermissions);
+            if (sessionFailed is not null)
+            {
+                // The session failed under a Set sent after its permission was granted: every permission sent is known,
+                // and nothing more is sent on that session.
+                stopped = (CalendarPermissions, sessionFailed, false);
+                return;
+            }
 
             // Step 8: Timezone + WorkDays
             if (!string.IsNullOrWhiteSpace(timezone))
@@ -1687,19 +1696,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// A failure is Exchange Online's answer - the write refused, nothing written by it - unless it says no answer came
     /// back (<see cref="AnswerNotReceived"/>): then the write was sent and whether it was written is not known.
     /// </remarks>
-    /// <param name="suppressedErrorsPass">
-    /// For a command sent with its own errors suppressed (<c>-ErrorAction SilentlyContinue</c>): an error it suppressed
-    /// is not a failure of the write, and only a throw is.
-    /// </param>
-    private static SentWrite SendWrite(PowerShell ps, ConnectionErrorTracker apply, bool suppressedErrorsPass = false)
+    private static SentWrite SendWrite(PowerShell ps, ConnectionErrorTracker apply)
     {
         var own = new ConnectionErrorTracker();
         try
         {
-            if (suppressedErrorsPass)
-                InvokeOptional(ps, own);
-            else
-                Invoke(ps, own);
+            Invoke(ps, own);
             // A pipeline stopped under the command ends its invoke without a throw and without an answer.
             return PipelineStopped(ps)
                 ? new SentWrite(WriteAnswer.Unanswered, "The command's pipeline was stopped before its answer came back.", null)
@@ -2072,9 +2074,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
     }
 
-    // The type's calendar permissions, each set in turn, stopping at one that was sent and not answered: the session is
-    // not asked for the ones after it. Returns how many were set, how many the type has, and the one not answered.
-    private (int Set, int Total, (string User, string Error)? Unanswered) SetCalendarPermissionsForType(
+    /// <summary>
+    /// What became of one calendar permission: whether it is in place, the failure's words when it is not or when a command
+    /// after it failed, and whether the session failed under a command sent once the permission was already granted -
+    /// nothing more is sent on that session.
+    /// </summary>
+    private readonly record struct PermissionAnswer(WriteAnswer Answer, string? Error, bool SessionFailed = false);
+
+    /// <summary>
+    /// A type's calendar permissions as they went: how many are in place, how many the type has, the one that was sent
+    /// and not answered, and the failure of a session that failed after a permission was granted.
+    /// </summary>
+    private readonly record struct PermissionRun(int Set, int Total, (string User, string Error)? Unanswered, string? SessionFailed);
+
+    // The type's calendar permissions, each set in turn, stopping where the session stopped answering: at a permission
+    // sent and not answered, or at a command that failed its session after the permission was granted. The session is
+    // not asked for the ones after it.
+    private PermissionRun SetCalendarPermissionsForType(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, RoomType type, string site,
         string arbiterEmail, RoomOperationResult result)
@@ -2087,49 +2103,60 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             if (permission.Answer == WriteAnswer.Taken)
                 set++;
             if (permission.Answer == WriteAnswer.Unanswered)
-                return (set, permissions.Count, (user, permission.Error!));
+                return new PermissionRun(set, permissions.Count, (user, permission.Error!), null);
+            if (permission.SessionFailed)
+                return new PermissionRun(set, permissions.Count, null, permission.Error);
         }
-        return (set, permissions.Count, null);
+        return new PermissionRun(set, permissions.Count, null, null);
     }
 
-    // One calendar permission: its step, and what became of it. Add first, then Set, so a permission that is new and one
-    // that exists are both handled: the Add's own error - an entry already there refuses it - is suppressed, and the Set
-    // decides. An Add that throws is the permission's failure, and no Set follows it; an Add, or a Set, sent and not
-    // answered leaves the permission not known.
-    private static SentWrite SetCalendarPermission(
+    // One calendar permission: its step, and what became of it, decided from what Exchange Online granted. Add first,
+    // then Set, so a permission that is new and one that exists are both handled, and each command's own answer is read.
+    // An Add that was taken granted the permission at these rights, whatever becomes of the Set that follows it: the
+    // step is done, and says what the Set answered. An Add that was refused - an entry already there refuses it - leaves
+    // the Set to decide. An Add sent and not answered leaves the permission not known and no Set follows it; so does a
+    // Set not answered after a refused Add.
+    private static PermissionAnswer SetCalendarPermission(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, string user, string accessRights,
         RoomOperationResult result)
     {
+        var stage = $"Permission: {user} -> {accessRights}";
         ps.AddCommand("Add-MailboxFolderPermission")
           .AddParameter("Identity", calFolderPath)
           .AddParameter("AccessRights", accessRights)
           .AddParameter("User", user)
-          .AddParameter("ErrorAction", "SilentlyContinue");
-        var permission = SendWrite(ps, tracker, suppressedErrorsPass: true);
-
-        if (permission.Answer == WriteAnswer.Taken)
+          .AddParameter("ErrorAction", "Stop"); // thrown, so the Add's answer is read: suppressed, it left nothing to read
+        var add = SendWrite(ps, tracker);
+        if (add.Answer == WriteAnswer.Unanswered)
         {
-            ps.AddCommand("Set-MailboxFolderPermission")
-              .AddParameter("Identity", calFolderPath)
-              .AddParameter("AccessRights", accessRights)
-              .AddParameter("User", user)
-              .AddParameter("ErrorAction", "Stop");
-            permission = SendWrite(ps, tracker);
+            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"Whether the permission was set is not known: {add.Said}" });
+            return new PermissionAnswer(WriteAnswer.Unanswered, add.Error);
         }
 
+        ps.AddCommand("Set-MailboxFolderPermission")
+          .AddParameter("Identity", calFolderPath)
+          .AddParameter("AccessRights", accessRights)
+          .AddParameter("User", user)
+          .AddParameter("ErrorAction", "Stop");
+        var set = SendWrite(ps, tracker);
+
+        var granted = set.Answer == WriteAnswer.Taken || add.Answer == WriteAnswer.Taken;
         result.Steps.Add(new RoomOperationStep
         {
-            Stage = $"Permission: {user} -> {accessRights}",
-            Success = permission.Answer == WriteAnswer.Taken,
-            Error = permission.Answer switch
+            Stage = stage,
+            Success = granted,
+            Error = set.Answer switch
             {
                 WriteAnswer.Taken => null,
-                WriteAnswer.Unanswered => $"Whether the permission was set is not known: {permission.Said}",
-                _ => permission.Said,
+                _ when granted => $"Granted by Add-MailboxFolderPermission. The Set-MailboxFolderPermission that followed {(set.Answer == WriteAnswer.Unanswered ? "was not answered" : "was refused")}: {set.Said}",
+                WriteAnswer.Unanswered => $"Whether the permission was set is not known: {set.Said}",
+                _ => set.Said,
             },
         });
-        return permission;
+        return granted
+            ? new PermissionAnswer(WriteAnswer.Taken, set.Error, SessionFailed: set.Answer == WriteAnswer.Unanswered)
+            : new PermissionAnswer(set.Answer, set.Error);
     }
 
     // virtual: a test seam (aud-a2d) so the Active Directory steps can be driven against an
