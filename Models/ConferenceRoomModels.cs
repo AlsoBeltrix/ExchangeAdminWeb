@@ -219,6 +219,55 @@ public class RoomOperationResult
     // (ConferenceRoomService.AttributesConfirmedAuditKey). The sibling of DirectoryMembershipConfirmed.
     // Null otherwise.
     public string? DirectoryAttributesConfirmed { get; set; }
+
+    // The on-premises side of a Room Type apply on a room synchronized from on-premises: what became of the room type
+    // tag on the room's Active Directory account. Null for a room that is not synced, and for an apply refused before
+    // any write - neither has an on-premises side. The audit gives it a row of its own.
+    public RoomTypeOnPremOutcome? OnPremRoomType { get; set; }
+
+    // Set, with the step that refused, when a Room Type apply was refused before anything was sent to Exchange Online or
+    // Active Directory because of the room's sync state or its on-premises preflight. The audit records it as refusedAt,
+    // with mutationAttempted false. Null otherwise.
+    public string? RefusedBeforeWrite { get; set; }
+
+    // True when the Exchange Online side was written and whether the on-premises side was is not known: not a success,
+    // and not a change known to have failed. The audit files the row Undetermined.
+    public bool Undetermined { get; set; }
+}
+
+/// <summary>What became of the room type tag on a synced room's Active Directory account.</summary>
+public enum RoomTypeOnPremState
+{
+    /// <summary>Set-ADUser was sent and the tag read back as written.</summary>
+    Written,
+
+    /// <summary>Set-ADUser reported an error and the tag read back in place all the same.</summary>
+    ConfirmedInPlace,
+
+    /// <summary>The tag is not there: the write was refused before it was sent, or was sent and the read-back does not show it.</summary>
+    Failed,
+
+    /// <summary>Set-ADUser was sent and its effect could not be read back.</summary>
+    Unknown,
+
+    /// <summary>Never started: the Exchange Online side did not complete.</summary>
+    NotAttempted,
+}
+
+/// <summary>
+/// The on-premises side of a Room Type apply: its <see cref="State"/>, whether Set-ADUser was <see cref="Sent"/>, the
+/// <see cref="Reason"/> when the tag is not confirmed written by this apply, and the objectGUID of the
+/// <see cref="DirectoryObject"/> the write was sent to, when one was.
+/// </summary>
+public sealed record RoomTypeOnPremOutcome(RoomTypeOnPremState State, bool Sent, string? Reason, string? DirectoryObject)
+{
+    /// <summary>The outcome of the attribute write as the service's directory write reported it.</summary>
+    public static RoomTypeOnPremOutcome Of(string? error, string? written, string? confirmed, bool sent, bool unknown, string? directoryObject) =>
+        error is null
+            ? written is not null
+                ? new(RoomTypeOnPremState.Written, sent, null, written)
+                : new(RoomTypeOnPremState.ConfirmedInPlace, sent, confirmed, sent ? directoryObject : null)
+            : new(unknown ? RoomTypeOnPremState.Unknown : RoomTypeOnPremState.Failed, sent, error, sent ? directoryObject : null);
 }
 
 public class RoomOperationStep
