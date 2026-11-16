@@ -307,32 +307,29 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Add-/Remove-/Get-RecipientPermission on the mail user of an on-premises mailbox and a cloud sender is let
   through; on-premises Add-MailboxPermission -AutoMapping through the restricted endpoint; removing an absent
   entry answers with a warning not an error. Spec and guide headers still say 2.37.4 (verified-against value).
-- HANDOFF 2026-11-16 (session restarted by the owner to load the ptk shell tool). Hybrid slice 3 (CSV rows by
-  location, Mailbox and Calendar Permissions) is HANDED BACK, NOT triaged, NOT merged, NOT reviewed: branch
-  `fix/hybrid-3-csv-by-location`, tip 1039551f (3 commits on 616be2a0), worktree `D:\source\ExchangeAdminWeb-wt\h3`,
-  tree clean. Agent-reported, not re-run by the supervisor: 9657 xUnit (9616 - 2 + 43), 19 warnings, format,
-  diff-check and ASCII clean; Mailbox Permissions 1.8.2, Calendar Permissions 1.4.17, app 2.37.6; six guard proofs.
-  Master is unchanged since the slice 2 review record (app 2.37.5, 9616 xUnit). The hand-back text is the last agent message in the session
-  transcript (agent af75a41407c9a0e24); its points to triage against the code before merging:
-  (a) an on-premises CSV row is written with no per-row "Continue" prompt (the single path has one) - the one
-  place a row is not handled as the single change; decide whether that is the owner's;
-  (b) a second ~25-line copy of the on-premises audit-row shape in `MailboxPermissionService.RecordOnPremRow`,
-  because the page's single handler is pinned by source-text tests - check against the shared-pieces rule;
-  (c) the run's admin mail still says only "N failures" (rows and sides are in the per-row results, the report,
-  the audit rows and the half-owed mail) - check against Known Failure Class 2 and the brief's rule 5;
-  (d) two on-premises sessions per on-premises row, no reuse; (e) `GetMailboxLocationAsync` made virtual as a test
-  seam, hence the base app bump; (f) two existing tests edited (`PermissionWriteSubmissionTests`
-  ABulkRowWhoseWriteCannotConnect: service subclass answering "Cloud"; `MailboxPermissionSendAsBothSidesTests`
-  page pin string extended) - confirm neither was weakened; (g) no executed page-level test drives `ProcessBulk`.
-  Agent observations outside the slice, unverified, to record under section 5 when triaged: a throw during a bulk
-  row write is filed `Bulk..._Error` Failed where the single path files Undetermined; the Calendar bulk loop
-  writes its audit row unguarded; README "Bulk CSV Optimization ... single pooled session" does not match the code.
-  New dev checks from it: a CSV with one cloud and one on-premises row, operator with and without the on-premises
-  group, both pages; Exchange Online `Get-Mailbox <GUID>` answers not-found for an on-premises mailbox.
-  NEXT ACTION: triage (a)-(g) against the code; merge `--no-ff`; master gates; remove worktree and branch after
-  `git diff` shows the content arrived; records (this section, plan status line, token log: the agent used
-  402,036 tokens, 92 tool calls, and sat from 2026-11-13 15:26 to 2026-11-16 08:57 on an approval prompt);
-  blind Opus review plus the narrow write-path pass over 616be2a0..1039551f; then the slice 2 repair round.
+- Hybrid slice 3 (CSV rows by location, Mailbox and Calendar Permissions) merged a6256ab8 (2026-11-16; Mailbox
+  Permissions 1.8.2, Calendar Permissions 1.4.17, app 2.37.6; 9657 xUnit, 19 warnings, format, diff-check and
+  ASCII clean on master, run by the supervisor; worktree and branch removed). Range 616be2a0..1039551f. Blind
+  review plus the narrow write-path pass: NOT YET RUN - the range is unreviewed. Triage of the hand-back against
+  the diff (supervisor): the two edited tests keep their assertions (a location seam and a longer pinned string);
+  an unreadable or unknown location and an unreadable permission each refuse the row and the loop goes on.
+  Left open, to repair in the round with the slice 2 review items (same files):
+  (1) the brief asked for the run's admin mail to say which rows and which sides; it still says only "N failures"
+  (rows and sides are in the per-row results, the report, the audit rows and the half-owed mail);
+  (2) `MailboxPermissionService.RecordOnPremRow` is a second copy of the single on-premises change's audit-row
+  shape, because the page's single handler is pinned by source-text tests - against the shared-pieces rule; the
+  page handler is to call the one helper;
+  (3) no executed page-level test drives `ProcessBulk`; the page wiring rests on a source pin.
+  OWNER QUESTION, not yet put: an on-premises CSV row is written with no per-row "Continue" prompt, where the
+  single on-premises change shows one (the agent: "uploading the file is the confirmation").
+  Agent-stated, unverified: two on-premises sessions per on-premises row, no reuse, run time not measured; a throw
+  during a bulk row write is filed `Bulk..._Error` Failed where the single path files Undetermined (predates the
+  slice); the Calendar bulk loop writes its audit row unguarded (predates); README "Bulk CSV Optimization ...
+  single pooled session" does not match the code. Dev checks to add to section 2: a CSV with one cloud and one
+  on-premises row, operator with and without the on-premises group, both pages; Exchange Online
+  `Get-Mailbox <GUID>` answers not-found for a mailbox that lives on-premises.
+  NEXT ACTION: dispatch the blind Opus review and the narrow write-path pass over 616be2a0..1039551f; then the
+  repair round (slice 2 review items plus 1-3 above); then hybrid slice 4.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
   Briefs must say: temporary test mutations go through the file-edit tool, the test run is a separate plain
