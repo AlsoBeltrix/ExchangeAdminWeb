@@ -608,11 +608,11 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.11",
+            Version = "1.8.0",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
-                "Open the module and disable a user in on-premises AD and Entra ID, reset their password and revoke their sign-in sessions in one run - the user is locked out immediately.",
+                "Open the module and disable a user in on-premises AD and Entra ID, reset their password and revoke their sign-in sessions in one run, and sign a synced user out again once the cloud shows the account disabled.",
                 FailClosed: true),
             GranularPermissions = [],
             ConfigFields = [

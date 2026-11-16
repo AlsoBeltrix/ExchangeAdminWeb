@@ -742,7 +742,24 @@ Room mailbox metadata configuration and booking policy management.
 
 Rapidly disable a compromised user account across on-prem AD and Entra ID with session revocation.
 
-- Disables the AD account and revokes Entra ID sessions in a single workflow
+- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; a cloud-only
+  account is also disabled in Entra ID in the same run
+- **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
+  from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled and
+  sign-in remains possible (how long depends on the environment's sync; the app does not know it), and a session
+  obtained in that window is not covered by the revoke made at the disable. Such a run is not shown as complete:
+  the steps carry a `SecondSignOut` row marked OWED, the page shows a warning in place of the green banner, the audit
+  log gets an `EmergencyDisable_SecondSignOutOwed` row beside the disable's own, and the security team and the
+  administrators get a follow-up mail naming the account and what to do. A cloud-only account, and a synced account
+  the cloud already showed disabled, owe nothing
+- **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket): reads
+  the cloud account's state and revokes its sessions again only when the cloud shows it disabled. While the cloud
+  still shows it enabled, or the state cannot be read, nothing is revoked and the page says the second sign-out is
+  still owed. Every run is audited: `EmergencyDisable_SecondSignOut` for a run that sent the revoke, and
+  `EmergencyDisable_SecondSignOut_Refused`, naming the step, for one that sent none (a missing ticket, a protected
+  account, an unavailable Graph secret, a cloud state that is still enabled or unreadable); a run that sent a
+  revoke is mailed as a disable is. It runs under the module's permission, protected-principal check and Graph secret. Nothing runs it
+  unattended: the app has no background worker, so the second sign-out is an operator's action
 - Notice on every disable action to the security team (`NotifySecurityTeam`) and to the administrators
   (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list may be comma- or
   semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result, that the security team
