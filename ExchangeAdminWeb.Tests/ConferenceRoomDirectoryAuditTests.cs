@@ -424,7 +424,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
 
         var processor = new ConferenceRoomBulkProcessor(service, Binder(), _h.Trace, _h.Audit,
             Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance), NullLogger<ConferenceRoomBulkProcessor>.Instance,
-            Substitute.For<IBulkJobCancelRequests>());
+            Substitute.For<IBulkJobCancelRequests>(), Substitute.For<IBulkJobRows>());
         _bulkRow = await processor.ProcessRowAsync(FinderJob(city), 0, CancellationToken.None);
         return Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == "ConferenceRooms_SetMetadata_Bulk");
     }

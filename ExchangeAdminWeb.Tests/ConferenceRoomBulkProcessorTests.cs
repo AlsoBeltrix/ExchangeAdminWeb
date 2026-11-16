@@ -195,7 +195,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         });
 
         var processor = new ConferenceRoomBulkProcessor(rooms, binder, trace, audit, email,
-            NullLogger<ConferenceRoomBulkProcessor>.Instance, CancelRequests);
+            NullLogger<ConferenceRoomBulkProcessor>.Instance, CancelRequests, JobRows);
 
         return new Fixture
         {
@@ -245,6 +245,25 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
     /// <summary>kd-58 A9. The job store's cancel flag, as the processor reads it: no cancel requested unless a test says so.</summary>
     private IBulkJobCancelRequests CancelRequests { get; } = Substitute.For<IBulkJobCancelRequests>();
+
+    /// <summary>The job store's rows, as the processor reads them for its completion notice: the rows a test recorded.</summary>
+    private StoredRows JobRows { get; } = new();
+
+    private sealed class StoredRows : IBulkJobRows
+    {
+        public List<BulkJobRow> Recorded { get; } = [];
+
+        /// <summary>When set, the store fails the read with this.</summary>
+        public Exception? Fails { get; set; }
+
+        public int Reads { get; private set; }
+
+        public IReadOnlyList<BulkJobRow> GetRows(string jobId)
+        {
+            Reads++;
+            return Fails is { } failure ? throw failure : Recorded.Where(row => row.JobId == jobId).ToList();
+        }
+    }
 
     // kd-58 A9. A Room Finder row hands the job's token to the room service - its steps before Set-Place take it.
     [Fact]
@@ -708,6 +727,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.True(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 0, unknown)));
         Assert.False(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 1, partial)));
 
+        // The runner records each row's outcome; the notice counts from what was recorded.
+        JobRows.Recorded.AddRange([Row(job, 0, unknown), Row(job, 1, partial)]);
         job.Status = BulkJobStatus.Completed;
         (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
         await f.Processor.OnJobCompletedAsync(job, null);
@@ -719,6 +740,70 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
     private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
         new() { JobId = job.Id, RowIndex = index, Target = outcome.Target, Status = outcome.Status, Message = outcome.Message };
+
+    [Fact]
+    public async Task TheCompletionNoticeOfAJobInterruptedByARestart_CountsItsUnknownRowsFromTheStore()
+    {
+        // The job ran two rows - one with its outcome not known, one partial - in a process that then stopped. The next
+        // start marks it Interrupted and sends its completion notice from a processor that ran none of its rows.
+        var before = CreateFixture();
+        var factory = new SqliteConnectionFactory(Path.Combine(_tempDir, $"jobs-{Guid.NewGuid():N}.db"));
+        new JobStoreMigrator(factory).Migrate();
+        var store = new BulkJobRepository(factory);
+        var job = WithTicket(TypeJob(Group, "room1@x", "room2@x", "room3@x"), "INC1", Guid.NewGuid().ToString("N"));
+        store.Insert(job);
+        Assert.True(store.TryStart(job.Id, 3, DateTime.UtcNow));
+        store.RecordRow(new BulkJobRow { JobId = job.Id, RowIndex = 0, Target = "room1@x", Status = BulkJobRowStatus.Partial,
+            Message = ConferenceRoomBulkProcessor.OutcomeUnknownRow + " Not known.", RecordedAtUtc = DateTime.UtcNow }, DateTime.UtcNow);
+        store.RecordRow(new BulkJobRow { JobId = job.Id, RowIndex = 1, Target = "room2@x", Status = BulkJobRowStatus.Partial,
+            Message = "Part written.", RecordedAtUtc = DateTime.UtcNow }, DateTime.UtcNow);
+
+        var sent = new TaskCompletionSource<(IReadOnlyDictionary<string, string> Details, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        before.Email.When(email => email.SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>()))
+            .Do(call => sent.TrySetResult((call.ArgAt<IReadOnlyDictionary<string, string>>(5), call.ArgAt<string?>(6))));
+        var afterRestart = new ConferenceRoomBulkProcessor(before.Rooms, null!, null!, before.Audit, before.Email,
+            NullLogger<ConferenceRoomBulkProcessor>.Instance, store, store);
+        var provider = new ServiceCollection().AddScoped(_ => afterRestart).BuildServiceProvider();
+        var runner = new BulkJobService(provider.GetRequiredService<IServiceScopeFactory>(), store,
+            new BulkJobProcessorRegistry([new(ConferenceRoomBulkProcessor.ModuleName, typeof(ConferenceRoomBulkProcessor))]),
+            before.Authorization, new ConfigurationBuilder().Build(), NullLogger<BulkJobService>.Instance);
+
+        runner.InitializeAsync();
+        var notice = await sent.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+        Assert.Equal(BulkJobStatus.Interrupted, store.Get(job.Id)!.Status);
+        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed of 3 (Interrupted).";
+        Assert.Equal(Summary, notice.Details["Result"]);
+        Assert.Equal(Summary, notice.Error);
+        Assert.Empty(before.Rooms.TypeCalls);
+    }
+
+    [Fact]
+    public async Task ACompletionNoticeWhoseRowsCannotBeRead_SaysTheUnknownCountCouldNotBeRead_AndIsStillSent()
+    {
+        var f = CreateFixture();
+        JobRows.Fails = new InvalidOperationException("The jobs database is locked.");
+        var job = TypeJob(Group, "room1@x", "room2@x");
+        job.Status = BulkJobStatus.Completed;
+        (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        const string Summary = "0 succeeded, 2 partial (how many with outcome unknown could not be read), 0 failed of 2 (Completed).";
+        await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", false, "INC1",
+            Arg.Is<IReadOnlyDictionary<string, string>>(d => d["Result"] == Summary), Summary);
+    }
+
+    [Fact]
+    public void TheAppRegistersTheJobStoreAsTheRowsSeam()
+    {
+        // No test builds the app's container, so without this a missing registration would show first as a bulk job the
+        // runner could not build a processor for.
+        var program = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Program.cs"));
+
+        Assert.Matches(@"AddSingleton<ExchangeAdminWeb\.Services\.Jobs\.IBulkJobRows>\(sp =>\s*sp\.GetRequiredService<ExchangeAdminWeb\.Services\.Jobs\.BulkJobRepository>\(\)\)", program);
+    }
 
     [Fact]
     public async Task PartialResult_MapsToPartialRowStatus()

@@ -1037,12 +1037,10 @@
            : ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.IsOutcomeUnknown(row) ? "UNKNOWN"
            : row.Status == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Partial ? "PARTIAL" : "FAILED";
 
-    // How many of a job's partial rows are rows whose outcome is not known, for the summary beside its counts.
+    // How many of a job's partial rows are rows whose outcome is not known, for the summary beside its counts: the
+    // count the job's completion notice makes, from the same recorded rows.
     private static string OutcomeUnknownNote(IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow> rows)
-    {
-        var unknown = rows.Count(ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.IsOutcomeUnknown);
-        return unknown > 0 ? $" ({unknown} with outcome unknown)" : "";
-    }
+        => ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.OutcomeUnknownNote(rows);
 
     public void Dispose()
     {

@@ -718,7 +718,8 @@ Room mailbox metadata configuration and booking policy management.
     re-run. A mail tip Exchange Online refuses does not hold the tag back.
   - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row with an outcome that is not
     known, on either side, is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
-    partial)."; the job's summary and its completion notice say how many of the partial rows are such rows.
+    partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
+    counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too.
   - *Audit.* A synced room's on-premises side has a row of its own under the same action (`side` = `OnPremises`,
     `sideState`), with `writtenDirectoryObject` only when the read-back showed the write, `attemptedDirectoryObject` when
     it was sent and not confirmed, and `mutationAttempted` false when nothing was sent.

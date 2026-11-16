@@ -190,7 +190,7 @@ public sealed class ConferenceRoomBulkTicketTests : IDisposable
         var rooms = new FakeRoomOps();
         var processor = new ConferenceRoomBulkProcessor(rooms, gate, trace,
             new AuditService(log, trace), Substitute.For<EmailService>(config, NullLogger<EmailService>.Instance),
-            NullLogger<ConferenceRoomBulkProcessor>.Instance, Substitute.For<IBulkJobCancelRequests>());
+            NullLogger<ConferenceRoomBulkProcessor>.Instance, Substitute.For<IBulkJobCancelRequests>(), Substitute.For<IBulkJobRows>());
         return new Fixture(rooms, pp, processor);
     }
 

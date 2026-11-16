@@ -31,6 +31,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     private readonly EmailService _email;
     private readonly ILogger<ConferenceRoomBulkProcessor> _logger;
     private readonly IBulkJobCancelRequests _cancelRequests;
+    private readonly IBulkJobRows _jobRows;
 
     /// <summary>kd-58 A9 (docs/CancellationDepth-Plan.md 3.9). A Room Finder row the operator's cancel stopped before its first write.</summary>
     internal const string CancelledRow = AuditService.CancelledByTheOperator + ". Nothing was written.";
@@ -48,9 +49,19 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     public static bool IsOutcomeUnknown(BulkJobRow row) =>
         row.Status == BulkJobRowStatus.Partial && row.Message?.StartsWith(OutcomeUnknownRow, StringComparison.Ordinal) == true;
 
-    // How many of this job's rows ended with their outcome not known: for the completion notice, which has only the
-    // job's three counts. The runner builds one processor for a job, so the count is the job's.
-    private int _outcomeUnknownRows;
+    /// <summary>
+    /// What a job's summary says beside its partial count: how many of its recorded rows are rows whose outcome is not
+    /// known, or nothing when none is. Counted from the rows as recorded, so the page's summary and the completion notice
+    /// say the same of a job - one that ended in another process than the one that ran its rows included.
+    /// </summary>
+    public static string OutcomeUnknownNote(IEnumerable<BulkJobRow> rows)
+    {
+        var unknown = rows.Count(IsOutcomeUnknown);
+        return unknown > 0 ? $" ({unknown} with outcome unknown)" : "";
+    }
+
+    /// <summary>What the completion notice says in the note's place when the job's rows could not be read to count them.</summary>
+    internal const string OutcomeUnknownNotCounted = " (how many with outcome unknown could not be read)";
 
     public const string ModuleName = "ConferenceRooms";
 
@@ -63,7 +74,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         AuditService audit,
         EmailService email,
         ILogger<ConferenceRoomBulkProcessor> logger,
-        IBulkJobCancelRequests cancelRequests)
+        IBulkJobCancelRequests cancelRequests,
+        IBulkJobRows jobRows)
     {
         _rooms = rooms;
         _roomBinder = roomBinder;
@@ -72,6 +84,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         _email = email;
         _logger = logger;
         _cancelRequests = cancelRequests;
+        _jobRows = jobRows;
     }
 
     public int CountRows(BulkJob job)
@@ -142,9 +155,6 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                         }
                     }
 
-                    if (r.Undetermined)
-                        Interlocked.Increment(ref _outcomeUnknownRows);
-
                     return new BulkJobRowOutcome
                     {
                         Target = target,
@@ -214,10 +224,21 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // is not a success (matches the live page, which reports bulk success only when all rows
         // succeed). A cancelled/interrupted job, or any failed/partial row, notifies as not-success.
         var success = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0;
-        // The partial count holds the rows whose outcome is not known; the summary says how many of them there are.
-        var unknown = Volatile.Read(ref _outcomeUnknownRows);
+        // The partial count holds the rows whose outcome is not known; the summary says how many of them there are,
+        // counted from the job's recorded rows - never from this processor's own run, which a job the next start
+        // completes after a restart did not make. Rows that cannot be read are said as that, not as none.
+        string unknown;
+        try
+        {
+            unknown = job.PartialCount > 0 ? OutcomeUnknownNote(_jobRows.GetRows(job.Id)) : "";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The rows of bulk job {Job} could not be read for its completion notice", job.Id);
+            unknown = OutcomeUnknownNotCounted;
+        }
         var summary =
-            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{(unknown > 0 ? $" ({unknown} with outcome unknown)" : "")}, {job.FailedCount} failed " +
+            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed " +
             $"of {job.TotalRows} ({job.Status}).";
 
         await _email.SendAdminNotificationAsync(
