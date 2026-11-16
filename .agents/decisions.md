@@ -5,6 +5,17 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-11-16 - Owner ruling: implementation agents run in parallel
+
+Owner, told the remaining work is about 100 machine-hours and that he has three weeks left this year with prod
+bugs waiting on it: "use as many agents as you can without breaking any code or grinding the machine to a halt."
+This replaces "one implementation agent at a time, one compile at a time". How the supervisor applies it: each
+agent in its own worktree on work that does not share module files; at most two heavy dotnet runs on the machine
+at once (it also hosts the production site, 8 logical CPUs), enforced by a slot script every agent must use;
+agents bump only their module version and the supervisor bumps the base app version at merge; branches are merged
+one at a time with the master gates after each. Not answered by him yet, so unchanged: the dev deploy still waits
+for all phases; nothing is deferred to after prod.
+
 ### 2026-11-16 - Owner answers: the push was his; the protected-user list is not confidential; the synced mail tip goes the correct way
 
 - The push of bce60b6a to both remotes on 2026-11-16 12:25 was the owner's own. No agent pushed. The standing

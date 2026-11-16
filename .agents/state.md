@@ -409,10 +409,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   bce60b6a; everything later is local); the protected-user list is not confidential (item closed); a synced
   room's mail tip is to be written through on-premises Exchange (`Set-RemoteMailbox -MailTip`) - queued, needs
   its plan; the account needs on-premises Exchange recipient rights (a dev check).
-- IN PROGRESS (2026-11-16): Conference Rooms repair round (slice 4 review findings; the synced mail tip's home
-  excluded, owner decision pending), one Fable agent, worktree `D:\source\ExchangeAdminWeb-wt\cr`, branch
-  `fix/conference-rooms-review-repairs`, baseline 9878. Then: Message Trace timing tests; third permissions
-  round; hybrid slices 5 to 8.
+- IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
+  each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, all cut from master a785b652
+  except `cr` (b1582384); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
+  runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
+  `cr` `fix/conference-rooms-review-repairs` - Conference Rooms repair round (slice 4 review findings);
+  `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
+  `h6` `fix/hybrid-6-migration` - Send As holders warned at eligibility; batch created but not started is partial;
+  `h7` `fix/hybrid-7-emergency-disable` - cloud lag stated; second sign-out or recorded as owed;
+  `mt` `fix/message-trace-test-races` - the two timing-sensitive Message Trace tests (CI red since 2026-11-11).
+  Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
+  code (master is 2.37.8). Merge one branch at a time with the master gates after each; each merged range gets
+  its blind review (and the narrow pass where it writes). Queued behind them: the synced-room mail tip through
+  on-premises Exchange (after `cr`); the third permissions round; hybrid slice 8 (after 5 to 7, it touches their
+  modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
   Briefs must say: temporary test mutations go through the file-edit tool, the test run is a separate plain
