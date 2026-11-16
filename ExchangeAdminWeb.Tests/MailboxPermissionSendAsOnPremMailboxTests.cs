@@ -662,14 +662,35 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     }
 
     [Fact]
-    public async Task FullAccessWrittenOnPremises_WithASendAsWhoseOnPremisesSideIsNotNeeded_KeepsTheOnPremisesTag()
+    public async Task FullAccessWithASendAs_ForAGranteeWithNoOnPremisesAccount_IsRefused_AndTheNameTypedIsNeverWrittenOnPremises()
     {
-        _h.AddMailbox(Primary, Mailbox); // what the on-premises Add-MailboxPermission is bound to
+        // On-premises Exchange would resolve the name typed by itself - to nobody, or to an account that is not the
+        // grantee the change was checked for. No account was bound, so the change is refused before anything is sent.
+        _h.AddMailbox(Primary, Mailbox); // what an on-premises Add-MailboxPermission would be bound to
+        _h.SendAsEntries[ExoEntry] = true;
+        var service = new Service(_h);
 
-        var result = await Change(new Service(_h), grant: true, Synced(), Bound(grantee: CloudOnlyGrantee), fullAccess: true);
+        foreach (var grant in new[] { true, false })
+        {
+            var result = await Change(service, grant, Synced(), Bound(grantee: CloudOnlyGrantee), fullAccess: true);
 
-        Assert.True(result.Success, result.Message);
-        Assert.StartsWith($"{Trustee} has been granted FullAccess and SendAs on {Typed} (on-premises). Send As - on-premises: not needed (", result.Message, StringComparison.Ordinal);
+            Assert.False(result.Success);
+            Assert.Equal($"Refused: '{Typed}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+                + $"'{Trustee}' has none (Exchange Online reports it as not directory-synced). Nothing was written. "
+                + "Send As can be changed on its own for such a grantee: it is written in Exchange Online only.", result.Message);
+            Assert.Empty(result.AppliedRights ?? []);
+        }
+
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+        Assert.Equal(0, service.Connects);
+        Assert.True(_h.SendAsEntries.ContainsKey(ExoEntry));
+
+        // Send As alone, for the same grantee, is written in Exchange Online as it was.
+        var alone = await Change(service, grant: false, Synced(), Bound(grantee: CloudOnlyGrantee));
+        Assert.True(alone.Success, alone.Message);
+        Assert.Empty(_h.CallsTo("Remove-MailboxPermission"));
+        Assert.Equal(0, service.Connects);
     }
 
     // ---- the cancel, when the Exchange Online write is the change's first ------------------------------------------------

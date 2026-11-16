@@ -334,7 +334,10 @@ the confirmation, or a CSV row):
 - **Grantee with no on-premises account**: no on-premises entry can name them, so only Exchange Online is written.
   With Send As alone no on-premises session is opened, the result carries no "(on-premises)" tag, and a cancel is
   honoured up to that Exchange Online write. If the write fails, the message says so and that nothing was written
-  on-premises; it does not say the right was granted there.
+  on-premises; it does not say the right was granted there. Full Access in the same change is refused, with nothing
+  written on either side: it lives in the on-premises mailbox, where only an on-premises account can hold it, and
+  the name typed is never handed to on-premises Exchange to resolve in place of a bound account. Change Send As on
+  its own for such a grantee.
 - **Grantee Exchange Online does not hold** (an on-premises account or group kept out of directory sync): no Exchange
   Online entry can name them and they can only send from on-premises, so only on-premises is written and read back,
   the Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not

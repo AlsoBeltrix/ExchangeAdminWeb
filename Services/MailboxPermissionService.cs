@@ -1857,6 +1857,17 @@ public class MailboxPermissionService : ExchangeServiceBase
         return OverBothSides(grant, targetMailbox, user, outcomes, [onPremSide, cloudSide], onPrem: true);
     }
 
+    /// <summary>
+    /// The refusal for Full Access, in a change bound on both sides, for a grantee with no on-premises account. Full
+    /// Access lives in the mailbox, on-premises, where only an on-premises account can hold it - and none was bound, so
+    /// the command would name the grantee as typed and on-premises Exchange would decide who that is. Nothing is
+    /// written on either side, Send As included.
+    /// </summary>
+    internal static string FullAccessNeedsAnOnPremAccount(string target, string user) =>
+        $"Refused: '{target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+        + $"'{user}' has none (Exchange Online reports it as not directory-synced). Nothing was written. "
+        + "Send As can be changed on its own for such a grantee: it is written in Exchange Online only.";
+
     /// <summary>The right when the side written first is not settled: failed, or unknown, with that side's reason, and the other side never written.</summary>
     private static RightOutcome FirstSideOutcome(SendAsSide first, SendAsSide second)
     {
@@ -1926,6 +1937,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // A synced mailbox: the Exchange Online half's two recipients are read back first, before the mark as well.
         var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        if (fullAccess && both is { OnPrem.GranteeAccount: null })
+            return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
         if (both is { Cloud: { } checkedFirst }
             && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
@@ -1944,9 +1957,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        // On a synced mailbox every on-premises command names the grantee by the account bound for the change, so one
-        // change is never for two; a mailbox that is not synced names the grantee as typed, as before.
-        var grantee = both?.OnPrem.GranteeAccount ?? user;
+        // A change bound on both sides names the grantee, in every on-premises command, by the account bound for it, so
+        // one change is never for two - and one whose grantee has no such account was refused above, never written for
+        // the name typed. A change that binds no grantee - a mailbox that is not synced, or no Send As in it - names
+        // the grantee as typed, as before.
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : user;
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
@@ -2031,6 +2046,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // As the grant: a synced mailbox's Exchange Online recipients are read back before anything is written.
         var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        if (fullAccess && both is { OnPrem.GranteeAccount: null })
+            return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
         if (both is { Cloud: { } checkedFirst }
             && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
@@ -2047,7 +2064,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        var grantee = both?.OnPrem.GranteeAccount ?? user; // as the grant: the account bound for the change on a synced mailbox
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : user; // as the grant: the account bound for the change, never the name typed beside one
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
