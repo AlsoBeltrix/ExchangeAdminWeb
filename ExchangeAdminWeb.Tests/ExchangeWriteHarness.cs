@@ -112,9 +112,18 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// Exchange command name to error message: that stand-in records its call, then refuses it as a real cmdlet refuses a
     /// change - a non-terminating error, and nothing changed. What becomes of it is the caller's <c>-ErrorAction</c>, as in
     /// PowerShell: <c>Stop</c> throws it, none leaves a record in the error stream, and <c>SilentlyContinue</c> leaves
-    /// neither - only the call's had-errors flag, the shape <c>ExchangeServiceBase.ErrorNotSurfaced</c> records.
+    /// neither a throw nor a record - and here not the call's had-errors flag either (measured on this SDK; see
+    /// <see cref="Flagged"/>), so nothing at all tells the caller.
     /// </summary>
     public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
+    /// and suppresses an error of a cmdlet it runs in its own body, so the call is flagged as having errors whatever the
+    /// caller's <c>-ErrorAction</c>, with nothing thrown and no record left. In its own body because that is where
+    /// PowerShell sets the flag: the same suppressed error one function further down does not (measured on this SDK).
+    /// </summary>
+    public Hashtable Flagged { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
@@ -1048,6 +1057,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("DirectoryObjects", DirectoryObjects);
         rs.SessionStateProxy.SetVariable("Failures", Failures);
         rs.SessionStateProxy.SetVariable("Refusals", Refusals);
+        rs.SessionStateProxy.SetVariable("Flagged", Flagged);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
@@ -1126,7 +1136,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             $failure = $global:Failures[$Command]
             if ($failure) { throw $failure }
             # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
-            # whether it is thrown (Stop), recorded (none) or left as the had-errors flag alone (SilentlyContinue).
+            # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
             $refusal = $global:Refusals[$Command]
             if ($refusal) { Write-Error "$refusal" }
             $warning = $global:Warnings[$Command]
@@ -1223,6 +1233,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Remove-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $Confirm)
             Write-StandInCall 'Remove-MailboxFolderPermission' $PSBoundParameters
+            if ($global:Flagged['Remove-MailboxFolderPermission']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         function global:Get-MailboxAutoReplyConfiguration {
             [CmdletBinding()] param($Identity)
@@ -1269,6 +1280,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Set-Mailbox {
             [CmdletBinding()] param($Identity, $CustomAttribute9, $MailTip)
             Write-StandInCall 'Set-Mailbox' $PSBoundParameters
+            if ($global:Flagged['Set-Mailbox']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         # A list's IsDirSynced (ListSyncState, aud-a2f) and PrimarySmtpAddress (ListAddresses, aud-a2k): False
         # and DefaultListAddress unless a test says otherwise; a null in either leaves the property out.

@@ -387,7 +387,9 @@ public abstract class ExchangeServiceBase
     /// Best-effort invoke: never throws on a cmdlet error. Returns the pipeline results and
     /// outputs any error-stream messages, captured BEFORE the stream is cleared, so the
     /// caller can classify them (e.g. distinguish an on-prem-mastered write rejection from a
-    /// real failure). Clears commands + error stream before returning.
+    /// real failure). A call flagged as having errors that left no message outputs
+    /// <see cref="ErrorNotSurfaced"/>, so an empty list means the call raised nothing.
+    /// Clears commands + error stream before returning.
     /// </summary>
     protected static Collection<PSObject> InvokeBestEffort(PowerShell ps, ConnectionErrorTracker tracker, out IReadOnlyList<string> errors)
     {
@@ -412,6 +414,10 @@ public abstract class ExchangeServiceBase
 
         var streamErrors = SnapshotErrorMessages(ps);
         ClassifyConnectionError(tracker, null, ps);
+        // A call PowerShell flagged as having errors, with no record to take, is an error all the same, as Invoke takes
+        // it: a command the caller reads this list to judge is not confirmed by an empty list alone.
+        if (streamErrors.Count == 0 && ps.HadErrors)
+            streamErrors.Add(ErrorNotSurfaced);
 
         ps.Commands.Clear();
         ps.Streams.Error.Clear();

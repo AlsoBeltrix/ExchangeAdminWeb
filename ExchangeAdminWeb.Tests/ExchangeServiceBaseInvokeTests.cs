@@ -130,6 +130,22 @@ public class ExchangeServiceBaseInvokeTests
         Assert.Empty(errors);
     }
 
+    // A call PowerShell flags as having errors with nothing in the error stream - an error suppressed on a command the
+    // call ran - is reported to the caller, in the words Invoke uses for it, with the output the call still produced.
+    [Fact]
+    public void InvokeBestEffort_AnErrorThatWasSuppressed_IsReportedAsAnError_WithTheOutput()
+    {
+        using var ps = NewPs();
+        ps.AddScript("Get-Item 'C:\\definitely-not-here-best-effort' -ErrorAction SilentlyContinue; 'value'");
+
+        var result = Harness.CallInvokeBestEffort(ps, out var errors);
+
+        Assert.Equal("value", Assert.Single(result).BaseObject);
+        Assert.Equal([ExchangeServiceBase.ErrorNotSurfaced], errors);
+        Assert.Empty(ps.Commands.Commands);
+        Assert.Empty(ps.Streams.Error);
+    }
+
     [Fact]
     public void InvokeOptional_Success_ReturnsOutputAndClearsCommands()
     {

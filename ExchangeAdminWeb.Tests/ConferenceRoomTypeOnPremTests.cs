@@ -299,6 +299,32 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}.", result.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AMailTipWriteExchangeOnlineFlagsWithoutAnError_OnASyncedRoom_IsAFailedStep()
+    {
+        _h.Flagged["Set-Mailbox"] = true;
+
+        var result = await Apply(new Service(_h), Synced(), RoomType.Video);
+
+        Assert.False(result.Success);
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(step.Success);
+        Assert.Equal(ExchangeServiceBase.ErrorNotSurfaced, step.Error);
+    }
+
+    [Fact]
+    public async Task ARemovalOfAnExistingPermissionExchangeOnlineFlagsWithoutAnError_IsAFailedStep()
+    {
+        _h.Flagged["Remove-MailboxFolderPermission"] = true;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        var step = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(step.Success);
+        Assert.Equal($"previous.editor@contoso.test: {ExchangeServiceBase.ErrorNotSurfaced}", step.Error);
+    }
+
     // ---- rule 3: what is knowable beforehand refuses before the first write ----
 
     private void AssertRefusedBeforeAnyWrite(RoomOperationResult result)
