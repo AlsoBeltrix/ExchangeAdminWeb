@@ -327,8 +327,38 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   single pooled session" does not match the code. Dev checks to add to section 2: a CSV with one cloud and one
   on-premises row, operator with and without the on-premises group, both pages; Exchange Online
   `Get-Mailbox <GUID>` answers not-found for a mailbox that lives on-premises.
-  IN PROGRESS (2026-11-16): the repair round for the slice 2 and slice 3 review items, one Fable agent, worktree
-  `D:\source\ExchangeAdminWeb-wt\h23r`, branch `fix/hybrid-2-3-review-repairs`. Then hybrid slice 4.
+  The repair round followed (next entry).
+- Repair round for the slice 2 and slice 3 reviews merged bce60b6a (2026-11-16; Mailbox Permissions 1.8.3, Calendar
+  Permissions 1.4.18, app 2.37.7; 9781 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the
+  supervisor; worktree and branch removed). Range 0922840d..c7e5f062, 24 commits, one Fable agent, sent back once.
+  All review items of both slices repaired (agent-reported with guard proofs; supervisor read the resolver change):
+  the false "granted on-premises" message; an on-premises grantee found as any SID-holding object anywhere in the
+  forest (catalog found at runtime), by UPN, mail, proxy address, alias, account name, common name, DN or
+  `DOMAIN\name`; an ambiguous name refuses. Blind review plus narrow pass: dispatched 2026-11-16, NOT YET BACK -
+  the range is unreviewed until recorded here.
+  Behaviour beyond the findings, told to the owner 2026-11-16, no objection recorded and none asked for:
+  (a) an on-premises Send As grant now reads the entry first and skips the write when the grantee's own allow is
+  there with no Deny (one more remote read per grant); (b) calendar CSV level names are accepted in any case
+  (were case-sensitive; a supervisor brief error, kept); (c) the Exchange Online "no such recipient" reading in
+  `ExchangeIdentityResolver` now goes through the shared `ExchangeServiceBase.IsNotFound` rule, and several rows
+  for one identity fail the lookup - reaches every module that resolves a recipient.
+  No longer accepted for an on-premises-only grantee: display name, object GUID, canonical name, legacy Exchange
+  DN (a grant under these was already refused before slice 2; a removal went through). Owner told; GUID can be
+  added on his word.
+  Agent-noticed, out of scope, unverified, for section 5: on-premises Full Access and Send As on an unsynced
+  on-premises mailbox never report "already in place"; audit calls for early refusals and in the catch of both
+  CSV loops are unguarded; the self-grant check and the grantee binding resolve the typed name separately; the
+  spec and guide headers say 2.37.4; `MessageTraceDetailJobProcessorTests`
+  (`Runner_AJobThatNeverRanARow_AndMayNoLongerRun_DeliversNothing`, atStartUp True) failed 2 cases in one of
+  eight full runs, passed alone - a timing flake to look at.
+  Dev checks to add to section 2: a non-existent address typed on Mailbox Permissions answers "not found", not
+  "identity resolution is unavailable"; the catalog read returns objects of every domain under the directory-read
+  credential, and on-premises `Add-ADPermission -User <objectGUID>` accepts an unsynced group and an account of
+  another domain; the on-premises pre-read shows an existing entry as a non-inherited allow; the CSV run's
+  multi-line admin mail reads well; the directory-read credential can read the Partitions cross-references
+  (needed for `DOMAIN\name`).
+- IN PROGRESS (2026-11-16): hybrid slice 4 (Conference Rooms room type on a synced room), one Fable agent,
+  worktree `D:\source\ExchangeAdminWeb-wt\h4`, branch `fix/hybrid-4-room-type-onprem`, baseline 9781.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
   Briefs must say: temporary test mutations go through the file-edit tool, the test run is a separate plain
