@@ -328,8 +328,8 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   single pooled session" does not match the code. Dev checks to add to section 2: a CSV with one cloud and one
   on-premises row, operator with and without the on-premises group, both pages; Exchange Online
   `Get-Mailbox <GUID>` answers not-found for a mailbox that lives on-premises.
-  NEXT ACTION: the
-  repair round (slice 2 review items plus 1-3 above); then hybrid slice 4.
+  IN PROGRESS (2026-11-16): the repair round for the slice 2 and slice 3 review items, one Fable agent, worktree
+  `D:\source\ExchangeAdminWeb-wt\h23r`, branch `fix/hybrid-2-3-review-repairs`. Then hybrid slice 4.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
   Briefs must say: temporary test mutations go through the file-edit tool, the test run is a separate plain
