@@ -457,8 +457,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   words in the error text ("connection", "session", "runspace"); in REST mode a timeout or dropped request
   without those words is read as a refusal, so a write that may have landed is a plain failure - queued as its
   own shared-rule fix (classify by exception type); (2) an unknown create does not say auto-start and
-  auto-complete were not sent; LOW items. General pass NOT YET BACK - unreviewed until recorded in
-  `.agents/review/reviewer-comparison.md`. Agent choices told to the owner: Partial is filed Failed with an
+  auto-complete were not sent; LOW items. General pass back: one HIGH from the supervisor's own brief - inherited Send As
+  holders are left out, so the check can say "No one holds Send As" when a group granted on the container does;
+  MEDIUM: a cancellation-type exception from the Send As read fails a whole bulk file; LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs F1-F14 sent to the agent, resumed on the same branch (`h6`). Agent choices told to the owner: Partial is filed Failed with an
   `outcome` extra; each eligible move to Exchange Online opens a second on-premises session (bulk checks take
   about twice as long on-premises). Noticed: `ExtendedLogServiceTests` has load-sensitive tests (two different
   ones failed once each in agents' runs); a create that throws before any write leaves no audit row or mail.

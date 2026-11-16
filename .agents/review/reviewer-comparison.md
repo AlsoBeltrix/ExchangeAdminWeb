@@ -349,3 +349,31 @@ it was. Findings, triaged by the supervisor from the reviewers' quoted code:
 
 All sent back to the agent (D1-D15), resumed on the same branch; the branch is re-reviewed before it merges.
 Not part of the like-for-like tally.
+
+## Hybrid slice 6 merge 7dd04d11 (Migration) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over a785b652..cfd99294, 2026-11-16: a general
+defect hunt and the narrow write-path pass. Both found the in-place generalisation of the Send As reading
+behaviour-identical for Mailbox Permissions, every create / start / auto-complete combination mapped correctly
+(no step sent after a failure, Partial only when a batch exists), counts and exclusions right, re-authorization,
+ticket and protection unchanged in place. Findings, triaged by the supervisor from the reviewers' quoted code:
+
+- HIGH (general), real, from the supervisor's brief ("inherited ... entries are not shown as holders"): the
+  holders list keeps only own allows, so a group granted Send As on the container holding the mailboxes is not
+  listed and the check says "No one holds Send As" though that holder can send today and loses it at the move.
+- MEDIUM (narrow), APP-WIDE: `OutcomeUnknown` / `IsConnectionError` tell a lost answer from a refusal by words
+  in the error text; in REST mode a timeout without those words is a refusal, so a batch that may exist is a
+  plain failure (and a refusal that carries the words is Undetermined - general pass, LOW). Its own shared fix.
+- MEDIUM (general): a cancellation-type exception from the Send As read escapes, turning the mailbox
+  Undetermined and failing a whole bulk file; each eligible move to Exchange Online opens a second on-premises
+  session (double time, and the two-slot on-premises throttle held twice as long).
+- MEDIUM (narrow) / LOW (general): an unknown create does not say auto-start and auto-complete were not sent.
+- LOW: well-known principals recognised by English names (Invariant 7; real grants to built-in groups
+  dropped); an allow beside a Deny lists the trustee; full-control entries not listed (unconfirmed); remoted
+  rows read through `Unwrap` may lose the trustee or the inheritance type (unconfirmed); groups not marked;
+  `Get-RecipientPermission` without `-ResultSize`; records show requested options as applied; a partial
+  result drops Exchange's secondary error lines; nothing stops a resubmit after an unknown outcome; a create
+  that throws before any write leaves no audit row or mail (older); test gaps.
+
+Sent back to the slice's agent (F1-F14), resumed on the same branch; the shared lost-answer rule is queued
+separately. Overlap: the unknown-create message and the words rule by both. Not part of the like-for-like tally.
