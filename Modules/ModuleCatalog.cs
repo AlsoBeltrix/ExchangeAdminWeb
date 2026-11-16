@@ -612,7 +612,7 @@ public sealed class ModuleCatalog
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
-                "Open the module and disable a user in on-premises AD and Entra ID, reset their password and revoke their sign-in sessions in one run - the user is locked out immediately.",
+                "Open the module and disable a user in on-premises AD and Entra ID, reset their password and revoke their sign-in sessions in one run, and sign a synced user out again once the cloud shows the account disabled.",
                 FailClosed: true),
             GranularPermissions = [],
             ConfigFields = [
