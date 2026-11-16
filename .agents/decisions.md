@@ -19,6 +19,11 @@ conversation history and should name superseded guidance when relevant.
   lacks them the page must say so plainly. Needs its plan (how the module reaches on-premises Exchange with its
   existing credential; `ModuleCatalogTests.Catalog_ConferenceRooms_HasNoOnPremCredentialField` forbids a second
   secret field).
+- Owner, same day: "the exchange on-prem service account this should be using has org admin perms and can do
+  anything needed", and, asked whether the account in Conference Rooms' one credential setting is that account:
+  "same account." So the mail tip write uses the module's existing credential against on-premises Exchange; no
+  second setting, no new secret. The rights are the owner's stated fact, not an assumption to verify first; the
+  page still reports a refusal plainly.
 
 ### 2026-11-16 - Owner ruling: a CSV run asks no confirmation for on-premises rows
 
