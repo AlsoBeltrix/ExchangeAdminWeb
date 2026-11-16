@@ -672,6 +672,71 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.StartsWith($"{Trustee} has been granted FullAccess and SendAs on {Typed} (on-premises). Send As - on-premises: not needed (", result.Message, StringComparison.Ordinal);
     }
 
+    // ---- the cancel, when the Exchange Online write is the change's first ------------------------------------------------
+
+    [Theory]
+    [InlineData(true, "during the reads")]
+    [InlineData(false, "during the reads")]
+    [InlineData(true, "before the connection")]
+    [InlineData(false, "before the connection")]
+    public async Task ACancelBeforeTheExchangeOnlineWrite_OfAGranteeWithNoOnPremisesAccount_LeavesAsAWriteNeverSent(bool grant, string when)
+    {
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+        using var cancel = new CancellationTokenSource();
+        Func<Task<string?>>? reauthorize = null;
+        if (when == "during the reads")
+        {
+            // The first two reads are the check before anything is written; the third is made with the write's
+            // connection held, immediately before the write.
+            var reads = 0;
+            _h.AtCall = command =>
+            {
+                if (command == "Get-Recipient" && ++reads == 3)
+                    cancel.Cancel();
+            };
+        }
+        else
+        {
+            reauthorize = () => { cancel.Cancel(); return Task.FromResult<string?>(null); };
+        }
+        var service = new Service(_h);
+        var sides = Bound(reauthorize, grantee: CloudOnlyGrantee);
+
+        var thrown = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => grant
+            ? service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, sides)
+            : service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, sides));
+
+        Assert.True(PermissionChangeFailure.CancelledBeforeItWasSent(thrown, cancel.Token));
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Get-RecipientPermission"));
+        Assert.Equal(!grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+        Assert.Equal(0, service.Connects);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelOnceTheOnPremisesWriteWasSent_DoesNotStopTheExchangeOnlineWrite(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        using var cancel = new CancellationTokenSource();
+        _h.AtCall = command =>
+        {
+            if (command == Write(grant, cloud: false))
+                cancel.Cancel();
+        };
+        var service = new Service(_h);
+
+        var result = grant
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, Bound())
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+    }
+
     // ---- authorization, re-checked before the second side ----------------------------------------------------------------
 
     [Fact]

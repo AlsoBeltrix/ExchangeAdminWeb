@@ -1639,8 +1639,14 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// Both recipients are read back by their own GUIDs immediately before the write, as before the first side; the
     /// write and every read name them by those GUIDs. The on-premises half is never rolled back.
     /// </remarks>
+    /// <param name="firstWrite">
+    /// Given only when this write is the change's first - nothing was sent on-premises before it: the operator's cancel,
+    /// looked at where every first write looks at it, by the pool's wait for a connection and, the connection held and
+    /// the reads done, immediately before the write command. A cancel there is thrown, not made a side: nothing was sent.
+    /// </param>
+    /// <param name="submission">The change's mark, set immediately before the write command when this write is its first.</param>
     private async Task<SendAsSide> ExchangeOnlineSendAsAsync(bool grant, string target, string user, ValidatedMailbox mailbox,
-        ExchangeOnlineHalf half, Func<Task<string?>> reauthorize)
+        ExchangeOnlineHalf half, Func<Task<string?>> reauthorize, CancellationToken firstWrite = default, PermissionWriteSubmission? submission = null)
     {
         static SendAsSide NotAttempted(string reason) => new(SendAsSide.ExchangeOnline, SendAsSideState.NotAttempted, reason);
 
@@ -1669,6 +1675,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 }
 
                 var notes = new List<string>();
+                firstWrite.ThrowIfCancellationRequested(); // a cancel made during the reads above, when nothing has been sent yet
+                submission?.Submitting();
                 sent = true;
                 var written = ConfirmSendAsInExchangeOnline(ps, tracker, identity, trustee, pause, notes, "", granted: grant, TryRight(ps, tracker, "SendAs", own =>
                 {
@@ -1680,9 +1688,9 @@ public class MailboxPermissionService : ExchangeServiceBase
                     Invoke(ps, own);
                 }));
                 return ExchangeOnlineSide(written, notes.FirstOrDefault()) with { DirectoryObject = identity, Grantee = trustee };
-            });
+            }, cancellationToken: firstWrite);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!(!sent && firstWrite.IsCancellationRequested && IsCancellation(ex)))
         {
             _logger.LogWarning(ex, "The Exchange Online half of a Send As on an on-premises mailbox could not be completed");
             return sent
@@ -1701,13 +1709,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// When the on-premises half is not settled the Exchange Online half is not attempted. The operator's cancel is not
     /// looked at here - a change whose first write was sent runs on.
     /// </remarks>
+    /// <param name="firstWrite">As on <see cref="ExchangeOnlineSendAsAsync"/>: given only when nothing was sent on-premises first.</param>
+    /// <param name="submission">As on <see cref="ExchangeOnlineSendAsAsync"/>.</param>
     private async Task<PermissionResult> WithExchangeOnlineSendAsAsync(bool grant, string targetMailbox, string user, ValidatedMailbox mailbox,
-        List<RightOutcome> outcomes, SendAsOnPrem sides, ExchangeOnlineHalf? half, SendAsSide onPremSide)
+        List<RightOutcome> outcomes, SendAsOnPrem sides, ExchangeOnlineHalf? half, SendAsSide onPremSide,
+        CancellationToken firstWrite = default, PermissionWriteSubmission? submission = null)
     {
         // No Exchange Online half: the grantee does not exist there, so that side is not needed whatever became of the
         // on-premises one, and Exchange Online is not called.
         var cloudSide = half is null ? ExchangeOnlineNotNeeded(user)
-            : onPremSide.Settled ? await ExchangeOnlineSendAsAsync(grant, targetMailbox, user, mailbox, half, sides.Reauthorize)
+            : onPremSide.Settled ? await ExchangeOnlineSendAsAsync(grant, targetMailbox, user, mailbox, half, sides.Reauthorize, firstWrite, submission)
             : NotAttemptedAfter(onPremSide, SendAsSide.ExchangeOnline);
 
         _operationTrace?.Step(grant ? "SendAsGrantExchangeOnline" : "SendAsRevokeExchangeOnline", cloudSide.Settled ? "Success" : "Warning",
@@ -1793,9 +1804,13 @@ public class MailboxPermissionService : ExchangeServiceBase
             return PermissionResult.Fail(notReady);
         }
 
-        // Send As alone, for a grantee with no on-premises account: no on-premises entry can name them, so no session is opened.
+        // Send As alone, for a grantee with no on-premises account: no on-premises entry can name them, so no session is
+        // opened, and the Exchange Online write is the change's first - it takes the operator's cancel as a first write does.
         if (both is { OnPrem.GranteeAccount: null } cloudOnly && !fullAccess)
-            return await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, [], exchangeOnline!, cloudOnly.Cloud, OnPremNotNeeded(user));
+        {
+            return await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, [], exchangeOnline!,
+                cloudOnly.Cloud, OnPremNotNeeded(user), cancellationToken, submission));
+        }
 
         var creds = await submission.TrackAsync(() => GetModuleCredentialsAsync("on-prem mailbox permission operation", cancellationToken)); // kd-59
         if (creds is null)
@@ -1895,7 +1910,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
 
         if (both is { OnPrem.GranteeAccount: null } cloudOnly && !fullAccess)
-            return await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, [], exchangeOnline!, cloudOnly.Cloud, OnPremNotNeeded(user));
+        {
+            return await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, [], exchangeOnline!,
+                cloudOnly.Cloud, OnPremNotNeeded(user), cancellationToken, submission)); // as the grant: the change's first write
+        }
 
         var creds = await submission.TrackAsync(() => GetModuleCredentialsAsync("on-prem mailbox permission operation", cancellationToken)); // kd-59
         if (creds is null)
