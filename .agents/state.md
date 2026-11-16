@@ -360,8 +360,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   another domain; the on-premises pre-read shows an existing entry as a non-inherited allow; the CSV run's
   multi-line admin mail reads well; the directory-read credential can read the Partitions cross-references
   (needed for `DOMAIN\name`).
-- IN PROGRESS (2026-11-16): hybrid slice 4 (Conference Rooms room type on a synced room), one Fable agent,
-  worktree `D:\source\ExchangeAdminWeb-wt\h4`, branch `fix/hybrid-4-room-type-onprem`, baseline 9781.
+- Hybrid slice 4 (Conference Rooms: a synced room's type written on its AD account, `extensionAttribute9`, bound
+  by the validated object GUID and read back; the "decommissioned" stub removed) merged 0b3d7bc3 (2026-11-16;
+  Conference Rooms 2.21.0, no base app bump; 9806 xUnit, 19 warnings, format, diff-check and ASCII clean on
+  master, run by the supervisor; worktree and branch removed). Range 70accfd1..11be0873. Blind review plus narrow
+  pass: dispatched 2026-11-16, NOT YET BACK - unreviewed until recorded here.
+  OPEN, settled by a dev check, not a ruling yet: the MAIL TIP of a synced room (Video, Restricted, Executive)
+  is still sent to Exchange Online alone; if Exchange Online refuses it, those types end "Partially configured"
+  on synced rooms, and the owner then chooses between `Set-RemoteMailbox -MailTip` (the module's account would
+  need on-premises Exchange recipient rights) and writing `msExchSenderHintTranslations` on the AD account.
+  Agent-found, unfixed, unverified: the cloud-only `Set-Mailbox` runs with `-ErrorAction SilentlyContinue`
+  through a best-effort invoke, so a cloud-only room whose tag write fails may be reported as configured (older).
+  Dev checks to add to section 2: `extensionAttribute9` written on-premises reaches the cloud mailbox's
+  CustomAttribute9 after a sync; the module's AD account may write `extensionAttribute9` on room accounts;
+  whether Exchange Online accepts `Set-Mailbox -MailTip` on a synced room.
+- IN PROGRESS (2026-11-16): second repair round (findings of the repair-round review), one Fable agent, worktree
+  `D:\source\ExchangeAdminWeb-wt\r2`, branch `fix/hybrid-review-repairs-2`, baseline 9806. Then hybrid slice 5.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.
   Briefs must say: temporary test mutations go through the file-edit tool, the test run is a separate plain
