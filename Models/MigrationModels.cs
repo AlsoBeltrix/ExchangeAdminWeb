@@ -41,6 +41,38 @@ public class MigrationEligibilityResult
 
     /// <summary>Operator-facing reason for the protection flag (null when not flagged).</summary>
     public string? ProtectionNote { get; set; }
+
+    /// <summary>
+    /// Who holds Send As on the mailbox on the side it lives on today, or why that could not be read. Null when it was
+    /// not asked: only an eligible mailbox is read. A warning beside the verdict, never part of it.
+    /// </summary>
+    public MigrationSendAsHolders? SendAs { get; set; }
+}
+
+/// <summary>
+/// What the eligibility check read of a mailbox's Send As holders on the side it lives on (<paramref name="Where"/>:
+/// "on-premises" or "in Exchange Online"): the <paramref name="Holders"/>, none being an answer, or - with no holders
+/// - why they could not be read (<paramref name="Unreadable"/>). A move does not carry Send As to the other side.
+/// </summary>
+public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>? Holders, string? Unreadable)
+{
+    /// <summary>The holders a read returned.</summary>
+    public static MigrationSendAsHolders Read(string where, IReadOnlyList<string> holders) => new(where, holders, null);
+
+    /// <summary>A read that failed or could not be made: no holders, and why. A blank reason is given one, so it never reads as none.</summary>
+    public static MigrationSendAsHolders NotRead(string where, string? reason) =>
+        new(where, null, string.IsNullOrWhiteSpace(reason) ? "no reason was given" : reason.Trim().TrimEnd('.'));
+
+    /// <summary>Whether the operator has something to do: there are holders, or nobody could say whether there are.</summary>
+    public bool NeedsAttention => Holders is not { Count: 0 };
+
+    /// <summary>What the page, the record and the mail say of it.</summary>
+    public string Notice => Holders switch
+    {
+        null => $"Who holds Send As on this mailbox {Where} could not be read: {Unreadable}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.",
+        { Count: 0 } => $"No one holds Send As on this mailbox {Where}.",
+        _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
+    };
 }
 
 public class MigrationBatchResult

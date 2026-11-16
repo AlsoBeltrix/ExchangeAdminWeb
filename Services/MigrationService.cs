@@ -262,6 +262,12 @@ public class MigrationService : ExchangeServiceBase
             }
         }
 
+        // A move does not carry Send As to the other side, so who holds it where the mailbox lives today is read for a
+        // mailbox that can be moved, and shown as a warning. It is never part of the verdict: a read that fails says so
+        // and leaves the mailbox Eligible.
+        if (result.Status == MigrationStatus.Eligible)
+            result.SendAs = await ReadSendAsHoldersAsync(emailAddress, direction);
+
         // Flag protected principals as a separate axis from the Ex/AD verdict. A protected
         // target keeps its real Eligible/Ineligible status but must be escalated outside this
         // tool; the UI suppresses single-user batch creation for it, and the GAP 2 gate filters
@@ -269,6 +275,87 @@ public class MigrationService : ExchangeServiceBase
         await ApplyProtectionFlagAsync(result);
 
         return result;
+    }
+
+    /// <summary>Where a mailbox moving to Exchange Online lives today, as the Send As warning says it.</summary>
+    internal const string SendAsOnPremises = "on-premises";
+
+    /// <summary>Where a mailbox moving back on-premises lives today, as the Send As warning says it.</summary>
+    internal const string SendAsInExchangeOnline = "in Exchange Online";
+
+    /// <summary>
+    /// Who holds Send As on the mailbox on the side it lives on today - on-premises for a move to Exchange Online,
+    /// Exchange Online for a move back - or why that could not be read. Under this module's own credentials: its
+    /// Exchange Online connection, and the on-premises account its size check already uses. The rows are read by Mailbox
+    /// Permissions' Send As pieces. Never throws but for a cancellation: a failure is the answer "could not be read".
+    /// </summary>
+    private async Task<MigrationSendAsHolders> ReadSendAsHoldersAsync(string emailAddress, MigrationDirection direction)
+    {
+        var where = direction == MigrationDirection.ToCloud ? SendAsOnPremises : SendAsInExchangeOnline;
+        try
+        {
+            return direction == MigrationDirection.ToCloud
+                ? await ReadOnPremSendAsHoldersAsync(emailAddress)
+                : await ReadCloudSendAsHoldersAsync(emailAddress);
+        }
+        catch (Exception ex) when (!IsCancellation(ex))
+        {
+            _logger.LogWarning(ex, "The Send As holders of {Email} could not be read {Where}", emailAddress, where);
+            return MigrationSendAsHolders.NotRead(where, ResolveFailure(ex).primary);
+        }
+    }
+
+    private Task<MigrationSendAsHolders> ReadCloudSendAsHoldersAsync(string emailAddress) =>
+        RunPooledQueryAsync((ps, tracker) =>
+        {
+            try
+            {
+                ps.AddCommand("Get-RecipientPermission")
+                  .AddParameter("Identity", emailAddress)
+                  .AddParameter("AccessRights", "SendAs")
+                  .AddParameter("ErrorAction", "Stop");
+                return MigrationSendAsHolders.Read(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker)));
+            }
+            catch (Exception ex) when (!IsCancellation(ex))
+            {
+                // Returned, not thrown: the tracker holds what Invoke classified, so the pool still discards a dead session.
+                _logger.LogWarning(ex, "Get-RecipientPermission failed for {Email}", emailAddress);
+                return MigrationSendAsHolders.NotRead(SendAsInExchangeOnline, $"Get-RecipientPermission failed: {ResolveFailure(ex).primary}");
+            }
+        }, allowRetry: true);
+
+    private async Task<MigrationSendAsHolders> ReadOnPremSendAsHoldersAsync(string emailAddress)
+    {
+        if (string.IsNullOrEmpty(_onPremServerUri))
+            return MigrationSendAsHolders.NotRead(SendAsOnPremises, OnPremNotConfigured);
+
+        var creds = await GetModuleCredentialsAsync("on-prem Send As holders read");
+        if (creds is null)
+            return MigrationSendAsHolders.NotRead(SendAsOnPremises, OnPremCredentialsUnavailable);
+
+        return await ThrottledAsync(() => Task.Run(() =>
+        {
+            using var runspace = OpenOnPremRunspace(CancellationToken.None);
+            using var ps = PowerShell.Create();
+            ps.Runspace = runspace;
+
+            try
+            {
+                ConnectOnPrem(ps, creds.Value.username, creds.Value.password, creds.Value.domain);
+                var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
+                AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
+                return MigrationSendAsHolders.Read(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps)));
+            }
+            catch (Exception ex) when (!IsCancellation(ex))
+            {
+                _logger.LogWarning(ex, "The on-premises Send As entries of {Email} could not be read", emailAddress);
+                return MigrationSendAsHolders.NotRead(SendAsOnPremises, $"the on-premises read failed: {ResolveFailure(ex).primary}");
+            }
+            finally
+            {
+                RemoveOnPremSession(ps);
+            }
+        }), _onPremThrottle);
     }
 
     // sweep-c item 14. The warm directory sessions the excluded-group check is lent: the protected-principal check's

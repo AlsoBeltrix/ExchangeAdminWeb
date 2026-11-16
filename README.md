@@ -42,6 +42,16 @@ Check migration eligibility and create move batches between Exchange Online and 
   completed for anyone while it is set), **several objects** (groups in several domains; the check excludes the members of
   each), or **could not verify**. **Remove now** takes that one comma entry out and keeps the others
 - Checks on-prem mailbox and archive size before cloud migrations. The `CloudQuotaGB` limit applies to the primary mailbox and the archive separately; their combined size is not a criterion
+- **A move does not carry Send As, so the check warns who holds it.** For a mailbox the check finds eligible it reads the
+  Send As entries on the side the mailbox lives on today: on-premises for a move to Exchange Online
+  (`Get-Mailbox | Get-ADPermission`, in an on-premises session of its own under the module's on-premises credential),
+  Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
+  beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
+  row). Listed: the trustee of each allowing entry written on the mailbox itself. Not listed: a Deny, an entry the
+  mailbox inherits (the entry's own `IsInherited`), and Windows' own principals - a name under `NT AUTHORITY` or
+  `BUILTIN` (the mailbox's own account is `NT AUTHORITY\SELF`) or a SID outside `S-1-5-21-`. The warning never changes
+  the verdict: a read that fails or cannot be made says the holders could not be read, why, and to check Send As by
+  hand. Nothing is granted again by the move or by this module: use Mailbox Permissions afterwards
 - Move-back batches pass all configured databases from `OnPremTargetDatabases` in the Migration module config to Exchange for distribution
 - Built-in move-back database defaults match the approved 2019 database list; no DAG lookup or space balancing is performed
 - **Migration Status supports multi-select, with three bulk actions that have three different targets.** One ticket covers the run and each batch is audited individually. A selection that mixes statuses is never refused: the eligible batches are acted on and every skipped batch is named with the status that disqualified it

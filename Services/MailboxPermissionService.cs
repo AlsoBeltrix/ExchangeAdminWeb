@@ -574,15 +574,83 @@ public class MailboxPermissionService : ExchangeServiceBase
             bool allows = false, inherited = false, denies = false;
             foreach (var row in rows.Where(namesSendAs))
             {
-                if (isDeny(row))
-                    denies = true;
-                else if (IsTrue(row.Properties["IsInherited"]?.Value))
-                    inherited = true;
-                else
-                    allows = true;
+                switch (KindOf(row, isDeny))
+                {
+                    case SendAsEntryKind.Deny: denies = true; break;
+                    case SendAsEntryKind.InheritedAllow: inherited = true; break;
+                    default: allows = true; break;
+                }
             }
             return new SendAsReading(allows, inherited, denies);
         }
+    }
+
+    /// <summary>What one Send As entry is: an allow written on the object itself, an allow it inherits, or a Deny.</summary>
+    internal enum SendAsEntryKind { OwnAllow, InheritedAllow, Deny }
+
+    /// <summary>One Send As entry judged, by the row's own Deny mark and its own <c>IsInherited</c>: the one judgement every reading here makes.</summary>
+    internal static SendAsEntryKind KindOf(PSObject row, Func<PSObject, bool> isDeny) =>
+        isDeny(row) ? SendAsEntryKind.Deny
+        : IsTrue(row.Properties["IsInherited"]?.Value) ? SendAsEntryKind.InheritedAllow
+        : SendAsEntryKind.OwnAllow;
+
+    /// <summary>
+    /// Who holds Send As on a mailbox, from every Send As entry one side reports for it: the trustee of each allowing
+    /// entry written on the mailbox itself, each named once, in the order reported.
+    /// </summary>
+    /// <remarks>
+    /// Left out, each by what the row itself says: a Deny; an entry the object inherits (<c>IsInherited</c>), which is
+    /// its container's and not a grant on this mailbox; and an entry whose trustee is not an account - the mailbox's own
+    /// account and the system's principals (<see cref="IsWellKnownPrincipal"/>). A row that names no trustee is counted
+    /// as one the side could not name, never dropped: a holder nobody can read is still a holder.
+    /// </remarks>
+    /// <param name="trusteeProperty">The row property that names the trustee: <c>Trustee</c> in Exchange Online, <c>User</c> on-premises.</param>
+    internal static IReadOnlyList<string> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs, string trusteeProperty)
+    {
+        var holders = new List<string>();
+        foreach (var row in rows.Where(namesSendAs))
+        {
+            if (KindOf(row, isDeny) != SendAsEntryKind.OwnAllow)
+                continue;
+
+            var trustee = Unwrap(row.Properties[trusteeProperty]?.Value)?.ToString()?.Trim();
+            if (string.IsNullOrEmpty(trustee))
+                trustee = UnnamedSendAsHolder;
+            else if (IsWellKnownPrincipal(trustee))
+                continue;
+
+            if (!holders.Contains(trustee, StringComparer.OrdinalIgnoreCase))
+                holders.Add(trustee);
+        }
+        return holders;
+    }
+
+    /// <summary>How a Send As entry is listed when the side that reported it gave its trustee no name.</summary>
+    internal const string UnnamedSendAsHolder = "(an entry whose holder was not named)";
+
+    /// <summary>The holders Exchange Online's <c>Get-RecipientPermission -AccessRights SendAs</c> reports for a mailbox.</summary>
+    internal static IReadOnlyList<string> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows) =>
+        SendAsHolders(rows, IsDeny, _ => true, "Trustee");
+
+    /// <summary>
+    /// Whether a trustee, as Exchange names it, is one of Windows' own principals and not an account of the directory: a
+    /// name under the <c>NT AUTHORITY</c> or <c>BUILTIN</c> authority - the mailbox's own account is written as
+    /// <c>NT AUTHORITY\SELF</c> - or a SID outside the range domains issue to their accounts (<c>S-1-5-21-</c>). Both are
+    /// Windows' constants, the same in every directory.
+    /// </summary>
+    internal static bool IsWellKnownPrincipal(string trustee)
+    {
+        var name = trustee.Trim();
+        if (name.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase))
+            return !name.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase);
+
+        var separator = name.IndexOf('\\');
+        if (separator <= 0)
+            return false;
+
+        var authority = name[..separator].Trim();
+        return string.Equals(authority, "NT AUTHORITY", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(authority, "BUILTIN", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -1209,7 +1277,26 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// alike, which are this one reading.
     /// </remarks>
     internal static SendAsReading OnPremReading(IEnumerable<PSObject> rows) =>
-        SendAsReading.Of(rows, row => IsTrue(row.Properties["Deny"]?.Value), row => NamesSendAs(row) && AppliesToTheAccount(row));
+        SendAsReading.Of(rows, OnPremDenies, OnPremSendAsOnTheAccount);
+
+    /// <summary>
+    /// The holders on-premises Exchange's <c>Get-ADPermission</c> reports for a mailbox's account: of the rows
+    /// <see cref="OnPremReading"/> counts, by the same two tests.
+    /// </summary>
+    internal static IReadOnlyList<string> OnPremSendAsHolders(IEnumerable<PSObject> rows) =>
+        SendAsHolders(rows, OnPremDenies, OnPremSendAsOnTheAccount, "User");
+
+    /// <summary>
+    /// Every permission entry on an on-premises mailbox's account, as one pipeline for <c>AddOnPremRead</c>: the mailbox
+    /// is bound by <c>Get-Mailbox</c> and piped in, as the on-premises mailbox writes pipe it. No trustee is named, so
+    /// the rows are everybody's; <see cref="OnPremSendAsHolders"/> reads the holders from them.
+    /// </summary>
+    internal const string OnPremMailboxPermissionEntriesCommand =
+        "Get-Mailbox -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
+
+    private static bool OnPremDenies(PSObject row) => IsTrue(row.Properties["Deny"]?.Value);
+
+    private static bool OnPremSendAsOnTheAccount(PSObject row) => NamesSendAs(row) && AppliesToTheAccount(row);
 
     /// <summary>
     /// Whether one row of <c>Get-ADPermission</c> applies to the account it is on, by the row's own
