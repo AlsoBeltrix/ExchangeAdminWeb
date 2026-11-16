@@ -960,9 +960,13 @@ public abstract class ExchangeServiceBase
     internal static string OnPremPermissionUnreadable(string target) =>
         $"{target} is an on-premises mailbox, and whether you may change on-premises mailboxes could not be checked. Nothing was written.";
 
-    /// <summary>The <c>refusedAt</c> of a CSV row refused at its location read, and of one refused at the on-premises permission.</summary>
+    /// <summary>
+    /// The <c>refusedAt</c> of a CSV row refused at its location read, of one refused at the on-premises permission, and
+    /// of one whose check validated no mailbox to write to.
+    /// </summary>
     internal const string LocationRefusalStep = "MailboxLocation";
     internal const string OnPremPermissionRefusalStep = "OnPremPermission";
+    internal const string MailboxIdentityRefusalStep = "MailboxIdentity";
 
     /// <summary>
     /// Where one CSV row is written, or why it is not: <see cref="OnPrem"/> for a mailbox that lives on-premises, and a
@@ -973,12 +977,18 @@ public abstract class ExchangeServiceBase
     /// <summary>
     /// Routes one CSV row as a single change is routed: the validated mailbox's location is read by the same read, and
     /// a mailbox that lives on-premises needs the on-premises permission, asked through
-    /// <paramref name="onPremPermission"/>. A location that cannot be read, a mailbox neither side holds, a permission
-    /// the run was given no means to ask and one whose answer could not be read each refuse the row: a row is never
-    /// taken for a cloud mailbox, nor a permission for held, on a read that failed. Never throws.
+    /// <paramref name="onPremPermission"/>. A check that validated no mailbox, a location that cannot be read, a mailbox
+    /// neither side holds, a permission the run was given no means to ask and one whose answer could not be read each
+    /// refuse the row: a row is never taken for a cloud mailbox, nor a permission for held, on a read that failed. Never
+    /// throws.
     /// </summary>
     protected async Task<CsvRowRoute> RouteCsvRowAsync(string target, ValidatedMailbox? mailbox, Func<Task<bool>>? onPremPermission)
     {
+        // A row whose check validated no mailbox has nothing a write could be bound to. It is refused in the words every
+        // write refuses it in, not as a mailbox that was looked for and not found: no location is read for it.
+        if (mailbox is null)
+            return new CsvRowRoute(false, ValidatedMailbox.Refusal(target), MailboxIdentityRefusalStep);
+
         string location;
         try
         {

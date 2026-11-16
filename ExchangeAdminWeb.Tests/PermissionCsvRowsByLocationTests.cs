@@ -108,6 +108,9 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
             rig.Location?.Invoke(mailbox) ?? base.GetMailboxLocationAsync(mailbox, cancellationToken);
+
+        public Task<CsvRowRoute> Route(string target, ValidatedMailbox? mailbox, Func<Task<bool>>? onPremPermission) =>
+            RouteCsvRowAsync(target, mailbox, onPremPermission);
     }
 
     private sealed class CalendarService(ExchangeWriteHarness h, Rig rig, ExoConnectionPool? pool = null)
@@ -124,6 +127,9 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
             rig.Location?.Invoke(mailbox) ?? base.GetMailboxLocationAsync(mailbox, cancellationToken);
+
+        public Task<CsvRowRoute> Route(string target, ValidatedMailbox? mailbox, Func<Task<bool>>? onPremPermission) =>
+            RouteCsvRowAsync(target, mailbox, onPremPermission);
     }
 
     private static Task<bool> Held() => Task.FromResult(true);
@@ -350,6 +356,56 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(["Get-Mailbox", "Get-RemoteMailbox"], _h.CallsTo("Invoke-Command").Select(call => ((string)call["Script"]!).Split(' ')[1]));
         Assert.Empty(OnPremWrites());
         Assert.Single(_h.CallsTo(Write(mailbox, grant: true)));
+    }
+
+    // ---- a check that validated no mailbox is refused as every write refuses it -----------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARowWhoseCheckValidatedNoMailbox_IsRefusedInTheWordsEveryWriteRefusesItIn_NotAsAMailboxThatWasNotFound_AndNothingIsRead(bool mailbox)
+    {
+        var locationReads = 0;
+        var asked = 0;
+        _rig.Location = _ => { locationReads++; return Task.FromResult("Cloud"); };
+        Func<Task<bool>> permission = () => { asked++; return Held(); };
+
+        var route = mailbox
+            ? await new MailboxService(_h, _rig).Route(CloudBox, null, permission)
+            : await new CalendarService(_h, _rig).Route(CloudBox, null, permission);
+
+        Assert.Equal($"Refused: no mailbox identity was validated for '{CloudBox}', so nothing was written. A change is written only to the mailbox the "
+            + "protection check resolved, never to the address as typed.", route.Refusal);
+        Assert.Equal(ValidatedMailbox.Refusal(CloudBox), route.Refusal);
+        Assert.NotEqual(ExchangeServiceBase.LocationUnknown(CloudBox), route.Refusal);
+        Assert.Equal(ExchangeServiceBase.MailboxIdentityRefusalStep, route.RefusedAt);
+        Assert.False(route.OnPrem);
+        Assert.Equal(0, locationReads);
+        Assert.Equal(0, asked);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _rig.Connects);
+
+        // A validated mailbox is still routed by where it lives.
+        var routed = mailbox
+            ? await new MailboxService(_h, _rig).Route(CloudBox, ExchangeWriteHarness.Validated(CloudGuid), permission)
+            : await new CalendarService(_h, _rig).Route(CloudBox, ExchangeWriteHarness.Validated(CloudGuid), permission);
+        Assert.Null(routed.Refusal);
+        Assert.Equal(1, locationReads);
+    }
+
+    [Theory]
+    [InlineData("MailboxPermissions.razor", "MailboxService")]
+    [InlineData("CalendarPermissions.razor", "CalendarService")]
+    public void ThePage_RefusesASingleChangeWhoseCheckValidatedNoMailbox_InTheSameWords_BeforeItsLocationIsRead(string file, string service)
+    {
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file));
+        var single = page[page.IndexOf("private async Task SubmitSingle()", StringComparison.Ordinal)..];
+        single = single[..single.IndexOf("private Task HandleCsvUpload(", StringComparison.Ordinal)];
+
+        var guard = single.IndexOf("if (validation.Mailbox is null)", StringComparison.Ordinal);
+        var refusal = single.IndexOf("result = PermissionResult.Fail(Refused(ValidatedMailbox.Refusal(target)));", StringComparison.Ordinal);
+        var location = single.IndexOf($"location = await {service}.GetMailboxLocationAsync(validation.Mailbox, activity.CancellationToken);", StringComparison.Ordinal);
+        Assert.True(guard > 0 && guard < refusal && refusal < location, "the refusal is made, and returned from, before the location read");
     }
 
     // ---- what the on-premises side needs and the run does not have ---------------------------------------------------

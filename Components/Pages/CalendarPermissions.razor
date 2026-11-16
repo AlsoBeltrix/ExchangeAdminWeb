@@ -447,6 +447,14 @@
                 Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // aud-a53: the stage a throw in the try below came from; aud-a70 (5): a refusal before the write is recorded, as a throw before it is
             try
             {
+                // A check that validated no mailbox leaves nothing a write could be bound to: refused in the words every
+                // write refuses it in, not as a mailbox that was looked for and not found.
+                if (validation.Mailbox is null)
+                {
+                    result = PermissionResult.Fail(Refused(ValidatedMailbox.Refusal(target)));
+                    return;
+                }
+
                 string location;
                 try
                 {
