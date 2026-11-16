@@ -3350,6 +3350,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     public const string AttributesConfirmedNotificationRow = "City/State/Country";
 
     /// <summary>
+    /// The admin notification's row carrying <see cref="RoomOperationResult.DirectoryAttributesConfirmed"/> for a Room Type
+    /// apply: the room type tag the read-back found in place on-premises after the write reported an error.
+    /// </summary>
+    public const string RoomTypeConfirmedNotificationRow = "Room type (on-premises)";
+
+    /// <summary>
     /// aud-a2r. The admin notification's row carrying <see cref="RoomOperationResult.DirectoryMembershipConfirmed"/>
     /// (<see cref="NotificationDetails"/>).
     /// </summary>
@@ -3368,11 +3374,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// before a later step failed carries it beside its error. Never in the error field, which a success does not
     /// fill. A clean apply's rows are the room alone, as before. Pure, for testing.
     /// </remarks>
-    public static Dictionary<string, string> NotificationDetails(string room, string? attributesConfirmed, string? membershipConfirmed)
+    /// <param name="attributesRow">
+    /// The row <paramref name="attributesConfirmed"/> goes on, named for the attributes it speaks of: City/State/Country
+    /// for a Room Finder apply, <see cref="RoomTypeConfirmedNotificationRow"/> for a Room Type apply.
+    /// </param>
+    public static Dictionary<string, string> NotificationDetails(string room, string? attributesConfirmed, string? membershipConfirmed,
+        string attributesRow = AttributesConfirmedNotificationRow)
     {
         var details = new Dictionary<string, string> { ["Room"] = room };
         if (attributesConfirmed is not null)
-            details[AttributesConfirmedNotificationRow] = attributesConfirmed;
+            details[attributesRow] = attributesConfirmed;
         if (membershipConfirmed is not null)
             details[MembershipConfirmedNotificationRow] = membershipConfirmed;
         return details;

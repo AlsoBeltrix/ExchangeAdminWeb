@@ -1,0 +1,206 @@
+using System.Collections;
+using System.Management.Automation.Runspaces;
+using System.Reflection;
+using System.Security.Claims;
+using System.Text.Json;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Progress;
+using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Page = ExchangeAdminWeb.Components.Pages.ConferenceRooms;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// The Conference Rooms page's single-room Room Type apply, driven for real: what it files in the audit for each outcome
+/// of a synced room's apply, and what it tells the administrators.
+/// </summary>
+/// <remarks>
+/// A real <see cref="Page"/> with its injected services set through reflection and its handler invoked, over the real
+/// <see cref="ConferenceRoomService"/> on <see cref="ExchangeWriteHarness"/>, the real <see cref="ConferenceRoomBinder"/>
+/// (its Exchange resolver and its account binding scripted to the room) and the real audit, read back from its file. The
+/// module credential is the test's and the directory is the harness's stand-in: nothing here reaches Exchange, a
+/// directory, a vault or the network, and the email service is a substitute.
+/// </remarks>
+public sealed class ConferenceRoomTypePageTests : IDisposable
+{
+    private const string Typed = "room1@contoso.test";
+    private static readonly Guid Checked = Guid.Parse("0f0f0f0f-1111-4222-8333-444444444444");
+    private const string CheckedObject = "5a5a5a5a-0000-4000-8000-000000000001";
+    private const string Action = "ConferenceRooms_SetType";
+
+    private readonly ExchangeWriteHarness _h = new();
+    private readonly ActivityProgressService _progress = new();
+    private EmailService? _email;
+
+    public ConferenceRoomTypePageTests()
+    {
+        _h.AddMailbox(Typed, Checked, recipientTypeDetails: "RoomMailbox");
+        _h.DirectoryObjects[CheckedObject] = new Hashtable
+        {
+            ["ObjectGUID"] = Guid.Parse(CheckedObject),
+            ["DistinguishedName"] = "CN=Room 1,OU=Rooms,DC=contoso,DC=test",
+        };
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms",
+            ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test"));
+    }
+
+    public void Dispose()
+    {
+        _progress.Dispose();
+        _h.Dispose();
+    }
+
+    // ---- what the page tells the administrators ----
+
+    [Fact]
+    public async Task ATagConfirmedInPlaceAfterAWriteError_IsToldToTheAdministratorsAsThat_OnARowOfItsOwn()
+    {
+        _h.SetAdUserFailsAfterApplying = "The operation was aborted because the client side timeout limit was exceeded.";
+
+        var banner = await Apply(new Service(_h));
+
+        Assert.True(banner.Success, banner.Message);
+        var (success, details, error) = Notification();
+        Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal(Typed, details["Room"]);
+        Assert.Equal(banner.DirectoryAttributesConfirmed, details[ConferenceRoomService.RoomTypeConfirmedNotificationRow]);
+        Assert.StartsWith("The room type confirmed in place after Set-ADUser reported an error (", details[ConferenceRoomService.RoomTypeConfirmedNotificationRow], StringComparison.Ordinal);
+        Assert.False(details.ContainsKey(ConferenceRoomService.AttributesConfirmedNotificationRow));
+    }
+
+    [Fact]
+    public async Task ACleanApply_TellsTheAdministratorsTheRoomAlone()
+    {
+        await Apply(new Service(_h));
+
+        var (success, details, error) = Notification();
+        Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal(["Room"], details.Keys);
+    }
+
+    // ---- the harness ----
+
+    /// <summary>The room service with its credential and directory runspace replaced by the harness.</summary>
+    private sealed class Service : ConferenceRoomService
+    {
+        private readonly ExchangeWriteHarness _h;
+
+        public Service(ExchangeWriteHarness h)
+            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance) => _h = h;
+
+        public bool NoCredential;
+        public Exception? CredentialLookupThrows;
+
+        protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken) =>
+            CredentialLookupThrows is { } thrown
+                ? Task.FromException<(string username, string password, string domain)?>(thrown)
+                : Task.FromResult<(string username, string password, string domain)?>(NoCredential ? null : ("svc", "secret", "CONTOSO"));
+
+        protected override Runspace OpenDirectoryRunspace() => _h.OpenDirectoryRunspace();
+    }
+
+    /// <summary>The shared SID binder, binding the room to its account, with the sync state the test gives it.</summary>
+    private sealed class RoomBinding(IWebHostEnvironment env, IConfiguration config, ModuleConfigService moduleConfig,
+        ProtectedPrincipalRepository repo, DelineaService delinea, bool? synced)
+        : ProtectedPrincipalService(env, config, moduleConfig, repo, delinea, NullLogger<ProtectedPrincipalService>.Instance)
+    {
+        public override Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> BindSyncedRecipientAsync(
+            string identity, ResolvedRecipient recipient) =>
+            Task.FromResult<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)>((
+                new ResolvedDirectoryPrincipal("Test", "Room 1", Typed, null, Typed, null, CheckedObject, null, ExchangeGuid: Checked, ExistsOnPrem: synced),
+                ResolutionStatus.Resolved));
+    }
+
+    private async Task<RoomOperationResult> Apply(ConferenceRoomService service, bool? synced = true)
+    {
+        var env = Substitute.For<IWebHostEnvironment>();
+        env.ContentRootPath.Returns(_h.Dir);
+        var extLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
+        var delinea = new DelineaService(HttpClients(), _h.Config, NullLogger<DelineaService>.Instance, extLog, _h.Trace);
+        var binding = new RoomBinding(env, _h.Config, _h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_h.Dir), delinea, synced);
+
+        var page = new Page();
+        SetProperty(page, "RoomService", service);
+        SetProperty(page, "Audit", _h.Audit);
+        _email = Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance);
+        SetProperty(page, "Email", _email);
+        SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
+        SetProperty(page, "AuthStateProvider", Authentication());
+        SetProperty(page, "AuthorizationService", Authorization());
+        SetProperty(page, "OpTrace", _h.Trace);
+        SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        SetProperty(page, "RoomBinder", new ConferenceRoomBinder(RoomBinderFixtures.ExchangeKnowsASyncedRoom(Checked), binding, NullLogger<ConferenceRoomBinder>.Instance));
+        SetProperty(page, "Progress", _progress);
+        SetField(page, "currentUser", @"CONTOSO\operator");
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "typeRoomEmail", Typed);
+        SetField(page, "typeTicketNumber", "INC100");
+        SetField(page, "selectedRoomType", "Standard");
+        SetField(page, "typeTimezone", "GMT Standard Time");
+
+        await (Task)typeof(Page).GetMethod("SetSingleRoomType", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+
+        return Assert.IsType<RoomOperationResult>(typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
+    }
+
+    // The apply's own row and, when there is one, the on-premises side's row: at most one of each.
+    private (JsonElement Main, JsonElement? Side) Rows()
+    {
+        var rows = _h.AuditRows().Where(r => r.GetProperty("action").GetString() == Action).ToList();
+        var sides = rows.Where(r => r.TryGetProperty(ConferenceRoomService.SideAuditKey, out _)).ToList();
+        var main = Assert.Single(rows, r => !r.TryGetProperty(ConferenceRoomService.SideAuditKey, out _));
+        Assert.True(sides.Count <= 1, $"{sides.Count} on-premises rows");
+        if (sides.Count == 1)
+            Assert.Equal(ConferenceRoomService.OnPremisesSide, sides[0].GetProperty(ConferenceRoomService.SideAuditKey).GetString());
+        return (main, sides.Count == 1 ? sides[0] : null);
+    }
+
+    private static string? Field(JsonElement row, string name) =>
+        row.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null ? value.ToString() : null;
+
+    // The one admin notification the apply sent: its outcome, its detail rows and its error.
+    private (bool Success, IReadOnlyDictionary<string, string> Details, string? Error) Notification()
+    {
+        var call = Assert.Single(_email!.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)
+            && (c.GetArguments()[2] as string) == Action);
+        var arguments = call.GetArguments();
+        return ((bool)arguments[3]!, (IReadOnlyDictionary<string, string>)arguments[5]!, (string?)arguments[6]);
+    }
+
+    private static IHttpClientFactory HttpClients()
+    {
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
+        return factory;
+    }
+
+    private static AuthenticationStateProvider Authentication()
+    {
+        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+        var provider = Substitute.For<AuthenticationStateProvider>();
+        provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
+        return provider;
+    }
+
+    private static IAuthorizationService Authorization()
+    {
+        var service = Substitute.For<IAuthorizationService>();
+        service.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(AuthorizationResult.Success());
+        return service;
+    }
+
+    private static void SetProperty(Page page, string name, object value) =>
+        typeof(Page).GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
+
+    private static void SetField(Page page, string name, object? value) =>
+        typeof(Page).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
+}

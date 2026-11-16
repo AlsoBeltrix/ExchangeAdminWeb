@@ -1558,7 +1558,10 @@
                     catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
 
                     activity.Step("notifying the administrators");
-                    await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message);
+                    // A tag the read-back found in place after the write reported an error is told to the administrators
+                    // as that, on a row of its own, as Room Finder's City/State/Country are.
+                    await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message,
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow);
                     return r;
                 });
         }
@@ -1822,13 +1825,14 @@
     // Mandatory admin notification on every room write (Constitution §Notifications).
     // Fail-safe: a send failure logs but never changes the operation result. Single-room
     // paths call this per apply; bulk paths call it once with a summary after the loop.
-    private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null)
+    private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null,
+        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow)
     {
         try
         {
             await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action,
                 success, ticket,
-                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed),
+                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow),
                 success ? null : errorDetail);
         }
         catch (Exception ex)
