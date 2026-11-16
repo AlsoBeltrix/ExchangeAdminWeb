@@ -574,7 +574,7 @@ public abstract class ExchangeServiceBase
         return SaysNotFound(record, identity);
     }
 
-    /// <summary>kd-89. Exchange's own words for "no such object".</summary>
+    /// <summary>Exchange's own words for "no such object".</summary>
     internal const string NotFoundSentence = "couldn't be found";
 
     // kd-89. A quoted name just before the sentence is the object it is about: "object 'X' couldn't be found" (Get-Mailbox,

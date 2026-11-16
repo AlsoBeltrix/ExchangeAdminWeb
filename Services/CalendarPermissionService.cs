@@ -499,7 +499,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     isSet ? level : null, result.Success, ticketNumber,
                     extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox),
                     errorDetail: result.Success ? null : result.Message,
-                    filedAs: PermissionChangeFailure.FiledAs(result)), // aud-a70 (14): a write whose outcome is unknown files the row Undetermined
+                    filedAs: PermissionChangeFailure.FiledAs(result)), // a write whose outcome is unknown files the row Undetermined
                     _logger, row.Target, MailboxPermissionService.BulkRowRecord);
                 var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
 

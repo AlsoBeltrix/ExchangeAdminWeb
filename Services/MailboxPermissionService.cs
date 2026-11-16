@@ -1017,7 +1017,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         // Read first, as the removal does: an entry of the grantee's own that is already in place is nothing to grant,
         // and is said as that - a run after a half-applied change did not grant it again. A read that cannot be made
-        // here settles nothing: the write is sent as before, and its own read-back decides.
+        // here settles nothing: the write is sent all the same, and its own read-back decides.
         try
         {
             var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
