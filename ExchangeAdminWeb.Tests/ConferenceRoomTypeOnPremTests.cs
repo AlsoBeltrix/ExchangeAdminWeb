@@ -390,6 +390,72 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             result.Message);
     }
 
+    // ---- a removal, and the calendar permissions, that went part-way are counted in what was written and what was not ----
+
+    [Fact]
+    public async Task ARemovalThatTookSomeExistingPermissionsAndNotOthers_IsListedAsSuch_OnBothSidesOfTheLedger()
+    {
+        // Two existing permissions to remove: Exchange Online takes one removal and refuses the other. The apply goes on,
+        // and stops at the time zone, so the result lists what was written and what was not.
+        _h.FolderPermissionUsers.Add("second.editor@contoso.test");
+        _h.FolderPermissionRefusals["Remove-MailboxFolderPermission|second.editor@contoso.test"] = "The permission could not be removed.";
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(2, _h.CallsTo("Remove-MailboxFolderPermission").Count);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
+            + "Written before that: the removal of 1 existing calendar permission(s), the booking policy, the room type tag and the clearing of the mail tip, the calendar permissions. "
+            + "Not written: the removal of the other existing calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(removal.Success);
+        Assert.Equal("second.editor@contoso.test: The permission could not be removed.", removal.Error);
+    }
+
+    [Fact]
+    public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_AreCounted_OnBothSidesOfTheLedger()
+    {
+        // Every permission exists already, so each is decided by its Set: Exchange Online refuses one of the six. The apply
+        // goes on, and stops at the working hours.
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
+        _h.Failures["Set-MailboxCalendarConfiguration"] = "The calendar settings are locked.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: The calendar settings are locked. "
+            + "Written before that: the booking policy, the room type tag and the clearing of the mail tip, 5 of the 6 calendar permissions, the time zone. "
+            + "Not written: the other 1 calendar permission(s), the working hours. Re-run after fixing the cause.",
+            result.Message);
+        var refused = Assert.Single(PermissionSteps(result), s => !s.Success);
+        Assert.Equal("Permission: Default -> LimitedDetails", refused.Stage);
+        Assert.Equal("The permission could not be set.", refused.Error);
+    }
+
+    [Fact]
+    public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_MakeTheApplyPartial_AndTheCountIsInWhatWasWritten()
+    {
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partially configured as Standard. 1 step(s) failed: Permission: Default -> LimitedDetails. "
+            + "Written in Exchange Online: the booking policy, the room type tag and the clearing of the mail tip, 5 of the 6 calendar permissions, the time zone, the working hours.",
+            result.Message);
+    }
+
     [Fact]
     public async Task AnApplyThatStopsBeforeExchangeOnlineTookAnything_IsAFailure_NotPartial()
     {
@@ -809,6 +875,28 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Contains($"reading {Tag} back from {RoomController} failed: ", result.Message, StringComparison.Ordinal);
         Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(AllCalls, c => RoomDomain.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
+    // ---- the locator's answer is read whichever shape its HostName has ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheLocatorsHostName_IsReadWhetherItAnswersACollectionOrAString(bool asString)
+    {
+        // The real discovery answers HostName as a collection holding the name; a plain string is read as well.
+        _h.DomainControllers[RoomDomain] = "dc7.contoso.test";
+        _h.DomainControllerHostNameAsString = asString;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("dc7.contoso.test", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Server"));
+        using var rs = _h.OpenDirectoryRunspace();
+        using var ps = PowerShell.Create();
+        ps.Runspace = rs;
+        var hostName = ps.AddCommand("Get-ADDomainController").AddParameter("Discover").AddParameter("DomainName", RoomDomain).Invoke().Single().Properties["HostName"].Value;
+        Assert.Equal(asString, (hostName is PSObject wrapped ? wrapped.BaseObject : hostName) is string);
     }
 
     // ---- a located controller that cannot be used is replaced once, before any write, by a freshly discovered one ----

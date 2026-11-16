@@ -126,6 +126,19 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Flagged { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The users the stand-in <c>Get-MailboxFolderPermission</c> answers as holding an entry on any calendar folder:
+    /// <c>Default</c> and one previous editor unless a test changes them.
+    /// </summary>
+    public IList FolderPermissionUsers { get; } = ArrayList.Synchronized(new ArrayList { "Default", "previous.editor@contoso.test" });
+
+    /// <summary>
+    /// "<c>&lt;command&gt;|&lt;user&gt;</c>" to an error message: that folder permission command
+    /// (<c>Add-</c>/<c>Set-</c>/<c>Remove-MailboxFolderPermission</c>) is refused for that user alone, as
+    /// <see cref="Refusals"/> refuses a command for every user.
+    /// </summary>
+    public Hashtable FolderPermissionRefusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
     /// carries on - as Exchange answers a permission write that changed nothing.
     /// </summary>
@@ -1103,6 +1116,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("Refusals", Refusals);
         rs.SessionStateProxy.SetVariable("Flagged", Flagged);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
+        rs.SessionStateProxy.SetVariable("FolderPermissionUsers", FolderPermissionUsers);
+        rs.SessionStateProxy.SetVariable("FolderPermissionRefusals", FolderPermissionRefusals);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
         rs.SessionStateProxy.SetVariable("SendAsDenies", SendAsDenies);
@@ -1266,23 +1281,31 @@ internal sealed class ExchangeWriteHarness : IDisposable
             $entry = Find-StandInMailbox $Identity
             if ($null -ne $entry) { [pscustomobject]@{ FolderPath = '\' + $entry.CalendarFolder; FolderType = 'Calendar'; Name = $entry.CalendarFolder } }
         }
+        # A folder permission command refused for one user (FolderPermissionRefusals, '<command>|<user>'): a
+        # non-terminating error, as Refusals is for the whole command.
+        function global:Write-StandInFolderPermissionRefusal([string] $Command, $User) {
+            $refusal = $global:FolderPermissionRefusals["$Command|$User"]
+            if ($refusal) { Write-Error "$refusal" }
+        }
         function global:Get-MailboxFolderPermission {
             [CmdletBinding()] param($Identity)
             Write-StandInCall 'Get-MailboxFolderPermission' $PSBoundParameters
-            [pscustomobject]@{ User = 'Default' }
-            [pscustomobject]@{ User = 'previous.editor@contoso.test' }
+            foreach ($user in @($global:FolderPermissionUsers)) { [pscustomobject]@{ User = "$user" } }
         }
         function global:Set-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Set-MailboxFolderPermission' $PSBoundParameters
+            Write-StandInFolderPermissionRefusal 'Set-MailboxFolderPermission' $User
         }
         function global:Add-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Add-MailboxFolderPermission' $PSBoundParameters
+            Write-StandInFolderPermissionRefusal 'Add-MailboxFolderPermission' $User
         }
         function global:Remove-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $Confirm)
             Write-StandInCall 'Remove-MailboxFolderPermission' $PSBoundParameters
+            Write-StandInFolderPermissionRefusal 'Remove-MailboxFolderPermission' $User
             if ($global:Flagged['Remove-MailboxFolderPermission']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         function global:Get-MailboxAutoReplyConfiguration {
