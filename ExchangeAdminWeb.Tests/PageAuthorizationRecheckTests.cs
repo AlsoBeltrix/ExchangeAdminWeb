@@ -48,6 +48,37 @@ public class PageAuthorizationRecheckTests
         Assert.DoesNotContain("AttrEditorService.SaveAllowlist(", body, StringComparison.Ordinal);
     }
 
+    // ---- The re-check is the last thing awaited before the write ----------------------------
+    //
+    // A tripwire for the order only: the handler asks the operator's permission again after its
+    // protected-principal check, and awaits nothing else between that ask and the write call. Moving
+    // the ask back above the protection check fails here. What a withdrawn permission then does is
+    // executed in each module's own tests (BlockedSendersRecheckBeforeWriteTests and its siblings).
+
+    [Theory]
+    [InlineData("BlockedSenders.razor", "ConfirmUnblock",
+        "await UnblockingOperatorAsync()", "ProtectionGate.EvaluateAsync(", "BlockedSenderSvc.UnblockSenderAsync(")]
+    public void WriteHandler_AsksThePermissionAgainAfterTheProtectionCheck_AndAwaitsNothingElseBeforeTheWrite(
+        string page, string handler, string recheck, string protectionCheck, string write)
+    {
+        var code = ProgressScan.CodeView(GetMethodBody(page, handler));
+
+        var protectionAt = code.IndexOf(protectionCheck, StringComparison.Ordinal);
+        Assert.True(protectionAt >= 0, $"{page} {handler}: the protected-principal check ({protectionCheck}) was not found");
+        var writeAt = code.IndexOf(write, StringComparison.Ordinal);
+        Assert.True(writeAt > protectionAt, $"{page} {handler}: the write ({write}) was not found after the protected-principal check");
+
+        var recheckAt = code.LastIndexOf(recheck, writeAt, StringComparison.Ordinal);
+        Assert.True(recheckAt > protectionAt,
+            $"{page} {handler}: the permission is not asked again ({recheck}) between the protected-principal check and the write, "
+            + "so an operator who lost it while that check ran still writes");
+
+        // The write's own await is the only one left between the ask and the write call.
+        var between = code[(recheckAt + recheck.Length)..writeAt];
+        Assert.True(Regex.Matches(between, @"\bawait\b").Count == 1 && between.TrimEnd().EndsWith("await", StringComparison.Ordinal),
+            $"{page} {handler}: something else is awaited between the permission re-check and the write");
+    }
+
     // ---- Protected-principal target gate ---------------------------------------------------
     //
     // Distinct from the authorization re-check above, and the distinction is the whole point:
@@ -74,7 +105,7 @@ public class PageAuthorizationRecheckTests
         // The operator must be passed explicitly. The authorised-servicer decision depends on who
         // is acting, and reading that from ambient state would attribute a bypass to whoever
         // happened to be on the thread - so the call must carry the principal, not find it.
-        Assert.Contains("ProtectionGate.EvaluateAsync(address, authState.User)", body);
+        Assert.Contains("ProtectionGate.EvaluateAsync(address, unblockingOperator)", body);
 
         var write = body.IndexOf("BlockedSenderSvc.UnblockSenderAsync(", StringComparison.Ordinal);
         Assert.True(write >= 0, "UnblockSenderAsync call not found");
