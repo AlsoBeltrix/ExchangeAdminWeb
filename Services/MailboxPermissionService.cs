@@ -746,7 +746,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         try
         {
             await email.SendHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
-                owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed);
+                owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed,
+                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed));
         }
         catch (Exception ex)
         {
@@ -897,16 +898,22 @@ public class MailboxPermissionService : ExchangeServiceBase
                 : $"{only} Nothing was written {here}{notNeeded}. An {missing.Side} entry that is still there lets {user} send as this mailbox until it is removed";
         }
 
+        // A first side that had nothing to change was not written by this change: it is said as it was found.
+        var unchanged = first.State == SendAsSideState.Unchanged;
+        var settled = unchanged ? (grant ? $"Send As was already in place {here}" : $"Send As was already absent {here}") : $"Send As was {done} {here}";
+        var not = unchanged ? $"but was NOT {done}" : "but NOT";
         var head = missing.State switch
         {
-            SendAsSideState.NotAttempted => $"Send As was {done} {here} but NOT {there}: {reason}. Nothing was written {there}.",
-            SendAsSideState.Failed => $"Send As was {done} {here} but NOT {there}: {refusedBy}{reason}.",
-            SendAsSideState.NotConfirmed => $"Send As was {done} {here} but is NOT confirmed {there}: {reason}.",
-            _ => $"Send As was {done} {here}, and whether it was {done} {there} is unknown: {reason}.",
+            SendAsSideState.NotAttempted => $"{settled} {not} {there}: {reason}. Nothing was written {there}.",
+            SendAsSideState.Failed => $"{settled} {not} {there}: {refusedBy}{reason}.",
+            SendAsSideState.NotConfirmed => $"{settled} but is NOT confirmed {(unchanged && !grant ? "removed " : "")}{there}: {reason}.",
+            _ => $"{settled}, and whether it was {done} {there} is unknown: {reason}.",
         };
         return grant
-            ? $"{head} {(onPremMissing ? "On-premises senders" : "Senders whose mailbox is in Exchange Online")} will be refused until this is fixed. The {written} grant was left in place"
-            : $"{head} An {missing.Side} entry that is still there lets {user} send as this mailbox from {missing.Side} until it is removed. The {written} removal was left in place";
+            ? $"{head} {(onPremMissing ? "On-premises senders" : "Senders whose mailbox is in Exchange Online")} will be refused until this is fixed. "
+              + (unchanged ? $"The {written} entry was left as it was" : $"The {written} grant was left in place")
+            : $"{head} An {missing.Side} entry that is still there lets {user} send as this mailbox from {missing.Side} until it is removed. "
+              + (unchanged ? $"Nothing was changed {here}" : $"The {written} removal was left in place");
     }
 
     // One pipeline each, parameters only: the on-premises endpoint runs one command per call and no script. The mailbox is

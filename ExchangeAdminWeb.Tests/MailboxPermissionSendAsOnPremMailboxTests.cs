@@ -830,6 +830,25 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOnPremisesSideThatHadNothingToRemove_IsSaidAsItWasFound_NeverAsRemovedOrConfirmed_InTheMessageAndTheFollowUp()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.Failures["Remove-RecipientPermission"] = "The stand-in refused the removal.";
+
+        var (email, result) = await Notified(grant: false);
+
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.EndsWith("SendAs: Send As was already absent on-premises but was NOT removed in Exchange Online: The stand-in refused the removal. "
+            + $"An Exchange Online entry that is still there lets {Trustee} send as this mailbox from Exchange Online until it is removed. Nothing was changed on-premises",
+            result.Message, StringComparison.Ordinal);
+        foreach (var overclaimed in new[] { "was removed on-premises", "left in place" })
+            Assert.DoesNotContain(overclaimed, result.Message, StringComparison.Ordinal);
+        Assert.Equal(true, FollowUp(email)[8]);
+        Assert.Equal(true, FollowUp(email)[9]);
+    }
+
+    [Fact]
     public async Task AGranteeWithNoOnPremisesAccount_WhoseExchangeOnlineWriteFails_HasNothingInPlace_AndSendsNoneOfTheHalfAppliedMails()
     {
         _h.Failures["Add-RecipientPermission"] = "The trustee is not valid for the stand-in.";

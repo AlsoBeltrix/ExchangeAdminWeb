@@ -961,6 +961,80 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(MailboxPermissionService.PeopleNotToldAlreadyInPlace, FollowUpSaidOfThePeople(email));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineSideThatHadNothingToChange_IsSaidAsItWasFound_NeverAsGrantedRemovedOrConfirmed_InTheMessageAndTheFollowUp(bool grant)
+    {
+        if (grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+        }
+        else
+        {
+            _h.SendAsEntries[OnPremEntry] = true;
+            _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+        }
+        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
+        Assert.EndsWith(grant
+            ? "SendAs: Send As was already in place in Exchange Online but was NOT granted on-premises: on-premises Exchange refused the write: Access is denied for the stand-in. "
+              + "On-premises senders will be refused until this is fixed. The Exchange Online entry was left as it was"
+            : "SendAs: Send As was already absent in Exchange Online but was NOT removed on-premises: on-premises Exchange refused the write: Access is denied for the stand-in. "
+              + $"An on-premises entry that is still there lets {Trustee} send as this mailbox from on-premises until it is removed. Nothing was changed in Exchange Online",
+            result.Message, StringComparison.Ordinal);
+        foreach (var overclaimed in new[] { "was granted in Exchange Online", "was removed in Exchange Online", "left in place" })
+            Assert.DoesNotContain(overclaimed, result.Message, StringComparison.Ordinal);
+
+        // The follow-up is told the settled side was as it already was, and the people are not mailed again.
+        var followUp = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+        Assert.Equal(false, followUp[8]);
+        Assert.Equal(true, followUp[9]);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineSideThisChangeWrote_IsStillSaidAsGrantedAndConfirmed_InTheFollowUp()
+    {
+        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("The Exchange Online grant was left in place", result.Message, StringComparison.Ordinal);
+        Assert.Equal(false, Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments()[9]);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void TheFollowUp_ForASettledSideThatHadNothingToChange_SaysItWasAlreadySo_AndNeverThatItWasWrittenOrConfirmed(bool grant, bool exchangeOnlineOwed)
+    {
+        var (subject, body) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "the reason", "INC100", MailboxPermissionService.PeopleNotToldAlreadyInPlace, exchangeOnlineOwed, settledSideUnchanged: true);
+
+        var (doneWhere, owed, owedWhere) = exchangeOnlineOwed
+            ? ("on-premises", "Exchange Online", "in Exchange Online")
+            : ("in Exchange Online", "on-premises", "on-premises");
+        Assert.Equal($"[Exchange Admin] FOLLOW-UP - Send As {(grant ? "already in place" : "already absent")} {doneWhere}, {owed} half owed - shared@contoso.test - Ticket #INC100", subject);
+        Assert.Contains(grant
+            ? $"Send As on shared@contoso.test for jdoe@contoso.test was already in place {doneWhere}, where this change wrote nothing, but it was NOT completed {owedWhere}. "
+            : $"Send As on shared@contoso.test for jdoe@contoso.test was already absent {doneWhere}, where this change removed nothing, but the removal was NOT completed {owedWhere}. ",
+            body, StringComparison.Ordinal);
+        foreach (var overclaimed in new[] { "and confirmed", $"was granted {doneWhere}", $"was removed {doneWhere}" })
+            Assert.DoesNotContain(overclaimed, body, StringComparison.Ordinal);
+        Assert.All(body, c => Assert.True(c < 128, "the mail is plain ASCII"));
+    }
+
     [Fact]
     public async Task ACloudOnlyMailbox_AndACloudOnlyGrantee_SendNoneOfTheHalfAppliedMails()
     {

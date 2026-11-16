@@ -1144,8 +1144,13 @@ public class EmailService
     /// Which half is owed: false for the on-premises half of a cloud mailbox, true for the Exchange Online half of a
     /// mailbox that lives on-premises.
     /// </param>
+    /// <param name="settledSideUnchanged">
+    /// True when the side that is in order was already so before this change - the entry already in place for a grant,
+    /// already absent for a removal - so the mail does not say this change granted, removed or confirmed it.
+    /// </param>
     public virtual async Task SendHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
-        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false)
+        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false,
+        bool settledSideUnchanged = false)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
@@ -1153,7 +1158,8 @@ public class EmailService
             return;
         }
 
-        var (subject, body) = HalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold, exchangeOnlineOwed);
+        var (subject, body) = HalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold, exchangeOnlineOwed,
+            settledSideUnchanged);
         foreach (var email in SplitAddresses(_adminEmail))
             await SendEmailAsync(email, subject, body);
     }
@@ -1194,15 +1200,21 @@ public class EmailService
     /// were not, in a few words. The mail says whichever is true.
     /// </param>
     internal static (string Subject, string Body) HalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
-        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false)
+        string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false,
+        bool settledSideUnchanged = false)
     {
         var w = HalfAppliedWords.For(exchangeOnlineOwed);
-        var done = isGrant ? "granted" : "removed";
+
+        // What is true of the side that is in order: written and confirmed by this change, or as it already was.
+        var done = settledSideUnchanged ? (isGrant ? "already in place" : "already absent") : (isGrant ? "granted" : "removed");
+        var settled = settledSideUnchanged
+            ? (isGrant ? $"was already in place {w.DoneWhere}, where this change wrote nothing," : $"was already absent {w.DoneWhere}, where this change removed nothing,")
+            : (isGrant ? $"was granted {w.DoneWhere} and confirmed," : $"was removed {w.DoneWhere} and confirmed,");
         var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} {w.DoneWhere}, {w.Owed} half owed - {targetMailbox} - Ticket #{ticketNumber}";
         var said = isGrant
-            ? $"Send As on {targetMailbox} for {grantee} was granted {w.DoneWhere} and confirmed, but it was NOT completed {w.OwedWhere}. "
+            ? $"Send As on {targetMailbox} for {grantee} {settled} but it was NOT completed {w.OwedWhere}. "
               + $"{grantee} can send as the mailbox from {w.WorksFrom} now; sending from {w.NotFrom} will not work until the {w.Owed} entry is added."
-            : $"Send As on {targetMailbox} for {grantee} was removed {w.DoneWhere} and confirmed, but the removal was NOT completed {w.OwedWhere}. "
+            : $"Send As on {targetMailbox} for {grantee} {settled} but the removal was NOT completed {w.OwedWhere}. "
               + $"An {w.Owed} entry may still let {grantee} send as the mailbox from {w.NotFrom} until it is removed.";
         return (subject, PlainMail($"Follow-up needed: the {w.Owed} half of a Send As is owed", "#dc3545",
             [
