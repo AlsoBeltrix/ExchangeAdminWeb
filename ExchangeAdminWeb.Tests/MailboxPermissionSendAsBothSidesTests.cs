@@ -650,6 +650,66 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(deny && right != "Receive-As", reading.Denies);
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("None", true)]
+    [InlineData("All", true)]
+    [InlineData("SelfAndChildren", true)]
+    [InlineData("Descendents", false)]
+    [InlineData("descendents", false)]
+    [InlineData("Children", false)]
+    public void AnOnPremisesRow_ThatAppliesOnlyBelowTheAccount_IsNotCounted_AsAnAllowOrADeny(string? inheritanceType, bool counted)
+    {
+        PSObject Row(bool deny)
+        {
+            var row = new PSObject();
+            row.Properties.Add(new PSNoteProperty("ExtendedRights", new ArrayList { "Send-As" }));
+            row.Properties.Add(new PSNoteProperty("Deny", deny));
+            row.Properties.Add(new PSNoteProperty("IsInherited", false));
+            if (inheritanceType is not null)
+                row.Properties.Add(new PSNoteProperty("InheritanceType", inheritanceType));
+            return row;
+        }
+
+        var allow = MailboxPermissionService.OnPremReading([Row(deny: false)]);
+        var deny = MailboxPermissionService.OnPremReading([Row(deny: true)]);
+
+        Assert.Equal(counted, allow.Allows);
+        Assert.Equal(counted, allow.Grants);
+        Assert.Equal(counted, deny.Denies);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesEntryThatAppliesOnlyBelowTheAccount_IsNotReadAsInPlace_BeforeTheWrite_OrByTheReadBack(bool grant)
+    {
+        // The account carries an allow of the grantee's own that applies to the objects below it only. For a grant it is
+        // not "already in place": the write is sent, and the read-back does not confirm a grant it cannot see. For a
+        // removal there is no entry of the grantee's that applies to the account, so nothing is removed.
+        _h.OnPremSendAsBelowOnly[OnPremEntry] = true;
+        if (grant)
+            _h.LostWrites["Add-ADPermission"] = true;
+        else
+            _h.SendAsEntries[ExoEntry] = true;
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        var side = Side(result, SendAsSide.OnPremises);
+        if (grant)
+        {
+            Assert.Single(_h.CallsTo("Add-ADPermission"));
+            Assert.Equal(SendAsSideState.NotConfirmed, side.State);
+            Assert.False(result.Success);
+        }
+        else
+        {
+            Assert.Empty(_h.CallsTo("Remove-ADPermission"));
+            Assert.Equal(SendAsSideState.Unchanged, side.State);
+            Assert.True(result.Success, result.Message);
+        }
+    }
+
     // ---- a Deny entry overrides a grant: the grant is not confirmed while one is there --------------------------------
 
     [Fact]

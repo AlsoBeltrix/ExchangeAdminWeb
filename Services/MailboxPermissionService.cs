@@ -1163,11 +1163,29 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// The reading of <c>Get-ADPermission</c>'s rows: those that name Send As, each an allow of the account's own, an
-    /// inherited allow, or a Deny.
+    /// The reading of <c>Get-ADPermission</c>'s rows: those that name Send As and apply to the account itself, each an
+    /// allow of the account's own, an inherited allow, or a Deny.
     /// </summary>
+    /// <remarks>
+    /// An entry that applies only to the objects below the account (<see cref="AppliesToTheAccount"/>) neither lets the
+    /// grantee send as the mailbox nor denies it, so it is not counted - by the read before a write and by the read-back
+    /// alike, which are this one reading.
+    /// </remarks>
     internal static SendAsReading OnPremReading(IEnumerable<PSObject> rows) =>
-        SendAsReading.Of(rows, row => IsTrue(row.Properties["Deny"]?.Value), NamesSendAs);
+        SendAsReading.Of(rows, row => IsTrue(row.Properties["Deny"]?.Value), row => NamesSendAs(row) && AppliesToTheAccount(row));
+
+    /// <summary>
+    /// Whether one row of <c>Get-ADPermission</c> applies to the account it is on, by the row's own
+    /// <c>InheritanceType</c>: <c>Descendents</c> and <c>Children</c> name the objects below it only. Every other
+    /// value - <c>None</c>, <c>All</c>, <c>SelfAndChildren</c> - and a row that does not say, applies to the account.
+    /// </summary>
+    private static bool AppliesToTheAccount(PSObject row)
+    {
+        var applies = Unwrap(row.Properties["InheritanceType"]?.Value)?.ToString()?.Trim();
+        return !string.Equals(applies, "Descendents", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(applies, "Descendants", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(applies, "Children", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Whether one row of <c>Get-ADPermission</c> names Send As, read whether Exchange writes it "Send As" or "Send-As".</summary>
     private static bool NamesSendAs(PSObject row)
