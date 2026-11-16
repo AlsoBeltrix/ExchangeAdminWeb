@@ -29,6 +29,11 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     // A failure of the session once the command was sent: Exchange may have accepted the write.
     private const string Dropped = "The remote session was closed before the response arrived";
 
+    // The page's marks before a result: the warning sign of a create that left a batch behind or is unknown (U+26A0), and
+    // the cross of one that made nothing (U+2717). By code point: this file is pure ASCII.
+    private static readonly string Warned = ((char)0x26A0).ToString();
+    private static readonly string RefusedMark = ((char)0x2717).ToString();
+
     private static readonly ClaimsPrincipal Operator = new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "test"));
 
     private readonly MigrationStubExchange _exchange = new();
@@ -187,7 +192,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var result = Result(page, handler);
         Assert.False(result.Success);
         var text = page.RenderText();
-        Assert.Contains($"⚠ Partial: migration batch '{BatchName}' was created with 1 mailbox(es) but NOT started: {Refusal}.", text, StringComparison.Ordinal);
+        Assert.Contains($"{Warned} Partial: migration batch '{BatchName}' was created with 1 mailbox(es) but NOT started: {Refusal}.", text, StringComparison.Ordinal);
         Assert.Contains("The batch exists and has not started.", text, StringComparison.Ordinal);
 
         var row = BatchRow();
@@ -217,7 +222,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         var result = Result(page, handler);
         Assert.False(result.Success);
-        Assert.Contains($"⚠ Migration batch '{BatchName}' was created with 1 mailbox(es), but whether it started could not be confirmed", page.RenderText(), StringComparison.Ordinal);
+        Assert.Contains($"{Warned} Migration batch '{BatchName}' was created with 1 mailbox(es), but whether it started could not be confirmed", page.RenderText(), StringComparison.Ordinal);
 
         var row = BatchRow();
         Assert.Equal("Undetermined", row.GetProperty("result").GetString());
@@ -242,7 +247,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         await Call(page, handler);
 
-        Assert.Contains($"✗ {Refusal}", page.RenderText(), StringComparison.Ordinal);
+        Assert.Contains($"{RefusedMark} {Refusal}", page.RenderText(), StringComparison.Ordinal);
         var row = BatchRow();
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.False(row.TryGetProperty("outcome", out _));
