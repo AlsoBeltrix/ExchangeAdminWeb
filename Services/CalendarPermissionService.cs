@@ -706,12 +706,6 @@ public class CalendarPermissionService : ExchangeServiceBase
     internal const string OnPremAddScript = "param($Folder, $User, $AccessRights) Add-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremRemoveScript = "param($Folder, $User) Remove-MailboxFolderPermission -Identity $Folder -User $User -Confirm:$false -ErrorAction Stop";
 
-    private static void AddOnPremWrite(PowerShell ps, object? session, string script, params object[] arguments) =>
-        ps.AddCommand("Invoke-Command")
-          .AddParameter("Session", session)
-          .AddParameter("ScriptBlock", ScriptBlock.Create(script))
-          .AddParameter("ArgumentList", arguments);
-
     /// <summary>
     /// Sweep item 23. The calendar folder identity of <paramref name="identity"/> on-premises, from its own
     /// <c>Get-MailboxFolderStatistics -FolderScope Calendar</c> (one pipeline, as every on-premises read is), or null with

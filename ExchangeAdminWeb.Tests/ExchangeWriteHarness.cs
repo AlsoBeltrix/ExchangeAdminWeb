@@ -169,6 +169,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable LostWrites { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The auto-reply each mailbox holds once a stand-in <c>Set-MailboxAutoReplyConfiguration</c> has run, by the mailbox's
+    /// GUID: what a read after it shows, each message as the HTML document Exchange keeps it as. A mailbox not
+    /// listed reads Disabled. A test seeds one, with <see cref="LostWrites"/> for that command, to stand for a write that
+    /// was accepted and reads back as something else.
+    /// </summary>
+    public Hashtable AutoReplies { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Read command name (<c>Get-RecipientPermission</c>, <c>Get-ADPermission</c>) to a count: that many of its next reads
     /// answer as <see cref="StaleReadsShow"/> says instead of from <see cref="SendAsEntries"/> - a read that lags a write.
     /// </summary>
@@ -1085,6 +1093,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
+        rs.SessionStateProxy.SetVariable("AutoReplies", AutoReplies);
         rs.SessionStateProxy.SetVariable("SendAsDenies", SendAsDenies);
         rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
         rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
@@ -1266,12 +1275,36 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity)
             Write-StandInCall 'Get-MailboxAutoReplyConfiguration' $PSBoundParameters
             if ($null -ne (Find-StandInMailbox $Identity)) {
-                [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null }
+                $held = $global:AutoReplies[(Get-StandInAutoReplyKey $Identity)]
+                if ($null -ne $held) { New-Object psobject -Property $held }
+                else { [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null } }
             }
         }
+        # A read after the write shows what it sent, each message inside the HTML document Exchange keeps it as, and
+        # keeps what it did not send. A lost write is accepted and changes nothing a read sees.
         function global:Set-MailboxAutoReplyConfiguration {
             [CmdletBinding()] param($Identity, $AutoReplyState, $InternalMessage, $ExternalMessage, $StartTime, $EndTime)
             Write-StandInCall 'Set-MailboxAutoReplyConfiguration' $PSBoundParameters
+            if ($null -eq (Find-StandInMailbox $Identity)) { return }
+            if ($global:LostWrites['Set-MailboxAutoReplyConfiguration']) { return }
+            $held = @{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null }
+            $key = Get-StandInAutoReplyKey $Identity
+            $before = $global:AutoReplies[$key]
+            if ($null -ne $before) { foreach ($key in @($before.Keys)) { $held[$key] = $before[$key] } }
+            $held['AutoReplyState'] = "$AutoReplyState"
+            foreach ($message in 'InternalMessage', 'ExternalMessage') {
+                if ($PSBoundParameters.ContainsKey($message)) { $held[$message] = "<html>`n<body>`n$($PSBoundParameters[$message])`n</body>`n</html>" }
+            }
+            foreach ($time in 'StartTime', 'EndTime') {
+                if ($PSBoundParameters.ContainsKey($time)) { $held[$time] = $PSBoundParameters[$time] }
+            }
+            $global:AutoReplies[$key] = $held
+        }
+        # One auto-reply per mailbox, whichever of its identities names it: its GUID when the stand-in holds the mailbox.
+        function global:Get-StandInAutoReplyKey($Identity) {
+            $entry = $global:Mailboxes["$Identity"]
+            if ($null -eq $entry -and $global:OnPremSide) { $entry = $global:OnPremMailboxes["$Identity"] }
+            if ($null -ne $entry -and $null -ne $entry['ExchangeGuid']) { "$($entry['ExchangeGuid'])" } else { "$Identity" }
         }
         function global:Get-Place {
             [CmdletBinding()] param($Identity)

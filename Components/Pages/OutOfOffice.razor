@@ -19,7 +19,7 @@
 <PageTitle>Out of Office</PageTitle>
 
 <div class="container-fluid mt-4">
-    <div class="alert alert-info py-2 mb-3"><small>All auto-reply changes are logged for audit purposes. The mailbox owner may be notified of modifications.</small></div>
+    <div class="alert alert-info py-2 mb-3"><small>Works for mailboxes in Exchange Online and on-premises: the page finds where the mailbox lives first. All changes are logged, and the mailbox owner may be notified. Details are in the README, "Out of Office".</small></div>
     <h2>Out of Office / Auto-Reply<ModuleVersion /></h2>
     <p class="text-muted">Check or set auto-reply configuration for a mailbox</p>
 
@@ -61,6 +61,10 @@
                         <div class="card-header">
                             <span class="badge bg-@GetStateBadge(checkResult.State) me-2">@checkResult.State</span>
                             @checkResult.EmailAddress
+                            @if (checkResult.OnPrem)
+                            {
+                                <span class="badge bg-secondary ms-2" title="This mailbox lives on-premises, so its auto-reply was read from on-premises Exchange.">On-premises</span>
+                            }
                         </div>
                         <div class="card-body">
                             @if (checkResult.State == "Scheduled" && (checkResult.StartTime is not null || checkResult.EndTime is not null))
@@ -71,14 +75,14 @@
                             {
                                 <h6>Internal Message</h6>
                                 <div class="border rounded p-2 mb-3 bg-light" style="max-height:200px;overflow:auto">
-                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@StripHtml(checkResult.InternalMessage)</pre>
+                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.StripHtml(checkResult.InternalMessage)</pre>
                                 </div>
                             }
                             @if (!string.IsNullOrWhiteSpace(checkResult.ExternalMessage))
                             {
                                 <h6>External Message</h6>
                                 <div class="border rounded p-2 bg-light" style="max-height:200px;overflow:auto">
-                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@StripHtml(checkResult.ExternalMessage)</pre>
+                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.StripHtml(checkResult.ExternalMessage)</pre>
                                 </div>
                             }
                             @if (checkResult.State == "Disabled")
@@ -426,9 +430,9 @@
         // seconds. Leaving that above the Begin is exactly the PARTIAL shape
         // docs/ProgressCoverage-Plan.md records against MfaReset.ExecuteReset.
         //
-        // Five steps, because the sequence is fixed once the operation proceeds. A refusal
+        // Six steps, because the sequence is fixed once the operation proceeds. A refusal
         // completes early at the step it reached, which is what happened, not a lie about size.
-        using var activity = Progress.Begin("Out of Office", oofLabel, ActivitySize.Steps(5));
+        using var activity = Progress.Begin("Out of Office", oofLabel, ActivitySize.Steps(6));
 
         // The try starts HERE, above the target check, not below it. isSetting is raised before
         // the awaited protected-principal check, so that check has two ways out of this method:
@@ -507,13 +511,40 @@
                 return;
             }
 
+            // Where the mailbox lives, read before its settings are read or written, by the read the permission
+            // pages route by. A location that could not be read refuses here, with nothing read or written: it is
+            // never taken for a cloud mailbox.
+            activity.Step("finding where the mailbox lives");
+            var location = await OofService.ReadLocationAsync(target, protectedValidation.Mailbox);
+            if (location.Refusal is { } locationRefusal)
+            {
+                setResult = PermissionResult.Fail(locationRefusal);
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, locationRefusal,
+                        SelfGrantRefusalRecord.RefusalExtra(protectedValidation.Mailbox is null
+                            ? ExchangeServiceBase.MailboxIdentityRefusalStep
+                            : ExchangeServiceBase.LocationRefusalStep));
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to write audit log for the OOF location refusal on {Target}", target);
+                }
+                return;
+            }
+
+            // The side every row and the administrator mail below name: a change to a mailbox that lives
+            // on-premises is recorded and mailed under the action's on-premises name.
+            var side = location.Side == OutOfOfficeSide.OnPremises ? "OnPrem_" : "";
+
             // Fetch current state before mutation for audit trail - of the mailbox the write is
             // bound to, so the state recorded belongs to the mailbox changed.
             string previousState = "Unknown";
             try
             {
                 activity.Step("reading the current auto-reply state");
-                var currentOof = await OofService.GetOutOfOfficeAsync(protectedValidation.Mailbox);
+                var currentOof = await OofService.GetOutOfOfficeAsync(protectedValidation.Mailbox, location);
                 if (currentOof != null && currentOof.Error == null)
                     previousState = currentOof.State ?? "Unknown";
             }
@@ -522,9 +553,24 @@
             // The write takes the mailbox the check validated, never request.Mailbox: the
             // captured address is what the operator asked for, the validation's mailbox is what it is.
             activity.Step(request.State == "Disabled" ? "disabling the auto-reply" : "writing the auto-reply");
-            setResult = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox);
+            bool? sent;
+            try
+            {
+                var write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location);
+                setResult = write.Result;
+                sent = write.Sent;
+            }
+            catch (Exception writeEx)
+            {
+                // A write that throws is a failed change like one Exchange refused: it takes the same audit row and
+                // the same administrator mail below. The catch at the end of this handler records a throw and
+                // mails no one, so the write's throw must not reach it.
+                Logger.LogError(writeEx, "The auto-reply write for {Target} threw", target);
+                setResult = PermissionResult.Fail(writeEx.Message);
+                sent = null;
+            }
 
-            var action = request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set";
+            var action = side + (request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set");
             var extra = new Dictionary<string, object?>
             {
                 ["previousState"] = previousState,
@@ -537,14 +583,20 @@
             if (servicedNote is not null)
                 extra[ProtectedPrincipalServicing.AuditKey] = servicedNote;
 
-            // The identity written rides beside them; `target` stays the address as typed.
-            ValidatedMailbox.WithWrittenIdentity(extra, protectedValidation.Mailbox);
+            // The identity written rides beside them; `target` stays the address as typed. A change the service
+            // says was never sent names no identity written, and says nothing was attempted.
+            if (sent == false)
+                extra["mutationAttempted"] = false;
+            else
+                ValidatedMailbox.WithWrittenIdentity(extra, protectedValidation.Mailbox);
 
             try
             {
+                // A write whose outcome is unknown is filed Undetermined: neither a success nor a failed change.
                 Audit.LogModuleAction(currentUser, clientIpAddress,
                     action, "OutOfOffice", target, setResult.Success, request.Ticket,
-                    setResult.Success ? null : setResult.Message, extra);
+                    setResult.Success ? null : setResult.Message,
+                    ConferenceRoomService.WithUndetermined(extra, setResult.Unconfirmed));
             }
             catch (Exception ex)
             {
@@ -555,9 +607,10 @@
 
             try
             {
+                var mailAction = side + (request.State == "Disabled" ? "DisableOutOfOffice" : $"SetOutOfOffice_{request.State}");
                 await Email.SendAdminNotificationAsync(
                     currentUser, clientIpAddress,
-                    request.State == "Disabled" ? "DisableOutOfOffice" : $"SetOutOfOffice_{request.State}",
+                    setResult.Unconfirmed ? mailAction + PermissionChangeNotifier.UnconfirmedSuffix : mailAction,
                     setResult.Success, request.Ticket,
                     new Dictionary<string, string> { ["Mailbox"] = target },
                     setResult.Success ? null : setResult.Message);
@@ -617,10 +670,4 @@
         "Disabled" => "secondary",
         _ => "warning"
     };
-
-    private static string StripHtml(string? html)
-    {
-        if (string.IsNullOrEmpty(html)) return "";
-        return System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", "").Trim();
-    }
 }

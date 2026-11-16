@@ -910,6 +910,16 @@ public abstract class ExchangeServiceBase
           .AddParameter("ArgumentList", new object[] { identity })
           .AddParameter("ErrorAction", "Stop");
 
+    // One write in the on-premises session: a script of one pipeline, its values passed as arguments, so it converts to a
+    // single command for the no-language endpoint. The script carries its own -ErrorAction Stop; Invoke-Command takes
+    // none, so a remote failure and a session that breaks once the command is sent both reach the local error stream,
+    // where the invoke helpers read which of the two it was.
+    protected static void AddOnPremWrite(PowerShell ps, object? session, string script, params object[] arguments) =>
+        ps.AddCommand("Invoke-Command")
+          .AddParameter("Session", session)
+          .AddParameter("ScriptBlock", ScriptBlock.Create(script))
+          .AddParameter("ArgumentList", arguments);
+
     // aud-a23o. Where a mailbox is, or why that could not be told: a cloud read that fails is reported as such, not as "no
     // cloud mailbox" - under Ignore it was, and on-premises was then asked about a mailbox Exchange Online had not answered
     // for. "Unknown" means both sides answered that they hold no such mailbox.
@@ -934,8 +944,11 @@ public abstract class ExchangeServiceBase
     // aud-a23o. What a page refuses with when the location read fails, before any write. On the two permissions pages it
     // reached the handler's catch, "Operation may have succeeded but audit logging failed", which says of a read that a write
     // may have happened. aud-a70 (5): the pages record it, and it ends as their other refusals before a write end.
-    internal static string LocationReadFailure(string target, Exception ex) =>
-        $"Could not determine mailbox location for {target}: {ResolveFailure(ex).primary.TrimEnd('.')}. Nothing was written.";
+    internal static string LocationReadFailure(string target, Exception ex, string tail = NothingWritten) =>
+        $"Could not determine mailbox location for {target}: {ResolveFailure(ex).primary.TrimEnd('.')}. {tail}";
+
+    /// <summary>How a refusal before a write ends; a refusal before a read ends in its caller's own words.</summary>
+    internal const string NothingWritten = "Nothing was written.";
 
     /// <summary>
     /// Where the validated mailbox lives, asked by its GUID so the location decides the path for
@@ -952,8 +965,8 @@ public abstract class ExchangeServiceBase
         mailbox is null ? Task.FromResult("Unknown") : GetMailboxLocationAsync(mailbox.Identity, cancellationToken);
 
     /// <summary>What a change is refused with when neither side holds the mailbox. Nothing is written.</summary>
-    internal static string LocationUnknown(string target) =>
-        $"Could not determine mailbox location for {target}. No cloud mailbox, on-prem mailbox, or on-prem remote mailbox was found. Nothing was written.";
+    internal static string LocationUnknown(string target, string tail = NothingWritten) =>
+        $"Could not determine mailbox location for {target}. No cloud mailbox, on-prem mailbox, or on-prem remote mailbox was found. {tail}";
 
     /// <summary>What an operator without the on-premises permission is refused with for a mailbox that lives on-premises.</summary>
     internal static string OnPremEscalation(string target) =>
