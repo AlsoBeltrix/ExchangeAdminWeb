@@ -157,6 +157,32 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable OnPremAccounts { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The mailboxes that live on-premises: what the stand-ins answer for in the on-premises session only, beside
+    /// <see cref="Mailboxes"/>, in the shape <see cref="AddMailbox"/> builds. Exchange Online's <c>Get-Mailbox</c> does not
+    /// hold them, which is what makes the location read answer "on-premises" for one.
+    /// </summary>
+    public Hashtable OnPremMailboxes { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The identities the on-premises stand-in <c>Get-RemoteMailbox</c> answers for. One not listed is not found.</summary>
+    public Hashtable RemoteMailboxes { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>Registers a mailbox that lives on-premises under its GUID and its primary address (<see cref="OnPremMailboxes"/>).</summary>
+    public void AddOnPremMailbox(string primary, Guid exchangeGuid, string calendarFolder = "Calendar")
+    {
+        var entry = new Hashtable
+        {
+            ["PrimarySmtpAddress"] = primary,
+            ["ExchangeGuid"] = exchangeGuid,
+            ["RecipientTypeDetails"] = "UserMailbox",
+            ["DisplayName"] = primary,
+            ["Identity"] = "OBJ:" + primary,
+            ["CalendarFolder"] = calendarFolder,
+        };
+        OnPremMailboxes[exchangeGuid.ToString("D")] = entry;
+        OnPremMailboxes[primary] = entry;
+    }
+
+    /// <summary>
     /// Registers a recipient that is not a mailbox the tests write to - a grantee - under Exchange's own GUID for it, its
     /// primary address and every alias given, so the stand-in <c>Get-Recipient</c> answers any of them with its <c>Guid</c>.
     /// An alias registered later on a different recipient is how a test makes a typed name come to mean someone else.
@@ -915,6 +941,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public void DefineOnPremSession(PowerShell ps)
     {
         Define(ps.Runspace, StandIns + OnPremStandIns);
+        ps.Runspace.SessionStateProxy.SetVariable("OnPremSide", true);
         ps.Runspace.SessionStateProxy.SetVariable("onpremSession", "stand-in-session");
     }
 
@@ -968,6 +995,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
         rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
+        rs.SessionStateProxy.SetVariable("OnPremMailboxes", OnPremMailboxes);
+        rs.SessionStateProxy.SetVariable("RemoteMailboxes", RemoteMailboxes);
         rs.SessionStateProxy.SetVariable("OnPremTransportFailures", OnPremTransportFailures);
         rs.SessionStateProxy.SetVariable("FailuresAfterSetPlace", FailuresAfterSetPlace);
         rs.SessionStateProxy.SetVariable("ListMembers", ListMembers);
@@ -1040,6 +1069,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # throw, -ErrorAction Ignore swallows it.
         function global:Find-StandInMailbox($Identity) {
             $entry = $global:Mailboxes["$Identity"]
+            # A mailbox that lives on-premises is held by the on-premises session alone.
+            if ($null -eq $entry -and $global:OnPremSide) { $entry = $global:OnPremMailboxes["$Identity"] }
             if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." }
             $entry
         }
@@ -1301,6 +1332,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
             }
         }
         function global:Remove-PSSession { param($Session) }
+        # A cloud mailbox as on-premises Exchange holds it. Not found is a non-terminating error, as on the real cmdlet.
+        function global:Get-RemoteMailbox {
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
+            Write-StandInCall 'Get-RemoteMailbox' $PSBoundParameters
+            if (-not $global:RemoteMailboxes.ContainsKey("$Identity")) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            [pscustomobject]@{ Identity = "$Identity" }
+        }
         function global:Add-ADPermission {
             [CmdletBinding()] param([Parameter(ValueFromPipelineByPropertyName)] $Identity, $User, $ExtendedRights, $Confirm)
             process {

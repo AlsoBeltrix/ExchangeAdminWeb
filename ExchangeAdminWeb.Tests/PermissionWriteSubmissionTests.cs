@@ -485,7 +485,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     public async Task ABulkRowWhoseWriteCannotConnect_IsRecordedAsBefore_InTheCausesOwnWords(bool mailbox)
     {
         // The bulk loops record a row's throw by its message alone, and the message of a write never sent is its cause's: the
-        // row's error row and its entry read as they did before aud-a76.
+        // row's error row and its entry read as they did before aud-a76. The row's location read comes before its write and
+        // is not this test's subject: it is answered "Cloud" here, so the connection that cannot be had is the write's.
         var failure = new InvalidOperationException("the connect was refused");
         using var pool = PoolThatCannotConnect(failure);
         var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
@@ -495,10 +496,10 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var validator = _h.NothingProtectedValidator(resolver);
 
         var bulk = mailbox
-            ? await MailboxService(pool).ProcessMailboxPermissionsCsvAsync(
+            ? await new MailboxLocatedInTheCloud(_h, pool).ProcessMailboxPermissionsCsvAsync(
                 Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
                 ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
-            : await CalendarService(pool).ProcessCalendarPermissionsCsvAsync(
+            : await new CalendarLocatedInTheCloud(_h, pool).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
                 ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
 
@@ -510,6 +511,20 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var row = Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == (mailbox ? "BulkAdd_Error" : "BulkSetCalendar_Error"));
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal(failure.Message, row.GetProperty("error").GetString());
+    }
+
+    /// <summary>Mailbox Permissions over <paramref name="pool"/>, its location read answered "Cloud" without asking Exchange.</summary>
+    private sealed class MailboxLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
+        : MailboxPermissionService(pool, null!, NullLogger<MailboxPermissionService>.Instance, h.Config, null!, h.Trace)
+    {
+        public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) => Task.FromResult("Cloud");
+    }
+
+    /// <summary>Calendar Permissions, as <see cref="MailboxLocatedInTheCloud"/>.</summary>
+    private sealed class CalendarLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
+        : CalendarPermissionService(pool, null!, NullLogger<CalendarPermissionService>.Instance, h.Config, null!, h.Trace)
+    {
+        public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) => Task.FromResult("Cloud");
     }
 
     private static MemoryStream Csv(string text) => new(Encoding.UTF8.GetBytes(text));

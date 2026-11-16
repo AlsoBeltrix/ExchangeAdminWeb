@@ -1157,8 +1157,17 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// the operator may still make the change, otherwise the refusal. A run given none refuses those rows before anything
     /// is written.
     /// </param>
+    /// <param name="onPremPermission">
+    /// Whether the operator holds the on-premises permission, asked for each row whose mailbox lives on-premises, before
+    /// anything of that row is written. A run given none, and an answer that cannot be read, refuse those rows.
+    /// </param>
+    /// <param name="reauthorizeOnPrem">
+    /// The re-check a Send As row on a directory-synced mailbox that lives on-premises asks before its Exchange Online
+    /// side is written, as the single on-premises change asks it: both permissions. A run given none refuses those rows
+    /// before anything is written.
+    /// </param>
     public async Task<BulkOperationResult> ProcessMailboxPermissionsCsvAsync(Stream csvStream, bool isAdd, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser,
-        Func<Task<string?>>? reauthorize = null)
+        Func<Task<string?>>? reauthorize = null, Func<Task<bool>>? onPremPermission = null, Func<Task<string?>>? reauthorizeOnPrem = null)
     {
         var records = await BulkCsvRowLimit.ReadRowsAsync<MailboxPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
@@ -1301,34 +1310,74 @@ public class MailboxPermissionService : ExchangeServiceBase
                     }
                 }
 
-                // aud-a2d: this ROW's validated mailbox, never row.Target - the row is written to the
-                // mailbox its own check resolved.
-                // A Send As row on a directory-synced mailbox is written on both sides, as a single change is: this
-                // row's grantee is bound to its on-premises account before anything of the row is written.
-                var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
-                    ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
-                    : null;
-                var result = isAdd
-                    ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem)
-                    : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem);
-
                 var action = $"Bulk{(isAdd ? "Add" : "Remove")}_{permType}";
-                // Per row, because servicing is decided per row: a batch can mix serviced and
-                // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
-                // is written as null on success, so the record of who permitted it would vanish.
-                // The identity written rides beside it; `target` stays the row as typed.
-                // In its own guard, as the single change's is: the row's writes are done, so a record the writer drops or
-                // that throws leaves the row's result standing and is said in the row's entry.
-                var recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogMailboxPermission(
-                    currentUser, ipAddress, action, row.Target, row.User, permType,
-                    result.Success, ticketNumber, isAdd && fullAccess ? autoMap : null,
-                    errorDetail: result.Success ? null : result.Message,
-                    extra: WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result),
-                    filedAs: PermissionChangeFailure.FiledAs(result)), _logger, row.Target, BulkRowRecord); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
 
-                // The on-premises side of a Send As row on a synced mailbox has a row of its own.
-                recorded &= SelfGrantRefusalRecord.Recorded(() => LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_SendAs", row.Target, row.User,
-                    ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
+                // Where this row's mailbox lives decides which side it is written on, as it does for a single change:
+                // read per row, and a mailbox that lives on-premises needs the on-premises permission. A location or a
+                // permission that could not be read refuses the row with nothing written; the next row still runs.
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
+                if (route.Refusal is { } notRouted)
+                {
+                    audit.LogMailboxPermission(
+                        currentUser, ipAddress, action, row.Target, row.User, permType, false, ticketNumber,
+                        errorDetail: notRouted,
+                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!));
+                    errors.Add($"{row.Target}/{row.User}: {notRouted}");
+                    entries.Add(new BulkOperationEntry
+                    {
+                        Target = row.Target,
+                        User = row.User,
+                        Permission = permType,
+                        Status = "FAILED",
+                        Message = notRouted
+                    });
+                    continue;
+                }
+
+                PermissionResult result;
+                bool recorded;
+                if (route.OnPrem)
+                {
+                    // A mailbox that lives on-premises: the single on-premises change's own write, with what its Send As
+                    // on a directory-synced mailbox needs for the Exchange Online side bound here, before anything is written.
+                    var sendAsExchangeOnline = sendAs && reauthorizeOnPrem is not null && targetValidation.Mailbox?.Synced == true
+                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
+                        : null;
+                    result = isAdd
+                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap)
+                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline);
+                    recorded = RecordOnPremRow(audit, currentUser, ipAddress, isAdd, row, ticketNumber, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
+                }
+                else
+                {
+                    // aud-a2d: this ROW's validated mailbox, never row.Target - the row is written to the
+                    // mailbox its own check resolved.
+                    // A Send As row on a directory-synced mailbox is written on both sides, as a single change is: this
+                    // row's grantee is bound to its on-premises account before anything of the row is written.
+                    var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
+                        ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
+                        : null;
+                    result = isAdd
+                        ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem)
+                        : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem);
+
+                    // Per row, because servicing is decided per row: a batch can mix serviced and
+                    // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
+                    // is written as null on success, so the record of who permitted it would vanish.
+                    // The identity written rides beside it; `target` stays the row as typed.
+                    // In its own guard, as the single change's is: the row's writes are done, so a record the writer drops or
+                    // that throws leaves the row's result standing and is said in the row's entry.
+                    recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogMailboxPermission(
+                        currentUser, ipAddress, action, row.Target, row.User, permType,
+                        result.Success, ticketNumber, isAdd && fullAccess ? autoMap : null,
+                        errorDetail: result.Success ? null : result.Message,
+                        extra: WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result),
+                        filedAs: PermissionChangeFailure.FiledAs(result)), _logger, row.Target, BulkRowRecord); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
+
+                    // The on-premises side of a Send As row on a synced mailbox has a row of its own.
+                    recorded &= SelfGrantRefusalRecord.Recorded(() => LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_SendAs", row.Target, row.User,
+                        ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
+                }
                 var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
 
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
@@ -1396,6 +1445,48 @@ public class MailboxPermissionService : ExchangeServiceBase
             Errors = errors,
             Entries = entries
         };
+    }
+
+    /// <summary>
+    /// The records of a CSV row written on-premises, in the shape of the single on-premises change's: one row per right,
+    /// each with that right's own result, and for a Send As on a directory-synced mailbox one row per side. Each in its
+    /// own guard - the row's writes are done, so a record that is dropped or throws leaves the row's result standing.
+    /// False when any was not written.
+    /// </summary>
+    private bool RecordOnPremRow(AuditService audit, string currentUser, string ipAddress, bool isAdd, MailboxPermissionCsvRow row, string ticketNumber,
+        bool fullAccess, bool sendAs, bool autoMap, PermissionResult result, ValidatedMailbox? mailbox, string? servicedNote)
+    {
+        var verb = isAdd ? "Add" : "Remove";
+        var applied = result.AppliedRights ?? [];
+        var recorded = true;
+        Dictionary<string, object?>? Extra() => ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox);
+
+        if (fullAccess)
+        {
+            var took = result.Success || applied.Contains("FullAccess");
+            recorded &= SelfGrantRefusalRecord.Recorded(() => audit.LogMailboxPermission(
+                currentUser, ipAddress, $"Bulk{verb}_OnPrem_FullAccess", row.Target, row.User, "FullAccess", took, ticketNumber,
+                isAdd ? autoMap : null, errorDetail: took ? null : result.Message, extra: Extra(),
+                filedAs: PermissionChangeFailure.FiledAs(result, "FullAccess")), _logger, row.Target, BulkRowRecord);
+        }
+
+        if (sendAs && result.SendAsSides is not null)
+        {
+            recorded &= SelfGrantRefusalRecord.Recorded(() => LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{verb}_OnPrem_SendAs",
+                row.Target, row.User, ticketNumber, result, mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
+            recorded &= SelfGrantRefusalRecord.Recorded(() => LogExchangeOnlineSendAsSide(audit, currentUser, ipAddress, $"Bulk{verb}_SendAs",
+                row.Target, row.User, ticketNumber, result, mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
+        }
+        else if (sendAs)
+        {
+            var took = result.Success || applied.Contains("SendAs");
+            recorded &= SelfGrantRefusalRecord.Recorded(() => audit.LogMailboxPermission(
+                currentUser, ipAddress, $"Bulk{verb}_OnPrem_SendAs", row.Target, row.User, "SendAs", took, ticketNumber,
+                errorDetail: took ? null : result.Message, extra: Extra(),
+                filedAs: PermissionChangeFailure.FiledAs(result, "SendAs")), _logger, row.Target, BulkRowRecord);
+        }
+
+        return recorded;
     }
 
     /// <summary>

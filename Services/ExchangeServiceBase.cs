@@ -942,8 +942,85 @@ public abstract class ExchangeServiceBase
     /// wait for the server, its session's runspace, each connect attempt and the gap between its reads (kd-58 A3). A command
     /// already sent finishes first. A caller that passes none reads as before.
     /// </param>
-    public Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
+    public virtual Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
         mailbox is null ? Task.FromResult("Unknown") : GetMailboxLocationAsync(mailbox.Identity, cancellationToken);
+
+    /// <summary>What a change is refused with when neither side holds the mailbox. Nothing is written.</summary>
+    internal static string LocationUnknown(string target) =>
+        $"Could not determine mailbox location for {target}. No cloud mailbox, on-prem mailbox, or on-prem remote mailbox was found. Nothing was written.";
+
+    /// <summary>What an operator without the on-premises permission is refused with for a mailbox that lives on-premises.</summary>
+    internal static string OnPremEscalation(string target) =>
+        $"{target} is an on-premises mailbox. Please escalate this ticket to the Exchange team. Nothing was written.";
+
+    /// <summary>
+    /// What a CSV row for a mailbox that lives on-premises is refused with when whether the operator holds the
+    /// on-premises permission could not be read: never taken as held.
+    /// </summary>
+    internal static string OnPremPermissionUnreadable(string target) =>
+        $"{target} is an on-premises mailbox, and whether you may change on-premises mailboxes could not be checked. Nothing was written.";
+
+    /// <summary>The <c>refusedAt</c> of a CSV row refused at its location read, and of one refused at the on-premises permission.</summary>
+    internal const string LocationRefusalStep = "MailboxLocation";
+    internal const string OnPremPermissionRefusalStep = "OnPremPermission";
+
+    /// <summary>
+    /// Where one CSV row is written, or why it is not: <see cref="OnPrem"/> for a mailbox that lives on-premises, and a
+    /// <see cref="Refusal"/> - with the step that refused - when the row may not go on.
+    /// </summary>
+    protected internal readonly record struct CsvRowRoute(bool OnPrem, string? Refusal = null, string? RefusedAt = null);
+
+    /// <summary>
+    /// Routes one CSV row as a single change is routed: the validated mailbox's location is read by the same read, and
+    /// a mailbox that lives on-premises needs the on-premises permission, asked through
+    /// <paramref name="onPremPermission"/>. A location that cannot be read, a mailbox neither side holds, a permission
+    /// the run was given no means to ask and one whose answer could not be read each refuse the row: a row is never
+    /// taken for a cloud mailbox, nor a permission for held, on a read that failed. Never throws.
+    /// </summary>
+    protected async Task<CsvRowRoute> RouteCsvRowAsync(string target, ValidatedMailbox? mailbox, Func<Task<bool>>? onPremPermission)
+    {
+        string location;
+        try
+        {
+            location = await GetMailboxLocationAsync(mailbox);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The mailbox location of the CSV row for {Target} could not be read - the row is refused", target);
+            return new CsvRowRoute(false, LocationReadFailure(target, ex), LocationRefusalStep);
+        }
+
+        if (location == "Cloud")
+            return new CsvRowRoute(false);
+        if (location != "OnPrem")
+            return new CsvRowRoute(false, LocationUnknown(target), LocationRefusalStep);
+
+        if (onPremPermission is null)
+            return new CsvRowRoute(true, OnPremPermissionUnreadable(target), OnPremPermissionRefusalStep);
+        try
+        {
+            return await onPremPermission()
+                ? new CsvRowRoute(true)
+                : new CsvRowRoute(true, OnPremEscalation(target), OnPremPermissionRefusalStep);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises permission for the CSV row for {Target} could not be checked - the row is refused", target);
+            return new CsvRowRoute(true, OnPremPermissionUnreadable(target), OnPremPermissionRefusalStep);
+        }
+    }
+
+    /// <summary>
+    /// The <c>extra</c> of a CSV row refused before anything was sent: the step that refused and
+    /// <c>mutationAttempted</c> false, beside what <paramref name="extra"/> already carries.
+    /// </summary>
+    protected static Dictionary<string, object?> CsvRowRefusalExtra(Dictionary<string, object?>? extra, string step)
+    {
+        extra ??= new Dictionary<string, object?>();
+        foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(step))
+            extra[key] = value;
+        return extra;
+    }
 
     // kd-58 A2. The caller's cancel ends the read while it waits for a pool connection, or before Get-Mailbox is sent - never
     // during it (E3, E5) - and leaves as a cancellation. None, the default, reads as before.
