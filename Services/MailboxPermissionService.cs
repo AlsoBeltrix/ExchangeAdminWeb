@@ -716,7 +716,21 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string PeopleNotToldAlreadyInPlace = "the Exchange Online half was already in place, so nothing changed for them";
     internal const string PeopleNotToldExchangeOnlineOutcomeUnknown = "the Exchange Online outcome is not yet known";
     internal const string PeopleNotToldOnPremAlreadyInPlace = "the on-premises half was already in place, so nothing changed for them";
+    internal const string PeopleNotToldAlreadyAbsent = "the Exchange Online half was already absent, so nothing changed for them";
+    internal const string PeopleNotToldOnPremAlreadyAbsent = "the on-premises half was already absent, so nothing changed for them";
     internal const string PeopleNotToldNotificationsOff = "user notifications are switched off";
+
+    /// <summary>
+    /// Why the people are not mailed when the settled side changed nothing: it was already as the change wants it - in
+    /// place for a grant, absent for a removal - on the side that is not owed.
+    /// </summary>
+    internal static string PeopleNotToldNothingChanged(bool grant, bool exchangeOnlineOwed) => (grant, exchangeOnlineOwed) switch
+    {
+        (true, true) => PeopleNotToldOnPremAlreadyInPlace,
+        (true, false) => PeopleNotToldAlreadyInPlace,
+        (false, true) => PeopleNotToldOnPremAlreadyAbsent,
+        (false, false) => PeopleNotToldAlreadyAbsent,
+    };
 
     /// <summary>
     /// The mails owed for a Send As that one side of a synced mailbox has and the other does not (owner ruling
@@ -727,8 +741,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     /// <remarks>
     /// A second half whose outcome is unknown tells the administrators only: the people are told when it is known (the
-    /// rule for every unconfirmed change). A first half that was already in place changed nothing for the people, so they
-    /// are not mailed again; the administrators still are, because the other half is still owed. A first side that was
+    /// rule for every unconfirmed change). A first half that was already in place - already absent, for a removal -
+    /// changed nothing for the people, so they are not mailed again, and the follow-up says which it was; the administrators still are, because the other half is still owed. A first side that was
     /// not needed put nothing in place, so nothing is half-applied and the change's ordinary failure says it all.
     /// </remarks>
     internal static async Task NotifyHalfOwedAsync(EmailService email, PermissionResult result, string performedBy, string ipAddress,
@@ -744,7 +758,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
         var peopleNotTold = owed.State == SendAsSideState.Unknown ? (exchangeOnlineOwed ? PeopleNotToldExchangeOnlineOutcomeUnknown : PeopleNotToldOutcomeUnknown)
-            : result.HalfAppliedRights.Count == 0 ? (exchangeOnlineOwed ? PeopleNotToldOnPremAlreadyInPlace : PeopleNotToldAlreadyInPlace)
+            : result.HalfAppliedRights.Count == 0 ? PeopleNotToldNothingChanged(grant, exchangeOnlineOwed)
             : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
             : null;
 
@@ -867,8 +881,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>The Exchange Online side as its right came out: confirmed or unchanged with what it still has to say, else unknown or failed with why.</summary>
+    /// <remarks>Exchange Online says "nothing to change" in answer to the write, so a side unchanged here was sent its command.</remarks>
     private static SendAsSide ExchangeOnlineSide(RightOutcome cloud, string? note) => cloud.Succeeded
-        ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed) { Note = note }
+        ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed) { Note = note, AnsweredByTheWrite = cloud.Unchanged }
         : new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unconfirmed ? SendAsSideState.Unknown : SendAsSideState.Failed, cloud.Error);
 
     /// <summary>The on-premises side of a grantee with no on-premises account: no entry there could name them.</summary>
@@ -1027,12 +1042,20 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         // Read first, as the removal does: an entry of the grantee's own that is already in place is nothing to grant,
         // and is said as that - a run after a half-applied change did not grant it again. A read that cannot be made
-        // here settles nothing: the write is sent all the same, and its own read-back decides.
+        // here settles nothing: the write is sent all the same, and its own read-back decides - unless the read failed
+        // because the session itself is gone. A write sent on a dead session reaches nothing and would be read as one
+        // whose outcome is unknown, so it is not sent: nothing was written, and the side says so.
+        var read = new ConnectionErrorTracker();
         try
         {
-            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
+            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid, read);
             if (before.Allows && !before.Denies)
                 return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged);
+        }
+        catch (Exception ex) when (SessionFailed(ex, read))
+        {
+            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted,
+                $"the on-premises session failed while the account's Send As entries were read, so the grant was not sent: {Reason(ex)}");
         }
         catch (Exception)
         {
@@ -1094,6 +1117,33 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
     }
 
+    /// <summary>
+    /// Whether a read's failure is its session's - a dead or broken connection, or a remoting transport failure, as
+    /// <see cref="ExchangeServiceBase.OutcomeUnknown"/> reads one for a write - and not on-premises Exchange's own answer.
+    /// </summary>
+    /// <remarks>
+    /// A read stops on its first error, so the session's failure arrives as the error record the stop carries, not on
+    /// the error stream a write's is read from: each exception in the chain is looked at, and the record it carries.
+    /// </remarks>
+    private static bool SessionFailed(Exception ex, ConnectionErrorTracker read)
+    {
+        if (read.HasConnectionError)
+            return true;
+
+        for (var (at, depth) = ((Exception?)ex, 0); at is not null && depth < 16; at = at.InnerException, depth++)
+        {
+            if (IsConnectionError(at) || IsTransportFailure(at))
+                return true;
+            if (at is IContainsErrorRecord { ErrorRecord.Exception: { } carried } && !ReferenceEquals(carried, at)
+                && (IsConnectionError(carried) || IsTransportFailure(carried)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Sends one on-premises Send As write. Null when on-premises Exchange accepted it; otherwise what became of it.</summary>
     private static SendAsSide? SendOnPremSendAs(PowerShell ps, object? session, string script, string mailboxObjectGuid, string granteeObjectGuid)
     {
@@ -1132,12 +1182,14 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// What the on-premises account's entries for the grantee show of Send As: one read, its rows judged here because the
     /// endpoint runs no filter script.
     /// </summary>
-    private static SendAsReading ReadOnPremSendAs(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid)
+    /// <param name="read">What the read's invoke classified of its own failure, for a caller that asks whether the session failed.</param>
+    private static SendAsReading ReadOnPremSendAs(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid,
+        ConnectionErrorTracker? read = null)
     {
         AddOnPremSendAsCommand(ps, session, OnPremSendAsReadScript, mailboxObjectGuid, granteeObjectGuid, read: true);
         try
         {
-            return OnPremReading(Invoke(ps, new ConnectionErrorTracker()));
+            return OnPremReading(Invoke(ps, read ?? new ConnectionErrorTracker()));
         }
         catch
         {
@@ -1148,11 +1200,29 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// The reading of <c>Get-ADPermission</c>'s rows: those that name Send As, each an allow of the account's own, an
-    /// inherited allow, or a Deny.
+    /// The reading of <c>Get-ADPermission</c>'s rows: those that name Send As and apply to the account itself, each an
+    /// allow of the account's own, an inherited allow, or a Deny.
     /// </summary>
+    /// <remarks>
+    /// An entry that applies only to the objects below the account (<see cref="AppliesToTheAccount"/>) neither lets the
+    /// grantee send as the mailbox nor denies it, so it is not counted - by the read before a write and by the read-back
+    /// alike, which are this one reading.
+    /// </remarks>
     internal static SendAsReading OnPremReading(IEnumerable<PSObject> rows) =>
-        SendAsReading.Of(rows, row => IsTrue(row.Properties["Deny"]?.Value), NamesSendAs);
+        SendAsReading.Of(rows, row => IsTrue(row.Properties["Deny"]?.Value), row => NamesSendAs(row) && AppliesToTheAccount(row));
+
+    /// <summary>
+    /// Whether one row of <c>Get-ADPermission</c> applies to the account it is on, by the row's own
+    /// <c>InheritanceType</c>: <c>Descendents</c> and <c>Children</c> name the objects below it only. Every other
+    /// value - <c>None</c>, <c>All</c>, <c>SelfAndChildren</c> - and a row that does not say, applies to the account.
+    /// </summary>
+    private static bool AppliesToTheAccount(PSObject row)
+    {
+        var applies = Unwrap(row.Properties["InheritanceType"]?.Value)?.ToString()?.Trim();
+        return !string.Equals(applies, "Descendents", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(applies, "Descendants", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(applies, "Children", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Whether one row of <c>Get-ADPermission</c> names Send As, read whether Exchange writes it "Send As" or "Send-As".</summary>
     private static bool NamesSendAs(PSObject row)
@@ -1276,24 +1346,31 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         foreach (var row in records)
         {
+            // Every record of a row is written in a guard of its own: a writer that throws ends neither the row nor the
+            // run, and the row's entry says its audit row was not written.
+            string Unrecorded(Func<JsonlWriteOutcome> write) => SelfGrantRefusalRecord.NotRecordedSuffix(write, _logger, row.Target, BulkRowRecord);
+
+            // Where the row is, as the single change names it, so a throw is read as the single change reads one: before
+            // the write nothing was written; once the write was sent its outcome is unknown.
+            var step = PermissionChangeFailure.BeforeTheWrite;
             try
             {
                 // aud-a59. A row that names no target is an invalid row too, refused first: it went on to the protected-target
                 // check with '' and was recorded under that check's action.
                 if (string.IsNullOrWhiteSpace(row.Target))
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_NoTarget",
                         row.Target, row.User, "Mailbox", false, ticketNumber,
-                        errorDetail: BulkRowNamesNoTarget);
-                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoTarget}");
+                        errorDetail: BulkRowNamesNoTarget));
+                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoTarget}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Mailbox",
                         Status = "FAILED",
-                        Message = "No target specified"
+                        Message = "No target specified" + unrecorded
                     });
                     continue;
                 }
@@ -1303,18 +1380,18 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // write. It is recorded as what it is, and the next row is processed.
                 if (string.IsNullOrWhiteSpace(row.User))
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_NoUser",
                         row.Target, row.User, "Mailbox", false, ticketNumber,
-                        errorDetail: BulkRowNamesNoUser);
-                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoUser}");
+                        errorDetail: BulkRowNamesNoUser));
+                    errors.Add($"{row.Target}/{row.User}: {BulkRowNamesNoUser}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Mailbox",
                         Status = "FAILED",
-                        Message = "No user specified"
+                        Message = "No user specified" + unrecorded
                     });
                     continue;
                 }
@@ -1325,18 +1402,18 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 if (!fullAccess && !sendAs)
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_NoPermissions",
                         row.Target, row.User, "None", false, ticketNumber,
-                        errorDetail: "No permissions specified (FullAccess and SendAs are both false)");
-                    errors.Add($"{row.Target}/{row.User}: No permissions specified (FullAccess and SendAs are both false)");
+                        errorDetail: "No permissions specified (FullAccess and SendAs are both false)"));
+                    errors.Add($"{row.Target}/{row.User}: No permissions specified (FullAccess and SendAs are both false){unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "None",
                         Status = "FAILED",
-                        Message = "No permissions specified"
+                        Message = "No permissions specified" + unrecorded
                     });
                     continue;
                 }
@@ -1355,18 +1432,18 @@ public class MailboxPermissionService : ExchangeServiceBase
                 var validationError = targetValidation.Error;
                 if (validationError is not null)
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_ExcludedTarget",
                         row.Target, row.User, permType, false, ticketNumber,
-                        errorDetail: validationError);
-                    errors.Add($"{row.Target}/{row.User}: {validationError}");
+                        errorDetail: validationError));
+                    errors.Add($"{row.Target}/{row.User}: {validationError}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Mailbox",
                         Status = "FAILED",
-                        Message = validationError
+                        Message = validationError + unrecorded
                     });
                     continue;
                 }
@@ -1378,19 +1455,19 @@ public class MailboxPermissionService : ExchangeServiceBase
                     if (selfGrantError is not null)
                     {
                         // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
-                        audit.LogMailboxPermission(
+                        var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                             currentUser, ipAddress, $"BulkAdd{permType}_SelfGrantAttempt",
                             row.Target, row.User, permType, false, ticketNumber, autoMap,
-                            errorDetail: selfGrantError);
+                            errorDetail: selfGrantError));
 
-                        errors.Add($"{row.Target}/{row.User}: {selfGrantError}");
+                        errors.Add($"{row.Target}/{row.User}: {selfGrantError}{unrecorded}");
                         entries.Add(new BulkOperationEntry
                         {
                             Target = row.Target,
                             User = row.User,
                             Permission = "Mailbox",
                             Status = "FAILED",
-                            Message = selfGrantError
+                            Message = selfGrantError + unrecorded
                         });
                         continue;
                     }
@@ -1404,18 +1481,18 @@ public class MailboxPermissionService : ExchangeServiceBase
                 var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
                 if (route.Refusal is { } notRouted)
                 {
-                    audit.LogMailboxPermission(
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, action, row.Target, row.User, permType, false, ticketNumber,
                         errorDetail: notRouted,
-                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!));
-                    errors.Add($"{row.Target}/{row.User}: {notRouted}");
+                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!)));
+                    errors.Add($"{row.Target}/{row.User}: {notRouted}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = notRouted
+                        Message = notRouted + unrecorded
                     });
                     continue;
                 }
@@ -1429,9 +1506,11 @@ public class MailboxPermissionService : ExchangeServiceBase
                     var sendAsExchangeOnline = sendAs && reauthorizeOnPrem is not null && targetValidation.Mailbox?.Synced == true
                         ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
+                    step = PermissionChangeFailure.TheWrite;
                     result = isAdd
                         ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap)
                         : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline);
+                    step = PermissionChangeFailure.AfterTheWrite;
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
                 }
@@ -1444,9 +1523,11 @@ public class MailboxPermissionService : ExchangeServiceBase
                     var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
                         ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
                         : null;
+                    step = PermissionChangeFailure.TheWrite;
                     result = isAdd
                         ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem)
                         : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem);
+                    step = PermissionChangeFailure.AfterTheWrite;
 
                     // Per row, because servicing is decided per row: a batch can mix serviced and
                     // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -1485,7 +1566,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "SUCCESS",
-                        Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded
+                        Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded,
+                        AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                     });
                 }
                 else
@@ -1508,18 +1590,20 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
             catch (Exception ex)
             {
-                audit.LogMailboxPermission(
+                var (said, filedAs, sent) = PermissionChangeFailure.BulkRowThrow(step, ex);
+                var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                     currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_Error",
                     row.Target, row.User, "Mailbox", false, ticketNumber,
-                    errorDetail: ex.Message);
-                errors.Add($"{row.Target}/{row.User}: {ex.Message}");
+                    errorDetail: said, filedAs: filedAs));
+                errors.Add($"{row.Target}/{row.User}: {said}{unrecorded}");
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,
                     User = row.User,
                     Permission = "Mailbox",
                     Status = "ERROR",
-                    Message = ex.Message
+                    Message = said + unrecorded,
+                    Unconfirmed = sent,
                 });
             }
         }
@@ -1773,6 +1857,17 @@ public class MailboxPermissionService : ExchangeServiceBase
         return OverBothSides(grant, targetMailbox, user, outcomes, [onPremSide, cloudSide], onPrem: true);
     }
 
+    /// <summary>
+    /// The refusal for Full Access, in a change bound on both sides, for a grantee with no on-premises account. Full
+    /// Access lives in the mailbox, on-premises, where only an on-premises account can hold it - and none was bound, so
+    /// the command would name the grantee as typed and on-premises Exchange would decide who that is. Nothing is
+    /// written on either side, Send As included.
+    /// </summary>
+    internal static string FullAccessNeedsAnOnPremAccount(string target, string user) =>
+        $"Refused: '{target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+        + $"'{user}' has none (Exchange Online reports it as not directory-synced). Nothing was written. "
+        + "Send As can be changed on its own for such a grantee: it is written in Exchange Online only.";
+
     /// <summary>The right when the side written first is not settled: failed, or unknown, with that side's reason, and the other side never written.</summary>
     private static RightOutcome FirstSideOutcome(SendAsSide first, SendAsSide second)
     {
@@ -1842,6 +1937,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // A synced mailbox: the Exchange Online half's two recipients are read back first, before the mark as well.
         var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        if (fullAccess && both is { OnPrem.GranteeAccount: null })
+            return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
         if (both is { Cloud: { } checkedFirst }
             && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
@@ -1860,9 +1957,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        // On a synced mailbox every on-premises command names the grantee by the account bound for the change, so one
-        // change is never for two; a mailbox that is not synced names the grantee as typed, as before.
-        var grantee = both?.OnPrem.GranteeAccount ?? user;
+        // A change bound on both sides names the grantee, in every on-premises command, by the account bound for it, so
+        // one change is never for two - and one whose grantee has no such account was refused above, never written for
+        // the name typed. A change that binds no grantee - a mailbox that is not synced, or no Send As in it - names
+        // the grantee as typed, as before.
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : user;
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
@@ -1947,6 +2046,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // As the grant: a synced mailbox's Exchange Online recipients are read back before anything is written.
         var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        if (fullAccess && both is { OnPrem.GranteeAccount: null })
+            return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
         if (both is { Cloud: { } checkedFirst }
             && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
@@ -1963,7 +2064,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        var grantee = both?.OnPrem.GranteeAccount ?? user; // as the grant: the account bound for the change on a synced mailbox
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : user; // as the grant: the account bound for the change, never the name typed beside one
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;

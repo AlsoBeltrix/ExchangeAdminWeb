@@ -139,6 +139,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable SendAsInherited { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Keys of <see cref="SendAsEntries"/>' form, on-premises: the account's read also answers an allowing entry of the
+    /// grantee's own that applies to the objects below the account only (<c>InheritanceType</c> <c>Descendents</c>). No
+    /// write changes it.
+    /// </summary>
+    public Hashtable OnPremSendAsBelowOnly { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Command name to anything: that permission write records its call and answers without error, and changes nothing a
     /// read-back can see - a write Exchange accepted that did not take.
     /// </summary>
@@ -767,9 +774,45 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// <summary>The user principal name the stand-in Graph gives with an answer by object id. An object not listed has none.</summary>
     public Hashtable GraphUpns { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// When set, the stand-in Graph cannot be searched by on-premises SID, and says this as why. Otherwise a search
+    /// answers in full from <see cref="GraphSids"/> and <see cref="GraphGroupSids"/>: every object listed under the SID.
+    /// </summary>
+    public string? GraphSidSearchUnanswered { get; set; }
+
+    /// <summary>The SIDs the stand-in Graph was searched by, in order.</summary>
+    public List<string> GraphSidSearches { get; } = [];
+
+    /// <summary>What each search was made among, in order: false users, true groups, null both.</summary>
+    public List<bool?> GraphSidSearchKinds { get; } = [];
+
     private sealed class StandInSidSource(ExchangeWriteHarness harness) : IOnPremisesSidSource
     {
         public string Name => "Graph";
+
+        public Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid, bool? group = null)
+        {
+            lock (harness.GraphSidSearches)
+                harness.GraphSidSearches.Add(sid);
+            lock (harness.GraphSidSearchKinds)
+                harness.GraphSidSearchKinds.Add(group);
+            if (harness.GraphSidSearchUnanswered is { } why)
+                return Task.FromResult(DirectoryObjectsBySidAnswer.NotAnswered(why));
+
+            var found = new List<DirectoryObjectBySid>();
+            foreach (var (table, groups) in new[] { (harness.GraphSids, false), (harness.GraphGroupSids, true) }.Where(kind => group is null || kind.Item2 == group))
+            {
+                lock (table.SyncRoot)
+                {
+                    foreach (DictionaryEntry entry in table)
+                    {
+                        if (entry.Value is string held && string.Equals(held, sid, StringComparison.OrdinalIgnoreCase))
+                            found.Add(new DirectoryObjectBySid((string)entry.Key, groups));
+                    }
+                }
+            }
+            return Task.FromResult(new DirectoryObjectsBySidAnswer(true, found));
+        }
 
         public async Task<OnPremisesSidAnswer> ReadByUserPrincipalNameAsync(string userPrincipalName)
         {
@@ -1002,6 +1045,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("SendAsDenies", SendAsDenies);
         rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
         rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
+        rs.SessionStateProxy.SetVariable("SendAsBelowOnly", OnPremSendAsBelowOnly);
         rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
         rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
@@ -1385,6 +1429,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 }
                 if ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }
+                }
+                if ($global:SendAsBelowOnly["AD|$Identity|$User"]) {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As'); InheritanceType = 'Descendents' }
                 }
             }
         }

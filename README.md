@@ -210,15 +210,25 @@ What a run does, row by row:
 - **Results**: a refused or failed row never stops the run, and a run with one is never reported clean. The summary
   counts it, the row's entry and the downloaded report carry its reason, and a Send As row confirmed on one side only
   is a failed row naming the side written and the side missing, with the same follow-up emails as a single change.
-  A row that was written and whose audit record could not be written stays the row it was - a success stays a
-  success - and its entry ends "The audit row could not be written."; the run goes on.
-- **Administrator email**: one per run. With no failed row it reports success. Otherwise it reports the run as
-  failed and lists each failed row: its number in the file, target, user, right and reason, and for a Send As on a
+  A row whose audit record could not be written stays the row it was - a success stays a success, a refusal a
+  refusal - and its entry ends "The audit row could not be written."; the run goes on. A row that fails with an
+  error before its change was sent is a failed row with nothing written. One that fails with an error once its
+  change was sent is not a plain failure: its outcome is unknown, so its entry says "Whether the change was made
+  could not be confirmed ...", its record (`Bulk..._Error`) is filed Undetermined, and the administrator email marks
+  it UNCONFIRMED.
+- **Administrator email**: one per run. A file refused for its size (more than 200 rows) is reported as failed, and
+  the email says it was refused for its size and that nothing was written. With no failed row it reports success;
+  a row that succeeded and whose audit row could not be written is still named there, apart from failed rows
+  ("NOT RECORDED"), because the audit log does not show it. Otherwise it reports the run as
+  failed and lists each failed row: its data row number, target, user, right and reason, and for a Send As on a
   synced mailbox what became of each side (for example "Exchange Online: granted and confirmed; on-premises:
   FAILED"). A row whose outcome is unknown - its change was sent and the answer never came back - is listed first
   and marked UNCONFIRMED, and the email's action then ends `_UNCONFIRMED`, as a single change's does. To keep it
   one email for a file of any size, at most 25 failed rows are listed and a reason is cut at 600 characters; the
   rest are counted, and the email points to the page's Download Full Report and the audit log, which have every row.
+  "data row N" is the row's place among the rows of data - the header line is not counted, and a blank line is
+  skipped and not counted - which is also its place in the downloaded report. It is not the line number in the
+  file; the email says so.
 - **Records**: a refused row is the row's own action (`BulkAdd_<rights>`, `BulkSetCalendar`, ...), Failed, with
   `refusedAt` (`MailboxLocation` or `OnPremPermission`; `MailboxIdentity` for a row whose check validated no mailbox
   to write to) and `mutationAttempted: false`. An on-premises Mailbox
@@ -252,7 +262,11 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
   the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
-  read fails, the grant is written and read back as usual.
+  read fails, the grant is written and read back as usual - unless it failed because the on-premises session
+  itself is gone: then the grant is not sent, and that side is "NOT attempted", nothing written, rather than a write
+  whose outcome is unknown. On-premises, both reads count only entries that apply
+  to the account itself: one that applies only to the objects below it (`InheritanceType` `Descendents` or
+  `Children`) lets nobody send as the mailbox, so it is neither "already in place" nor a confirmation.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
   in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
@@ -293,8 +307,8 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
   not work until IT completes it (for a removal: that an on-premises entry may still allow it until IT completes the
   removal). A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
-  Exchange Online half was already in place, only the administrators' follow-up goes. Nothing is sent when the
-  Exchange Online half is not confirmed.
+  Exchange Online half was already in place (already absent, for a removal), only the administrators' follow-up
+  goes, and it says which of those it was. Nothing is sent when the Exchange Online half is not confirmed.
 
 **A mailbox that lives on-premises** (by an operator in the `MailboxPermissionsOnPrem` group: a single change after
 the confirmation, or a CSV row):
@@ -320,35 +334,48 @@ the confirmation, or a CSV row):
 - **Grantee with no on-premises account**: no on-premises entry can name them, so only Exchange Online is written.
   With Send As alone no on-premises session is opened, the result carries no "(on-premises)" tag, and a cancel is
   honoured up to that Exchange Online write. If the write fails, the message says so and that nothing was written
-  on-premises; it does not say the right was granted there.
+  on-premises; it does not say the right was granted there. Full Access in the same change is refused, with nothing
+  written on either side: it lives in the on-premises mailbox, where only an on-premises account can hold it, and
+  the name typed is never handed to on-premises Exchange to resolve in place of a bound account. Change Send As on
+  its own for such a grantee.
 - **Grantee Exchange Online does not hold** (an on-premises account or group kept out of directory sync): no Exchange
   Online entry can name them and they can only send from on-premises, so only on-premises is written and read back,
   the Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not
-  written. This takes Exchange Online's own "no such recipient" answer about the name asked, never a failed read or
-  an error about something else. The name typed must match exactly one object in the forest that a right can name -
+  written. This is never concluded from a failed read, an error about something else, or names alone. The name typed must match exactly one object in the forest that a right can name -
   a user or a group, in any domain - read at the forest's global catalog, which is found from the server's own
   forest. The name may be a user principal name, a mail or other SMTP address of the object, its alias, its
   sAMAccountName, its name (common name), its distinguished name, or `DOMAIN\name`, where the domain half (NetBIOS or
   DNS name) is looked up among the forest's own domains and only an account of that domain is taken. Not accepted:
   a display name, an object GUID, a canonical name (`domain/OU/name`) or a legacy Exchange DN - type one of the
   forms above instead. More than one such object refuses the change as ambiguous; a read that fails refuses it as
-  "could not be read". Exchange Online must also answer "no such
-  recipient" for that object's user principal name, mail address and sAMAccountName. A recipient found under one of
-  those names is used as the grantee only when it is synced from that same object (by the on-premises SID Microsoft
-  Graph reports); otherwise the change is refused.
+  "could not be read". Exchange Online is then asked for that object's user principal name, mail address and
+  sAMAccountName, and - because it may hold the object under other names - for the object itself: Microsoft Graph is
+  asked which directory object is synced from the object's own SID (`GET /users` for a user account, `GET /groups`
+  for a group - which needs `Group.Read.All`, as binding a group does - filtered on
+  `onPremisesSecurityIdentifier`, with the Graph Directory Read Credential), and Exchange Online for the recipient
+  of that directory object, by its object id. The Exchange Online side is "not needed" only when Graph answers in
+  full that it holds no such object, or Exchange Online answers that the object has no recipient. If either cannot
+  be asked, or Graph holds more than one such object, the change is refused as "could not be determined", with
+  nothing written. A recipient found by a name or by the object is used as the grantee only when it is synced from
+  that same object (by the on-premises SID Microsoft Graph reports); otherwise the change is refused.
 - **Permission**: the `MailboxPermissionsOnPrem` gate and the protection check run where they did; both permissions
   are re-checked before the Exchange Online side. No separate permission is needed for it.
 - **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and
   `AddSendAs` / `RemoveSendAs` for the Exchange Online side, each with `sendAsSide`, `sendAsSideState` and its own
   result; the Exchange Online row's `writtenIdentity` and `writtenRecipient` are the recipient its write named (the
   mail user that stands for the mailbox), not the mailbox's own GUID, which is on the on-premises row; it also
-  carries `writtenGrantee`. The
+  carries `writtenGrantee`. A side that sent nothing carries `mutationAttempted: false` and names no object written;
+  an Exchange Online write that Exchange answered as changing nothing was sent, so its row names what it was sent
+  to and carries no `mutationAttempted: false`. The
   administrator email states both sides. With on-premises confirmed and Exchange Online not, the administrators get
   the separate follow-up and the grantee and the owner are emailed that the right works from on-premises mailboxes
   now and not yet from cloud ones; the same exceptions apply as above.
 - **Not proven by tests**: that Exchange Online accepts `Add-RecipientPermission` on the mail user of an on-premises
   mailbox, and that a sender in the cloud is then let through. If Exchange Online refuses, the change is reported as
-  failed with Exchange's own words.
+  failed with Exchange's own words. Nor that Microsoft Graph accepts the filter on `onPremisesSecurityIdentifier`
+  for users and groups without an advanced query, or that Exchange Online's `Get-Recipient -Filter` accepts
+  `ExternalDirectoryObjectId`: if either refuses, a grantee no name finds in Exchange Online is refused as "could
+  not be determined", and nothing is written.
 
 Full Access lives in the mailbox and is written only on the side the mailbox lives on. The AutoMapping box is passed
 to the grant on either side: on-premises `Add-MailboxPermission` takes the same `-AutoMapping` parameter.
@@ -981,6 +1008,11 @@ sign-in logs, and the answer says how far it can be trusted.
   - A grant to a group the operator is in is refused too - it would grant them - and the refusal and its audit row name
     the group and how they are in it: directly, through the nested groups between (innermost first), or through their
     primary group. When the membership is confirmed but the groups between cannot be read, the refusal says so
+  - A grantee typed `DOMAIN\name` is the account of that domain only, the same object a write is bound to: an
+    account of the operator's name in another domain of the forest is not the operator. The domain half (NetBIOS or
+    DNS name) is read against the forest's own domains; the operator's own account under either name of their
+    domain is still refused, a domain the forest does not hold names nobody, and a domain that cannot be read
+    refuses the grant as incomplete
   - **Needs the Directory Read Credential** (Admin Settings, Protected principals) - the credential the
     protected-principal check reads with. While the check is on (Prevent Self-Grant, the default), every grant needs
     it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever
@@ -1877,6 +1909,15 @@ Configure email notifications, group-based access control, self-grant prevention
   application log has a Warning with the cmdlet and the GUID. Nothing was changed by that step. A Conference Rooms read
   whose Get-Place returns nothing for the GUID logs a Warning too (its city, building and capacity read blank)
 - Report it with the cmdlet named: it is sweep item 13's check, not a problem with the mailbox
+
+### "... matches N recipients in Exchange Online"
+- Exchange Online answered a name with more than one recipient. The app never takes the first: the mailbox, grantee
+  or operator named that way is refused, and the message names the identity. Type an identity that names exactly one
+  recipient (a primary SMTP address does)
+- "Protected-user list is unavailable: the protected-user entry '...' matches N recipients ..." is the same answer
+  for an entry of the Mailbox Permissions protected-user list (`ExcludedUsers`). The whole list stays unavailable,
+  and every Mailbox Permissions, Calendar Permissions and Out of Office target is refused, until that entry is
+  corrected or removed; the application log has an Error naming the entry. A failed load is retried after a minute
 
 ### "... not converted - run db convert-identifiers"
 - A protected user, group or OU (Admin Settings, Protected principals) is stored by name only, and this build never matches

@@ -80,6 +80,12 @@ public static class BulkCsvRowLimit
     {
         TotalRows = rowCount,
         FailedCount = rowCount,
-        Errors = [RejectionMessage]
+        Errors = [RejectionMessage],
+        Refused = RefusedForItsSize,
     };
+
+    /// <summary>What the administrator mail of an oversized file says: why it was refused, and that nothing was written.</summary>
+    public static readonly string RefusedForItsSize =
+        $"The file was refused for its size: it has more than {MaxRows} rows, the limit for one file. No row was processed and nothing was written. "
+        + "Split it into smaller files and run each.";
 }

@@ -63,9 +63,15 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     /// <summary>Whether this side is as the change wants it: confirmed, nothing to change, or not needed.</summary>
     public bool Settled => State is SendAsSideState.Confirmed or SendAsSideState.Unchanged or SendAsSideState.NotNeeded;
 
+    /// <summary>
+    /// True for a side found <see cref="SendAsSideState.Unchanged"/> by the write itself: the command was sent, and the
+    /// side answered that there was nothing to change. False for one a read found so, before anything was sent.
+    /// </summary>
+    public bool AnsweredByTheWrite { get; init; }
+
     /// <summary>Whether a write was sent to this side. False for a side that was never asked to change anything.</summary>
-    public bool Attempted => State is SendAsSideState.Confirmed or SendAsSideState.Failed or SendAsSideState.NotConfirmed
-        or SendAsSideState.Unknown;
+    public bool Attempted => AnsweredByTheWrite || State is SendAsSideState.Confirmed or SendAsSideState.Failed
+        or SendAsSideState.NotConfirmed or SendAsSideState.Unknown;
 
     /// <summary>This side in a few words, for a banner, a mail and a record: "Exchange Online: granted and confirmed".</summary>
     public string Describe(bool grant)

@@ -328,24 +328,28 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         foreach (var row in records)
         {
+            // As the Mailbox Permissions loop: every record of a row in a guard of its own, and the row's step named so a
+            // throw before the write is told from one after it was sent.
+            string Unrecorded(Func<JsonlWriteOutcome> write) => SelfGrantRefusalRecord.NotRecordedSuffix(write, _logger, row.Target, MailboxPermissionService.BulkRowRecord);
+            var step = PermissionChangeFailure.BeforeTheWrite;
             try
             {
                 // aud-a59. A row that names no target is an invalid row too, refused first - the Mailbox Permissions loop's
                 // rule and detail.
                 if (string.IsNullOrWhiteSpace(row.Target))
                 {
-                    audit.LogCalendarPermission(
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                         currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_NoTarget",
                         row.Target, row.User, null, false, ticketNumber,
-                        errorDetail: MailboxPermissionService.BulkRowNamesNoTarget);
-                    errors.Add($"{row.Target}/{row.User}: {MailboxPermissionService.BulkRowNamesNoTarget}");
+                        errorDetail: MailboxPermissionService.BulkRowNamesNoTarget));
+                    errors.Add($"{row.Target}/{row.User}: {MailboxPermissionService.BulkRowNamesNoTarget}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Calendar",
                         Status = "FAILED",
-                        Message = "No target specified"
+                        Message = "No target specified" + unrecorded
                     });
                     continue;
                 }
@@ -354,18 +358,18 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // Mailbox Permissions loop's rule and detail.
                 if (string.IsNullOrWhiteSpace(row.User))
                 {
-                    audit.LogCalendarPermission(
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                         currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_NoUser",
                         row.Target, row.User, null, false, ticketNumber,
-                        errorDetail: MailboxPermissionService.BulkRowNamesNoUser);
-                    errors.Add($"{row.Target}/{row.User}: {MailboxPermissionService.BulkRowNamesNoUser}");
+                        errorDetail: MailboxPermissionService.BulkRowNamesNoUser));
+                    errors.Add($"{row.Target}/{row.User}: {MailboxPermissionService.BulkRowNamesNoUser}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Calendar",
                         Status = "FAILED",
-                        Message = "No user specified"
+                        Message = "No user specified" + unrecorded
                     });
                     continue;
                 }
@@ -379,18 +383,18 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var validationError = targetValidation.Error;
                 if (validationError is not null)
                 {
-                    audit.LogCalendarPermission(
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                         currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_ExcludedTarget",
                         row.Target, row.User, null, false, ticketNumber,
-                        errorDetail: validationError);
-                    errors.Add($"{row.Target}/{row.User}: {validationError}");
+                        errorDetail: validationError));
+                    errors.Add($"{row.Target}/{row.User}: {validationError}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Calendar",
                         Status = "FAILED",
-                        Message = validationError
+                        Message = validationError + unrecorded
                     });
                     continue;
                 }
@@ -402,19 +406,19 @@ public class CalendarPermissionService : ExchangeServiceBase
                     if (selfGrantError is not null)
                     {
                         // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
-                        audit.LogCalendarPermission(
+                        var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                             currentUser, ipAddress, "BulkSetCalendar_SelfGrantAttempt",
                             row.Target, row.User, row.AccessRight, false, ticketNumber,
-                            errorDetail: selfGrantError);
+                            errorDetail: selfGrantError));
 
-                        errors.Add($"{row.Target}/{row.User}: {selfGrantError}");
+                        errors.Add($"{row.Target}/{row.User}: {selfGrantError}{unrecorded}");
                         entries.Add(new BulkOperationEntry
                         {
                             Target = row.Target,
                             User = row.User,
                             Permission = "Calendar",
                             Status = "FAILED",
-                            Message = selfGrantError
+                            Message = selfGrantError + unrecorded
                         });
                         continue;
                     }
@@ -428,18 +432,18 @@ public class CalendarPermissionService : ExchangeServiceBase
                 if (isSet && !TryParseLevel(row.AccessRight, out access))
                 {
                     var notALevel = NotACalendarLevel(row.AccessRight);
-                    audit.LogCalendarPermission(
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                         currentUser, ipAddress, "BulkSetCalendar_InvalidAccessRight",
                         row.Target, row.User, row.AccessRight, false, ticketNumber,
-                        errorDetail: notALevel);
-                    errors.Add($"{row.Target}/{row.User}: {notALevel}");
+                        errorDetail: notALevel));
+                    errors.Add($"{row.Target}/{row.User}: {notALevel}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = "Calendar",
                         Status = "FAILED",
-                        Message = notALevel
+                        Message = notALevel + unrecorded
                     });
                     continue;
                 }
@@ -454,19 +458,19 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
                 if (route.Refusal is { } notRouted)
                 {
-                    audit.LogCalendarPermission(
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                         currentUser, ipAddress, action, row.Target, row.User,
                         isSet ? level : null, false, ticketNumber,
                         extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!),
-                        errorDetail: notRouted);
-                    errors.Add($"{row.Target}/{row.User}: {notRouted}");
+                        errorDetail: notRouted));
+                    errors.Add($"{row.Target}/{row.User}: {notRouted}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = notRouted
+                        Message = notRouted + unrecorded
                     });
                     continue;
                 }
@@ -474,6 +478,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // aud-a2d: this ROW's validated mailbox, never row.Target. A mailbox that lives on-premises is written by
                 // the single on-premises change's own write, and recorded as an on-premises row.
                 PermissionResult result;
+                step = PermissionChangeFailure.TheWrite;
                 if (route.OnPrem)
                 {
                     action += "_OnPrem";
@@ -487,6 +492,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                         ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, access)
                         : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User);
                 }
+                step = PermissionChangeFailure.AfterTheWrite;
 
                 // Per row, because servicing is decided per row: a batch can mix serviced and
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -531,7 +537,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                         Status = "SUCCESS",
                         Message = (changedNothing
                             ? $"No change: {row.User} already had {level} on the calendar of {row.Target} (Exchange reported nothing to set)."
-                            : result.Message) + notRecorded
+                            : result.Message) + notRecorded,
+                        AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                     });
                 }
                 else
@@ -550,18 +557,20 @@ public class CalendarPermissionService : ExchangeServiceBase
             }
             catch (Exception ex)
             {
-                audit.LogCalendarPermission(
+                var (said, filedAs, sent) = PermissionChangeFailure.BulkRowThrow(step, ex);
+                var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_Error",
                     row.Target, row.User, null, false, ticketNumber,
-                    errorDetail: ex.Message);
-                errors.Add($"{row.Target}/{row.User}: {ex.Message}");
+                    errorDetail: said, filedAs: filedAs));
+                errors.Add($"{row.Target}/{row.User}: {said}{unrecorded}");
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,
                     User = row.User,
                     Permission = "Calendar",
                     Status = "ERROR",
-                    Message = ex.Message
+                    Message = said + unrecorded,
+                    Unconfirmed = sent,
                 });
             }
         }

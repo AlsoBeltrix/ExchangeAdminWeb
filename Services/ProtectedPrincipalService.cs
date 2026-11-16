@@ -29,6 +29,11 @@ namespace ExchangeAdminWeb.Services;
 /// the check incomplete, refusing with <see cref="ProtectedPrincipalService.TargetSidNotRead"/>, while protected user rows
 /// exist. A target with no on-premises identity at all (cloud-only) cannot be a protected user row's object.
 /// </param>
+/// <param name="ObjectClass">
+/// The Active Directory object's class, when the resolution that built this read it for a caller to use: the grantee
+/// lookup across the forest (<see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/>), which finds
+/// users and groups alike. Null otherwise; no protection rule reads it.
+/// </param>
 public sealed record ResolvedDirectoryPrincipal(
     string Source,
     string DisplayName,
@@ -40,7 +45,8 @@ public sealed record ResolvedDirectoryPrincipal(
     string? EntraObjectId,
     Guid? ExchangeGuid = null,
     string? ObjectSid = null,
-    bool? ExistsOnPrem = null);
+    bool? ExistsOnPrem = null,
+    string? ObjectClass = null);
 
 /// <summary>
 /// One object the global catalog holds under an objectSid (<see cref="ProtectedPrincipalService.FindObjectsBySidAsync"/>),
@@ -874,9 +880,9 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         if (status != ResolutionStatus.NotFound)
             return (principal, status);
 
-        var (answered, recipient) = await AskExchangeAsync(identity);
+        var (answered, recipient, ambiguous) = await AskExchangeAsync(identity);
         if (!answered)
-            return (null, ResolutionStatus.Unavailable);
+            return (null, ambiguous ? ResolutionStatus.Ambiguous : ResolutionStatus.Unavailable);
 
         if (recipient == null)
         {
@@ -951,9 +957,9 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         // credential fetch, where each fetched its own (4.1 s and 2.7 s on the dev log).
         using var operation = DirectoryReadOperation.Begin();
 
-        var (answered, recipient) = await AskExchangeAsync(identity);
+        var (answered, recipient, ambiguous) = await AskExchangeAsync(identity);
         if (!answered)
-            return (null, ResolutionStatus.Unavailable);
+            return (null, ambiguous ? ResolutionStatus.Ambiguous : ResolutionStatus.Unavailable);
 
         var (adPrincipal, adStatus) = await ResolveWithStatusAsync(identity);
         if (adStatus is ResolutionStatus.Ambiguous or ResolutionStatus.Unavailable)
@@ -1062,6 +1068,50 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, "the on-premises object holding its SID was read without its objectGUID");
 
         return (only.ObjectGuid, null);
+    }
+
+    /// <summary>
+    /// <see cref="BindOnPremObjectBySidAsync"/> in reverse: the directory objects Microsoft Graph holds as synced from
+    /// the on-premises object whose objectSid is <paramref name="sid"/> - the same identifier, read from the other side.
+    /// Never throws. Answered only when the source answered in full; no source, a search that failed and an answer
+    /// that could not be read are each not answered, never "none". Nothing is matched by name or address.
+    /// </summary>
+    /// <param name="objectClass">
+    /// The on-premises object's class, which says where to look: a group among groups, a user account among users, as
+    /// <see cref="BindOnPremObjectBySidAsync"/> asks one kind for a recipient. Any other class, or none read, is looked
+    /// for among both.
+    /// </param>
+    // virtual: the same test seam as BindOnPremObjectBySidAsync.
+    public virtual async Task<DirectoryObjectsBySidAnswer> FindSyncedObjectsBySidAsync(string sid, string? objectClass = null)
+    {
+        bool? group = string.Equals(objectClass, "group", StringComparison.OrdinalIgnoreCase) ? true
+            : IsUserObject(objectClass) ? false
+            : null;
+
+        var source = OnPremisesSidSource;
+        if (source is null)
+            return DirectoryObjectsBySidAnswer.NotAnswered("no on-premises SID source");
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        DirectoryObjectsBySidAnswer answer;
+        try
+        {
+            answer = await source.FindBySidAsync(sid, group);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The search of {Source} by on-premises SID failed", source.Name);
+            answer = DirectoryObjectsBySidAnswer.NotAnswered("the search failed");
+        }
+        finally
+        {
+            DirectoryReadOperation.CountSidSourceRead(source.Name,
+                (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+
+        if (!answer.Answered)
+            _logger.LogWarning("{Source} could not be searched by on-premises SID ({Reason})", source.Name, answer.Reason ?? "no reason given");
+        return answer;
     }
 
     /// <summary>
@@ -1463,18 +1513,10 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, ResolutionStatus.NotFound);
 
         var filter = SelfGrantDirectory.GranteeFilter(identity, canonicalAddress: null);
-        var qualified = SelfGrantDirectory.DomainQualified(identity);
-        var (answered, found) = await FindObjectsAtCatalogAsync(directory =>
-        {
-            var named = directory.FindObjectsAtCatalog(filter);
-            if (qualified is not { } account || !named.Any(candidate => NamedByAccountNameAlone(candidate, identity, account.Name)))
-                return named;
-
-            // Only now is the domain half needed: which of the forest's domains it is, or none.
-            var domain = directory.FindDomainDnsRoot(account.Domain) is { } dnsRoot ? DomainDn(dnsRoot) : null;
-            return named.Where(candidate => !NamedByAccountNameAlone(candidate, identity, account.Name)
-                || (domain is not null && string.Equals(DomainOf(candidate.DistinguishedName), domain, StringComparison.OrdinalIgnoreCase))).ToList();
-        }, "the read by name");
+        var (answered, found) = await FindObjectsAtCatalogAsync(
+            directory => OfTheNamedDomain(directory.FindObjectsAtCatalog(filter), identity, candidate => candidate.SamAccountName,
+                candidate => candidate.DistinguishedName, candidate => NamedOtherwise(candidate, identity), directory.FindDomainDnsRoot),
+            "the read by name");
         if (!answered)
             return (null, ResolutionStatus.Unavailable);
 
@@ -1503,17 +1545,45 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             DistinguishedName: only.DistinguishedName,
             ObjectGuid: only.ObjectGuid,
             EntraObjectId: null,
-            ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid)), ResolutionStatus.Resolved);
+            ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid),
+            ObjectClass: only.ObjectClass), ResolutionStatus.Resolved);
     }
 
     /// <summary>
-    /// Whether <paramref name="candidate"/> was matched only as the account-name half of a <c>DOMAIN\name</c> identity:
-    /// its sAMAccountName is that half, and nothing else of it is the identity as typed.
+    /// Of the objects the grantee filter matched for <paramref name="identity"/>, those the identity names. The filter
+    /// (<see cref="SelfGrantDirectory.GranteeFilter"/>) matches the name half of <c>DOMAIN\name</c> in every domain, so
+    /// an object matched only as that half - its sAMAccountName is the half, and nothing else of it is what was typed
+    /// (<paramref name="namedOtherwise"/>) - is kept only when it is in the domain the other half names. Any other
+    /// identity, and any object matched some other way, is left as the filter found it.
     /// </summary>
-    private static bool NamedByAccountNameAlone(DirectorySidObject candidate, string typed, string accountName) =>
-        string.Equals(candidate.SamAccountName, accountName, StringComparison.OrdinalIgnoreCase)
-        && new[] { candidate.UserPrincipalName, candidate.Mail, candidate.DistinguishedName }
-            .All(value => !string.Equals(value, typed.Trim(), StringComparison.OrdinalIgnoreCase));
+    /// <remarks>
+    /// One piece for every reader of that filter - the binding of a grantee and the self-grant check - so both examine
+    /// the same object. The domain half is resolved only when it is needed, against the forest's own domains
+    /// (<paramref name="findDomainDnsRoot"/>: its DNS name, or null when the forest holds no such domain - which names
+    /// nothing). A domain read that throws is the caller's failed read, never an empty answer.
+    /// </remarks>
+    internal static IReadOnlyList<T> OfTheNamedDomain<T>(IReadOnlyList<T> named, string identity, Func<T, string?> samAccountName,
+        Func<T, string?> distinguishedName, Func<T, bool> namedOtherwise, Func<string, string?> findDomainDnsRoot)
+    {
+        if (SelfGrantDirectory.DomainQualified(identity) is not { } account)
+            return named;
+
+        bool ByAccountNameAlone(T candidate) =>
+            string.Equals(samAccountName(candidate), account.Name, StringComparison.OrdinalIgnoreCase) && !namedOtherwise(candidate);
+
+        if (!named.Any(ByAccountNameAlone))
+            return named;
+
+        // Only now is the domain half needed: which of the forest's domains it is, or none.
+        var domain = findDomainDnsRoot(account.Domain) is { } dnsRoot ? DomainDn(dnsRoot) : null;
+        return named.Where(candidate => !ByAccountNameAlone(candidate)
+            || (domain is not null && string.Equals(DomainOf(distinguishedName(candidate)), domain, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    /// <summary>Whether something of <paramref name="candidate"/> other than its sAMAccountName is the identity as typed.</summary>
+    private static bool NamedOtherwise(DirectorySidObject candidate, string typed) =>
+        new[] { candidate.UserPrincipalName, candidate.Mail, candidate.DistinguishedName }
+            .Any(value => string.Equals(value, typed.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The distinguished name of the domain whose DNS name is <paramref name="dnsRoot"/>: one DC component per label.</summary>
     internal static string DomainDn(string dnsRoot) =>
@@ -1771,14 +1841,18 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// then meaningless; a null recipient with <c>answered</c> true is Exchange's affirmative
     /// "no such recipient".
     /// </summary>
-    private async Task<(bool answered, ResolvedRecipient? recipient)> AskExchangeAsync(string identity)
+    /// <remarks>
+    /// <c>ambiguous</c> is true when Exchange answered with more than one recipient for the identity: not answered -
+    /// none was taken - but said as an identity that names several, not as a directory that could not be asked.
+    /// </remarks>
+    private async Task<(bool answered, ResolvedRecipient? recipient, bool ambiguous)> AskExchangeAsync(string identity)
     {
         if (_scopeFactory == null)
         {
             _logger.LogWarning(
                 "Cannot ask Exchange about {Identity} - no service scope factory. Failing closed.",
                 identity);
-            return (false, null);
+            return (false, null, false);
         }
 
         try
@@ -1790,10 +1864,15 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                 _logger.LogWarning(
                     "Cannot ask Exchange about {Identity} - no IIdentityResolver registered. Failing closed.",
                     identity);
-                return (false, null);
+                return (false, null, false);
             }
 
-            return (true, await resolver.ResolveRecipientAsync(identity));
+            return (true, await resolver.ResolveRecipientAsync(identity), false);
+        }
+        catch (AmbiguousRecipientException ex)
+        {
+            _logger.LogWarning(ex, "{Identity} matches {Count} recipients in Exchange Online, so none was taken - failing closed", identity, ex.Count);
+            return (false, null, true);
         }
         catch (Exception ex)
         {
@@ -1801,7 +1880,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             // an affirmative absence, and callers that allow on NotFound would un-protect the
             // principal. Deny instead.
             _logger.LogWarning(ex, "Exchange lookup failed for {Identity} - failing closed", identity);
-            return (false, null);
+            return (false, null, false);
         }
     }
 

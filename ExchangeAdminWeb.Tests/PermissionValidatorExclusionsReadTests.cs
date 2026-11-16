@@ -98,7 +98,8 @@ public sealed class PermissionValidatorExclusionsReadTests : IDisposable
     }
 
     /// <summary>A real validator whose Mailbox Permissions module config is read through <paramref name="moduleConfigStore"/>.</summary>
-    private PermissionValidator ValidatorOver(IConfigStore moduleConfigStore, ILogger<PermissionValidator>? logger = null)
+    private PermissionValidator ValidatorOver(IConfigStore moduleConfigStore, ILogger<PermissionValidator>? logger = null,
+        Action<IIdentityResolver>? exchange = null)
     {
         var moduleConfig = new ModuleConfigService(
             new ModuleCatalog(), _env, new ModuleConfigRepository(moduleConfigStore), NullLogger<ModuleConfigService>.Instance);
@@ -111,6 +112,7 @@ public sealed class PermissionValidatorExclusionsReadTests : IDisposable
             NullLogger<ProtectedPrincipalServicerService>.Instance);
 
         var resolver = ExchangeKnowsBoth();
+        exchange?.Invoke(resolver);
         var scopeFactory = Substitute.For<IServiceScopeFactory>();
         var scope = Substitute.For<IServiceScope>();
         var provider = Substitute.For<IServiceProvider>();
@@ -157,6 +159,77 @@ public sealed class PermissionValidatorExclusionsReadTests : IDisposable
         Assert.Equal("BulkAdd_ExcludedTarget", Text(record, "action"));
         Assert.Equal(Vip, Text(record, "target"));
         Assert.Equal(ProtectedRefusal, Text(record, "error"));
+    }
+
+    // ---- an identity Exchange Online answers with more than one recipient -----------------------------------------------
+
+    private const string Shared = "shared-name";
+
+    private static void TwoRecipientsFor(IIdentityResolver resolver, string identity) =>
+        resolver.ResolveRecipientAsync(identity).Returns(Task.FromException<ResolvedRecipient?>(new AmbiguousRecipientException(identity, 2)));
+
+    private sealed class ErrorLog : ILogger<PermissionValidator>
+    {
+        public List<string> Errors { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error)
+                Errors.Add(formatter(state, exception));
+        }
+    }
+
+    [Fact]
+    public async Task AnEntryThatMatchesMoreThanOneRecipient_StillFailsTheListClosed_AndTheRefusalAndTheLogNameTheEntry()
+    {
+        SeedExclusions($"{Shared}, {Vip}");
+        var log = new ErrorLog();
+        var validator = ValidatorOver(TestConfigStore.Create(_h.Dir), log, exchange => TwoRecipientsFor(exchange, Shared));
+
+        var other = await validator.ValidateTargetMailboxAsync(Other, actingUser: null, ModuleId);
+        var vip = await validator.ValidateTargetMailboxAsync(Vip, actingUser: null, ModuleId);
+
+        const string refusal = "Access denied: Protected-user list is unavailable: the protected-user entry 'shared-name' matches 2 recipients "
+            + "in Exchange Online, and an entry has to name exactly one. Contact your administrator.";
+        Assert.Equal(refusal, other.Error);
+        Assert.Equal(refusal, vip.Error);
+        Assert.Null(other.Mailbox);
+        var logged = Assert.Single(log.Errors);
+        Assert.StartsWith("The protected-user entry 'shared-name' matches 2 recipients in Exchange Online, and an entry has to name exactly one", logged, StringComparison.Ordinal);
+        Assert.Contains("until the entry is corrected or removed", logged, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATargetThatMatchesMoreThanOneRecipient_IsRefused_NamingIt_NotAsAListThatCouldNotBeChecked()
+    {
+        SeedExclusions(Vip);
+        var validator = ValidatorOver(TestConfigStore.Create(_h.Dir), exchange: exchange => TwoRecipientsFor(exchange, Shared));
+
+        var result = await validator.ValidateTargetMailboxAsync(Shared, actingUser: null, ModuleId);
+
+        Assert.Equal("Access denied: 'shared-name' matches 2 recipients in Exchange Online, so none was taken. Use an identity that names exactly one recipient.", result.Error);
+        Assert.Null(result.Mailbox);
+    }
+
+    [Fact]
+    public async Task AGranteeThatMatchesMoreThanOneRecipient_IsNotBound_AndTheSelfGrantCheckRefuses_EachNamingIt()
+    {
+        var resolver = ExchangeKnowsBoth();
+        TwoRecipientsFor(resolver, Shared);
+        var validator = _h.NothingProtectedValidator(resolver);
+
+        var cloudSide = await validator.BindGranteeOnPremAsync(Shared);
+        var bothSides = await validator.BindGranteeOnBothSidesAsync(Shared);
+        var mailbox = await validator.BindMailboxOnPremAsync(Shared, ExchangeWriteHarness.Validated(VipMailbox, synced: true));
+        var selfGrant = await validator.ValidateSelfGrantAsync(_h.Operator, Shared);
+
+        const string said = "'shared-name' matches 2 recipients in Exchange Online";
+        Assert.Equal(said, cloudSide.Problem);
+        Assert.Equal(said, bothSides.Problem);
+        Assert.Equal(said, mailbox.Problem);
+        Assert.All(new[] { cloudSide, bothSides, mailbox }, bound => Assert.Null(bound.DirectoryObjectGuid));
+        Assert.Equal($"Access denied: The self-grant check could not be completed: {said}; nothing was written. Contact your administrator.", selfGrant);
     }
 
     [Fact]

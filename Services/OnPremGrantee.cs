@@ -35,9 +35,9 @@ public sealed record OnPremGrantee
     public Guid? ExchangeRecipient { get; init; }
 
     /// <summary>
-    /// True when the account was bound on-premises and Exchange Online answered that it holds no recipient for it: the
-    /// grantee exists on-premises only, so no Exchange Online entry could name them. Never set for a lookup that could
-    /// not be made.
+    /// True when the account was bound on-premises and Exchange Online holds no recipient for it - asked by the account's
+    /// own SID, never concluded from its names: the grantee exists on-premises only, so no Exchange Online entry could
+    /// name them. Never set for a lookup that could not be made.
     /// </summary>
     public bool NotInExchangeOnline { get; private init; }
 

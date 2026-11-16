@@ -140,6 +140,94 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
         Assert.Equal(OnPremisesSidOutcome.NotAnswered, (await usersOnly.ReadGroupAsync(ObjectId)).Outcome);
     }
 
+    // ---- the search by on-premises SID: the read in reverse ----------------------------------------------------------------
+
+    private const string GroupId = "9b2a1d66-3e4f-4c7a-8b8d-1f2e3d4c5b6a";
+
+    private static string Listed(params string[] ids) =>
+        "{\"value\":[" + string.Join(",", ids.Select(id => $$"""{"id":"{{id}}","onPremisesSecurityIdentifier":"{{Sid}}"}""")) + "]}";
+
+    [Fact]
+    public async Task ASearchBySid_AsksUsersAndGroupsForThatSidAlone_AndAnswersWithEveryObjectHeld()
+    {
+        SetGraphSecret("4242");
+        _graph.AnswerByPath["/v1.0/users"] = (HttpStatusCode.OK, Listed(ObjectId));
+        _graph.AnswerByPath["/v1.0/groups"] = (HttpStatusCode.OK, Listed(GroupId));
+
+        var answer = await Source().FindBySidAsync(Sid.ToLowerInvariant());
+
+        Assert.True(answer.Answered);
+        Assert.Equal([new DirectoryObjectBySid(ObjectId, false), new DirectoryObjectBySid(GroupId, true)], answer.Objects);
+        var asked = _graph.Requests.Where(r => r.Host == "graph.microsoft.com").ToList();
+        Assert.Equal(["/v1.0/users", "/v1.0/groups"], asked.Select(r => r.AbsolutePath));
+        Assert.All(asked, r => Assert.Equal($"?$filter=onPremisesSecurityIdentifier eq '{Sid}'&$select=id,onPremisesSecurityIdentifier", Uri.UnescapeDataString(r.Query)));
+    }
+
+    [Theory]
+    [InlineData(false, "/v1.0/users", "/v1.0/groups")]
+    [InlineData(true, "/v1.0/groups", "/v1.0/users")]
+    public async Task ASearchBySid_ForAnObjectOfAKnownKind_AsksThatKindAlone_AndTheOtherIsNeitherAskedNorNeeded(bool group, string asked, string notAsked)
+    {
+        SetGraphSecret("4242");
+        _graph.AnswerByPath[asked] = (HttpStatusCode.OK, Listed(ObjectId));
+        _graph.AnswerByPath[notAsked] = (HttpStatusCode.Forbidden, "{}"); // a permission the search of this kind does not need
+
+        var answer = await Source().FindBySidAsync(Sid, group);
+
+        Assert.True(answer.Answered, answer.Reason);
+        Assert.Equal([new DirectoryObjectBySid(ObjectId, group)], answer.Objects);
+        Assert.Equal([asked], _graph.Requests.Where(r => r.Host == "graph.microsoft.com").Select(r => r.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task ASearchBySid_ThatFindsNoObject_IsAnsweredWithNone()
+    {
+        SetGraphSecret("4242");
+        _graph.Answer = (HttpStatusCode.OK, """{"value":[]}""");
+
+        var answer = await Source().FindBySidAsync(Sid);
+
+        Assert.True(answer.Answered);
+        Assert.Empty(answer.Objects);
+    }
+
+    [Theory]
+    [InlineData("users", HttpStatusCode.ServiceUnavailable, "{}", "Graph answered 503 for the search of users")]
+    [InlineData("groups", HttpStatusCode.Forbidden, "{}", "Group.Read.All")]
+    [InlineData("groups", HttpStatusCode.BadRequest, "{}", "Graph answered 400 for the search of groups")]
+    [InlineData("users", HttpStatusCode.OK, "{}", "could not be read")]
+    [InlineData("users", HttpStatusCode.OK, """{"value":{}}""", "could not be read")]
+    [InlineData("groups", HttpStatusCode.OK, """{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/groups?next"}""", "was not whole")]
+    [InlineData("users", HttpStatusCode.OK, """{"value":[{"onPremisesSecurityIdentifier":"S-1-5-21-2000-3000-4000-5101"}]}""", "no object id or is under another SID")]
+    [InlineData("users", HttpStatusCode.OK, """{"value":[{"id":"8a1f0c55-2d3e-4b6f-9a7c-0e1d2c3b4a59","onPremisesSecurityIdentifier":"S-1-5-21-2000-3000-4000-9999"}]}""", "no object id or is under another SID")]
+    [InlineData("users", HttpStatusCode.OK, """{"value":[{"id":"8a1f0c55-2d3e-4b6f-9a7c-0e1d2c3b4a59"}]}""", "no object id or is under another SID")]
+    public async Task ASearchBySid_ThatWasNotAnsweredInFull_IsNotAnswered_NeverNone(string kind, HttpStatusCode status, string body, string reason)
+    {
+        SetGraphSecret("4242");
+        _graph.Answer = (HttpStatusCode.OK, """{"value":[]}""");
+        _graph.AnswerByPath["/v1.0/" + kind] = (status, body);
+
+        var answer = await Source().FindBySidAsync(Sid);
+
+        Assert.False(answer.Answered);
+        Assert.Empty(answer.Objects);
+        Assert.Contains(reason, answer.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASearchBySid_WithNoSetting_ForSomethingThatIsNoSid_OrBySourceThatDoesNotSearch_IsNotAnswered()
+    {
+        Assert.False((await Source().FindBySidAsync(Sid)).Answered);
+        Assert.Empty(_graph.Requests);
+
+        SetGraphSecret("4242");
+        Assert.False((await Source().FindBySidAsync("' or 1 eq 1")).Answered);
+        Assert.Empty(_graph.Requests);
+
+        IOnPremisesSidSource readsOnly = new UsersOnlySource();
+        Assert.False((await readsOnly.FindBySidAsync(Sid)).Answered);
+    }
+
     /// <summary>A source written before groups were read: it takes the interface's own answer for a group.</summary>
     private sealed class UsersOnlySource : IOnPremisesSidSource
     {
@@ -317,6 +405,9 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
     private sealed class Graph : HttpMessageHandler
     {
         public (HttpStatusCode Status, string Body) Answer { get; set; } = (HttpStatusCode.OK, "{}");
+
+        /// <summary>The answer for one request path, when a test gives one; <see cref="Answer"/> otherwise.</summary>
+        public Dictionary<string, (HttpStatusCode Status, string Body)> AnswerByPath { get; } = [];
         public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
         public List<Uri> Requests { get; } = [];
         public int TokenRequests { get; private set; }
@@ -333,9 +424,10 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
                     Content = new StringContent("""{"access_token":"stand-in","expires_in":3600}""", Encoding.UTF8, "application/json"),
                 });
             }
-            return Task.FromResult(new HttpResponseMessage(Answer.Status)
+            var answer = AnswerByPath.TryGetValue(request.RequestUri.AbsolutePath, out var byPath) ? byPath : Answer;
+            return Task.FromResult(new HttpResponseMessage(answer.Status)
             {
-                Content = new StringContent(Answer.Body, Encoding.UTF8, "application/json"),
+                Content = new StringContent(answer.Body, Encoding.UTF8, "application/json"),
             });
         }
     }

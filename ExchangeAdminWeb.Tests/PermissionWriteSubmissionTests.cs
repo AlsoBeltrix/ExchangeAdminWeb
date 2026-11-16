@@ -513,6 +513,160 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Equal(failure.Message, row.GetProperty("error").GetString());
     }
 
+    /// <summary>A pool whose first connect gives a stand-in session and whose every later connect throws <paramref name="failure"/>.</summary>
+    private ExoConnectionPool PoolThatConnectsOnce(Exception failure)
+    {
+        var connects = 0;
+        return new ExoConnectionPool(_h.Config, _h.ModuleConfig, _h.Enablement, NullLogger<ExoConnectionPool>.Instance, _h.Trace,
+            (_, generation, _) =>
+            {
+                if (Interlocked.Increment(ref connects) > 1)
+                    throw failure;
+                var runspace = _h.OpenExchangeRunspace();
+                var ps = PowerShell.Create();
+                ps.Runspace = runspace;
+                return new PooledRunspace(runspace, ps, generation, "stand-in");
+            });
+    }
+
+    [Fact]
+    public async Task ABulkRowThatThrowsOnceItsWriteWasSent_IsUnconfirmed_FiledUndetermined_AndOneThatThrowsBeforeIt_IsFailed_AsBefore()
+    {
+        // The one cloud write that throws after its command was sent: the Calendar removal, run again by the pool when its
+        // session answers with the pre-flight error. Row 1's first attempt sends its command and the retry cannot connect;
+        // row 2 cannot connect at all, so nothing of it was sent.
+        var failure = new InvalidOperationException("the connect was refused");
+        using var pool = PoolThatConnectsOnce(failure);
+        _h.Failures["Remove-MailboxFolderPermission"] = PreFlight;
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+
+        var bulk = await new CalendarLocatedInTheCloud(_h, pool).ProcessCalendarPermissionsCsvAsync(
+            Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},\n{Typed},other@contoso.test,\n"), isSet: false, _h.NothingProtectedValidator(resolver),
+            ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        const string unknown = "Whether the change was made could not be confirmed: the write failed: the connect was refused. Check the permissions before trying again.";
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        Assert.Equal(0, bulk.SuccessCount);
+        Assert.Equal(2, bulk.FailedCount);
+        Assert.Equal(2, bulk.Entries.Count);
+        Assert.Equal(("ERROR", unknown, true), (bulk.Entries[0].Status, bulk.Entries[0].Message, bulk.Entries[0].Unconfirmed));
+        Assert.Equal(("ERROR", failure.Message, false), (bulk.Entries[1].Status, bulk.Entries[1].Message, bulk.Entries[1].Unconfirmed));
+        Assert.True(bulk.AnyUnconfirmed);
+        Assert.Contains($"UNCONFIRMED - ", bulk.AdminMailDetail(), StringComparison.Ordinal);
+        Assert.Contains($"{Typed} / {Trustee} (Calendar): {unknown}", bulk.AdminMailDetail(), StringComparison.Ordinal);
+
+        var rows = _h.AuditRows().Where(r => r.GetProperty("action").GetString() == "BulkRemoveCalendar_Error").ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(("Undetermined", unknown), (rows[0].GetProperty("result").GetString(), rows[0].GetProperty("error").GetString()));
+        Assert.Equal(("Failed", failure.Message), (rows[1].GetProperty("result").GetString(), rows[1].GetProperty("error").GetString()));
+    }
+
+    [Theory]
+    [InlineData(PermissionChangeFailure.BeforeTheWrite, false, false)]
+    [InlineData(PermissionChangeFailure.TheWrite, true, false)]
+    [InlineData(PermissionChangeFailure.TheWrite, false, true)]
+    [InlineData(PermissionChangeFailure.AfterTheWrite, false, true)]
+    public void ABulkRowsThrow_IsReadAsTheSingleChangeReadsIt_SentOnlyFromTheWriteOn(string step, bool neverSent, bool sent)
+    {
+        var cause = new InvalidOperationException("the stand-in failed");
+        Exception thrown = neverSent ? new PermissionWriteNotSubmittedException(cause) : cause;
+
+        var (said, filedAs, wasSent) = PermissionChangeFailure.BulkRowThrow(step, thrown);
+
+        Assert.Equal(sent, wasSent);
+        Assert.Equal(sent ? AuditResult.Undetermined : null, filedAs);
+        Assert.Equal(sent ? PermissionChangeFailure.Banner(step, thrown) : cause.Message, said);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAuditWriterThatThrows_EndsNeitherARefusedRowNorTheRun_AndEachRowSaysItsAuditRowWasNotWritten(bool mailbox)
+    {
+        // Three rows that never reach a write - no target, no user, and one whose write cannot connect - and a writer
+        // that throws on every record. Each row's refusal stands, said with the unwritten audit row; the run completes.
+        var failure = new InvalidOperationException("the connect was refused");
+        using var pool = PoolThatCannotConnect(failure);
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        var validator = _h.NothingProtectedValidator(resolver);
+        AuditService throws = null!; // every record throws a NullReferenceException where it is written
+
+        var bulk = mailbox
+            ? await new MailboxLocatedInTheCloud(_h, pool).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $",{Trustee},True,False,False\n{Typed},,True,False,False\n{Typed},{Trustee},True,False,False\n"),
+                isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
+            : await new CalendarLocatedInTheCloud(_h, pool).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + $",{Trustee},Reviewer\n{Typed},,Reviewer\n{Typed},{Trustee},Reviewer\n"),
+                isSet: true, validator, ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        const string notWritten = " The audit row could not be written.";
+        Assert.Equal(3, bulk.TotalRows);
+        Assert.Equal(3, bulk.FailedCount);
+        Assert.Equal(["No target specified" + notWritten, "No user specified" + notWritten, failure.Message + notWritten], bulk.Entries.Select(entry => entry.Message));
+        Assert.Equal(["FAILED", "FAILED", "ERROR"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Errors, error => Assert.EndsWith(notWritten, error, StringComparison.Ordinal));
+        Assert.False(bulk.AnyUnconfirmed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABulkRowThatSucceeds_WhoseAuditRowIsNotWritten_StaysASuccess_AndIsNamedInTheRunsAdministratorMail(bool mailbox)
+    {
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        var validator = _h.NothingProtectedValidator(resolver);
+        AuditService throws = null!; // every record throws a NullReferenceException where it is written
+
+        var bulk = mailbox
+            ? await MailboxService(_h.Pool).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
+            : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Equal(0, bulk.FailedCount);
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        Assert.True(entry.AuditRowNotWritten);
+        Assert.EndsWith(" The audit row could not be written.", entry.Message, StringComparison.Ordinal);
+        var mail = bulk.AdminMailDetail()!.Split('\n');
+        Assert.Equal("1 row(s) succeeded but the audit row could not be written: the change was made and the audit log does not show it.", mail[0]);
+        Assert.StartsWith("NOT RECORDED - ", mail[1], StringComparison.Ordinal);
+        Assert.EndsWith($": {Typed} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")})", mail[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRowNumberTheAdministratorMailGives_IsTheRowsPlaceAmongTheDataRows_NotItsLineInTheFile(bool mailbox)
+    {
+        // Line 1 is the header and lines 3 and 4 are blank: the second row of data is on line 5 of the file.
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        var validator = _h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked));
+
+        var bulk = mailbox
+            ? await MailboxService(_h.Pool).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $",first@contoso.test,True,False,False\n\n\n,second@contoso.test,True,False,False\n"), isAdd: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
+            : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + ",first@contoso.test,Reviewer\n\n\n,second@contoso.test,Reviewer\n"), isSet: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        Assert.Equal(2, bulk.TotalRows);
+        var mail = bulk.AdminMailDetail()!.Split('\n');
+        Assert.StartsWith("FAILED - data row 1:  / first@contoso.test ", mail[1], StringComparison.Ordinal);
+        Assert.StartsWith("FAILED - data row 2:  / second@contoso.test ", mail[2], StringComparison.Ordinal);
+        Assert.Equal("A data row's number is its place among the rows of data: the header line and blank lines are not counted. It is not the line number in the file.", mail[3]);
+        Assert.Equal("second@contoso.test", bulk.Entries[1].User); // and its place in the run's report, whose rows are the entries in order
+    }
+
     /// <summary>Mailbox Permissions over <paramref name="pool"/>, its location read answered "Cloud" without asking Exchange.</summary>
     private sealed class MailboxLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
         : MailboxPermissionService(pool, null!, NullLogger<MailboxPermissionService>.Instance, h.Config, null!, h.Trace)

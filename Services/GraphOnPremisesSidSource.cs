@@ -37,6 +37,25 @@ public sealed record OnPremisesSidAnswer(
     public static OnPremisesSidAnswer NotAnswered(string reason) => new(OnPremisesSidOutcome.NotAnswered, Reason: reason);
 }
 
+/// <summary>One directory object the source holds as synced from an on-premises SID.</summary>
+/// <param name="ObjectId">The object's Entra object id - Exchange's ExternalDirectoryObjectId for its recipient.</param>
+/// <param name="Group">True for a group, false for a user.</param>
+public sealed record DirectoryObjectBySid(string ObjectId, bool Group);
+
+/// <summary>
+/// One search of the source for the directory objects synced from an on-premises SID: the read in reverse.
+/// </summary>
+/// <param name="Answered">
+/// True only when the source answered in full for users and for groups. False is never "none": a search that could not
+/// be made, was cut short, or was answered in a shape that could not be read.
+/// </param>
+/// <param name="Objects">Every object the source holds under the SID, when it answered; empty when it holds none.</param>
+/// <param name="Reason">For a search that was not answered, why - for the log; never a secret.</param>
+public sealed record DirectoryObjectsBySidAnswer(bool Answered, IReadOnlyList<DirectoryObjectBySid> Objects, string? Reason = null)
+{
+    public static DirectoryObjectsBySidAnswer NotAnswered(string reason) => new(false, [], reason);
+}
+
 /// <summary>
 /// Where the protected-principal check reads the objectSid of the on-premises account a synced Exchange recipient is
 /// synced from (docs/ProtectedPrincipalIdentifiers-Plan.md C.2 step 3). Exchange Online does not report it: its
@@ -67,6 +86,19 @@ public interface IOnPremisesSidSource
     /// </summary>
     Task<OnPremisesSidAnswer> ReadGroupAsync(string externalDirectoryObjectId) =>
         Task.FromResult(OnPremisesSidAnswer.NotAnswered("this source does not read groups"));
+
+    /// <summary>
+    /// The read in reverse: every user and group the source holds as synced from the on-premises object whose objectSid
+    /// is <paramref name="sid"/>. Never throws. A source that does not search has not answered: the default is not
+    /// answered, never "none".
+    /// </summary>
+    /// <param name="group">
+    /// What the on-premises object is, when its class says: true a group, searched among groups only; false a user
+    /// account, searched among users only - as the reads by id ask one kind. Null when it is neither or not known:
+    /// both are searched, and both must answer.
+    /// </param>
+    Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid, bool? group = null) =>
+        Task.FromResult(DirectoryObjectsBySidAnswer.NotAnswered("this source does not search by on-premises SID"));
 }
 
 /// <summary>
@@ -154,6 +186,77 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
         return ReadUserAsync(
             $"/users/{Uri.EscapeDataString(userPrincipalName.Trim())}?$select=id,onPremisesSecurityIdentifier,onPremisesSyncEnabled",
             byName: true);
+    }
+
+    /// <summary>
+    /// <c>GET /users</c> and <c>GET /groups</c>, each filtered to <c>onPremisesSecurityIdentifier eq '{sid}'</c>, with the
+    /// same credential and the same permissions the reads by id need: a user account is searched among users
+    /// (<c>User.Read.All</c>), a group among groups (<c>Group.Read.All</c>), an object of neither or unknown kind among
+    /// both. Answered only when every list asked for came back whole: a status other than 200, a list with a further
+    /// page, an entry without an object id or under another SID is not answered - never "none".
+    /// </summary>
+    public async Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid, bool? group = null)
+    {
+        var wanted = ProtectedPrincipalIdEntry.CanonicalSid(sid);
+        if (wanted is null)
+            return DirectoryObjectsBySidAnswer.NotAnswered("the on-premises SID to search for is not a SID");
+
+        var (client, secretId, why) = await ClientAsync();
+        if (client is null)
+            return DirectoryObjectsBySidAnswer.NotAnswered(why!);
+
+        var found = new List<DirectoryObjectBySid>();
+        try
+        {
+            foreach (var groups in group is { } one ? [one] : new[] { false, true })
+            {
+                var kind = groups ? "groups" : "users";
+                var (doc, status) = await client.GetWithStatusAsync(
+                    $"/{kind}?$filter=" + Uri.EscapeDataString($"onPremisesSecurityIdentifier eq '{wanted}'") + "&$select=id,onPremisesSecurityIdentifier");
+                if (doc is null)
+                {
+                    if (status == HttpStatusCode.Unauthorized || (status == HttpStatusCode.Forbidden && !groups))
+                        Drop(secretId);
+                    return DirectoryObjectsBySidAnswer.NotAnswered(groups && status == HttpStatusCode.Forbidden
+                        ? "Graph answered 403 for the search of groups: the Graph Directory Read Credential's app registration may not read groups (Group.Read.All)"
+                        : $"Graph answered {(int)status} for the search of {kind} by on-premises SID");
+                }
+
+                using (doc)
+                {
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object
+                        || !doc.RootElement.TryGetProperty("value", out var list) || list.ValueKind != JsonValueKind.Array)
+                    {
+                        return DirectoryObjectsBySidAnswer.NotAnswered($"Graph's answer to the search of {kind} by on-premises SID could not be read");
+                    }
+                    if (doc.RootElement.TryGetProperty("@odata.nextLink", out _))
+                        return DirectoryObjectsBySidAnswer.NotAnswered($"Graph's answer to the search of {kind} by on-premises SID was not whole");
+
+                    foreach (var entry in list.EnumerateArray())
+                    {
+                        var id = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out var idValue)
+                            && idValue.ValueKind == JsonValueKind.String && Guid.TryParse(idValue.GetString(), out var parsed) && parsed != Guid.Empty
+                                ? parsed.ToString("D")
+                                : null;
+                        var held = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("onPremisesSecurityIdentifier", out var sidValue)
+                            && sidValue.ValueKind == JsonValueKind.String
+                                ? ProtectedPrincipalIdEntry.CanonicalSid(sidValue.GetString())
+                                : null;
+                        if (id is null || !string.Equals(held, wanted, StringComparison.Ordinal))
+                            return DirectoryObjectsBySidAnswer.NotAnswered($"Graph answered the search of {kind} with an entry that has no object id or is under another SID");
+                        found.Add(new DirectoryObjectBySid(id, groups));
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Drop(secretId);
+            _logger.LogWarning(ex, "The Graph search by on-premises SID failed");
+            return DirectoryObjectsBySidAnswer.NotAnswered("the Graph search failed");
+        }
+
+        return new DirectoryObjectsBySidAnswer(true, found);
     }
 
     private async Task<OnPremisesSidAnswer> ReadUserAsync(string path, bool byName, bool group = false)

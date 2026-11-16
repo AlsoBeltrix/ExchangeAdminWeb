@@ -613,6 +613,25 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOnPremisesReadBeforeTheGrant_ThatFailsBecauseTheSessionIsGone_SendsNoGrantOnPremises_AndFailsTheRight_NotUnknown()
+    {
+        _h.OnPremTransportFailures["Get-ADPermission"] = "Processing data from the stand-in server failed.";
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: the on-premises session failed while the account's Send As entries were read, "
+            + "so the grant was not sent: Processing data from the stand-in server failed. Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        var onPrem = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
+        Assert.Equal("Failed", onPrem.GetProperty("result").GetString());
+        Assert.False(onPrem.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
     public async Task ARevoke_WhoseOnPremisesEntriesCannotBeRead_FailsTheRight_AndRemovesNothingOnPremises()
     {
         _h.SendAsEntries[ExoEntry] = true;
@@ -648,6 +667,66 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         Assert.Equal(expected, ownEntriesOnly ? reading.Allows : reading.Allows || reading.InheritedAllows);
         Assert.Equal(deny && right != "Receive-As", reading.Denies);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("None", true)]
+    [InlineData("All", true)]
+    [InlineData("SelfAndChildren", true)]
+    [InlineData("Descendents", false)]
+    [InlineData("descendents", false)]
+    [InlineData("Children", false)]
+    public void AnOnPremisesRow_ThatAppliesOnlyBelowTheAccount_IsNotCounted_AsAnAllowOrADeny(string? inheritanceType, bool counted)
+    {
+        PSObject Row(bool deny)
+        {
+            var row = new PSObject();
+            row.Properties.Add(new PSNoteProperty("ExtendedRights", new ArrayList { "Send-As" }));
+            row.Properties.Add(new PSNoteProperty("Deny", deny));
+            row.Properties.Add(new PSNoteProperty("IsInherited", false));
+            if (inheritanceType is not null)
+                row.Properties.Add(new PSNoteProperty("InheritanceType", inheritanceType));
+            return row;
+        }
+
+        var allow = MailboxPermissionService.OnPremReading([Row(deny: false)]);
+        var deny = MailboxPermissionService.OnPremReading([Row(deny: true)]);
+
+        Assert.Equal(counted, allow.Allows);
+        Assert.Equal(counted, allow.Grants);
+        Assert.Equal(counted, deny.Denies);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesEntryThatAppliesOnlyBelowTheAccount_IsNotReadAsInPlace_BeforeTheWrite_OrByTheReadBack(bool grant)
+    {
+        // The account carries an allow of the grantee's own that applies to the objects below it only. For a grant it is
+        // not "already in place": the write is sent, and the read-back does not confirm a grant it cannot see. For a
+        // removal there is no entry of the grantee's that applies to the account, so nothing is removed.
+        _h.OnPremSendAsBelowOnly[OnPremEntry] = true;
+        if (grant)
+            _h.LostWrites["Add-ADPermission"] = true;
+        else
+            _h.SendAsEntries[ExoEntry] = true;
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        var side = Side(result, SendAsSide.OnPremises);
+        if (grant)
+        {
+            Assert.Single(_h.CallsTo("Add-ADPermission"));
+            Assert.Equal(SendAsSideState.NotConfirmed, side.State);
+            Assert.False(result.Success);
+        }
+        else
+        {
+            Assert.Empty(_h.CallsTo("Remove-ADPermission"));
+            Assert.Equal(SendAsSideState.Unchanged, side.State);
+            Assert.True(result.Success, result.Message);
+        }
     }
 
     // ---- a Deny entry overrides a grant: the grant is not confirmed while one is there --------------------------------
@@ -958,6 +1037,22 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(result.HalfAppliedRights);
         Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
         Assert.Equal(MailboxPermissionService.PeopleNotToldAlreadyInPlace, FollowUpSaidOfThePeople(email));
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineHalfThatWasAlreadyAbsent_SaysAbsentOfARemoval_NeverInPlace()
+    {
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+        _h.Failures["Remove-ADPermission"] = "Access is denied for the stand-in.";
+
+        var (email, result) = await Notified(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal("the Exchange Online half was already absent, so nothing changed for them", FollowUpSaidOfThePeople(email));
     }
 
     [Theory]
@@ -1985,12 +2080,12 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("Exchange Online: granted and confirmed; on-premises: FAILED", entry.SendAsSides);
         Assert.False(entry.Unconfirmed);
         var lines = bulk.AdminMailDetail()!.Split('\n');
-        Assert.Equal(3, lines.Length);
+        Assert.Equal(4, lines.Length);
         Assert.Equal("1 of 1 row(s) failed.", lines[0]);
-        Assert.StartsWith($"FAILED - row 1: {BrokenBox} / {OtherGrantee} (SendAs): Failed on {BrokenBox}: SendAs: Send As was granted in Exchange Online but NOT on-premises: ",
+        Assert.StartsWith($"FAILED - data row 1: {BrokenBox} / {OtherGrantee} (SendAs): Failed on {BrokenBox}: SendAs: Send As was granted in Exchange Online but NOT on-premises: ",
             lines[1], StringComparison.Ordinal);
         Assert.EndsWith(" [Send As sides - Exchange Online: granted and confirmed; on-premises: FAILED]", lines[1], StringComparison.Ordinal);
-        Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[2]);
+        Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[3]);
     }
 
     [Fact]

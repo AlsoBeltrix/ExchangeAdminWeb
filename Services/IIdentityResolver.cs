@@ -68,6 +68,24 @@ public static class ExchangeRecipientKinds
     private static bool CarriesGroup(string? kind) => kind?.Contains("Group", StringComparison.OrdinalIgnoreCase) == true;
 }
 
+/// <summary>
+/// A lookup that Exchange Online answered with more than one recipient: the identity names no one recipient, and none
+/// was taken. A failed lookup like any other - never an absence - that a caller can tell apart, to refuse naming the
+/// identity and why instead of saying Exchange could not be asked.
+/// </summary>
+public sealed class AmbiguousRecipientException(string identity, int count) : InvalidOperationException(
+    $"Exchange Online returned {count} recipients for '{identity}': the identity is ambiguous, and none was taken.")
+{
+    /// <summary>The identity that was asked for.</summary>
+    public string Identity { get; } = identity;
+
+    /// <summary>How many recipients Exchange Online answered with.</summary>
+    public int Count { get; } = count;
+
+    /// <summary>The refusal's reason, naming the identity: "'x' matches 2 recipients in Exchange Online".</summary>
+    public string Said => $"'{Identity}' matches {Count} recipients in Exchange Online";
+}
+
 /// <summary>One member of an Exchange Online group, as Exchange reported it (aud-a52).</summary>
 /// <param name="PrimarySmtpAddress">The member's primary address; null when Exchange reported none.</param>
 /// <param name="ExternalDirectoryObjectId">The member's directory object id; null when Exchange reported none.</param>
@@ -109,6 +127,19 @@ public interface IIdentityResolver
     /// un-protect a principal. See docs/ProtectedPrincipalResolution-Plan.md, Design.
     /// </exception>
     Task<ResolvedRecipient?> ResolveRecipientAsync(string identity);
+
+    /// <summary>
+    /// The one recipient Exchange Online holds for the directory object <paramref name="externalDirectoryObjectId"/>
+    /// (the Entra object id): found by that id and by nothing else - no name, address or alias is read.
+    /// </summary>
+    /// <returns>The recipient, or <c>null</c> when Exchange answered that it holds none for that object.</returns>
+    /// <exception cref="Exception">
+    /// Thrown, as <see cref="ResolveRecipientAsync"/> throws, when the lookup could not be performed, when Exchange
+    /// answers with more than one recipient or with one under another object id - and by a resolver that has no such
+    /// lookup. Never null for a question that was not answered.
+    /// </exception>
+    Task<ResolvedRecipient?> ResolveRecipientByDirectoryObjectIdAsync(string externalDirectoryObjectId) =>
+        throw new NotSupportedException("This resolver cannot look a recipient up by its directory object id.");
 
     /// <summary>
     /// The members of the Exchange Online group <paramref name="group"/>, read through every cloud group nested in it; a

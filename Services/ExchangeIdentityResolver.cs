@@ -48,6 +48,53 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
     }
 
     /// <inheritdoc />
+    public async Task<ResolvedRecipient?> ResolveRecipientByDirectoryObjectIdAsync(string externalDirectoryObjectId)
+    {
+        if (!Guid.TryParse(externalDirectoryObjectId?.Trim(), out var objectId) || objectId == Guid.Empty)
+            throw new ArgumentException("A directory object id is a GUID.", nameof(externalDirectoryObjectId));
+
+        // ResolveRecipientAsync's guards, for its reasons: an Exchange Online that cannot be asked is never an absence.
+        if (!_exoPool.TryGetIsConfigured(out var configured))
+            throw new InvalidOperationException("Exchange Online's module enablement or its module_config rows could not be read - cannot resolve recipient.");
+        if (!configured)
+            throw new InvalidOperationException("Exchange Online is not configured - cannot resolve recipient.");
+
+        return await RunPooledQueryAsync<ResolvedRecipient?>((ps, tracker) =>
+        {
+            // A filter, not an identity: an identity is matched against every name a recipient has, and answers "no
+            // such recipient" as an error. A filter on the object id matches that one property and answers none as none.
+            ps.AddCommand("Get-Recipient")
+              .AddParameter("Filter", DirectoryObjectIdFilter(objectId))
+              .AddParameter("ErrorAction", "Stop");
+
+            return MapRecipientOfDirectoryObject(Invoke(ps, tracker), objectId);
+        }, allowRetry: true);
+    }
+
+    /// <summary>The <c>Get-Recipient -Filter</c> that matches the recipient of one directory object, and nothing else.</summary>
+    internal static string DirectoryObjectIdFilter(Guid objectId) => $"ExternalDirectoryObjectId -eq '{objectId:D}'";
+
+    /// <summary>
+    /// <see cref="MapRecipient"/> for a lookup by directory object id: none is null, several fail the lookup, and the one
+    /// must carry the object id that was asked for - a row under another id is not an answer to this question.
+    /// </summary>
+    internal static ResolvedRecipient? MapRecipientOfDirectoryObject(Collection<PSObject> results, Guid objectId)
+    {
+        var asked = objectId.ToString("D");
+        var recipient = MapRecipient(results, $"directory object {asked}");
+        if (recipient is null)
+            return null;
+
+        if (!Guid.TryParse(recipient.ExternalDirectoryObjectId?.Trim(), out var held) || held != objectId)
+        {
+            throw new InvalidOperationException(
+                $"Exchange Online answered the lookup of directory object {asked} with a recipient under another directory object id.");
+        }
+
+        return recipient;
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<ExchangeGroupMember>> ReadGroupMembersAsync(string group)
     {
         // aud-a52. ResolveRecipientAsync's guards and its pool: an Exchange Online that cannot be read, or is not configured,
@@ -84,10 +131,7 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
         // and then a write, to what this returns, so an identity Exchange reads as more than one recipient fails the
         // lookup - as an ambiguous one - rather than naming whichever came first.
         if (results.Count > 1)
-        {
-            throw new InvalidOperationException(
-                $"Exchange Online returned {results.Count} recipients for '{identity}': the identity is ambiguous, and none was taken.");
-        }
+            throw new AmbiguousRecipientException(identity, results.Count);
 
         var recipient = results.FirstOrDefault();
         if (recipient == null)
