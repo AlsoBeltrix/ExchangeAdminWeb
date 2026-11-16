@@ -189,6 +189,22 @@ public sealed class ConferenceRoomBinderTests : IDisposable
     }
 
     [Fact]
+    public async Task AnIdentityExchangeAnswersWithSeveralRecipients_IsRefused_SayingSo_NothingWritten()
+    {
+        var exchange = Substitute.For<IIdentityResolver>();
+        exchange.ResolveRecipientAsync(Arg.Any<string>()).ThrowsAsync(new AmbiguousRecipientException(Target, 2));
+
+        var (_, refusal, writes) = await Run(Binder(exchange));
+
+        Assert.Equal(0, writes);
+        Assert.Equal(
+            $"'{Target}' matches 2 recipients in Exchange Online, so the change cannot be bound to one room. Use an identity that names exactly one recipient. Nothing was written.",
+            refusal!.Message);
+        Assert.Equal($"{refusal.Message} - blocked", refusal.AuditDetail);
+        Assert.Equal(0, _h.DirectoryReadFetches);
+    }
+
+    [Fact]
     public async Task AnExchangeFailure_IsRefused_NothingWritten()
     {
         var exchange = Substitute.For<IIdentityResolver>();
