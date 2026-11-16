@@ -206,7 +206,7 @@ public class BulkPermissionNotificationTests
     }
 
     [Theory]
-    [InlineData("MailboxPermissionService.cs", "ProcessMailboxPermissionsCsvAsync", "digest.Record(result.ChangedRights,")]
+    [InlineData("MailboxPermissionService.cs", "ProcessMailboxPermissionsCsvAsync", "digest.Record(RightsToTellPeopleOf(result.ChangedRights, result, isAdd),")]
     [InlineData("CalendarPermissionService.cs", "ProcessCalendarPermissionsCsvAsync", "digest.Record(result.Success && !changedNothing ? [notifyPermType] : []")]
     public void TheBulkLoopsRecordEachRowAndSendOncePerPersonAfterTheLoop(string file, string method, string record)
     {
