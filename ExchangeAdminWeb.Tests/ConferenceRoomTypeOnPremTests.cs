@@ -785,6 +785,39 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.StartsWith("The room type confirmed in place after Set-ADUser reported an error", Field(row, ConferenceRoomService.AttributesConfirmedAuditKey), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AnObjectThatNoLongerAnswersAtTheWrite_AfterAPassingPreCheck_IsAFailedSide_WhoseRowSaysNothingWasSent()
+    {
+        // The pre-check read the object and passed; by the write, after the Exchange Online steps, it no longer answers.
+        _h.AtCall = command =>
+        {
+            if (command == "Set-CalendarProcessing")
+                _h.DirectoryObjects.Remove(CheckedObject);
+        };
+        var room = Synced();
+
+        var result = await Apply(new Service(_h), room);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Empty(_h.CallsTo("Set-ADUser"));
+        Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremRoomType!.State);
+        Assert.False(result.OnPremRoomType.Sent);
+        Assert.Null(result.OnPremRoomType.DirectoryObject);
+        Assert.StartsWith(
+            $"Configured as Standard in Exchange Online. The room type was NOT written on-premises: The room type was not written on the AD object {CheckedObject}: reading the AD object failed: ",
+            result.Message, StringComparison.Ordinal);
+
+        var row = OnPremRow(result, room);
+        Assert.Equal("Failed", Field(row, "result"));
+        Assert.Equal("Failed", Field(row, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(row, "mutationAttempted"));
+        Assert.Null(Field(row, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Null(Field(row, ConferenceRoomService.AttemptedDirectoryObjectAuditKey));
+        Assert.Contains("reading the AD object failed", Field(row, "error"), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("cloud-only")]
     [InlineData("refused")]

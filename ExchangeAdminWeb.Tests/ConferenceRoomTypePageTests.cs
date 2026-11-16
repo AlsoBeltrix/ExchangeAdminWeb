@@ -57,6 +57,95 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         _h.Dispose();
     }
 
+    // ---- what the page files for each outcome ----
+
+    [Fact]
+    public async Task AWrittenTag_FilesTheApplysRow_AndTheOnPremisesSidesRow_NamingTheObjectWritten()
+    {
+        var banner = await Apply(new Service(_h));
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, side) = Rows();
+        Assert.Equal("Success", Field(main, "result"));
+        Assert.Equal(CheckedObject, Field(main, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal(Checked.ToString("D"), Field(main, ValidatedMailbox.AuditKey));
+        Assert.Equal("Standard", Field(main, "new_roomType"));
+        Assert.Null(Field(main, "refusedAt"));
+
+        Assert.NotNull(side);
+        Assert.Equal("Success", Field(side.Value, "result"));
+        Assert.Equal("Written", Field(side.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal(CheckedObject, Field(side.Value, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal("operator", Field(side.Value, "user"));
+        Assert.Equal("10.0.0.5", Field(side.Value, "ip"));
+        Assert.Equal("INC100", Field(side.Value, "ticket"));
+        Assert.Equal(Typed, Field(side.Value, "target"));
+        Assert.Null(Field(side.Value, "mutationAttempted"));
+    }
+
+    [Fact]
+    public async Task AnOutcomeThatIsNotKnown_IsFiledUndetermined_OnBothRows_AndNamesNoObjectWritten()
+    {
+        _h.AttributeReadBackFailure = "The server is not operational.";
+
+        var banner = await Apply(new Service(_h));
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Undetermined);
+        var (main, side) = Rows();
+        Assert.Equal("Undetermined", Field(main, "result"));
+        Assert.Equal(banner.Message, Field(main, "error"));
+        Assert.Null(Field(main, ValidatedMailbox.DirectoryAuditKey));
+
+        Assert.NotNull(side);
+        Assert.Equal("Undetermined", Field(side.Value, "result"));
+        Assert.Equal("Unknown", Field(side.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Null(Field(side.Value, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal(CheckedObject, Field(side.Value, ConferenceRoomService.AttemptedDirectoryObjectAuditKey));
+        Assert.Null(Field(side.Value, "mutationAttempted"));
+    }
+
+    [Theory]
+    [InlineData("sync state not read", ConferenceRoomService.SyncStateRefusalStep)]
+    [InlineData("no AD credential", ConferenceRoomService.OnPremPreflightRefusalStep)]
+    public async Task AnApplyRefusedBeforeAnyWrite_FilesOneRow_AsARefusal_AndNoOnPremisesRow(string why, string refusedAt)
+    {
+        var service = new Service(_h) { NoCredential = why == "no AD credential" };
+
+        var banner = await Apply(service, synced: why == "sync state not read" ? null : true);
+
+        Assert.False(banner.Success);
+        Assert.EndsWith(" Nothing was written.", banner.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Writes);
+        var (main, side) = Rows();
+        Assert.Null(side);
+        Assert.Equal("Failed", Field(main, "result"));
+        Assert.Equal(banner.Message, Field(main, "error"));
+        Assert.Equal(refusedAt, Field(main, "refusedAt"));
+        Assert.Equal("False", Field(main, "mutationAttempted"));
+    }
+
+    [Fact]
+    public async Task ACredentialLookupThatThrowsDuringThePreCheck_WritesNothing_AndIsFiledAsAFailure_WithTheError()
+    {
+        var service = new Service(_h) { CredentialLookupThrows = new InvalidOperationException("The vault could not be reached.") };
+
+        var banner = await Apply(service);
+
+        Assert.False(banner.Success);
+        Assert.False(banner.Partial);
+        Assert.Equal("The vault could not be reached.", banner.Message);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _h.DirectoryRunspacesOpened);
+        var (main, side) = Rows();
+        Assert.Null(side);
+        Assert.Equal("Failed", Field(main, "result"));
+        Assert.Equal("The vault could not be reached.", Field(main, "error"));
+        var (success, _, error) = Notification();
+        Assert.False(success);
+        Assert.Equal("The vault could not be reached.", error);
+    }
+
     // ---- what the page tells the administrators ----
 
     [Fact]
