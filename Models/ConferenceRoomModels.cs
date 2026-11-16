@@ -230,8 +230,9 @@ public class RoomOperationResult
     // with mutationAttempted false. Null otherwise.
     public string? RefusedBeforeWrite { get; set; }
 
-    // True when the Exchange Online side was written and whether the on-premises side was is not known: not a success,
-    // and not a change known to have failed. The audit files the row Undetermined.
+    // True when a write of the apply was sent and whether it was written is not known - an Exchange Online write whose
+    // answer did not come back, or an on-premises write whose read-back could not be made: not a success, and not a change
+    // known to have failed. The audit files the row Undetermined.
     public bool Undetermined { get; set; }
 }
 

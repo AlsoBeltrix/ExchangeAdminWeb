@@ -1181,6 +1181,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             sent.Plan(WorkingHoursWrite);
         }
 
+        // Where the apply stopped sending, when a write was refused that the rest depends on, or was sent and not answered:
+        // the write, Exchange Online's words or the failure's, and whether the write's outcome is not known. Nothing is
+        // sent after it. A write sent and not answered is never told as not written.
+        (string At, string Error, bool Unanswered)? stopped = null;
+
         var opResult = await RunAsync((ps, tracker) =>
         {
             // Step 1: Read the validated room back by its GUID, refusing unless Exchange returns that
@@ -1220,36 +1225,48 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // Step 3: Remove existing permissions if requested (always for CEO).
             // Errors must surface: a CEO conversion that reports success while old
             // Editor grants survive would leave unauthorized access to the CEO
-            // calendar. InvokeBestEffort captures per-command errors that the old
-            // SilentlyContinue + InvokeOptional combination discarded.
+            // calendar. Each removal's own answer is read: a refusal is that
+            // removal's error, and one sent and not answered stops the apply.
             if (removesExisting)
             {
                 _operationTrace?.Step("RemoveExistingPermissions", backend: "EXO", command: "Remove-MailboxFolderPermission", target: calFolderPath);
                 sent.Begin(ExistingPermissionsRemoval);
                 var removalErrors = new List<string>();
                 var removed = 0;
+                var toRemove = 0;
+                (string User, string Error)? unansweredRemoval = null;
                 try
                 {
                     ps.AddCommand("Get-MailboxFolderPermission")
                       .AddParameter("Identity", calFolderPath);
                     var existingPerms = InvokeBestEffort(ps, tracker, out var readErrors);
                     removalErrors.AddRange(readErrors);
-                    foreach (var perm in existingPerms)
+                    var users = existingPerms
+                        .Select(perm => perm.Properties["User"]?.Value?.ToString() ?? "")
+                        .Where(user => !user.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                            && !user.Equals("Anonymous", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    toRemove = users.Count;
+                    foreach (var user in users)
                     {
-                        var user = perm.Properties["User"]?.Value?.ToString() ?? "";
-                        if (user.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
-                            user.Equals("Anonymous", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
                         ps.AddCommand("Remove-MailboxFolderPermission")
                           .AddParameter("Identity", calFolderPath)
                           .AddParameter("User", user)
                           .AddParameter("Confirm", false);
-                        InvokeBestEffort(ps, tracker, out var removeErrors);
-                        foreach (var err in removeErrors)
-                            removalErrors.Add($"{user}: {err}");
-                        if (removeErrors.Count == 0)
+                        var removal = SendWrite(ps, tracker);
+                        if (removal.Answer == WriteAnswer.Taken)
+                        {
                             removed++;
+                            continue;
+                        }
+
+                        removalErrors.Add($"{user}: {removal.Said}");
+                        // A removal sent and not answered: the session is not asked for the ones after it.
+                        if (removal.Answer == WriteAnswer.Unanswered)
+                        {
+                            unansweredRemoval = (user, removal.Error!);
+                            break;
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -1257,6 +1274,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     removalErrors.Add(ex.Message);
                 }
                 result.Steps.Add(BuildPermissionRemovalStep(removalErrors));
+                if (unansweredRemoval is { } unanswered)
+                {
+                    sent.Settle(ExistingPermissionsRemoval,
+                        removed > 0 ? $"the removal of {removed} existing calendar permission(s)" : null,
+                        toRemove - removed > 1 ? "the removal of the other existing calendar permissions" : null,
+                        $"the removal of the existing calendar permission of {unanswered.User}");
+                    stopped = (ExistingPermissionsRemoval, unanswered.Error, true);
+                    return;
+                }
                 // Nothing to remove and no error is neither a write nor a failure; a removal that failed part-way wrote
                 // the removals Exchange Online took and not the rest.
                 if (removalErrors.Count == 0)
@@ -1287,15 +1313,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             ApplyTypeSpecificProcessingSettings(procCmd, roomType, site,
                 arbiterEmail, ExecCoordinatorsGroup);
 
-            Invoke(ps, tracker);
+            // The booking policy is what the rest of the apply configures a room for: refused, or sent and not answered,
+            // the apply stops here.
+            var booking = SendWrite(ps, tracker);
+            if (booking.Answer != WriteAnswer.Taken)
+            {
+                sent.Settle(BookingPolicy, booking.Answer);
+                stopped = (BookingPolicy, booking.Error!, booking.Answer == WriteAnswer.Unanswered);
+                return;
+            }
             result.Steps.Add(new RoomOperationStep { Stage = "Set-CalendarProcessing", Success = true });
             sent.Wrote(BookingPolicy);
 
             // Step 5: CustomAttribute9 (the room type tag) + MailTip on the cloud mailbox, for a room that is not
-            // synchronized from on-premises. Best-effort, so a failed command is not left queued on the shared pipeline;
-            // any error is a failed step that names what was not set. Sent with -ErrorAction Stop, so a refusal is thrown
-            // and the best-effort invoke takes the throw for the step's error: an error suppressed by SilentlyContinue
-            // leaves no record to take, and the step would read as done. The mail tip goes in the same write whether the
+            // synchronized from on-premises. A refusal does not stop the apply: it is a failed step that names what was
+            // not set. Sent with -ErrorAction Stop, so a refusal is thrown and the write's answer takes the throw for the
+            // step's error: an error suppressed by SilentlyContinue leaves no record to take, and the step would read as
+            // done. A write sent and not answered stops the apply. The mail tip goes in the same write whether the
             // type has one or not: a type with none clears the tip a previous type left. A synced room's tag is not sent
             // here: Exchange Online refuses it, and it is written on the room's AD account in Step 9. Its mail tip is
             // still sent here, by itself - the type's, or the clearing of a previous one unless the room's read showed
@@ -1309,19 +1343,28 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("CustomAttribute9", customAttr9)
                   .AddParameter("MailTip", mailTip)
                   .AddParameter("ErrorAction", "Stop");
-                InvokeBestEffort(ps, tracker, out var setMbxErrors);
+                var tagAnswer = SendWrite(ps, tracker);
 
-                result.Steps.Add(setMbxErrors.Count == 0
+                result.Steps.Add(tagAnswer.Answer == WriteAnswer.Taken
                     ? new RoomOperationStep { Stage = TagAndMailTipStage, Success = true }
                     : new RoomOperationStep
                     {
                         Stage = TagAndMailTipStage,
                         Success = false,
-                        Error = (mailTip != null
-                            ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
-                            : "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ") + string.Join(" | ", setMbxErrors)
+                        Error = (tagAnswer.Answer == WriteAnswer.Unanswered
+                            ? mailTip != null
+                                ? "Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: "
+                                : "Whether the room type tag (CustomAttribute9) was set, and a previous mail tip cleared, is not known: "
+                            : mailTip != null
+                                ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
+                                : "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ") + tagAnswer.Said
                     });
-                sent.Settle(tagWrite, setMbxErrors.Count == 0 ? tagWrite : null, setMbxErrors.Count == 0 ? null : tagWrite);
+                sent.Settle(tagWrite, tagAnswer.Answer);
+                if (tagAnswer.Answer == WriteAnswer.Unanswered)
+                {
+                    stopped = (tagWrite, tagAnswer.Error!, true);
+                    return;
+                }
             }
             else if (mailTip != null || holdsMailTip != false)
             {
@@ -1329,23 +1372,30 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 ps.AddCommand("Set-Mailbox")
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("MailTip", mailTip)
-                  .AddParameter("ErrorAction", "Stop"); // an error is thrown, and the best-effort invoke takes the throw for the step's error
-                InvokeBestEffort(ps, tracker, out var mailTipErrors);
+                  .AddParameter("ErrorAction", "Stop"); // an error is thrown, and the write's answer takes the throw for the step's error
+                var tipAnswer = SendWrite(ps, tracker);
 
-                var refusedAsSynced = mailTipErrors.Any(IsOnPremMasteredWriteError);
-                result.Steps.Add(mailTipErrors.Count == 0
+                var refusedAsSynced = tipAnswer.Answer == WriteAnswer.Refused && IsOnPremMasteredWriteError(tipAnswer.Said);
+                result.Steps.Add(tipAnswer.Answer == WriteAnswer.Taken
                     ? new RoomOperationStep { Stage = MailTipStage, Success = true }
                     : new RoomOperationStep
                     {
                         Stage = MailTipStage,
                         Success = false,
-                        Error = (mailTip != null
-                            ? refusedAsSynced ? "Exchange Online refused the mail tip because the room is synchronized from on-premises, so the mail tip was not set: " : ""
-                            : refusedAsSynced
-                                ? "Exchange Online refused to clear the mail tip because the room is synchronized from on-premises, so any previous mail tip was not cleared: "
-                                : "Any previous mail tip was not cleared: ") + string.Join(" | ", mailTipErrors)
+                        Error = (tipAnswer.Answer == WriteAnswer.Unanswered
+                            ? mailTip != null ? "Whether the mail tip was set is not known: " : "Whether a previous mail tip was cleared is not known: "
+                            : mailTip != null
+                                ? refusedAsSynced ? "Exchange Online refused the mail tip because the room is synchronized from on-premises, so the mail tip was not set: " : ""
+                                : refusedAsSynced
+                                    ? "Exchange Online refused to clear the mail tip because the room is synchronized from on-premises, so any previous mail tip was not cleared: "
+                                    : "Any previous mail tip was not cleared: ") + tipAnswer.Said
                     });
-                sent.Settle(tagWrite, mailTipErrors.Count == 0 ? tagWrite : null, mailTipErrors.Count == 0 ? null : tagWrite);
+                sent.Settle(tagWrite, tipAnswer.Answer);
+                if (tipAnswer.Answer == WriteAnswer.Unanswered)
+                {
+                    stopped = (tagWrite, tipAnswer.Error!, true);
+                    return;
+                }
             }
             else
             {
@@ -1355,21 +1405,37 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
             // Step 6: Calendar folder permissions
             sent.Begin(CalendarPermissions);
-            var beforePermissions = result.Steps.Count;
             _operationTrace?.Step("SetCalendarPermissions", backend: "EXO", command: "Set-MailboxFolderPermission", target: calFolderPath);
-            SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
+            var (permissionsSet, permissionsTotal, unansweredPermission) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
                 arbiterEmail, result);
 
             // Step 7: ExecConfCoordinators for all non-CEO rooms
             if (roomType != RoomType.CEO)
             {
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result);
+                permissionsTotal++;
+                if (unansweredPermission is null)
+                {
+                    var coordinators = SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result);
+                    if (coordinators.Answer == WriteAnswer.Taken)
+                        permissionsSet++;
+                    if (coordinators.Answer == WriteAnswer.Unanswered)
+                        unansweredPermission = (ExecCoordinatorsGroup, coordinators.Error!);
+                }
             }
-            var permissionSteps = result.Steps.Skip(beforePermissions).ToList();
-            var permissionsSet = permissionSteps.Count(s => s.Success);
-            var permissionsFailed = permissionSteps.Count - permissionsSet;
+            if (unansweredPermission is { } notAnswered)
+            {
+                // A permission sent and not answered: the session is not asked for the ones after it.
+                var notSent = permissionsTotal - permissionsSet - 1;
+                sent.Settle(CalendarPermissions,
+                    permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
+                    notSent > 0 ? $"the other {notSent} calendar permission(s)" : null,
+                    $"the calendar permission of {notAnswered.User}");
+                stopped = (CalendarPermissions, notAnswered.Error, true);
+                return;
+            }
+            var permissionsFailed = permissionsTotal - permissionsSet;
             sent.Settle(CalendarPermissions,
-                permissionsFailed == 0 ? CalendarPermissions : permissionsSet > 0 ? $"{permissionsSet} of the {permissionSteps.Count} calendar permissions" : null,
+                permissionsFailed == 0 ? CalendarPermissions : permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
                 permissionsFailed == 0 ? null : permissionsSet > 0 ? $"the other {permissionsFailed} calendar permission(s)" : CalendarPermissions);
 
             // Step 8: Timezone + WorkDays
@@ -1381,7 +1447,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("TimeZone", timezone)
                   .AddParameter("ErrorAction", "Stop");
-                Invoke(ps, tracker);
+                var zone = SendWrite(ps, tracker);
+                if (zone.Answer != WriteAnswer.Taken)
+                {
+                    sent.Settle(TimeZoneWrite, zone.Answer);
+                    stopped = (TimeZoneWrite, zone.Error!, zone.Answer == WriteAnswer.Unanswered);
+                    return;
+                }
                 sent.Wrote(TimeZoneWrite);
 
                 sent.Begin(WorkingHoursWrite);
@@ -1390,16 +1462,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("WorkingHoursTimeZone", timezone)
                   .AddParameter("WorkDays", "None")
                   .AddParameter("ErrorAction", "Stop");
-                Invoke(ps, tracker);
+                var hours = SendWrite(ps, tracker);
+                if (hours.Answer != WriteAnswer.Taken)
+                {
+                    sent.Settle(WorkingHoursWrite, hours.Answer);
+                    stopped = (WorkingHoursWrite, hours.Error!, hours.Answer == WriteAnswer.Unanswered);
+                    return;
+                }
                 sent.Wrote(WorkingHoursWrite);
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = true });
             }
         });
 
-        if (!opResult.Success)
+        if (!opResult.Success || stopped is not null)
         {
             result.Success = false;
-            var failure = string.IsNullOrWhiteSpace(opResult.Message) ? "The Exchange Online changes failed." : Sentence(opResult.Message);
+            var error = stopped?.Error ?? opResult.Message;
+            var failure = string.IsNullOrWhiteSpace(error) ? "The Exchange Online changes failed." : Sentence(error);
             // The Exchange Online side did not complete, so the on-premises side is not started: the tag is written last,
             // and never names a configuration that is not there.
             const string notStarted = "the Exchange Online changes did not complete";
@@ -1407,20 +1486,29 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             if (synced)
                 result.OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, notStarted, null);
 
-            // Stopped before Exchange Online took anything: a failure, in the error's own words.
-            if (sent.Written.Count == 0)
+            var stoppedAt = stopped?.At ?? sent.UnderWay ?? "a step that writes nothing";
+            _logger.LogWarning("Room Type apply for {Room} stopped at {Step}: {Error} (outcome not known: {Unknown})", roomEmail, stoppedAt, error,
+                sent.Unknown.Count > 0 ? WriteLedger.Listed(sent.Unknown) : "nothing");
+
+            // Stopped before Exchange Online took anything, and nothing sent is unanswered: a failure, in the error's own words.
+            if (sent.Written.Count == 0 && sent.Unknown.Count == 0)
             {
-                result.Message = synced ? $"{failure}{onPremises}" : opResult.Message;
+                result.Message = synced ? $"{failure}{onPremises}" : error;
                 return result;
             }
 
-            // Stopped after Exchange Online took earlier writes: the room is part-configured, and the result says what
-            // was written before the stop and what was not.
-            var stoppedAt = sent.UnderWay ?? "a step that writes nothing";
-            result.Partial = true;
-            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, Error = opResult.Message });
-            result.Message = $"Partial: the Exchange Online changes stopped at {stoppedAt}: {failure} Written before that: {WriteLedger.Listed(sent.Written)}. "
-                + $"Not written: {WriteLedger.Listed(sent.NotWritten)}.{onPremises} Re-run after fixing the cause.";
+            // Stopped after Exchange Online took earlier writes, or at a write that was sent and not answered: the result
+            // says what was written before the stop, what was sent with its outcome not known, and what was not written.
+            // Partial for what is known written; filed Undetermined, never Failed, when an outcome is not known.
+            result.Partial = sent.Written.Count > 0;
+            result.Undetermined = sent.Unknown.Count > 0;
+            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, Error = error });
+            result.Message = $"{(result.Partial ? "Partial: the" : "The")} Exchange Online changes stopped at {stoppedAt}: {failure}"
+                + (sent.Written.Count > 0 ? $" Written before that: {WriteLedger.Listed(sent.Written)}." : "")
+                + (sent.Unknown.Count > 0 ? $" Outcome not known: {WriteLedger.Listed(sent.Unknown)}." : "")
+                + (sent.NotWritten.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.NotWritten)}." : "")
+                + onPremises
+                + (result.Undetermined ? " Check the room in Exchange Online before re-running." : " Re-run after fixing the cause.");
             return result;
         }
 
@@ -1521,8 +1609,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     /// <summary>
     /// What one Room Type apply has sent to Exchange Online: each write planned, in the order it is sent, then settled as
-    /// written, not written or some of each. A write planned and never settled - the one under way when the apply
-    /// stopped, and every one after it - is not written.
+    /// written, not written, sent with its outcome not known, or some of each. A write planned and never settled - every
+    /// one after the write the apply stopped at - is not written.
     /// </summary>
     private sealed class WriteLedger
     {
@@ -1532,7 +1620,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>What Exchange Online took, in the order it was sent.</summary>
         public List<string> Written { get; } = [];
 
-        /// <summary>What was not written: what was sent and not taken, then what was never settled.</summary>
+        /// <summary>What was sent and not answered: whether Exchange Online wrote it is not known.</summary>
+        public List<string> Unknown { get; } = [];
+
+        /// <summary>What was not written: what was sent and refused, then what was never settled.</summary>
         public IReadOnlyList<string> NotWritten => [.. _refused, .. _pending];
 
         /// <summary>The write under way, when one is.</summary>
@@ -1542,19 +1633,111 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         public void Begin(string what) => UnderWay = what;
 
-        public void Settle(string what, string? written, string? notWritten)
+        public void Settle(string what, string? written, string? notWritten, string? unknown = null)
         {
             _pending.Remove(what);
             if (written is not null)
                 Written.Add(written);
             if (notWritten is not null)
                 _refused.Add(notWritten);
+            if (unknown is not null)
+                Unknown.Add(unknown);
             UnderWay = null;
         }
+
+        /// <summary>One write, settled whole by the answer it got.</summary>
+        public void Settle(string what, WriteAnswer answer) => Settle(what,
+            answer == WriteAnswer.Taken ? what : null,
+            answer == WriteAnswer.Refused ? what : null,
+            answer == WriteAnswer.Unanswered ? what : null);
 
         public void Wrote(string what) => Settle(what, what, null);
 
         public static string Listed(IEnumerable<string> what) => string.Join(", ", what);
+    }
+
+    /// <summary>What became of one write a Room Type apply sent to Exchange Online.</summary>
+    private enum WriteAnswer
+    {
+        /// <summary>Exchange Online took it.</summary>
+        Taken,
+
+        /// <summary>Exchange Online answered that it would not: nothing was written by it.</summary>
+        Refused,
+
+        /// <summary>It was sent and no answer came back: whether it was written is not known.</summary>
+        Unanswered,
+    }
+
+    /// <summary>
+    /// One write's answer: what it was, the failure's own words when it was not taken, and any further error records.
+    /// </summary>
+    private readonly record struct SentWrite(WriteAnswer Answer, string? Error, string? Detail)
+    {
+        /// <summary>Everything the failure said, as a step shows it.</summary>
+        public string Said => Detail is null ? Error ?? "" : $"{Error} | {Detail}";
+    }
+
+    /// <summary>
+    /// Sends the one write queued on <paramref name="ps"/> and says what became of it. It is invoked on a tracker of its
+    /// own, so its failure is read as this write's, and what that tracker classified is carried to the apply's, which the
+    /// pool reads to discard the connection.
+    /// </summary>
+    /// <remarks>
+    /// A failure is Exchange Online's answer - the write refused, nothing written by it - unless it says no answer came
+    /// back (<see cref="AnswerNotReceived"/>): then the write was sent and whether it was written is not known.
+    /// </remarks>
+    /// <param name="suppressedErrorsPass">
+    /// For a command sent with its own errors suppressed (<c>-ErrorAction SilentlyContinue</c>): an error it suppressed
+    /// is not a failure of the write, and only a throw is.
+    /// </param>
+    private static SentWrite SendWrite(PowerShell ps, ConnectionErrorTracker apply, bool suppressedErrorsPass = false)
+    {
+        var own = new ConnectionErrorTracker();
+        try
+        {
+            if (suppressedErrorsPass)
+                InvokeOptional(ps, own);
+            else
+                Invoke(ps, own);
+            // A pipeline stopped under the command ends its invoke without a throw and without an answer.
+            return PipelineStopped(ps)
+                ? new SentWrite(WriteAnswer.Unanswered, "The command's pipeline was stopped before its answer came back.", null)
+                : new SentWrite(WriteAnswer.Taken, null, null);
+        }
+        catch (Exception ex)
+        {
+            var (primary, detail) = ResolveFailure(ex);
+            return new SentWrite(PipelineStopped(ps) || AnswerNotReceived(ex, own) ? WriteAnswer.Unanswered : WriteAnswer.Refused, primary, detail);
+        }
+        finally
+        {
+            apply.HasConnectionError |= own.HasConnectionError;
+            apply.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
+        }
+    }
+
+    private static bool PipelineStopped(PowerShell ps) =>
+        ps.InvocationStateInfo.State is PSInvocationState.Stopping or PSInvocationState.Stopped;
+
+    /// <summary>
+    /// Whether a write's failure carries no answer from Exchange Online: its session failed once the command was sent
+    /// (<see cref="ExchangeServiceBase.OutcomeUnknown"/>, the rule the permission modules read an unconfirmed right by -
+    /// never the pre-flight error, which proves no cmdlet ran), its pipeline was stopped under it, or it timed out.
+    /// </summary>
+    private static bool AnswerNotReceived(Exception ex, ConnectionErrorTracker sent)
+    {
+        if (OutcomeUnknown(ex, sent))
+            return true;
+        if (sent.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
+            return false;
+
+        for (var (cause, depth) = ((Exception?)ex, 0); cause is not null && depth < 16; cause = cause.InnerException, depth++)
+        {
+            if (cause is TimeoutException or OperationCanceledException or PipelineStoppedException)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>The step a room whose sync state was not read is refused at (<see cref="RoomOperationResult.RefusedBeforeWrite"/>).</summary>
@@ -1837,97 +2020,116 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
     }
 
-    private void SetCalendarPermissionsForType(
-        PowerShell ps, ConnectionErrorTracker tracker,
-        string calFolderPath, RoomType type, string site,
-        string arbiterEmail, RoomOperationResult result)
+    // The calendar permissions a type sets, in the order they are sent.
+    private IEnumerable<(string User, string AccessRights)> CalendarPermissionsForType(RoomType type, string site, string arbiterEmail)
     {
         switch (type)
         {
             case RoomType.Standard:
-                SetCalendarPermission(ps, tracker, calFolderPath, "Anonymous", "AvailabilityOnly", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, "Default", "LimitedDetails", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, arbiterEmail, "Editor", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecAdminsGroup, "Reviewer", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecVPsGroup, "Editor", result);
+                yield return ("Anonymous", "AvailabilityOnly");
+                yield return ("Default", "LimitedDetails");
+                yield return (arbiterEmail, "Editor");
+                yield return (ExecAdminsGroup, "Reviewer");
+                yield return (ExecVPsGroup, "Editor");
                 break;
 
             case RoomType.Video:
-                SetCalendarPermission(ps, tracker, calFolderPath, "Anonymous", "AvailabilityOnly", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, "Default", "LimitedDetails", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, arbiterEmail, "Editor", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecAdminsGroup, "Reviewer", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecVPsGroup, "Editor", result);
+                yield return ("Anonymous", "AvailabilityOnly");
+                yield return ("Default", "LimitedDetails");
+                yield return (arbiterEmail, "Editor");
+                yield return (ExecAdminsGroup, "Reviewer");
+                yield return (ExecVPsGroup, "Editor");
                 break;
 
             case RoomType.Restricted:
-                SetCalendarPermission(ps, tracker, calFolderPath, "Anonymous", "AvailabilityOnly", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, "Default", "AvailabilityOnly", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecAdminsGroup, "Editor", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecVPsGroup, "Editor", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, arbiterEmail, "Editor", result);
+                yield return ("Anonymous", "AvailabilityOnly");
+                yield return ("Default", "AvailabilityOnly");
+                yield return (ExecAdminsGroup, "Editor");
+                yield return (ExecVPsGroup, "Editor");
+                yield return (arbiterEmail, "Editor");
                 if (site == "ADGT")
-                    SetCalendarPermission(ps, tracker, calFolderPath, AdgtAdminsGroup, "Editor", result);
+                    yield return (AdgtAdminsGroup, "Editor");
                 break;
 
             case RoomType.Exception:
-                SetCalendarPermission(ps, tracker, calFolderPath, "Anonymous", "Reviewer", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, "Default", "Reviewer", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ConfAdminsGroup, "Editor", result);
+                yield return ("Anonymous", "Reviewer");
+                yield return ("Default", "Reviewer");
+                yield return (ConfAdminsGroup, "Editor");
                 break;
 
             case RoomType.CEO:
-                SetCalendarPermission(ps, tracker, calFolderPath, "Anonymous", "None", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, "Default", "None", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, CeoGroup, "Editor", result);
+                yield return ("Anonymous", "None");
+                yield return ("Default", "None");
+                yield return (CeoGroup, "Editor");
                 break;
 
             case RoomType.Executive:
-                SetCalendarPermission(ps, tracker, calFolderPath, "Anonymous", "AvailabilityOnly", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, "Default", "AvailabilityOnly", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecAdminsGroup, "Editor", result);
-                SetCalendarPermission(ps, tracker, calFolderPath, ExecVPsGroup, "Editor", result);
+                yield return ("Anonymous", "AvailabilityOnly");
+                yield return ("Default", "AvailabilityOnly");
+                yield return (ExecAdminsGroup, "Editor");
+                yield return (ExecVPsGroup, "Editor");
                 break;
         }
     }
 
-    private void SetCalendarPermission(
+    // The type's calendar permissions, each set in turn, stopping at one that was sent and not answered: the session is
+    // not asked for the ones after it. Returns how many were set, how many the type has, and the one not answered.
+    private (int Set, int Total, (string User, string Error)? Unanswered) SetCalendarPermissionsForType(
+        PowerShell ps, ConnectionErrorTracker tracker,
+        string calFolderPath, RoomType type, string site,
+        string arbiterEmail, RoomOperationResult result)
+    {
+        var permissions = CalendarPermissionsForType(type, site, arbiterEmail).ToList();
+        var set = 0;
+        foreach (var (user, accessRights) in permissions)
+        {
+            var permission = SetCalendarPermission(ps, tracker, calFolderPath, user, accessRights, result);
+            if (permission.Answer == WriteAnswer.Taken)
+                set++;
+            if (permission.Answer == WriteAnswer.Unanswered)
+                return (set, permissions.Count, (user, permission.Error!));
+        }
+        return (set, permissions.Count, null);
+    }
+
+    // One calendar permission: its step, and what became of it. Add first, then Set, so a permission that is new and one
+    // that exists are both handled: the Add's own error - an entry already there refuses it - is suppressed, and the Set
+    // decides. An Add that throws is the permission's failure, and no Set follows it; an Add, or a Set, sent and not
+    // answered leaves the permission not known.
+    private static SentWrite SetCalendarPermission(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, string user, string accessRights,
         RoomOperationResult result)
     {
-        try
-        {
-            // Try Add first, then Set to handle both new and existing
-            ps.AddCommand("Add-MailboxFolderPermission")
-              .AddParameter("Identity", calFolderPath)
-              .AddParameter("AccessRights", accessRights)
-              .AddParameter("User", user)
-              .AddParameter("ErrorAction", "SilentlyContinue");
-            InvokeOptional(ps, tracker);
+        ps.AddCommand("Add-MailboxFolderPermission")
+          .AddParameter("Identity", calFolderPath)
+          .AddParameter("AccessRights", accessRights)
+          .AddParameter("User", user)
+          .AddParameter("ErrorAction", "SilentlyContinue");
+        var permission = SendWrite(ps, tracker, suppressedErrorsPass: true);
 
+        if (permission.Answer == WriteAnswer.Taken)
+        {
             ps.AddCommand("Set-MailboxFolderPermission")
               .AddParameter("Identity", calFolderPath)
               .AddParameter("AccessRights", accessRights)
               .AddParameter("User", user)
               .AddParameter("ErrorAction", "Stop");
-            Invoke(ps, tracker);
+            permission = SendWrite(ps, tracker);
+        }
 
-            result.Steps.Add(new RoomOperationStep
-            {
-                Stage = $"Permission: {user} -> {accessRights}",
-                Success = true
-            });
-        }
-        catch (Exception ex)
+        result.Steps.Add(new RoomOperationStep
         {
-            result.Steps.Add(new RoomOperationStep
+            Stage = $"Permission: {user} -> {accessRights}",
+            Success = permission.Answer == WriteAnswer.Taken,
+            Error = permission.Answer switch
             {
-                Stage = $"Permission: {user} -> {accessRights}",
-                Success = false,
-                Error = ex.Message
-            });
-        }
+                WriteAnswer.Taken => null,
+                WriteAnswer.Unanswered => $"Whether the permission was set is not known: {permission.Said}",
+                _ => permission.Said,
+            },
+        });
+        return permission;
     }
 
     // virtual: a test seam (aud-a2d) so the Active Directory steps can be driven against an

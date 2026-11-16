@@ -105,6 +105,30 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         Assert.Null(Field(side.Value, "mutationAttempted"));
     }
 
+    [Fact]
+    public async Task AnExchangeOnlineWriteSentAndNotAnswered_FilesTheApplysRowUndetermined_AndTheOnPremisesSideAsNotSent()
+    {
+        _h.Failures["Set-MailboxCalendarConfiguration"] = "The session was closed before the command completed.";
+
+        var banner = await Apply(new Service(_h));
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Undetermined);
+        Assert.Contains("Outcome not known: the working hours.", banner.Message, StringComparison.Ordinal);
+        var (main, side) = Rows();
+        Assert.Equal("Undetermined", Field(main, "result"));
+        Assert.Equal(banner.Message, Field(main, "error"));
+        Assert.Null(Field(main, "refusedAt"));
+
+        Assert.NotNull(side);
+        Assert.Equal("Failed", Field(side.Value, "result"));
+        Assert.Equal("NotAttempted", Field(side.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(side.Value, "mutationAttempted"));
+        var (success, _, error) = Notification();
+        Assert.False(success);
+        Assert.Equal(banner.Message, error);
+    }
+
     [Theory]
     [InlineData("sync state not read", ConferenceRoomService.SyncStateRefusalStep)]
     [InlineData("no AD credential", ConferenceRoomService.OnPremPreflightRefusalStep)]

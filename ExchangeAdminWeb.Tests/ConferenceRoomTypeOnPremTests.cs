@@ -400,6 +400,138 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.DoesNotContain(result.Steps, s => !s.Success);
     }
 
+    // ---- an Exchange Online write that was sent and not answered is told as outcome unknown, never as not written ----
+
+    /// <summary>A failure of the session once the command was sent: no answer from Exchange Online came back.</summary>
+    private const string SessionBroke = "The session was closed before the command completed.";
+
+    private const string CheckTheRoom = " Check the room in Exchange Online before re-running.";
+
+    private const string TheRest = "the calendar permissions, the time zone, the working hours";
+
+    [Theory]
+    [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, false,
+        "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + SessionBroke
+        + " Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test."
+        + " Not written: the booking policy, the room type tag and the clearing of the mail tip, " + TheRest + ".")]
+    [InlineData("Set-CalendarProcessing", RoomType.Standard, false,
+        "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+        + " Outcome not known: the booking policy. Not written: the room type tag and the clearing of the mail tip, " + TheRest + ".")]
+    [InlineData("Set-Mailbox", RoomType.Video, true,
+        "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + SessionBroke
+        + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: " + TheRest + ".")]
+    [InlineData("Set-MailboxFolderPermission", RoomType.Standard, true,
+        "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
+        + " Written before that: the booking policy, the room type tag and the clearing of the mail tip."
+        + " Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.")]
+    [InlineData("Set-MailboxRegionalConfiguration", RoomType.Video, true,
+        "Partial: the Exchange Online changes stopped at the time zone: " + SessionBroke
+        + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions."
+        + " Outcome not known: the time zone. Not written: the working hours.")]
+    [InlineData("Set-MailboxCalendarConfiguration", RoomType.Video, true,
+        "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+        + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions, the time zone."
+        + " Outcome not known: the working hours.")]
+    public async Task AnExchangeOnlineWriteSentAndNotAnswered_IsListedAsOutcomeNotKnown_TheApplyUndetermined_AndNothingIsSentAfterIt(
+        string unanswered, RoomType type, bool somethingWritten, string said)
+    {
+        _h.Failures[unanswered] = SessionBroke;
+        // The permission exists already, so its Add is refused and its Set is the write that decides it.
+        _h.Refusals["Add-MailboxFolderPermission"] = "An existing permission entry was found for user: Anonymous.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), type);
+
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        Assert.Equal(somethingWritten, result.Partial);
+        Assert.Equal(said + CheckTheRoom, result.Message);
+        Assert.Equal(unanswered, _h.Writes[^1]);
+        Assert.Single(_h.CallsTo(unanswered));
+        var stopped = Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal));
+        Assert.False(stopped.Success);
+        Assert.Equal(SessionBroke, stopped.Error);
+    }
+
+    [Fact]
+    public async Task WhenTheOnlyWritesSendThrew_TheApplyIsUndetermined_NotFailed()
+    {
+        _h.Failures["Set-CalendarProcessing"] = SessionBroke;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.Contains("Outcome not known: the booking policy.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not written: the booking policy", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["Set-CalendarProcessing"], _h.Writes);
+    }
+
+    [Theory]
+    [InlineData("timed out")]
+    [InlineData("pipeline stopped")]
+    [InlineData("cancelled")]
+    public async Task AWriteThatTimedOut_OrWhosePipelineWasStopped_IsNotAnswered(string how)
+    {
+        // The command is under way when its call is recorded: a failure raised there carries no answer from Exchange Online.
+        Exception failure = how switch
+        {
+            "timed out" => new TimeoutException("The operation has timed out."),
+            "pipeline stopped" => new PipelineStoppedException(),
+            _ => new OperationCanceledException("The operation was canceled."),
+        };
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxRegionalConfiguration")
+                throw failure;
+        };
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the time zone. Not written: the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
+    }
+
+    [Theory]
+    [InlineData("The regional settings could not be saved.")]
+    [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.")]
+    public async Task AWriteExchangeOnlineRefused_OrThatProvablyNeverRan_IsNotWritten_AndTheApplyIsNotUndetermined(string answer)
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = answer;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Contains(" Not written: the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Outcome not known", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Re-run after fixing the cause.", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUnansweredExchangeOnlineWrite_OnASyncedRoom_LeavesTheOnPremisesSideNotStarted_AndItsRowSaysNothingWasSent()
+    {
+        _h.Failures["Set-MailboxCalendarConfiguration"] = SessionBroke;
+        var room = Synced();
+
+        var result = await Apply(new Service(_h), room);
+
+        Assert.True(result.Undetermined);
+        Assert.True(result.Partial);
+        Assert.Empty(_h.CallsTo("Set-ADUser"));
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+            + " Written before that: the booking policy, the calendar permissions, the time zone. Outcome not known: the working hours."
+            + " The room type was not written on-premises, because the Exchange Online changes did not complete." + CheckTheRoom,
+            result.Message);
+        var row = OnPremRow(result, room);
+        Assert.Equal("Failed", Field(row, "result"));
+        Assert.Equal("NotAttempted", Field(row, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(row, "mutationAttempted"));
+    }
+
     // ---- one rule for the status: partial when something was written and something was not, on either side ----
 
     [Fact]

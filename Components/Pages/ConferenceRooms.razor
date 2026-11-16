@@ -433,7 +433,7 @@
     {
         <div class="row mt-3">
             <div class="col-md-8">
-                <div class="alert @(result.Success ? "alert-success" : (result.AdAttributeFixRequired || result.Partial) ? "alert-warning" : "alert-danger") alert-dismissible">
+                <div class="alert @(result.Success ? "alert-success" : (result.AdAttributeFixRequired || result.Partial || result.Undetermined) ? "alert-warning" : "alert-danger") alert-dismissible">
                     @result.Message
                     @if (result.AdAttributeFixRequired)
                     {
