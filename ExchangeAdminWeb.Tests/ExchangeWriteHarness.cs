@@ -767,9 +767,40 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// <summary>The user principal name the stand-in Graph gives with an answer by object id. An object not listed has none.</summary>
     public Hashtable GraphUpns { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// When set, the stand-in Graph cannot be searched by on-premises SID, and says this as why. Otherwise a search
+    /// answers in full from <see cref="GraphSids"/> and <see cref="GraphGroupSids"/>: every object listed under the SID.
+    /// </summary>
+    public string? GraphSidSearchUnanswered { get; set; }
+
+    /// <summary>The SIDs the stand-in Graph was searched by, in order.</summary>
+    public List<string> GraphSidSearches { get; } = [];
+
     private sealed class StandInSidSource(ExchangeWriteHarness harness) : IOnPremisesSidSource
     {
         public string Name => "Graph";
+
+        public Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid)
+        {
+            lock (harness.GraphSidSearches)
+                harness.GraphSidSearches.Add(sid);
+            if (harness.GraphSidSearchUnanswered is { } why)
+                return Task.FromResult(DirectoryObjectsBySidAnswer.NotAnswered(why));
+
+            var found = new List<DirectoryObjectBySid>();
+            foreach (var (table, group) in new[] { (harness.GraphSids, false), (harness.GraphGroupSids, true) })
+            {
+                lock (table.SyncRoot)
+                {
+                    foreach (DictionaryEntry entry in table)
+                    {
+                        if (entry.Value is string held && string.Equals(held, sid, StringComparison.OrdinalIgnoreCase))
+                            found.Add(new DirectoryObjectBySid((string)entry.Key, group));
+                    }
+                }
+            }
+            return Task.FromResult(new DirectoryObjectsBySidAnswer(true, found));
+        }
 
         public async Task<OnPremisesSidAnswer> ReadByUserPrincipalNameAsync(string userPrincipalName)
         {

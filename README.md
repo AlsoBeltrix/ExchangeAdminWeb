@@ -324,31 +324,40 @@ the confirmation, or a CSV row):
 - **Grantee Exchange Online does not hold** (an on-premises account or group kept out of directory sync): no Exchange
   Online entry can name them and they can only send from on-premises, so only on-premises is written and read back,
   the Exchange Online side is "not needed" (its row: Success, `mutationAttempted: false`), and Exchange Online is not
-  written. This takes Exchange Online's own "no such recipient" answer about the name asked, never a failed read or
-  an error about something else. The name typed must match exactly one object in the forest that a right can name -
+  written. This is never concluded from a failed read, an error about something else, or names alone. The name typed must match exactly one object in the forest that a right can name -
   a user or a group, in any domain - read at the forest's global catalog, which is found from the server's own
   forest. The name may be a user principal name, a mail or other SMTP address of the object, its alias, its
   sAMAccountName, its name (common name), its distinguished name, or `DOMAIN\name`, where the domain half (NetBIOS or
   DNS name) is looked up among the forest's own domains and only an account of that domain is taken. Not accepted:
   a display name, an object GUID, a canonical name (`domain/OU/name`) or a legacy Exchange DN - type one of the
   forms above instead. More than one such object refuses the change as ambiguous; a read that fails refuses it as
-  "could not be read". Exchange Online must also answer "no such
-  recipient" for that object's user principal name, mail address and sAMAccountName. A recipient found under one of
-  those names is used as the grantee only when it is synced from that same object (by the on-premises SID Microsoft
-  Graph reports); otherwise the change is refused.
+  "could not be read". Exchange Online is then asked for that object's user principal name, mail address and
+  sAMAccountName, and - because it may hold the object under other names - for the object itself: Microsoft Graph is
+  asked which directory object is synced from the object's own SID (`GET /users` and `GET /groups` filtered on
+  `onPremisesSecurityIdentifier`, with the Graph Directory Read Credential), and Exchange Online for the recipient
+  of that directory object, by its object id. The Exchange Online side is "not needed" only when Graph answers in
+  full that it holds no such object, or Exchange Online answers that the object has no recipient. If either cannot
+  be asked, or Graph holds more than one such object, the change is refused as "could not be determined", with
+  nothing written. A recipient found by a name or by the object is used as the grantee only when it is synced from
+  that same object (by the on-premises SID Microsoft Graph reports); otherwise the change is refused.
 - **Permission**: the `MailboxPermissionsOnPrem` gate and the protection check run where they did; both permissions
   are re-checked before the Exchange Online side. No separate permission is needed for it.
 - **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and
   `AddSendAs` / `RemoveSendAs` for the Exchange Online side, each with `sendAsSide`, `sendAsSideState` and its own
   result; the Exchange Online row's `writtenIdentity` and `writtenRecipient` are the recipient its write named (the
   mail user that stands for the mailbox), not the mailbox's own GUID, which is on the on-premises row; it also
-  carries `writtenGrantee`. The
+  carries `writtenGrantee`. A side that sent nothing carries `mutationAttempted: false` and names no object written;
+  an Exchange Online write that Exchange answered as changing nothing was sent, so its row names what it was sent
+  to and carries no `mutationAttempted: false`. The
   administrator email states both sides. With on-premises confirmed and Exchange Online not, the administrators get
   the separate follow-up and the grantee and the owner are emailed that the right works from on-premises mailboxes
   now and not yet from cloud ones; the same exceptions apply as above.
 - **Not proven by tests**: that Exchange Online accepts `Add-RecipientPermission` on the mail user of an on-premises
   mailbox, and that a sender in the cloud is then let through. If Exchange Online refuses, the change is reported as
-  failed with Exchange's own words.
+  failed with Exchange's own words. Nor that Microsoft Graph accepts the filter on `onPremisesSecurityIdentifier`
+  for users and groups without an advanced query, or that Exchange Online's `Get-Recipient -Filter` accepts
+  `ExternalDirectoryObjectId`: if either refuses, a grantee no name finds in Exchange Online is refused as "could
+  not be determined", and nothing is written.
 
 Full Access lives in the mailbox and is written only on the side the mailbox lives on. The AutoMapping box is passed
 to the grant on either side: on-premises `Add-MailboxPermission` takes the same `-AutoMapping` parameter.

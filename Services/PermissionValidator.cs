@@ -294,16 +294,22 @@ public class PermissionValidator
     /// <see cref="BindGranteeOnPremAsync"/> binds it when Exchange Online holds a recipient under the name given, and
     /// otherwise from the on-premises directory - the one object in the forest a right can name under it, a user or a
     /// group in whichever domain (<see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/>), which
-    /// Exchange Online is then asked for under that object's own names. One Exchange Online answers "no such recipient" for under
-    /// every one of them exists on-premises only (<see cref="OnPremGrantee.NotInExchangeOnline"/>): nothing in Exchange
-    /// Online could name it, and an on-premises entry is all its right needs. Never throws.
+    /// Exchange Online is then asked for under that object's own names, and then by the object itself. One that Exchange
+    /// Online holds no recipient for exists on-premises only (<see cref="OnPremGrantee.NotInExchangeOnline"/>): nothing in
+    /// Exchange Online could name it, and an on-premises entry is all its right needs. Never throws.
     /// </summary>
     /// <remarks>
-    /// "Not in Exchange Online" is never a guess. It takes Exchange Online's own "no such recipient" - a lookup that could
-    /// not be made is not one - for the name given and for the account's user principal name, mail address and
-    /// sAMAccountName, and exactly one on-premises account under the name given. A recipient found under one of those
-    /// names is the grantee only when the on-premises SID Microsoft Graph reports for it is held by that same account;
-    /// anything else binds nothing and says why.
+    /// "Not in Exchange Online" is never a guess, and never rests on a name. The names - the one given, and the
+    /// account's user principal name, mail address and sAMAccountName - are a first try only: Exchange Online may hold
+    /// the account under others. The answer is taken from the account's own objectSid, the identifier
+    /// <see cref="BindGranteeOnPremAsync"/> binds by, read from the other side: Microsoft Graph is asked for the
+    /// directory object synced from that SID (<see cref="ProtectedPrincipalService.FindSyncedObjectsBySidAsync"/>), and
+    /// Exchange Online for the recipient of that directory object, by its object id
+    /// (<see cref="IIdentityResolver.ResolveRecipientByDirectoryObjectIdAsync"/>). Only Graph answering in full that it
+    /// holds no such object, or Exchange Online answering that the object has no recipient, is "not there"; a search
+    /// that could not be made, more than one object, or an account read without its SID binds nothing and says the
+    /// question could not be determined. A recipient found either way is the grantee only when the on-premises SID
+    /// Microsoft Graph reports for it is held by that same account; anything else binds nothing and says why.
     /// </remarks>
     public virtual async Task<OnPremGrantee> BindGranteeOnBothSidesAsync(string grantee)
     {
@@ -345,21 +351,55 @@ public class PermissionValidator
             var (asked, held) = await LookUpRecipientAsync(name, "asking Exchange Online for the grantee's on-premises account");
             if (!asked)
                 return OnPremGrantee.Unbound($"Exchange Online could not be asked whether it holds '{grantee}' as '{name}'");
-            if (held is null)
-                continue;
-
-            // Exchange Online holds a recipient under one of the account's names: it is the grantee only if it is synced
-            // from this very account.
-            if (held.RecipientGuid is not { } exchangeRecipient)
-                return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{name}' to write the right for");
-            var bound = held.ExistsOnPrem ? await BindBySidAsync(name, held, held.IsGroup ? "group" : "account") : null;
-            return bound?.DirectoryObjectGuid is { } boundAccount && string.Equals(boundAccount, account.ObjectGuid, StringComparison.OrdinalIgnoreCase)
-                ? bound with { ExchangeRecipient = exchangeRecipient }
-                : OnPremGrantee.Unbound($"Exchange Online holds a recipient for '{name}', the on-premises account of '{grantee}', "
-                    + $"and it could not be shown to be that account{(bound?.Problem is { } why ? $" ({why})" : "")}");
+            if (held is not null)
+                return await BindHeldRecipientAsync(held, $"'{name}', the on-premises account of '{grantee}'", name);
         }
 
-        return OnPremGrantee.OnPremOnly(account.ObjectGuid);
+        // No name found it. That settles nothing: Exchange Online may hold the account under names the directory does
+        // not carry. Whether it holds it is asked by what belongs to the object - the account's own SID, which Microsoft
+        // Graph reports for the directory object synced from it - and only a whole answer to that is "not there".
+        var undetermined = $"whether Exchange Online holds '{grantee}' under another name could not be determined";
+        if (string.IsNullOrWhiteSpace(account.ObjectSid))
+            return OnPremGrantee.Unbound($"{undetermined}: its on-premises SID was not read");
+
+        var synced = await _protectedPrincipalService.FindSyncedObjectsBySidAsync(account.ObjectSid);
+        if (!synced.Answered)
+            return OnPremGrantee.Unbound($"{undetermined}: Microsoft Graph could not be asked for the directory object synced from it ({synced.Reason ?? "no reason given"})");
+        if (synced.Objects.Count == 0)
+            return OnPremGrantee.OnPremOnly(account.ObjectGuid);
+        if (synced.Objects.Count > 1)
+            return OnPremGrantee.Unbound($"{undetermined}: Microsoft Graph holds {synced.Objects.Count} directory objects synced from it");
+
+        var objectId = synced.Objects[0].ObjectId;
+        ResolvedRecipient? anchored;
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var resolver = scope.ServiceProvider.GetService<IIdentityResolver>()
+                ?? throw new InvalidOperationException("No identity resolver.");
+            anchored = await resolver.ResolveRecipientByDirectoryObjectIdAsync(objectId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Exchange Online could not be asked for the recipient of directory object {ObjectId}, synced from {Grantee} - failing closed", objectId, grantee);
+            return OnPremGrantee.Unbound($"{undetermined}: Exchange Online could not be asked for the recipient of the directory object synced from it");
+        }
+
+        return anchored is null
+            ? OnPremGrantee.OnPremOnly(account.ObjectGuid)
+            : await BindHeldRecipientAsync(anchored, $"the directory object synced from '{grantee}'", grantee);
+
+        // Exchange Online holds a recipient for the account: it is the grantee only if it is synced from this very account.
+        async Task<OnPremGrantee> BindHeldRecipientAsync(ResolvedRecipient held, string heldFor, string named)
+        {
+            if (held.RecipientGuid is not { } exchangeRecipient)
+                return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{named}' to write the right for");
+            var bound = held.ExistsOnPrem ? await BindBySidAsync(named, held, held.IsGroup ? "group" : "account") : null;
+            return bound?.DirectoryObjectGuid is { } boundAccount && string.Equals(boundAccount, account.ObjectGuid, StringComparison.OrdinalIgnoreCase)
+                ? bound with { ExchangeRecipient = exchangeRecipient }
+                : OnPremGrantee.Unbound($"Exchange Online holds a recipient for {heldFor}, "
+                    + $"and it could not be shown to be that account{(bound?.Problem is { } why ? $" ({why})" : "")}");
+        }
     }
 
     /// <summary>

@@ -103,6 +103,51 @@ public class ExchangeIdentityResolverTests
         Assert.Equal("Exchange Online returned 2 recipients for 'shared-name': the identity is ambiguous, and none was taken.", ex.Message);
     }
 
+    // ---- a lookup by directory object id ---------------------------------------
+
+    private static readonly Guid DirectoryObject = Guid.Parse("3f3f3f3f-1111-4222-8333-444444444444");
+
+    [Fact]
+    public void TheLookupByDirectoryObjectId_FiltersOnThatIdAlone()
+    {
+        Assert.Equal("ExternalDirectoryObjectId -eq '3f3f3f3f-1111-4222-8333-444444444444'", ExchangeIdentityResolver.DirectoryObjectIdFilter(DirectoryObject));
+    }
+
+    [Fact]
+    public void ALookupByDirectoryObjectId_ThatFindsNone_IsAbsence_AndTheOneItFinds_MustCarryThatId()
+    {
+        Assert.Null(ExchangeIdentityResolver.MapRecipientOfDirectoryObject(Results(), DirectoryObject));
+
+        var held = ExchangeIdentityResolver.MapRecipientOfDirectoryObject(
+            Results(Recipient(primarySmtp: "renamed@contoso.com", externalId: DirectoryObject.ToString("D").ToUpperInvariant())), DirectoryObject);
+        Assert.Equal("renamed@contoso.com", held!.PrimarySmtpAddress);
+
+        foreach (var other in new[] { Guid.NewGuid().ToString("D"), "not-an-id", null })
+        {
+            var wrong = Assert.Throws<InvalidOperationException>(() => ExchangeIdentityResolver.MapRecipientOfDirectoryObject(
+                Results(Recipient(externalId: other)), DirectoryObject));
+            Assert.Contains("under another directory object id", wrong.Message, StringComparison.Ordinal);
+        }
+
+        var several = Assert.Throws<InvalidOperationException>(() => ExchangeIdentityResolver.MapRecipientOfDirectoryObject(
+            Results(Recipient(externalId: DirectoryObject.ToString("D")), Recipient(externalId: DirectoryObject.ToString("D"))), DirectoryObject));
+        Assert.Contains("returned 2 recipients", several.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AResolverWithNoLookupByDirectoryObjectId_Throws_AndIsNeverReadAsAbsence()
+    {
+        IIdentityResolver namesOnly = new NamesOnlyResolver();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => namesOnly.ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject.ToString("D")));
+    }
+
+    private sealed class NamesOnlyResolver : IIdentityResolver
+    {
+        public Task<ResolvedRecipient?> ResolveRecipientAsync(string identity) => Task.FromResult<ResolvedRecipient?>(null);
+        public Task<IReadOnlyList<ExchangeGroupMember>> ReadGroupMembersAsync(string group) => Task.FromResult<IReadOnlyList<ExchangeGroupMember>>([]);
+    }
+
     // ---- mapping ------------------------------------------------------------
 
     [Fact]

@@ -1065,6 +1065,41 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     /// <summary>
+    /// <see cref="BindOnPremObjectBySidAsync"/> in reverse: the directory objects Microsoft Graph holds as synced from
+    /// the on-premises object whose objectSid is <paramref name="sid"/> - the same identifier, read from the other side.
+    /// Never throws. Answered only when the source answered in full; no source, a search that failed and an answer
+    /// that could not be read are each not answered, never "none". Nothing is matched by name or address.
+    /// </summary>
+    // virtual: the same test seam as BindOnPremObjectBySidAsync.
+    public virtual async Task<DirectoryObjectsBySidAnswer> FindSyncedObjectsBySidAsync(string sid)
+    {
+        var source = OnPremisesSidSource;
+        if (source is null)
+            return DirectoryObjectsBySidAnswer.NotAnswered("no on-premises SID source");
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        DirectoryObjectsBySidAnswer answer;
+        try
+        {
+            answer = await source.FindBySidAsync(sid);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The search of {Source} by on-premises SID failed", source.Name);
+            answer = DirectoryObjectsBySidAnswer.NotAnswered("the search failed");
+        }
+        finally
+        {
+            DirectoryReadOperation.CountSidSourceRead(source.Name,
+                (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+
+        if (!answer.Answered)
+            _logger.LogWarning("{Source} could not be searched by on-premises SID ({Reason})", source.Name, answer.Reason ?? "no reason given");
+        return answer;
+    }
+
+    /// <summary>
     /// C.2 steps 3-6 and the aud-a2b agreement for a synced recipient, given Active Directory's reading of the typed string.
     /// Shared by <see cref="ResolveExchangeTargetAsync"/>, <see cref="BindSyncedRecipientAsync"/> and
     /// <see cref="ResolveWithExchangeFallbackAsync"/>, which reaches it only when Active Directory holds nothing under the string.

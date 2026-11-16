@@ -111,6 +111,19 @@ public interface IIdentityResolver
     Task<ResolvedRecipient?> ResolveRecipientAsync(string identity);
 
     /// <summary>
+    /// The one recipient Exchange Online holds for the directory object <paramref name="externalDirectoryObjectId"/>
+    /// (the Entra object id): found by that id and by nothing else - no name, address or alias is read.
+    /// </summary>
+    /// <returns>The recipient, or <c>null</c> when Exchange answered that it holds none for that object.</returns>
+    /// <exception cref="Exception">
+    /// Thrown, as <see cref="ResolveRecipientAsync"/> throws, when the lookup could not be performed, when Exchange
+    /// answers with more than one recipient or with one under another object id - and by a resolver that has no such
+    /// lookup. Never null for a question that was not answered.
+    /// </exception>
+    Task<ResolvedRecipient?> ResolveRecipientByDirectoryObjectIdAsync(string externalDirectoryObjectId) =>
+        throw new NotSupportedException("This resolver cannot look a recipient up by its directory object id.");
+
+    /// <summary>
     /// The members of the Exchange Online group <paramref name="group"/>, read through every cloud group nested in it; a
     /// nested group synced from on-premises is listed and not read - its membership is the directory's (aud-a52).
     /// </summary>

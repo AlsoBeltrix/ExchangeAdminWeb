@@ -1921,6 +1921,120 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(recipientGuid, both.ExchangeRecipient);
     }
 
+    // ---- "not in Exchange Online" is asked by the account's own SID, never concluded from its names -----------------------
+
+    private const string DirectoryObject = "ext-renamed-in-the-cloud";
+
+    /// <summary>A recipient Exchange Online holds for the account under names the on-premises directory does not carry.</summary>
+    private static ResolvedRecipient HeldUnderOtherNames(Guid recipientGuid, bool synced = true) =>
+        new("relay.renamed@cloud.test", DirectoryObject, "MailUser", ExistsOnPrem: synced, RecipientGuid: recipientGuid, RecipientTypeDetails: "MailUser");
+
+    [Theory]
+    [InlineData(ServiceAccount)]
+    [InlineData(ServiceAccountSam)]
+    public async Task AnAccountExchangeOnlineHoldsUnderNamesTheDirectoryDoesNotCarry_IsFoundByItsOwnSid_AndBoundOnBothSides(string typed)
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+        var recipientGuid = Guid.NewGuid();
+        _h.GraphSids[DirectoryObject] = account.Sid;
+        resolver.ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject).Returns(HeldUnderOtherNames(recipientGuid));
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        // Every name answered "no such recipient", and the Exchange Online side is still owed: it is not skipped.
+        await resolver.Received().ResolveRecipientAsync(ServiceAccount);
+        await resolver.Received().ResolveRecipientAsync(ServiceAccountSam);
+        Assert.Null(grantee.Problem);
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Equal(account.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+        Assert.Equal(recipientGuid, grantee.ExchangeRecipient);
+        Assert.Equal([account.Sid], _h.GraphSidSearches);
+        await resolver.Received(1).ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject);
+    }
+
+    [Fact]
+    public async Task AnAccountWhoseDirectoryObjectHasNoRecipientInExchangeOnline_IsBoundOnPremisesOnly_ByThatAnswer()
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.GraphSids[DirectoryObject] = account.Sid;
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+
+        Assert.Null(grantee.Problem);
+        Assert.True(grantee.NotInExchangeOnline);
+        Assert.Equal(account.Guid, Guid.Parse(grantee.DirectoryObjectGuid!));
+        await resolver.Received(1).ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject);
+    }
+
+    [Fact]
+    public async Task AnAccountNoDirectoryObjectIsSyncedFrom_IsBoundOnPremisesOnly_AndExchangeOnlineIsNotAskedByObject()
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+
+        Assert.True(grantee.NotInExchangeOnline);
+        Assert.Equal([account.Sid], _h.GraphSidSearches);
+        await resolver.DidNotReceiveWithAnyArgs().ResolveRecipientByDirectoryObjectIdAsync(default!);
+    }
+
+    [Theory]
+    [InlineData("Graph could not be searched", "Microsoft Graph could not be asked for the directory object synced from it (the stand-in Graph is down)")]
+    [InlineData("two directory objects", "Microsoft Graph holds 2 directory objects synced from it")]
+    [InlineData("Exchange Online could not be asked", "Exchange Online could not be asked for the recipient of the directory object synced from it")]
+    public async Task WhetherExchangeOnlineHoldsTheAccount_ThatCouldNotBeDetermined_BindsNothing_AndTheChangeIsRefused_WithNothingWritten(string what, string why)
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+        switch (what)
+        {
+            case "Graph could not be searched":
+                _h.GraphSidSearchUnanswered = "the stand-in Graph is down";
+                break;
+            case "two directory objects":
+                _h.GraphSids[DirectoryObject] = account.Sid;
+                _h.GraphGroupSids["ext-a-second-object"] = account.Sid;
+                break;
+            default:
+                _h.GraphSids[DirectoryObject] = account.Sid;
+                resolver.ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject)
+                    .Returns(Task.FromException<ResolvedRecipient?>(new TimeoutException("the stand-in session timed out")));
+                break;
+        }
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+
+        var problem = $"whether Exchange Online holds '{ServiceAccount}' under another name could not be determined: {why}";
+        Assert.Equal(problem, grantee.Problem);
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Null(grantee.ExchangeRecipient);
+
+        var service = new Service(_h);
+        foreach (var grant in new[] { true, false })
+        {
+            var result = await Change(service, grant, Synced(), Bound(grantee: grantee), user: ServiceAccount);
+            Assert.False(result.Success);
+            Assert.Equal($"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and {problem}. Nothing was written.", result.Message);
+        }
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
+    [Fact]
+    public async Task ARecipientFoundByTheAccountsSid_ThatIsNotShownToBeThatAccount_BindsNothing_AndIsNeverReadAsNotThere()
+    {
+        var (validator, resolver, account) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.GraphSids[DirectoryObject] = account.Sid;
+        resolver.ResolveRecipientByDirectoryObjectIdAsync(DirectoryObject).Returns(HeldUnderOtherNames(Guid.NewGuid(), synced: false));
+
+        var grantee = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+
+        Assert.False(grantee.NotInExchangeOnline);
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Null(grantee.ExchangeRecipient);
+        Assert.Equal($"Exchange Online holds a recipient for the directory object synced from '{ServiceAccount}', and it could not be shown to be that account", grantee.Problem);
+    }
+
     // ---- a CSV row for a mailbox that lives on-premises takes the single on-premises change's path ------------------------
 
     private const string SyncedGrantee = "syncedgrantee@contoso.test";
