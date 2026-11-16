@@ -688,8 +688,12 @@ Room mailbox metadata configuration and booking policy management.
     on-premises and no AD credential is needed.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
-    was bound to by objectGUID, never on the address as typed - and read back from the same domain controller. It shows in
-    Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
+    was bound to by objectGUID, never on the address as typed. One writable domain controller of the object's own domain
+    is located when the apply starts (by the DC locator, never named or configured); the check before the write, the
+    write and the read-back all go to that one controller, and the result names it. If none can be located, or it does
+    not answer for the object, the apply is refused with "Nothing was written."; if it stops answering after the write,
+    the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
+    City/State/Country write goes the same way. The tag shows in Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
     itself; a type with none sends the clearing of a previous tip the same way, unless the room was read as holding
     none. If Exchange Online refuses either for a synced room, that step is reported as failed. No mail tip is written
     on-premises.

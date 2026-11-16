@@ -833,8 +833,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Message = string.IsNullOrWhiteSpace(city) && string.IsNullOrWhiteSpace(state) && string.IsNullOrWhiteSpace(countryOrRegion)
             ? "Room metadata and room list configured."
             : adConfirmed is null
-                ? "Room metadata and room list configured. City/State/Country were written on-prem and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
-                : "Room metadata and room list configured. City/State/Country read back as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).";
+                ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
+                : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).";
         return result;
     }
 
@@ -1478,8 +1478,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Partial = exchangeOnline is not null;
                 result.Message = $"{exchangeOnline ?? $"Configured as {typeName}."} "
                     + (onPrem.State == RoomTypeOnPremState.Written
-                        ? "The room type was written on-premises and will show in Exchange Online after the next directory sync (typically ~30 min)."
-                        : "The room type read back as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the next directory sync (typically ~30 min).");
+                        ? $"The room type was written on-premises, read back from {DirectoryServerSaid(adServer)}, and will show in Exchange Online after the next directory sync (typically ~30 min)."
+                        : $"The room type read back from {DirectoryServerSaid(adServer)} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the next directory sync (typically ~30 min).");
                 return result;
 
             case RoomTypeOnPremState.Unknown:
@@ -2067,7 +2067,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // the module's AD credential, that object read by its objectGUID, and read again through the server the write will
     // use - for both writes this module makes there: City/State/Country (Room Finder) and the room type tag (Room Type).
     // Each caller runs it before its first Exchange Online write. Returns (the refusal, null), or (null, the server the
-    // write is to use) - a null server when the object's DN names no domain.
+    // write is to use) - one domain controller of the object's domain, located here, which the write and its read-back
+    // are then sent to as well; a null server when the object's DN names no domain.
     private async Task<(string? error, string? server)> PreflightDirectoryWriteAsync(ValidatedMailbox room, string roomEmail, DirectoryWriteWords words, string purpose, string noDirectoryObject, ConferenceRoomDirectorySession directory, CancellationToken cancellationToken)
     {
         if (room.DirectoryObjectGuid is not { } objectGuid)
@@ -2126,15 +2127,27 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return ($"{Sentence(objectError)} Nothing was written.", null);
                 }
 
-                // aud-a2q. The server the write and its read-back will use, derived here, once.
-                var server = GroupManagementService.ServerFromDn(roomDn);
+                // aud-a2q. The domain the write and its read-back go to, derived here, once.
+                var domain = GroupManagementService.ServerFromDn(roomDn);
                 // No domain in the DN - none at all, or no DC components - names no server, so the write
                 // goes to the default domain controller: the route the read above has just taken. The
                 // fallback is explicit, and logged; there is nothing further to prove.
-                if (server is null)
+                if (domain is null)
                 {
                     _logger.LogWarning("Set-ADUser preflight for {Room}: the AD object {Object} was read with no distinguished name naming its domain ({Dn}), so {What} {Go} to the default domain controller, the route that read took", roomEmail, objectGuid, roomDn ?? "none", words.Mid, words.Go);
                     return (null, null);
+                }
+
+                // One domain controller of that domain, located now, for the read below, the write and its read-back. The
+                // domain's name is answered by whichever controller the locator picks for each call, so a write one
+                // controller took could be read back from another that does not hold it yet and told as not confirmed.
+                // None located refuses the row while nothing is written: the domain's name is never used in its place.
+                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
+                var (server, locateError) = LocateDomainController(ps, domain);
+                if (server is null)
+                {
+                    _logger.LogWarning("Set-ADUser preflight for {Room}: no domain controller of {Domain}, where {What} would be written on the AD object {Object}, could be located: {Error}", roomEmail, domain, words.Mid, objectGuid, locateError);
+                    return ($"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} is written through one domain controller of {domain}, the domain its distinguished name names, and none could be located: {Sentence(locateError ?? "the locator named none")} Nothing was written.", null);
                 }
 
                 // Exactly the object, through exactly that server. Any failure - unreachable, refused,
@@ -2153,7 +2166,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (routeError != null)
                 {
                     _logger.LogWarning("Set-ADUser preflight for {Room}: the AD object {Object} could not be read through {Server}, where {What} would be written: {Error}", roomEmail, objectGuid, server, words.Mid, routeError);
-                    return ($"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} is written through {server}, the domain its distinguished name names, and could not be read there: {Sentence(routeError)} Nothing was written.", null);
+                    return ($"{words.Start} could not be written for '{roomEmail}': its AD object {objectGuid} is written through {server}, a domain controller of {domain}, the domain its distinguished name names, and could not be read there: {Sentence(routeError)} Nothing was written.", null);
                 }
                 return (null, server);
             }
@@ -2221,7 +2234,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return DirectoryWriteResult.NotSent(refusal);
         }
 
-        var serverName = server ?? "the default domain controller";
+        var serverName = DirectoryServerSaid(server);
         return await Task.Run(() =>
         {
             // aud-a2q. The step under way, for the catch at the end. It used to log "Set-ADUser
@@ -2240,13 +2253,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 step = "preparing the module's AD credential";
                 var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
 
-                // aud-a2d's read of the object before writing, unchanged. Not the route: the server is the
-                // one the preflight proved (aud-a2q), and this read's DN is not consulted, so the write
+                // aud-a2d's read of the object before writing, asked of the server the write goes to - the
+                // one the preflight located and proved (aud-a2q) - so the read, the write and the read-back
+                // have one controller's answer. This read's DN is not consulted, so the write
                 // cannot move to a domain nothing proved. Its refusal is returned as it is (aud-a2r): this
                 // comes after Set-Place, inside the row's partial, where "Nothing was written." would be false.
                 // Logged so as well (aud-a2u): the line says this write was refused, not that nothing was written.
                 step = "reading the AD object";
-                var confirmError = ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential);
+                var confirmError = ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out _, server);
                 if (confirmError != null)
                 {
                     _logger.LogWarning("Set-ADUser {What} write for {Room} refused before its write: {Refusal}", words.Log, roomEmail, confirmError);
@@ -2724,18 +2738,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // aud-a2u. Nor does it log them: each caller logs its refusal where it refuses (aud-a2t's placement) - only the caller
     // knows whether anything was written, which its line says - one line at each of the four for all three refusals, the
     // error record and the empty answer among them, which no stand-in produces.
-    private static string? ConfirmDirectoryObject(PowerShell ps, string objectGuid, string roomEmail, PSCredential credential) =>
-        ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out _);
-
-    // The same, also reporting the object's distinguished name as Active Directory returned it (null
-    // when it returned none): the on-prem room-list membership is compared by it (aud-a2i).
-    private static string? ConfirmDirectoryObject(PowerShell ps, string objectGuid, string roomEmail, PSCredential credential, out string? distinguishedName)
+    // It also reports the object's distinguished name as Active Directory returned it (null
+    // when it returned none): the on-prem room-list membership is compared by it (aud-a2i). With a
+    // server - the domain controller an attribute write's preflight located - the read is asked of it;
+    // with none, of the module's default.
+    private static string? ConfirmDirectoryObject(PowerShell ps, string objectGuid, string roomEmail, PSCredential credential, out string? distinguishedName, string? server = null)
     {
         distinguishedName = null;
         ps.AddCommand("Get-ADUser")
           .AddParameter("Identity", objectGuid)
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
+        if (server is not null)
+            ps.AddParameter("Server", server);
         var found = ps.Invoke();
         if (ps.HadErrors)
             return FirstError(ps) ?? $"AD lookup of the validated object {objectGuid} for {roomEmail} failed.";
@@ -2772,6 +2787,48 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         return answered is not null && string.Equals(answered, objectGuid, StringComparison.OrdinalIgnoreCase)
             ? null
             : $"{found.Count} object(s) answered, ObjectGUID {answered ?? "none"}";
+    }
+
+    // The server an attribute write on the room's AD account was sent to and read back from, as a result names it: the
+    // domain controller its preflight located, or - for an object whose distinguished name names no domain - the default.
+    private static string DirectoryServerSaid(string? server) => server ?? "the default domain controller";
+
+    // One writable domain controller of domain that runs the AD web services, as the DC locator names it now - discovered
+    // at run time from the domain the object's own distinguished name names, never named or configured (Architectural
+    // Invariant 7). Writable, because a read-only controller answers reads and refuses every write; the web services,
+    // because that is what these cmdlets speak to. Returns the host, or null and why; it never throws. In the fail-closed
+    // shape this file's global-catalog discovery has: the caller refuses on none, and no other server stands in.
+    private static (string? host, string? error) LocateDomainController(PowerShell ps, string domain)
+    {
+        try
+        {
+            ps.AddCommand("Get-ADDomainController")
+              .AddParameter("Discover")
+              .AddParameter("Writable")
+              .AddParameter("Service", "ADWS")
+              .AddParameter("DomainName", domain)
+              .AddParameter("ErrorAction", "Stop");
+            var found = ps.Invoke();
+            if (ps.HadErrors)
+                return (null, FirstError(ps) ?? "Get-ADDomainController reported an error");
+            // The module may answer the host as one string or as a collection holding it: the first one named.
+            var host = (found.Count > 0 ? Unwrapped(found[0]?.Properties["HostName"]?.Value) : null) switch
+            {
+                string single => single,
+                System.Collections.IEnumerable many => many.Cast<object?>().Select(v => Unwrapped(v)?.ToString()).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)),
+                var other => other?.ToString(),
+            };
+            return string.IsNullOrWhiteSpace(host) ? (null, "the locator named no domain controller") : (host.Trim(), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
     }
 
     // aud-a2p. The attributes the City/State/Country write is confirmed by: City, State and Country as the operator
