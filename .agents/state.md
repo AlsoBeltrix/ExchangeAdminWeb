@@ -409,17 +409,40 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   bce60b6a; everything later is local); the protected-user list is not confidential (item closed); a synced
   room's mail tip is to be written through on-premises Exchange (`Set-RemoteMailbox -MailTip`) - queued, needs
   its plan; the account needs on-premises Exchange recipient rights (a dev check).
+- Conference Rooms repair round merged 7601bd71, app bumped to 2.37.9 at 1709262f by the supervisor (2026-11-16;
+  Conference Rooms 2.21.1; 9912 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the
+  supervisor; worktree and branch removed). Range b1582384..c1825d44. All nine slice 4 review findings repaired
+  (agent-reported with guard proofs): the cloud-only tag write runs under Stop and `InvokeBestEffort` reports a
+  flagged call (its only callers are Conference Rooms); a stopped apply is Partial and lists what was and was not
+  written; Failed only when nothing was written; the on-premises tag is withheld when an Exchange Online step
+  other than the mail tip failed; the pre-check, write and read-back go to one writable domain controller of the
+  object's domain, located at run time (`Get-ADDomainController -Discover`), Room Finder included; an unknown
+  bulk row is labelled; the mail tip is cleared for a type with none (synced: only when the room is read as
+  holding one - the agent's choice, told to nobody yet, superseded when the mail tip moves on-premises).
+  Blind review: narrow pass back (no CRITICAL or HIGH; MEDIUM: an Exchange Online write whose send threw is
+  listed "Not written" or the apply "Failed" when its outcome is unknown; LOW: `Add-MailboxFolderPermission`
+  swallowed then reported not written; an interrupted job's completion mail drops the unknown count); general
+  pass NOT YET BACK - unreviewed until both are recorded in `.agents/review/reviewer-comparison.md`.
+  Agent-noticed, unfixed: the on-premises room-list add still passes the domain name as `-Server`; a cloud-only
+  room's tag is written before permissions and time zone; `ADAttributeEditorService.PinDomainController` falls
+  back to the domain name; a credential lookup that throws in the pre-check propagates as a plain Failed row.
+  Dev checks to add to section 2: `Get-ADDomainController -Discover -Writable -Service ADWS -DomainName` under
+  the app pool identity; `Set-Mailbox -MailTip $null` clears a tip; no Exchange Online cmdlet sets the
+  had-errors flag on a successful call; the wording of a real refusal under Stop.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
-  each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, all cut from master a785b652
-  except `cr` (b1582384); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
+  each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
+  or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
-  `cr` `fix/conference-rooms-review-repairs` - Conference Rooms repair round (slice 4 review findings);
   `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
   `h6` `fix/hybrid-6-migration` - Send As holders warned at eligibility; batch created but not started is partial;
   `h7` `fix/hybrid-7-emergency-disable` - cloud lag stated; second sign-out or recorded as owed;
-  `mt` `fix/message-trace-test-races` - the two timing-sensitive Message Trace tests (CI red since 2026-11-11).
+  `mt` `fix/message-trace-test-races` - the two timing-sensitive Message Trace tests (CI red since 2026-11-11);
+  `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
+  `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: Blocked Senders, MFA Reset, AD Attribute
+  Editor, Risky Users, Intune Devices;
+  `dep` `fix/deploy-premirror-backup` - deploy.ps1 binaries backup before the mirror (scripts and Pester only).
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.8). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.9). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: the synced-room mail tip through
   on-premises Exchange (after `cr`); the third permissions round; hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
