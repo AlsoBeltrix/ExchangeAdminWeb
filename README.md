@@ -164,6 +164,46 @@ retention holds are left out.
   determined", saying why.
 - Section access key: `RecipientLookup`
 
+### Out of Office (`/out-of-office`)
+
+Check a mailbox's automatic reply, or set, schedule or disable it, whether the mailbox lives in Exchange Online or on
+the on-premises Exchange servers. The operator does nothing different for either: the page reads where the mailbox
+lives first, and reads or writes on that side.
+
+- **Where the mailbox lives** is read before its settings are read or written, by the read Mailbox Permissions and
+  Calendar Permissions route by: Exchange Online is asked first, and on-premises Exchange only about a mailbox Exchange
+  Online does not hold. On Set / Clear it is asked by the GUID of the mailbox the protection check validated, never by
+  the address typed. A location that cannot be read - either side failing to answer - refuses, with nothing read or
+  written; it is never taken for a cloud mailbox. A mailbox neither side holds is refused the same way.
+- **A cloud mailbox** is read and written in Exchange Online, and opens no on-premises session.
+- **A mailbox that lives on-premises** is read with `Get-MailboxAutoReplyConfiguration` and written with
+  `Set-MailboxAutoReplyConfiguration` on on-premises Exchange, bound to that same GUID, in a session of the module's
+  own credential. The write is read back in the same session and is a success only when the read-back shows what was
+  sent: the state, each message sent (compared as text, without the HTML Exchange wraps it in) and, for a schedule,
+  both times to the minute. A read-back that shows something else is a failed change ("... is not confirmed ...").
+  A session that breaks once the write was sent, a read-back that cannot be made, and a schedule read back with no
+  time zone leave the outcome unknown: the page says so and tells the operator to check the mailbox before trying
+  again.
+- **Until the module is set up for on-premises**, a mailbox Exchange Online does not hold is refused in words that say
+  what is missing: `OnPremExchange:ServerUri` not set, no `DelineaSecretId` in the Out of Office Module Config, the
+  module's configuration unreadable, or the vault returning no credential for the ID - each in its own words. Nothing
+  is written, and no other module's credential is used.
+- **Permission:** the one `OutOfOffice` permission covers both sides; there is no separate on-premises permission.
+  The ticket check, the protected-principal check and the authorization re-check run where they did, before the
+  location is read.
+- **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
+  `OnPrem_OutOfOffice_Disable` (a cloud one as `OutOfOffice_Set` or `OutOfOffice_Disable`), with `previousState`,
+  `newState` and `writtenIdentity`, the GUID written. An unknown outcome is filed `Undetermined`. A change that was
+  never sent carries `mutationAttempted` `false` and no `writtenIdentity`. A refusal at the location read is an
+  `OutOfOffice_Denied` row with `refusedAt` `MailboxLocation` and `mutationAttempted` `false`.
+- **Mail:** the administrators are mailed for every change that reaches the write, a failed one and one whose write
+  throws included; the action starts `OnPrem_` for an on-premises mailbox and ends `_UNCONFIRMED` for an unknown
+  outcome. The mailbox owner is mailed only for a change that succeeded.
+- **Check Status** reads the same way, by the address typed, and marks a mailbox read on-premises "On-premises".
+- **Requires:** the Exchange Online connection; for on-premises mailboxes, `OnPremExchange:ServerUri` and the module's
+  own on-premises Exchange credential (`DelineaSecretId`: an account that may read and set auto-replies there).
+- Section access key: `OutOfOffice`
+
 ### On-Premises Permission Operations
 
 When a target mailbox is detected as on-premises:
