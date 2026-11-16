@@ -506,8 +506,13 @@ public class EmergencyDisableService
 
         // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
         // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
-        // its own, never folded into the green steps above it.
-        var secondSignOut = DecideSecondSignOut(isSynced, disableAdResult.Status == "OK", preEntraEnabled);
+        // its own, never folded into the green steps above it. Decided on the cloud state as it is now,
+        // after the on-premises disable - the read taken before it is stale by every step since.
+        var disabledOnPremises = disableAdResult.Status == "OK";
+        var cloudEnabledNow = isSynced && disabledOnPremises
+            ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
+            : preEntraEnabled;
+        var secondSignOut = DecideSecondSignOut(isSynced, disabledOnPremises, cloudEnabledNow);
         if (secondSignOut == SecondSignOutState.Owed)
         {
             _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName);
@@ -699,6 +704,23 @@ public class EmergencyDisableService
     }
 
     /// <summary>
+    /// Whether the cloud still shows the bound account enabled, read after the on-premises disable for the
+    /// decision on the second sign-out. A read that cannot be made answers "still enabled": of the two
+    /// mistakes, the one that leaves a sign-out owed is the safe one.
+    /// </summary>
+    private async Task<bool> IsCloudStillEnabledAsync(ResolvedDirectoryPrincipal target, CloudAccount cloud, GraphTokenClient graphClient)
+    {
+        var again = await ReadCloudAccountAsync(target, graphClient, cloud.ObjectId);
+        if (again.Account is { } now)
+            return now.Enabled;
+
+        _logger.LogWarning(
+            "The cloud state of {Upn} could not be read after the on-premises disable ({Status}: {Problem}); a second sign-out is taken as owed",
+            target.UserPrincipalName, again.Status, again.Problem);
+        return true;
+    }
+
+    /// <summary>
     /// Why the cloud object Entra ID answered with is not shown to be the validated account's own, or null when
     /// it is. Pure for testing.
     /// </summary>
@@ -741,13 +763,17 @@ public class EmergencyDisableService
 
     /// <summary>
     /// Whether a second sign-out is owed after this run. Only for a synced account whose on-premises
-    /// disable was made while the cloud still showed it enabled: that is the one case with a window in
-    /// which a new sign-in gets sessions the revoke of this run does not cover. A cloud-only account is
-    /// disabled in the cloud by this run, and an account the cloud already showed disabled has no window.
+    /// disable is made and which the cloud still shows enabled once it is: that is the one case with a
+    /// window in which a new sign-in gets sessions the revoke of this run does not cover. A cloud-only account
+    /// is disabled in the cloud by this run, and an account the cloud shows disabled has no window.
     /// Pure for testing.
     /// </summary>
-    internal static SecondSignOutState DecideSecondSignOut(bool isSynced, bool disableAdSucceeded, bool cloudWasEnabled) =>
-        isSynced && disableAdSucceeded && cloudWasEnabled ? SecondSignOutState.Owed : SecondSignOutState.NotNeeded;
+    /// <param name="cloudStillEnabled">
+    /// The cloud state read AFTER the on-premises disable (<see cref="IsCloudStillEnabledAsync"/>), true when
+    /// that read could not be made.
+    /// </param>
+    internal static SecondSignOutState DecideSecondSignOut(bool isSynced, bool disableAdSucceeded, bool cloudStillEnabled) =>
+        isSynced && disableAdSucceeded && cloudStillEnabled ? SecondSignOutState.Owed : SecondSignOutState.NotNeeded;
 
     /// <summary>
     /// Overall success accounting. The three on-prem/cloud-action mutations must each be OK; the

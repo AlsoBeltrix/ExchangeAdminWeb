@@ -54,6 +54,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool? _cloudEnabled = true;
     private bool _synced = true;
 
+    // When set, what each read of the account in turn answers for its enabled state (the last entry for every read
+    // after it); null in it is a read Graph refuses. Unset, every read answers _cloudEnabled.
+    private bool?[]? _cloudEnabledByRead;
+    private int _cloudReads;
+
     // Whether Entra ID holds the account at all, and the on-premises SID it reports for it (null: none).
     private bool _cloudExists = true;
     private string? _cloudSid = AccountSid;
@@ -213,6 +218,40 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
         Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
         Assert.Empty(Mails());
+    }
+
+    // ---- the owed decision is made on the cloud state read after the on-premises disable ---------------
+
+    [Theory]
+    [InlineData(true, false, SecondSignOutState.NotNeeded)]   // a sync landed between the two reads: no window is left
+    [InlineData(false, true, SecondSignOutState.Owed)]        // enabled now, whatever the earlier read said
+    [InlineData(true, null, SecondSignOutState.Owed)]         // the read after the disable cannot be made: owed
+    [InlineData(false, null, SecondSignOutState.Owed)]
+    public async Task TheOwedDecision_IsMadeOnTheCloudStateReadAfterTheOnPremisesDisable_AndAReadThatFailsIsOwed(
+        bool before, bool? after, SecondSignOutState expected)
+    {
+        _cloudEnabledByRead = [before, after];
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(expected, result.SecondSignOut);
+        Assert.Equal(expected == SecondSignOutState.Owed, result.Steps.Any(step => step.Step == "SecondSignOut"));
+
+        // The second read follows the on-premises disable and the revoke, and asks for the bound object by its id.
+        Assert.Equal(["GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
+        Assert.Equal($"GET /v1.0/users/{CloudId}", _graphPaths[^1]);
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+    }
+
+    [Fact]
+    public async Task ACloudOnlyAccount_IsNotReadAgain_ItsStateIsWrittenByTheRunItself()
+    {
+        _synced = false;
+
+        await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.Equal(["GET user", "POST revokeSignInSessions", "PATCH user"], _graphCalls);
     }
 
     // ---- the cloud account is bound to the validated account, not named ------------------------------
@@ -607,7 +646,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         _graphCalls.Add("GET user");
         if (!_cloudExists)
             return new HttpResponseMessage(HttpStatusCode.NotFound);
-        if (_cloudEnabled is not { } enabled)
+        var answered = _cloudEnabledByRead is { } byRead ? byRead[Math.Min(_cloudReads, byRead.Length - 1)] : _cloudEnabled;
+        _cloudReads++;
+        if (answered is not { } enabled)
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
         var user = new Dictionary<string, object?> { ["id"] = CloudId, ["accountEnabled"] = enabled };
