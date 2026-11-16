@@ -47,14 +47,37 @@ public class ExchangeIdentityResolverTests
 
     // ---- absence vs failure -------------------------------------------------
 
-    [Fact]
-    public void IsRecipientNotFound_ExchangeNotFoundError_IsAbsence()
-    {
-        // The message Exchange emits for an unknown identity.
-        var ex = new InvalidOperationException(
-            "The operation couldn't be performed because object 'nope@contoso.com' couldn't be found on 'DC01'.");
+    private const string Asked = "nope@contoso.com";
 
-        Assert.True(ExchangeIdentityResolver.IsRecipientNotFound(ex));
+    /// <summary>
+    /// What the pooled call's catch is handed when a stand-in <c>Get-Recipient</c> for <see cref="Asked"/> fails with
+    /// <paramref name="body"/> under <c>-ErrorAction Stop</c>: PowerShell's own exception, inside the wrapper the base
+    /// class's Invoke throws.
+    /// </summary>
+    private static Exception Thrown(string body)
+    {
+        using var ps = PowerShell.Create();
+        ps.AddScript("function Get-Recipient { [CmdletBinding()] param($Identity) " + body + " }\n"
+            + $"Get-Recipient -Identity '{Asked}' -ErrorAction Stop");
+        var thrown = Assert.ThrowsAny<Exception>(() => ps.Invoke());
+        return new InvalidOperationException(thrown.Message, thrown);
+    }
+
+    [Theory]
+    [InlineData("Write-Error -Message \"The operation couldn't be performed because object 'nope@contoso.com' couldn't be found on 'DC01'.\"")]
+    [InlineData("Write-Error -Message 'no such recipient' -Category ObjectNotFound")]
+    public void IsRecipientNotFound_ExchangeNotFoundError_AboutTheRecipientAsked_IsAbsence(string body)
+    {
+        Assert.True(ExchangeIdentityResolver.IsRecipientNotFound(Thrown(body), Asked));
+    }
+
+    [Theory]
+    [InlineData("Write-Error -Message \"The operation couldn't be performed because object 'DC07.contoso.com' couldn't be found on 'the forest'.\"")]
+    [InlineData("Write-Error -Message \"The operation couldn't be performed because object 'someone.else@contoso.com' couldn't be found on 'DC01'.\"")]
+    [InlineData("Write-Error -Message 'Access is denied'")]
+    public void IsRecipientNotFound_AnErrorThatCarriesTheWords_ButIsNotAboutTheRecipientAsked_IsFailureNotAbsence(string body)
+    {
+        Assert.False(ExchangeIdentityResolver.IsRecipientNotFound(Thrown(body), Asked));
     }
 
     [Theory]
@@ -62,12 +85,22 @@ public class ExchangeIdentityResolverTests
     [InlineData("Connecting to remote server outlook.office365.com failed")]
     [InlineData("The I/O operation has been aborted")]
     [InlineData("Access is denied")]
+    [InlineData("The operation couldn't be performed because object 'nope@contoso.com' couldn't be found on 'DC01'.")]
     [InlineData("")]
     public void IsRecipientNotFound_AnyOtherError_IsFailureNotAbsence(string message)
     {
-        // Each of these is a lookup that did not run. Reporting absence here would let an EXO
-        // outage un-protect a principal.
-        Assert.False(ExchangeIdentityResolver.IsRecipientNotFound(new InvalidOperationException(message)));
+        // Each of these is a lookup that did not run - the last, words with no Exchange error behind them. Reporting
+        // absence here would let an EXO outage un-protect a principal.
+        Assert.False(ExchangeIdentityResolver.IsRecipientNotFound(new InvalidOperationException(message), Asked));
+    }
+
+    [Fact]
+    public void MapRecipient_SeveralRecipientsForOneIdentity_FailsTheLookupAsAmbiguous_AndTakesNone()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => ExchangeIdentityResolver.MapRecipient(
+            Results(Recipient(primarySmtp: "first@contoso.com"), Recipient(primarySmtp: "second@contoso.com")), "shared-name"));
+
+        Assert.Equal("Exchange Online returned 2 recipients for 'shared-name': the identity is ambiguous, and none was taken.", ex.Message);
     }
 
     // ---- mapping ------------------------------------------------------------

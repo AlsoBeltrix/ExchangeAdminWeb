@@ -5,11 +5,6 @@ namespace ExchangeAdminWeb.Services;
 
 public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
 {
-    // Exchange reports an unknown recipient as a terminating error, not an empty result set.
-    // Matching on this fragment is how the repo already separates "no such recipient" from a
-    // real failure (PermissionValidator.TryExpandGroupAsync).
-    private const string NotFoundFragment = "couldn't be found";
-
     public ExchangeIdentityResolver(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<ExchangeIdentityResolver> logger, IConfiguration config)
         : base(exoPool, delineaService, logger, config["OnPremExchange:ServerUri"] ?? "") { }
 
@@ -41,7 +36,7 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
             {
                 results = Invoke(ps, tracker);
             }
-            catch (Exception ex) when (IsRecipientNotFound(ex))
+            catch (Exception ex) when (IsRecipientNotFound(ex, identity))
             {
                 // Affirmative absence: Exchange answered, and the answer is "no such recipient".
                 _logger.LogInformation("Exchange Online reports no recipient for {Identity}", identity);
@@ -67,12 +62,17 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
     }
 
     /// <summary>
-    /// True only for Exchange's "no such recipient" terminating error. Every other exception is
-    /// a failed lookup and must propagate - see the contract on
+    /// True only for Exchange's "no such recipient" terminating error about <paramref name="identity"/>, the recipient
+    /// the lookup asked for. Every other exception is a failed lookup and must propagate - see the contract on
     /// <see cref="IIdentityResolver.ResolveRecipientAsync"/>.
     /// </summary>
-    internal static bool IsRecipientNotFound(Exception ex)
-        => ex.Message.Contains(NotFoundFragment, StringComparison.OrdinalIgnoreCase);
+    /// <remarks>
+    /// Exchange reports an unknown recipient as a terminating error, not an empty result set. It is read as every other
+    /// read in the app reads it (<see cref="ExchangeServiceBase.IsNotFound"/>): from the error record's structure, or
+    /// from Exchange's own sentence when it is about the recipient asked for. An error that merely carries the words -
+    /// about another object, or with no error record behind it - is a lookup that failed, never an absence.
+    /// </remarks>
+    internal static bool IsRecipientNotFound(Exception ex, string identity) => IsNotFound(ex, identity);
 
     /// <summary>
     /// Maps a Get-Recipient result set to a <see cref="ResolvedRecipient"/>. Separated from the
@@ -80,6 +80,15 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
     /// </summary>
     internal static ResolvedRecipient? MapRecipient(Collection<PSObject> results, string identity)
     {
+        // One identity names one recipient. Several rows are not an answer to take the first of: a caller binds a check,
+        // and then a write, to what this returns, so an identity Exchange reads as more than one recipient fails the
+        // lookup - as an ambiguous one - rather than naming whichever came first.
+        if (results.Count > 1)
+        {
+            throw new InvalidOperationException(
+                $"Exchange Online returned {results.Count} recipients for '{identity}': the identity is ambiguous, and none was taken.");
+        }
+
         var recipient = results.FirstOrDefault();
         if (recipient == null)
             return null;
