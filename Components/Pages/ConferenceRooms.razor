@@ -235,7 +235,7 @@
                             {
                                 <tr class="@RowStatusCss(r.Status)">
                                     <td><small>@r.Target</small></td>
-                                    <td>@RowStatusLabel(r.Status)</td>
+                                    <td>@RowStatusLabel(r)</td>
                                     <td><small>@r.Message</small></td>
                                 </tr>
                             }
@@ -407,7 +407,7 @@
             <div class="card mt-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <strong>Results — @JobKindLabel(typeJob)</strong>
-                    <small class="text-muted">@typeJob.SuccessCount ok, @typeJob.PartialCount partial, @typeJob.FailedCount failed of @typeJob.TotalRows</small>
+                    <small class="text-muted">@typeJob.SuccessCount ok, @typeJob.PartialCount partial@(OutcomeUnknownNote(typeRows)), @typeJob.FailedCount failed of @typeJob.TotalRows</small>
                 </div>
                 <div class="card-body p-0" style="overflow-x:auto">
                     <table class="table table-sm mb-0">
@@ -417,7 +417,7 @@
                             {
                                 <tr class="@RowStatusCss(r.Status)">
                                     <td><small>@r.Target</small></td>
-                                    <td>@RowStatusLabel(r.Status)</td>
+                                    <td>@RowStatusLabel(r)</td>
                                     <td><small>@r.Message</small></td>
                                 </tr>
                             }
@@ -544,7 +544,7 @@
                                                         {
                                                             <tr class="@RowStatusCss(row.Status)">
                                                                 <td><small>@row.Target</small></td>
-                                                                <td><small>@RowStatusLabel(row.Status)</small></td>
+                                                                <td><small>@RowStatusLabel(row)</small></td>
                                                                 <td><small>@row.Message</small></td>
                                                             </tr>
                                                         }
@@ -609,7 +609,7 @@
                                                         {
                                                             <tr class="@RowStatusCss(row.Status)">
                                                                 <td><small>@row.Target</small></td>
-                                                                <td><small>@RowStatusLabel(row.Status)</small></td>
+                                                                <td><small>@RowStatusLabel(row)</small></td>
                                                                 <td><small>@row.Message</small></td>
                                                             </tr>
                                                         }
@@ -1030,9 +1030,19 @@
         => s == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Success ? ""
            : s == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Partial ? "table-warning" : "table-danger";
 
-    private static string RowStatusLabel(ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus s)
-        => s == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Success ? "OK"
-           : s == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Partial ? "PARTIAL" : "FAILED";
+    // A row whose outcome is not known is stored with the partial rows - a job has no status for it - and is labelled
+    // as what it is.
+    private static string RowStatusLabel(ExchangeAdminWeb.Services.Jobs.BulkJobRow row)
+        => row.Status == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Success ? "OK"
+           : ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.IsOutcomeUnknown(row) ? "UNKNOWN"
+           : row.Status == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Partial ? "PARTIAL" : "FAILED";
+
+    // How many of a job's partial rows are rows whose outcome is not known, for the summary beside its counts.
+    private static string OutcomeUnknownNote(IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow> rows)
+    {
+        var unknown = rows.Count(ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.IsOutcomeUnknown);
+        return unknown > 0 ? $" ({unknown} with outcome unknown)" : "";
+    }
 
     public void Dispose()
     {

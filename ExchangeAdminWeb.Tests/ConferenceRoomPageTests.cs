@@ -491,6 +491,26 @@ public sealed class ConferenceRoomPageTests : IDisposable
         return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0;
     }
 
+    // ---- a job row whose outcome is not known is labelled so, and the job's summary counts it ----
+
+    [Fact]
+    public void AJobRowWhoseOutcomeIsNotKnown_IsLabelledUnknown_AndCountedInTheSummaryNote()
+    {
+        static BulkJobRow Row(BulkJobRowStatus status, string message) =>
+            new() { JobId = "job", RowIndex = 0, Target = "room1@contoso.test", Status = status, Message = message };
+        var unknown = Row(BulkJobRowStatus.Partial, "Outcome unknown (counted as partial). Configured as Standard in Exchange Online.");
+        var partial = Row(BulkJobRowStatus.Partial, "Partially configured as Standard.");
+        var label = typeof(Page).GetMethod("RowStatusLabel", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var note = typeof(Page).GetMethod("OutcomeUnknownNote", BindingFlags.Static | BindingFlags.NonPublic)!;
+
+        Assert.Equal("UNKNOWN", label.Invoke(null, [unknown]));
+        Assert.Equal("PARTIAL", label.Invoke(null, [partial]));
+        Assert.Equal("OK", label.Invoke(null, [Row(BulkJobRowStatus.Success, "Configured as Standard.")]));
+        Assert.Equal("FAILED", label.Invoke(null, [Row(BulkJobRowStatus.Failed, "Outcome unknown (counted as partial). not a partial row")]));
+        Assert.Equal(" (1 with outcome unknown)", note.Invoke(null, [new List<BulkJobRow> { unknown, partial }]));
+        Assert.Equal("", note.Invoke(null, [new List<BulkJobRow> { partial }]));
+    }
+
     // ---- the page ------------------------------------------------------------------------------
 
     private Page BuildPage(BulkJobService? jobs = null, bool authorized = true)
