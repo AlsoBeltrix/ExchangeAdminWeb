@@ -278,3 +278,17 @@ code; none re-read):
 
 All sent to the agent already working in the module (`cr2`, the synced mail tip through on-premises Exchange).
 Overlap: the interrupted-job count by both. Not part of the like-for-like tally.
+
+## Message Trace timing-test merge 5339f889 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over a785b652..8c0393d4, 2026-11-16, one general pass (no
+write path): no CRITICAL, HIGH or MEDIUM. Both diagnoses confirmed as test-side races (the old poll matched the
+operation-trace line written before the audit row; a handler whose only await was a connect that could finish
+first); no product race hidden; no test deleted, skipped or weakened; the repaired tests still fail for the
+reason they exist; `StartupCompletions` adds no wait to start-up and surfaces no new exception. LOW, triaged by
+the supervisor from the quoted code: the new property's doc overstates it when `InitializeAsync` runs twice;
+older and outside the range - `EmailSelectedDetails` ("Export details as a job") has no busy guard and clears
+`detailActionBusy` in its finally, so a stale click during a download lets a second download run beside the
+first (duplicate reads, nothing misfiled); stale "no handle to await" comments in `BulkJobServiceTests`;
+`MigrationSubmittedValueTests` has the same held-await shape, unlikely to bite. Queued as a small follow-up
+with the sweep of the other `*SubmittedValue*` / `*BusyGuard*` test files. Not part of the like-for-like tally.

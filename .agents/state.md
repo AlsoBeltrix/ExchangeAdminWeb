@@ -399,12 +399,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Exchange Online `Get-Recipient -Filter` accepts `ExternalDirectoryObjectId`; on-premises `Get-ADPermission`
   rows carry `InheritanceType` over remoting; whether Exchange Online can name a non-mail-enabled security
   group as a Send As trustee.
-- MESSAGE TRACE TIMING TESTS (a defect to fix, its own slice): `MessageTraceDetailJobProcessorTests`
-  `Runner_AJobThatNeverRanARow_AndMayNoLongerRun_DeliversNothing` (atStartUp True; `ExportAudit()` finds no row:
-  "Sequence contains no matching element") failed CI on 2026-11-11 (44263b70) and 2026-11-16 (bce60b6a) and once
-  locally; `MessageTraceSubmittedValueTests`
-  `FillTraceFormOrAKeystrokeLandingWhileATraceRuns_LeavesTheAuditRowOnTheSearchRun` failed once on master at
-  b1582384 under load. CI has been red since 2026-11-11 for this.
+- Message Trace timing tests fixed, merged 5339f889, app 2.37.10 at b1d70724 by the supervisor (2026-11-16; 9912
+  xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor; worktree and branch
+  removed). Both were test-side races, reproduced with injected delays, ten clean runs with the fix, nine
+  failures with it reverted (agent-reported): the start-up test now awaits the runner's new internal
+  `StartupCompletions`; five page tests hold the connection attempt until the change has landed. Blind review
+  (one Opus pass): no CRITICAL, HIGH or MEDIUM - `.agents/review/reviewer-comparison.md`. CI stays red until
+  this is pushed (remotes hold bce60b6a). Queued follow-up: the same held-await shape in about ten other
+  `*SubmittedValue*` / `*BusyGuard*` test files (after the agents in those modules merge); `EmailSelectedDetails`
+  lifts the download's busy guard (older product gap); doc and stale-comment lows.
 - Owner answers 2026-11-16 (`.agents/decisions.md`): the 12:25 push of bce60b6a was his own (remotes hold
   bce60b6a; everything later is local); the protected-user list is not confidential (item closed); a synced
   room's mail tip is to be written through on-premises Exchange (`Set-RemoteMailbox -MailTip`) - queued, needs
@@ -437,7 +440,6 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
   `h6` `fix/hybrid-6-migration` - Send As holders warned at eligibility; batch created but not started is partial;
   `h7` `fix/hybrid-7-emergency-disable` - cloud lag stated; second sign-out or recorded as owed;
-  `mt` `fix/message-trace-test-races` - the two timing-sensitive Message Trace tests (CI red since 2026-11-11);
   `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
   `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: Blocked Senders, MFA Reset, AD Attribute
   Editor, Risky Users, Intune Devices;
@@ -445,7 +447,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.9). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.10). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
