@@ -350,7 +350,8 @@ the confirmation, or a CSV row):
   forms above instead. More than one such object refuses the change as ambiguous; a read that fails refuses it as
   "could not be read". Exchange Online is then asked for that object's user principal name, mail address and
   sAMAccountName, and - because it may hold the object under other names - for the object itself: Microsoft Graph is
-  asked which directory object is synced from the object's own SID (`GET /users` and `GET /groups` filtered on
+  asked which directory object is synced from the object's own SID (`GET /users` for a user account, `GET /groups`
+  for a group - which needs `Group.Read.All`, as binding a group does - filtered on
   `onPremisesSecurityIdentifier`, with the Graph Directory Read Credential), and Exchange Online for the recipient
   of that directory object, by its object id. The Exchange Online side is "not needed" only when Graph answers in
   full that it holds no such object, or Exchange Online answers that the object has no recipient. If either cannot

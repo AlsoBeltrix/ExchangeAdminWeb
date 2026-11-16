@@ -29,6 +29,11 @@ namespace ExchangeAdminWeb.Services;
 /// the check incomplete, refusing with <see cref="ProtectedPrincipalService.TargetSidNotRead"/>, while protected user rows
 /// exist. A target with no on-premises identity at all (cloud-only) cannot be a protected user row's object.
 /// </param>
+/// <param name="ObjectClass">
+/// The Active Directory object's class, when the resolution that built this read it for a caller to use: the grantee
+/// lookup across the forest (<see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/>), which finds
+/// users and groups alike. Null otherwise; no protection rule reads it.
+/// </param>
 public sealed record ResolvedDirectoryPrincipal(
     string Source,
     string DisplayName,
@@ -40,7 +45,8 @@ public sealed record ResolvedDirectoryPrincipal(
     string? EntraObjectId,
     Guid? ExchangeGuid = null,
     string? ObjectSid = null,
-    bool? ExistsOnPrem = null);
+    bool? ExistsOnPrem = null,
+    string? ObjectClass = null);
 
 /// <summary>
 /// One object the global catalog holds under an objectSid (<see cref="ProtectedPrincipalService.FindObjectsBySidAsync"/>),
@@ -1070,9 +1076,18 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// Never throws. Answered only when the source answered in full; no source, a search that failed and an answer
     /// that could not be read are each not answered, never "none". Nothing is matched by name or address.
     /// </summary>
+    /// <param name="objectClass">
+    /// The on-premises object's class, which says where to look: a group among groups, a user account among users, as
+    /// <see cref="BindOnPremObjectBySidAsync"/> asks one kind for a recipient. Any other class, or none read, is looked
+    /// for among both.
+    /// </param>
     // virtual: the same test seam as BindOnPremObjectBySidAsync.
-    public virtual async Task<DirectoryObjectsBySidAnswer> FindSyncedObjectsBySidAsync(string sid)
+    public virtual async Task<DirectoryObjectsBySidAnswer> FindSyncedObjectsBySidAsync(string sid, string? objectClass = null)
     {
+        bool? group = string.Equals(objectClass, "group", StringComparison.OrdinalIgnoreCase) ? true
+            : IsUserObject(objectClass) ? false
+            : null;
+
         var source = OnPremisesSidSource;
         if (source is null)
             return DirectoryObjectsBySidAnswer.NotAnswered("no on-premises SID source");
@@ -1081,7 +1096,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         DirectoryObjectsBySidAnswer answer;
         try
         {
-            answer = await source.FindBySidAsync(sid);
+            answer = await source.FindBySidAsync(sid, group);
         }
         catch (Exception ex)
         {
@@ -1530,7 +1545,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             DistinguishedName: only.DistinguishedName,
             ObjectGuid: only.ObjectGuid,
             EntraObjectId: null,
-            ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid)), ResolutionStatus.Resolved);
+            ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid),
+            ObjectClass: only.ObjectClass), ResolutionStatus.Resolved);
     }
 
     /// <summary>

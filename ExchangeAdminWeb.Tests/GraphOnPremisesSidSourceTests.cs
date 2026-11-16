@@ -163,6 +163,22 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
         Assert.All(asked, r => Assert.Equal($"?$filter=onPremisesSecurityIdentifier eq '{Sid}'&$select=id,onPremisesSecurityIdentifier", Uri.UnescapeDataString(r.Query)));
     }
 
+    [Theory]
+    [InlineData(false, "/v1.0/users", "/v1.0/groups")]
+    [InlineData(true, "/v1.0/groups", "/v1.0/users")]
+    public async Task ASearchBySid_ForAnObjectOfAKnownKind_AsksThatKindAlone_AndTheOtherIsNeitherAskedNorNeeded(bool group, string asked, string notAsked)
+    {
+        SetGraphSecret("4242");
+        _graph.AnswerByPath[asked] = (HttpStatusCode.OK, Listed(ObjectId));
+        _graph.AnswerByPath[notAsked] = (HttpStatusCode.Forbidden, "{}"); // a permission the search of this kind does not need
+
+        var answer = await Source().FindBySidAsync(Sid, group);
+
+        Assert.True(answer.Answered, answer.Reason);
+        Assert.Equal([new DirectoryObjectBySid(ObjectId, group)], answer.Objects);
+        Assert.Equal([asked], _graph.Requests.Where(r => r.Host == "graph.microsoft.com").Select(r => r.AbsolutePath));
+    }
+
     [Fact]
     public async Task ASearchBySid_ThatFindsNoObject_IsAnsweredWithNone()
     {

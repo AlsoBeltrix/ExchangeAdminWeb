@@ -2045,6 +2045,23 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         await resolver.DidNotReceiveWithAnyArgs().ResolveRecipientByDirectoryObjectIdAsync(default!);
     }
 
+    [Fact]
+    public async Task TheSearchByTheObjectsSid_IsMadeAmongUsersForAnAccount_AndAmongGroupsForAGroup_AsTheReadsByIdAskOneKind()
+    {
+        var (validator, _, account) = ValidatorWithAnAccountKeptOutOfSync();
+        var (relay, _) = AGroupAndAnAccountInAnotherDomain();
+        // A group listed under the account's SID is not the account's directory object, and is not looked at for it.
+        _h.GraphGroupSids["ext-a-group-under-the-accounts-sid"] = account.Sid;
+
+        var user = await validator.BindGranteeOnBothSidesAsync(ServiceAccount);
+        var group = await validator.BindGranteeOnBothSidesAsync(RelayGroup);
+
+        Assert.True(user.NotInExchangeOnline);
+        Assert.True(group.NotInExchangeOnline);
+        Assert.Equal([account.Sid!, relay.Sid!], _h.GraphSidSearches);
+        Assert.Equal(new bool?[] { false, true }, _h.GraphSidSearchKinds);
+    }
+
     [Theory]
     [InlineData("Graph could not be searched", "Microsoft Graph could not be asked for the directory object synced from it (the stand-in Graph is down)")]
     [InlineData("two directory objects", "Microsoft Graph holds 2 directory objects synced from it")]
@@ -2059,7 +2076,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
                 break;
             case "two directory objects":
                 _h.GraphSids[DirectoryObject] = account.Sid;
-                _h.GraphGroupSids["ext-a-second-object"] = account.Sid;
+                _h.GraphSids["ext-a-second-object"] = account.Sid;
                 break;
             default:
                 _h.GraphSids[DirectoryObject] = account.Sid;

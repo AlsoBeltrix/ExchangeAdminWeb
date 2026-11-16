@@ -393,7 +393,7 @@ public class PermissionValidator
         if (string.IsNullOrWhiteSpace(account.ObjectSid))
             return OnPremGrantee.Unbound($"{undetermined}: its on-premises SID was not read");
 
-        var synced = await _protectedPrincipalService.FindSyncedObjectsBySidAsync(account.ObjectSid);
+        var synced = await _protectedPrincipalService.FindSyncedObjectsBySidAsync(account.ObjectSid, account.ObjectClass);
         if (!synced.Answered)
             return OnPremGrantee.Unbound($"{undetermined}: Microsoft Graph could not be asked for the directory object synced from it ({synced.Reason ?? "no reason given"})");
         if (synced.Objects.Count == 0)

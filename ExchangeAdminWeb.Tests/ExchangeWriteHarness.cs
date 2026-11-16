@@ -783,26 +783,31 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// <summary>The SIDs the stand-in Graph was searched by, in order.</summary>
     public List<string> GraphSidSearches { get; } = [];
 
+    /// <summary>What each search was made among, in order: false users, true groups, null both.</summary>
+    public List<bool?> GraphSidSearchKinds { get; } = [];
+
     private sealed class StandInSidSource(ExchangeWriteHarness harness) : IOnPremisesSidSource
     {
         public string Name => "Graph";
 
-        public Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid)
+        public Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid, bool? group = null)
         {
             lock (harness.GraphSidSearches)
                 harness.GraphSidSearches.Add(sid);
+            lock (harness.GraphSidSearchKinds)
+                harness.GraphSidSearchKinds.Add(group);
             if (harness.GraphSidSearchUnanswered is { } why)
                 return Task.FromResult(DirectoryObjectsBySidAnswer.NotAnswered(why));
 
             var found = new List<DirectoryObjectBySid>();
-            foreach (var (table, group) in new[] { (harness.GraphSids, false), (harness.GraphGroupSids, true) })
+            foreach (var (table, groups) in new[] { (harness.GraphSids, false), (harness.GraphGroupSids, true) }.Where(kind => group is null || kind.Item2 == group))
             {
                 lock (table.SyncRoot)
                 {
                     foreach (DictionaryEntry entry in table)
                     {
                         if (entry.Value is string held && string.Equals(held, sid, StringComparison.OrdinalIgnoreCase))
-                            found.Add(new DirectoryObjectBySid((string)entry.Key, group));
+                            found.Add(new DirectoryObjectBySid((string)entry.Key, groups));
                     }
                 }
             }

@@ -92,7 +92,12 @@ public interface IOnPremisesSidSource
     /// is <paramref name="sid"/>. Never throws. A source that does not search has not answered: the default is not
     /// answered, never "none".
     /// </summary>
-    Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid) =>
+    /// <param name="group">
+    /// What the on-premises object is, when its class says: true a group, searched among groups only; false a user
+    /// account, searched among users only - as the reads by id ask one kind. Null when it is neither or not known:
+    /// both are searched, and both must answer.
+    /// </param>
+    Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid, bool? group = null) =>
         Task.FromResult(DirectoryObjectsBySidAnswer.NotAnswered("this source does not search by on-premises SID"));
 }
 
@@ -185,11 +190,12 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
 
     /// <summary>
     /// <c>GET /users</c> and <c>GET /groups</c>, each filtered to <c>onPremisesSecurityIdentifier eq '{sid}'</c>, with the
-    /// same credential and the same permissions the reads by id need. Answered only when both lists came back whole: a
-    /// status other than 200, a list with a further page, an entry without an object id or under another SID is not
-    /// answered - never "none".
+    /// same credential and the same permissions the reads by id need: a user account is searched among users
+    /// (<c>User.Read.All</c>), a group among groups (<c>Group.Read.All</c>), an object of neither or unknown kind among
+    /// both. Answered only when every list asked for came back whole: a status other than 200, a list with a further
+    /// page, an entry without an object id or under another SID is not answered - never "none".
     /// </summary>
-    public async Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid)
+    public async Task<DirectoryObjectsBySidAnswer> FindBySidAsync(string sid, bool? group = null)
     {
         var wanted = ProtectedPrincipalIdEntry.CanonicalSid(sid);
         if (wanted is null)
@@ -202,16 +208,16 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
         var found = new List<DirectoryObjectBySid>();
         try
         {
-            foreach (var group in new[] { false, true })
+            foreach (var groups in group is { } one ? [one] : new[] { false, true })
             {
-                var kind = group ? "groups" : "users";
+                var kind = groups ? "groups" : "users";
                 var (doc, status) = await client.GetWithStatusAsync(
                     $"/{kind}?$filter=" + Uri.EscapeDataString($"onPremisesSecurityIdentifier eq '{wanted}'") + "&$select=id,onPremisesSecurityIdentifier");
                 if (doc is null)
                 {
-                    if (status == HttpStatusCode.Unauthorized || (status == HttpStatusCode.Forbidden && !group))
+                    if (status == HttpStatusCode.Unauthorized || (status == HttpStatusCode.Forbidden && !groups))
                         Drop(secretId);
-                    return DirectoryObjectsBySidAnswer.NotAnswered(group && status == HttpStatusCode.Forbidden
+                    return DirectoryObjectsBySidAnswer.NotAnswered(groups && status == HttpStatusCode.Forbidden
                         ? "Graph answered 403 for the search of groups: the Graph Directory Read Credential's app registration may not read groups (Group.Read.All)"
                         : $"Graph answered {(int)status} for the search of {kind} by on-premises SID");
                 }
@@ -238,7 +244,7 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
                                 : null;
                         if (id is null || !string.Equals(held, wanted, StringComparison.Ordinal))
                             return DirectoryObjectsBySidAnswer.NotAnswered($"Graph answered the search of {kind} with an entry that has no object id or is under another SID");
-                        found.Add(new DirectoryObjectBySid(id, group));
+                        found.Add(new DirectoryObjectBySid(id, groups));
                     }
                 }
             }
