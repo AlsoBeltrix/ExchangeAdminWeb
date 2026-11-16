@@ -68,6 +68,24 @@ public static class ExchangeRecipientKinds
     private static bool CarriesGroup(string? kind) => kind?.Contains("Group", StringComparison.OrdinalIgnoreCase) == true;
 }
 
+/// <summary>
+/// A lookup that Exchange Online answered with more than one recipient: the identity names no one recipient, and none
+/// was taken. A failed lookup like any other - never an absence - that a caller can tell apart, to refuse naming the
+/// identity and why instead of saying Exchange could not be asked.
+/// </summary>
+public sealed class AmbiguousRecipientException(string identity, int count) : InvalidOperationException(
+    $"Exchange Online returned {count} recipients for '{identity}': the identity is ambiguous, and none was taken.")
+{
+    /// <summary>The identity that was asked for.</summary>
+    public string Identity { get; } = identity;
+
+    /// <summary>How many recipients Exchange Online answered with.</summary>
+    public int Count { get; } = count;
+
+    /// <summary>The refusal's reason, naming the identity: "'x' matches 2 recipients in Exchange Online".</summary>
+    public string Said => $"'{Identity}' matches {Count} recipients in Exchange Online";
+}
+
 /// <summary>One member of an Exchange Online group, as Exchange reported it (aud-a52).</summary>
 /// <param name="PrimarySmtpAddress">The member's primary address; null when Exchange reported none.</param>
 /// <param name="ExternalDirectoryObjectId">The member's directory object id; null when Exchange reported none.</param>

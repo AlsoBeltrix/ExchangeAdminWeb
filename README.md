@@ -1891,6 +1891,15 @@ Configure email notifications, group-based access control, self-grant prevention
   whose Get-Place returns nothing for the GUID logs a Warning too (its city, building and capacity read blank)
 - Report it with the cmdlet named: it is sweep item 13's check, not a problem with the mailbox
 
+### "... matches N recipients in Exchange Online"
+- Exchange Online answered a name with more than one recipient. The app never takes the first: the mailbox, grantee
+  or operator named that way is refused, and the message names the identity. Type an identity that names exactly one
+  recipient (a primary SMTP address does)
+- "Protected-user list is unavailable: the protected-user entry '...' matches N recipients ..." is the same answer
+  for an entry of the Mailbox Permissions protected-user list (`ExcludedUsers`). The whole list stays unavailable,
+  and every Mailbox Permissions, Calendar Permissions and Out of Office target is refused, until that entry is
+  corrected or removed; the application log has an Error naming the entry. A failed load is retried after a minute
+
 ### "... not converted - run db convert-identifiers"
 - A protected user, group or OU (Admin Settings, Protected principals) is stored by name only, and this build never matches
   a stored name, so every protection check that finds no other match is refused, naming the entry. Module-admin grants

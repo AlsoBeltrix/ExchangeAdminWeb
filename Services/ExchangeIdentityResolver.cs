@@ -131,10 +131,7 @@ public class ExchangeIdentityResolver : ExchangeServiceBase, IIdentityResolver
         // and then a write, to what this returns, so an identity Exchange reads as more than one recipient fails the
         // lookup - as an ambiguous one - rather than naming whichever came first.
         if (results.Count > 1)
-        {
-            throw new InvalidOperationException(
-                $"Exchange Online returned {results.Count} recipients for '{identity}': the identity is ambiguous, and none was taken.");
-        }
+            throw new AmbiguousRecipientException(identity, results.Count);
 
         var recipient = results.FirstOrDefault();
         if (recipient == null)

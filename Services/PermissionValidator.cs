@@ -79,6 +79,9 @@ public class PermissionValidator
     private static readonly ConcurrentDictionary<string, byte> StoredValuesNamed = new(StringComparer.Ordinal);
     private bool _initialized = false;
     private bool _initFailed = false;
+
+    // Why the list failed to load, when the failure names something an administrator can correct; null otherwise.
+    private string? _initFailure;
     private DateTime _lastRefresh = DateTime.MinValue;
 
     // Cross-process freshness on the shared config database (docs/SharedConfigDb-Plan.md AC4):
@@ -197,7 +200,13 @@ public class PermissionValidator
     /// (<paramref name="LookedUp"/>) - null then meaning Exchange has no such recipient. aud-a2d
     /// binds the write to that recipient rather than asking Exchange a second time.
     /// </summary>
-    private readonly record struct ExclusionCheck(ExclusionVerdict Verdict, bool LookedUp, ResolvedRecipient? Recipient);
+    /// <param name="Ambiguous">For an unavailable verdict, set when Exchange answered the identity with more than one recipient.</param>
+    private readonly record struct ExclusionCheck(ExclusionVerdict Verdict, bool LookedUp, ResolvedRecipient? Recipient,
+        AmbiguousRecipientException? Ambiguous = null);
+
+    /// <summary>The refusal for an identity Exchange Online answers with more than one recipient: it names the identity, and none was taken.</summary>
+    internal static string AmbiguousIdentityRefusal(AmbiguousRecipientException several) =>
+        $"Access denied: {several.Said}, so none was taken. Use an identity that names exactly one recipient.";
 
     /// <remarks>
     /// aud-a2b hole 1. The string comparisons alone cannot see a SECONDARY address of an excluded
@@ -224,9 +233,10 @@ public class PermissionValidator
 
         // Throws when Exchange could not answer; null only when it affirmatively has no such
         // recipient, which leaves the string comparisons above as the whole answer.
-        var (answered, recipient) = await LookUpRecipientAsync(userIdentity, "the excluded-user check");
+        var lookup = await LookUpRecipientAsync(userIdentity, "the excluded-user check");
+        var (answered, recipient) = lookup;
         if (!answered)
-            return new(ExclusionVerdict.Unavailable, false, null);
+            return new(ExclusionVerdict.Unavailable, false, null, lookup.Ambiguous);
 
         if (recipient is null)
             return new(ExclusionVerdict.NotExcluded, true, null);
@@ -246,7 +256,12 @@ public class PermissionValidator
     /// could not be put - no resolver, or a lookup that threw - and the recipient is then
     /// meaningless; a null recipient with <c>answered</c> true is Exchange's "no such recipient".
     /// </summary>
-    private async Task<(bool answered, ResolvedRecipient? recipient)> LookUpRecipientAsync(string identity, string purpose)
+    /// <remarks>
+    /// An identity Exchange answered with more than one recipient is not answered either - none was taken - and the
+    /// lookup carries that answer (<see cref="RecipientLookup.Ambiguous"/>), so the refusal can name the identity and
+    /// say it matches several, where any other failure says Exchange could not be asked.
+    /// </remarks>
+    private async Task<RecipientLookup> LookUpRecipientAsync(string identity, string purpose)
     {
         try
         {
@@ -255,16 +270,30 @@ public class PermissionValidator
             if (resolver == null)
             {
                 _logger.LogWarning("No identity resolver - cannot put {Identity} to Exchange for {Purpose}; failing closed", identity, purpose);
-                return (false, null);
+                return new(false, null);
             }
 
-            return (true, await resolver.ResolveRecipientAsync(identity));
+            return new(true, await resolver.ResolveRecipientAsync(identity));
+        }
+        catch (AmbiguousRecipientException ex)
+        {
+            _logger.LogWarning(ex, "{Identity} matches {Count} recipients in Exchange Online for {Purpose}, so none was taken - failing closed", identity, ex.Count, purpose);
+            return new(false, null, ex);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Exchange could not resolve {Identity} for {Purpose} - failing closed", identity, purpose);
-            return (false, null);
+            return new(false, null);
         }
+    }
+
+    /// <summary>One lookup of an identity in Exchange Online, as <see cref="LookUpRecipientAsync"/> answers it.</summary>
+    private readonly record struct RecipientLookup(bool Answered, ResolvedRecipient? Recipient, AmbiguousRecipientException? Ambiguous = null)
+    {
+        public void Deconstruct(out bool answered, out ResolvedRecipient? recipient) => (answered, recipient) = (Answered, Recipient);
+
+        /// <summary>Why the lookup was not answered: the identity matches several recipients, or <paramref name="notAsked"/>.</summary>
+        public string Problem(string notAsked) => Ambiguous?.Said ?? notAsked;
     }
 
     /// <summary>
@@ -276,9 +305,10 @@ public class PermissionValidator
     /// </summary>
     public virtual async Task<OnPremGrantee> BindGranteeOnPremAsync(string grantee)
     {
-        var (answered, recipient) = await LookUpRecipientAsync(grantee, "binding the grantee to its on-premises account");
+        var lookup = await LookUpRecipientAsync(grantee, "binding the grantee to its on-premises account");
+        var (answered, recipient) = lookup;
         if (!answered)
-            return OnPremGrantee.Unbound($"Exchange Online could not be asked who '{grantee}' is");
+            return OnPremGrantee.Unbound(lookup.Problem($"Exchange Online could not be asked who '{grantee}' is"));
         if (recipient is null)
             return OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{grantee}'");
         if (recipient.RecipientGuid is not { } exchangeRecipient)
@@ -348,9 +378,10 @@ public class PermissionValidator
             .Distinct(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
         {
-            var (asked, held) = await LookUpRecipientAsync(name, "asking Exchange Online for the grantee's on-premises account");
+            var byName = await LookUpRecipientAsync(name, "asking Exchange Online for the grantee's on-premises account");
+            var (asked, held) = byName;
             if (!asked)
-                return OnPremGrantee.Unbound($"Exchange Online could not be asked whether it holds '{grantee}' as '{name}'");
+                return OnPremGrantee.Unbound(byName.Problem($"Exchange Online could not be asked whether it holds '{grantee}' as '{name}'"));
             if (held is not null)
                 return await BindHeldRecipientAsync(held, $"'{name}', the on-premises account of '{grantee}'", name);
         }
@@ -454,9 +485,10 @@ public class PermissionValidator
     /// </summary>
     private async Task<(ResolvedRecipient? recipient, string? problem)> LookUpCheckedMailboxAsync(string target, ValidatedMailbox mailbox, string purpose)
     {
-        var (answered, recipient) = await LookUpRecipientAsync(target, purpose);
+        var lookup = await LookUpRecipientAsync(target, purpose);
+        var (answered, recipient) = lookup;
         if (!answered)
-            return (null, $"Exchange Online could not be asked which mailbox '{target}' is");
+            return (null, lookup.Problem($"Exchange Online could not be asked which mailbox '{target}' is"));
         if (recipient?.ExchangeGuid != mailbox.ExchangeGuid)
             return (null, $"Exchange Online no longer resolves '{target}' to the mailbox that was checked");
 
@@ -709,14 +741,18 @@ public class PermissionValidator
         if (_initFailed)
         {
             _logger.LogWarning("Blocking operation on {Target} - protected-user list failed to load", targetMailbox);
-            return TargetValidation.Deny("Access denied: Protected-user list is unavailable. Contact your administrator.");
+            return TargetValidation.Deny(_initFailure is { } why
+                ? $"Access denied: Protected-user list is unavailable: {why}. Contact your administrator."
+                : "Access denied: Protected-user list is unavailable. Contact your administrator.");
         }
 
         var exclusion = await CheckExclusionAsync(targetMailbox);
         if (exclusion.Verdict == ExclusionVerdict.Unavailable)
         {
             _logger.LogWarning("Blocking operation on {Target} - could not establish whether the excluded-user list covers it", targetMailbox);
-            return TargetValidation.Deny("Access denied: The protected-user list could not be checked for this mailbox. Contact your administrator.");
+            return TargetValidation.Deny(exclusion.Ambiguous is { } several
+                ? AmbiguousIdentityRefusal(several)
+                : "Access denied: The protected-user list could not be checked for this mailbox. Contact your administrator.");
         }
 
         if (exclusion.Verdict == ExclusionVerdict.Excluded)
@@ -781,12 +817,14 @@ public class PermissionValidator
             var recipient = legacy.Recipient;
             if (!legacy.LookedUp)
             {
-                var (answered, found) = await LookUpRecipientAsync(targetMailbox, "binding the write to a mailbox");
+                var lookup = await LookUpRecipientAsync(targetMailbox, "binding the write to a mailbox");
+                var (answered, found) = lookup;
                 if (!answered)
                 {
                     _logger.LogWarning("Blocking operation on {Target} - Exchange could not say which mailbox it is", targetMailbox);
-                    return TargetValidation.Deny(
-                        "Access denied: The target mailbox could not be identified in Exchange Online. Contact your administrator.");
+                    return TargetValidation.Deny(lookup.Ambiguous is { } several
+                        ? AmbiguousIdentityRefusal(several)
+                        : "Access denied: The target mailbox could not be identified in Exchange Online. Contact your administrator.");
                 }
                 recipient = found;
             }
@@ -967,13 +1005,15 @@ public class PermissionValidator
             // aud-a28y. Exchange is asked who each side is - about the operator's UPN, never the logon name. A lookup that
             // could not run refuses, naming who could not be resolved; Exchange's own "no such recipient" is an answer,
             // and leaves the directory below to compare.
-            var (actorAnswered, actor) = await LookUpRecipientAsync(exchangeIdentity!, "the self-grant check");
+            var actorLookup = await LookUpRecipientAsync(exchangeIdentity!, "the self-grant check");
+            var (actorAnswered, actor) = actorLookup;
             if (!actorAnswered)
-                return SelfGrantCheckIncomplete(exchangeIdentity!);
+                return actorLookup.Ambiguous is { } severalActors ? SelfGrantCheckIncompleteBecause(severalActors.Said) : SelfGrantCheckIncomplete(exchangeIdentity!);
 
-            var (granteeAnswered, grantee) = await LookUpRecipientAsync(affectedUser, "the self-grant check");
+            var granteeLookup = await LookUpRecipientAsync(affectedUser, "the self-grant check");
+            var (granteeAnswered, grantee) = granteeLookup;
             if (!granteeAnswered)
-                return SelfGrantCheckIncomplete(affectedUser);
+                return granteeLookup.Ambiguous is { } severalGrantees ? SelfGrantCheckIncompleteBecause(severalGrantees.Said) : SelfGrantCheckIncomplete(affectedUser);
 
             if (actor is not null && grantee is not null && SameRecipient(actor, grantee))
             {
@@ -1560,6 +1600,7 @@ public class PermissionValidator
                 _excludedUsers = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase);
                 _excludedObjectIds = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase);
                 _initFailed = true;
+                _initFailure = null;
                 _initialized = true;
                 _lastRefresh = UtcNow();
                 _loadedToken = token;
@@ -1624,6 +1665,7 @@ public class PermissionValidator
             _excludedUsers = newExcluded.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             _excludedObjectIds = newObjectIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             _initFailed = false;
+            _initFailure = null;
             _initialized = true;
             _lastRefresh = UtcNow();
             _loadedToken = token;
@@ -1637,7 +1679,21 @@ public class PermissionValidator
             _initialized = true;
             _lastRefresh = UtcNow();
             _loadedToken = token;
-            _logger.LogError(ex, "Failed to initialize permission validator - operations on protected targets are blocked; the load is retried after {Retry}.", FailedLoadRetry);
+
+            // One entry that names more than one recipient still fails the whole list closed - taking either would be a
+            // guess - but it is said as that, naming the entry, so it can be corrected.
+            if (ex is AmbiguousRecipientException several)
+            {
+                _initFailure = $"the protected-user entry {several.Said}, and an entry has to name exactly one";
+                _logger.LogError(ex, "The protected-user entry '{Entry}' matches {Count} recipients in Exchange Online, and an entry has to name exactly one - "
+                    + "the protected-user list cannot be loaded, so operations on protected targets are blocked until the entry is corrected or removed; the load is retried after {Retry}.",
+                    several.Identity, several.Count, FailedLoadRetry);
+            }
+            else
+            {
+                _initFailure = null;
+                _logger.LogError(ex, "Failed to initialize permission validator - operations on protected targets are blocked; the load is retried after {Retry}.", FailedLoadRetry);
+            }
         }
         finally
         {

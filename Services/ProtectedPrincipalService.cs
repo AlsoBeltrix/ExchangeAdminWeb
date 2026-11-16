@@ -874,9 +874,9 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         if (status != ResolutionStatus.NotFound)
             return (principal, status);
 
-        var (answered, recipient) = await AskExchangeAsync(identity);
+        var (answered, recipient, ambiguous) = await AskExchangeAsync(identity);
         if (!answered)
-            return (null, ResolutionStatus.Unavailable);
+            return (null, ambiguous ? ResolutionStatus.Ambiguous : ResolutionStatus.Unavailable);
 
         if (recipient == null)
         {
@@ -951,9 +951,9 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         // credential fetch, where each fetched its own (4.1 s and 2.7 s on the dev log).
         using var operation = DirectoryReadOperation.Begin();
 
-        var (answered, recipient) = await AskExchangeAsync(identity);
+        var (answered, recipient, ambiguous) = await AskExchangeAsync(identity);
         if (!answered)
-            return (null, ResolutionStatus.Unavailable);
+            return (null, ambiguous ? ResolutionStatus.Ambiguous : ResolutionStatus.Unavailable);
 
         var (adPrincipal, adStatus) = await ResolveWithStatusAsync(identity);
         if (adStatus is ResolutionStatus.Ambiguous or ResolutionStatus.Unavailable)
@@ -1806,14 +1806,18 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     /// then meaningless; a null recipient with <c>answered</c> true is Exchange's affirmative
     /// "no such recipient".
     /// </summary>
-    private async Task<(bool answered, ResolvedRecipient? recipient)> AskExchangeAsync(string identity)
+    /// <remarks>
+    /// <c>ambiguous</c> is true when Exchange answered with more than one recipient for the identity: not answered -
+    /// none was taken - but said as an identity that names several, not as a directory that could not be asked.
+    /// </remarks>
+    private async Task<(bool answered, ResolvedRecipient? recipient, bool ambiguous)> AskExchangeAsync(string identity)
     {
         if (_scopeFactory == null)
         {
             _logger.LogWarning(
                 "Cannot ask Exchange about {Identity} - no service scope factory. Failing closed.",
                 identity);
-            return (false, null);
+            return (false, null, false);
         }
 
         try
@@ -1825,10 +1829,15 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
                 _logger.LogWarning(
                     "Cannot ask Exchange about {Identity} - no IIdentityResolver registered. Failing closed.",
                     identity);
-                return (false, null);
+                return (false, null, false);
             }
 
-            return (true, await resolver.ResolveRecipientAsync(identity));
+            return (true, await resolver.ResolveRecipientAsync(identity), false);
+        }
+        catch (AmbiguousRecipientException ex)
+        {
+            _logger.LogWarning(ex, "{Identity} matches {Count} recipients in Exchange Online, so none was taken - failing closed", identity, ex.Count);
+            return (false, null, true);
         }
         catch (Exception ex)
         {
@@ -1836,7 +1845,7 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             // an affirmative absence, and callers that allow on NotFound would un-protect the
             // principal. Deny instead.
             _logger.LogWarning(ex, "Exchange lookup failed for {Identity} - failing closed", identity);
-            return (false, null);
+            return (false, null, false);
         }
     }
 

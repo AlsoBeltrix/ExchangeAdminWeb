@@ -97,10 +97,12 @@ public class ExchangeIdentityResolverTests
     [Fact]
     public void MapRecipient_SeveralRecipientsForOneIdentity_FailsTheLookupAsAmbiguous_AndTakesNone()
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => ExchangeIdentityResolver.MapRecipient(
+        var ex = Assert.Throws<AmbiguousRecipientException>(() => ExchangeIdentityResolver.MapRecipient(
             Results(Recipient(primarySmtp: "first@contoso.com"), Recipient(primarySmtp: "second@contoso.com")), "shared-name"));
 
         Assert.Equal("Exchange Online returned 2 recipients for 'shared-name': the identity is ambiguous, and none was taken.", ex.Message);
+        Assert.Equal(("shared-name", 2, "'shared-name' matches 2 recipients in Exchange Online"), (ex.Identity, ex.Count, ex.Said));
+        Assert.IsAssignableFrom<InvalidOperationException>(ex);
     }
 
     // ---- a lookup by directory object id ---------------------------------------
@@ -129,7 +131,7 @@ public class ExchangeIdentityResolverTests
             Assert.Contains("under another directory object id", wrong.Message, StringComparison.Ordinal);
         }
 
-        var several = Assert.Throws<InvalidOperationException>(() => ExchangeIdentityResolver.MapRecipientOfDirectoryObject(
+        var several = Assert.Throws<AmbiguousRecipientException>(() => ExchangeIdentityResolver.MapRecipientOfDirectoryObject(
             Results(Recipient(externalId: DirectoryObject.ToString("D")), Recipient(externalId: DirectoryObject.ToString("D"))), DirectoryObject));
         Assert.Contains("returned 2 recipients", several.Message, StringComparison.Ordinal);
     }
