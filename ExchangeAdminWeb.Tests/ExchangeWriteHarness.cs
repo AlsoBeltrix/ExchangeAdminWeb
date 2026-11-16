@@ -687,6 +687,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
             ["DisplayName"] = primary,
             ["Identity"] = "OBJ:" + primary,
             ["CalendarFolder"] = calendarFolder,
+            // As Get-Mailbox reports a mailbox with no mail tip: the property, empty. A test gives the entry a tip to stand
+            // for one a previous change left, or removes the key for a read that does not report the property.
+            ["MailTip"] = null,
         };
         Mailboxes[exchangeGuid.ToString("D")] = entry;
         Mailboxes[primary] = entry;

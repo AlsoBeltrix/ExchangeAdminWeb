@@ -285,7 +285,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     [Theory]
     [InlineData(RoomType.Video, "The room type tag (CustomAttribute9) and the mail tip were not set: ")]
-    [InlineData(RoomType.Standard, "The room type tag (CustomAttribute9) was not set: ")]
+    [InlineData(RoomType.Standard, "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ")]
     public async Task ATagWriteExchangeOnlineRefuses_OnARoomThatIsNotSynced_IsAFailedStep_NamingWhatWasNotSet(RoomType type, string notSet)
     {
         _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
@@ -382,7 +382,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the booking policy: The calendar settings could not be saved. "
             + "Written before that: the removal of the existing calendar permissions. "
-            + "Not written: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the booking policy, the room type tag and the clearing of the mail tip, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
             result.Message);
     }
 
@@ -442,6 +442,74 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("Failed", Field(row, "result"));
         Assert.Equal("NotAttempted", Field(row, ConferenceRoomService.SideStateAuditKey));
         Assert.Equal("False", Field(row, "mutationAttempted"));
+    }
+
+    // ---- a type with no mail tip clears the one a previous type left ----
+
+    private Hashtable RoomMailbox => (Hashtable)_h.Mailboxes[Checked.ToString("D")]!;
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnARoomThatIsNotSynced_ClearsTheMailTip_InTheWriteThatSetsTheTag()
+    {
+        RoomMailbox["MailTip"] = "This is a video conference room.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(write, "CustomAttribute9"));
+        Assert.True(write.ContainsKey("MailTip"), "the mail tip was not sent");
+        Assert.Null(ExchangeWriteHarness.Bound(write, "MailTip"));
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnASyncedRoomThatHoldsOne_SendsTheClearToExchangeOnlineByItself_AndWritesNoMailTipOnPremises()
+    {
+        RoomMailbox["MailTip"] = "This is a video conference room.";
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. {SyncNote}", result.Message);
+        var clear = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Bound(clear, "Identity"));
+        Assert.True(clear.ContainsKey("MailTip"), "the mail tip was not sent");
+        Assert.Null(ExchangeWriteHarness.Bound(clear, "MailTip"));
+        Assert.False(clear.ContainsKey("CustomAttribute9"));
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Success);
+        // The on-premises write is the tag alone.
+        Assert.Equal([Tag], Replace(Assert.Single(_h.CallsTo("Set-ADUser"))).Keys.Cast<object>().Select(k => k.ToString()));
+    }
+
+    [Fact]
+    public async Task AClearExchangeOnlineRefuses_OnASyncedRoom_IsAFailedStepThatSaysSo_AndTheTagIsStillWritten()
+    {
+        RoomMailbox["MailTip"] = "This is a video conference room.";
+        _h.Failures["Set-Mailbox"] = OnPremMastered;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal($"Partially configured as Standard. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {WrittenBarTheMailTip} {SyncNote}", result.Message);
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(step.Success);
+        Assert.Equal("Exchange Online refused to clear the mail tip because the room is synchronized from on-premises, so any previous mail tip was not cleared: " + OnPremMastered, step.Error);
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnASyncedRoomWhoseMailTipWasNotReported_SendsTheClear()
+    {
+        RoomMailbox.Remove("MailTip");
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        var clear = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.True(clear.ContainsKey("MailTip"), "the mail tip was not sent");
+        Assert.Null(ExchangeWriteHarness.Bound(clear, "MailTip"));
     }
 
     // ---- rule 3: what is knowable beforehand refuses before the first write ----

@@ -1168,13 +1168,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var sent = new WriteLedger();
         var removesExisting = removeExistingPermissions || roomType == RoomType.CEO;
         var tagWrite = !synced
-            ? (mailTip != null ? "the room type tag and the mail tip" : "the room type tag")
-            : mailTip != null ? "the mail tip" : null;
+            ? (mailTip != null ? "the room type tag and the mail tip" : "the room type tag and the clearing of the mail tip")
+            : mailTip != null ? "the mail tip" : "the clearing of the mail tip";
         if (removesExisting)
             sent.Plan(ExistingPermissionsRemoval);
         sent.Plan(BookingPolicy);
-        if (tagWrite != null)
-            sent.Plan(tagWrite);
+        sent.Plan(tagWrite);
         sent.Plan(CalendarPermissions);
         if (!string.IsNullOrWhiteSpace(timezone))
         {
@@ -1188,8 +1187,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // mailbox (aud-a2d). Every step below writes room.Identity; this resolved the typed
             // string and wrote its primary address, which Exchange resolved again per cmdlet.
             _operationTrace?.Step("ResolveRoom", backend: "EXO", command: "Get-Mailbox", target: room.Identity);
-            ReadValidatedMailbox(ps, tracker, room);
+            var mailbox = ReadValidatedMailbox(ps, tracker, room);
             result.Steps.Add(new RoomOperationStep { Stage = "Resolve room", Success = true });
+            // Whether the room holds a mail tip now, as this read reported it: null when Exchange did not say.
+            bool? holdsMailTip = mailbox.Properties["MailTip"] is { } held ? !string.IsNullOrWhiteSpace(held.Value?.ToString()) : null;
 
             // Get calendar folder name - of the validated room
             _operationTrace?.Step("GetCalendarFolder", backend: "EXO", command: "Get-MailboxFolderStatistics", target: room.Identity);
@@ -1294,20 +1295,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // synchronized from on-premises. Best-effort, so a failed command is not left queued on the shared pipeline;
             // any error is a failed step that names what was not set. Sent with -ErrorAction Stop, so a refusal is thrown
             // and the best-effort invoke takes the throw for the step's error: an error suppressed by SilentlyContinue
-            // leaves no record to take, and the step would read as done. A synced room's tag is not sent here: Exchange
-            // Online refuses it, and it is written on the room's AD account in Step 9. Its mail tip, when the type has
-            // one, is still sent here, by itself, and a refusal of it is a failed step that says so.
-            if (tagWrite != null)
-                sent.Begin(tagWrite);
+            // leaves no record to take, and the step would read as done. The mail tip goes in the same write whether the
+            // type has one or not: a type with none clears the tip a previous type left. A synced room's tag is not sent
+            // here: Exchange Online refuses it, and it is written on the room's AD account in Step 9. Its mail tip is
+            // still sent here, by itself - the type's, or the clearing of a previous one unless the room's read showed
+            // it holds none - and a refusal of it is a failed step that says so. Nothing writes a mail tip on-premises.
+            sent.Begin(tagWrite);
             if (!synced)
             {
                 _operationTrace?.Step("SetMailbox", backend: "EXO", command: "Set-Mailbox", target: room.Identity);
-                var mbxCmd = ps.AddCommand("Set-Mailbox")
+                ps.AddCommand("Set-Mailbox")
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("CustomAttribute9", customAttr9)
+                  .AddParameter("MailTip", mailTip)
                   .AddParameter("ErrorAction", "Stop");
-                if (mailTip != null)
-                    mbxCmd.AddParameter("MailTip", mailTip);
                 InvokeBestEffort(ps, tracker, out var setMbxErrors);
 
                 result.Steps.Add(setMbxErrors.Count == 0
@@ -1318,11 +1319,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         Success = false,
                         Error = (mailTip != null
                             ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
-                            : "The room type tag (CustomAttribute9) was not set: ") + string.Join(" | ", setMbxErrors)
+                            : "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ") + string.Join(" | ", setMbxErrors)
                     });
-                sent.Settle(tagWrite!, setMbxErrors.Count == 0 ? tagWrite : null, setMbxErrors.Count == 0 ? null : tagWrite);
+                sent.Settle(tagWrite, setMbxErrors.Count == 0 ? tagWrite : null, setMbxErrors.Count == 0 ? null : tagWrite);
             }
-            else if (mailTip != null)
+            else if (mailTip != null || holdsMailTip != false)
             {
                 _operationTrace?.Step("SetMailTip", backend: "EXO", command: "Set-Mailbox", target: room.Identity);
                 ps.AddCommand("Set-Mailbox")
@@ -1331,17 +1332,25 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("ErrorAction", "Stop"); // an error is thrown, and the best-effort invoke takes the throw for the step's error
                 InvokeBestEffort(ps, tracker, out var mailTipErrors);
 
+                var refusedAsSynced = mailTipErrors.Any(IsOnPremMasteredWriteError);
                 result.Steps.Add(mailTipErrors.Count == 0
                     ? new RoomOperationStep { Stage = MailTipStage, Success = true }
                     : new RoomOperationStep
                     {
                         Stage = MailTipStage,
                         Success = false,
-                        Error = (mailTipErrors.Any(IsOnPremMasteredWriteError)
-                            ? "Exchange Online refused the mail tip because the room is synchronized from on-premises, so the mail tip was not set: "
-                            : "") + string.Join(" | ", mailTipErrors)
+                        Error = (mailTip != null
+                            ? refusedAsSynced ? "Exchange Online refused the mail tip because the room is synchronized from on-premises, so the mail tip was not set: " : ""
+                            : refusedAsSynced
+                                ? "Exchange Online refused to clear the mail tip because the room is synchronized from on-premises, so any previous mail tip was not cleared: "
+                                : "Any previous mail tip was not cleared: ") + string.Join(" | ", mailTipErrors)
                     });
-                sent.Settle(tagWrite!, mailTipErrors.Count == 0 ? tagWrite : null, mailTipErrors.Count == 0 ? null : tagWrite);
+                sent.Settle(tagWrite, mailTipErrors.Count == 0 ? tagWrite : null, mailTipErrors.Count == 0 ? null : tagWrite);
+            }
+            else
+            {
+                // The type has no mail tip and the room holds none: nothing to send, written or not.
+                sent.Settle(tagWrite, null, null);
             }
 
             // Step 6: Calendar folder permissions
