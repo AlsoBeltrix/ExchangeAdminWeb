@@ -859,9 +859,12 @@ public class MailboxPermissionService : ExchangeServiceBase
     private static PermissionResult OverBothSides(bool grant, string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes,
         IReadOnlyList<SendAsSide> sides, bool onPrem)
     {
+        // A change whose on-premises side was not needed, and that wrote no other right, sent nothing on-premises.
+        var writtenOnPrem = !sides.Any(side => side.Side == SendAsSide.OnPremises && side.State == SendAsSideState.NotNeeded)
+            || outcomes.Any(outcome => outcome.Right != "SendAs");
         var result = grant
-            ? MailboxPermissionOutcome.ForGrant(targetMailbox, user, outcomes, onPrem)
-            : MailboxPermissionOutcome.ForRevoke(targetMailbox, user, outcomes, onPrem);
+            ? MailboxPermissionOutcome.ForGrant(targetMailbox, user, outcomes, onPrem, writtenOnPrem)
+            : MailboxPermissionOutcome.ForRevoke(targetMailbox, user, outcomes, onPrem, writtenOnPrem);
         return result.WithSendAsSides(sides, result.Success ? $"{result.Message.TrimEnd('.')}. {SendAsSide.Summary(sides, grant)}" : result.Message);
     }
 

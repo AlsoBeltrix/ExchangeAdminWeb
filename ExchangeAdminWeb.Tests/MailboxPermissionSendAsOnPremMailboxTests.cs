@@ -635,6 +635,43 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Contains($"on-premises: not needed ({Trustee} has no on-premises account, so no on-premises entry can name them); Exchange Online: ", result.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeWhoseOnPremisesSideIsNotNeeded_IsNotTaggedAsMadeOnPremises_WhetherItSucceedsOrFails(bool grant)
+    {
+        const string notNeeded = $"on-premises: not needed ({Trustee} has no on-premises account, so no on-premises entry can name them)";
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+
+        var done = await Change(new Service(_h), grant, Synced(), Bound(grantee: CloudOnlyGrantee));
+
+        Assert.Equal(grant
+            ? $"{Trustee} has been granted SendAs on {Typed}. Send As - {notNeeded}; Exchange Online: granted and confirmed."
+            : $"SendAs removed for {Trustee} on {Typed}. Send As - {notNeeded}; Exchange Online: removed and confirmed.", done.Message);
+
+        _h.SendAsEntries.Clear();
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+        _h.Failures[Write(grant, cloud: true)] = "The trustee is not valid for the stand-in.";
+
+        var failed = await Change(new Service(_h), grant, Synced(), Bound(grantee: CloudOnlyGrantee));
+
+        Assert.StartsWith($"Failed on {Typed}: SendAs: ", failed.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("(on-premises)", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FullAccessWrittenOnPremises_WithASendAsWhoseOnPremisesSideIsNotNeeded_KeepsTheOnPremisesTag()
+    {
+        _h.AddMailbox(Primary, Mailbox); // what the on-premises Add-MailboxPermission is bound to
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound(grantee: CloudOnlyGrantee), fullAccess: true);
+
+        Assert.True(result.Success, result.Message);
+        Assert.StartsWith($"{Trustee} has been granted FullAccess and SendAs on {Typed} (on-premises). Send As - on-premises: not needed (", result.Message, StringComparison.Ordinal);
+    }
+
     // ---- authorization, re-checked before the second side ----------------------------------------------------------------
 
     [Fact]

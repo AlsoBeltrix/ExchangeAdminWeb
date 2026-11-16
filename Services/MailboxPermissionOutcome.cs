@@ -54,15 +54,19 @@ public static class MailboxPermissionOutcome
     /// <param name="user">The trustee.</param>
     /// <param name="outcomes">One entry per right attempted.</param>
     /// <param name="onPrem">Selects the on-premises wording and drops the OWA link.</param>
+    /// <param name="writtenOnPrem">
+    /// Whether anything of the change was sent to on-premises Exchange. False drops the "(on-premises)" tag from the
+    /// on-premises wording: a change whose on-premises side was not needed is not said to have been made there.
+    /// </param>
     public static PermissionResult ForGrant(
-        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem = false)
-        => WithUnchanged(BuildGrant(targetMailbox, user, outcomes, onPrem), outcomes);
+        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem = false, bool writtenOnPrem = true)
+        => WithUnchanged(BuildGrant(targetMailbox, user, outcomes, onPrem, writtenOnPrem), outcomes);
 
     private static PermissionResult BuildGrant(
-        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem)
+        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem, bool writtenOnPrem)
     {
         var (granted, failed, unconfirmed) = Split(outcomes);
-        var where = onPrem ? " (on-premises)" : "";
+        var where = onPrem && writtenOnPrem ? " (on-premises)" : "";
 
         if (unconfirmed.Count > 0)
             return NotConfirmed(targetMailbox, where, "granted", granted, failed, unconfirmed);
@@ -94,7 +98,7 @@ public static class MailboxPermissionOutcome
         // As in ForRevoke: the two paths worded success differently before extraction and that is
         // preserved verbatim. The on-prem path also has no OWA link to offer.
         if (onPrem)
-            return new PermissionResult { Success = true, Message = $"{user} has been granted {rights} on {targetMailbox} (on-premises).", AppliedRights = granted };
+            return new PermissionResult { Success = true, Message = $"{user} has been granted {rights} on {targetMailbox}{where}.", AppliedRights = granted };
 
         return new PermissionResult
         {
@@ -111,8 +115,8 @@ public static class MailboxPermissionOutcome
     /// wording differs, and there is no access link to offer.
     /// </summary>
     public static PermissionResult ForRevoke(
-        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem = false)
-        => WithUnchanged(BuildRevoke(targetMailbox, user, outcomes, onPrem), outcomes);
+        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem = false, bool writtenOnPrem = true)
+        => WithUnchanged(BuildRevoke(targetMailbox, user, outcomes, onPrem, writtenOnPrem), outcomes);
 
     /// <summary>
     /// Sweep item 21. The rights Exchange answered as changing nothing, named on the result as
@@ -122,10 +126,10 @@ public static class MailboxPermissionOutcome
         result.WithUnchangedRights(outcomes.Where(o => o.Succeeded && o.Unchanged).Select(o => o.Right).ToList());
 
     private static PermissionResult BuildRevoke(
-        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem)
+        string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem, bool writtenOnPrem)
     {
         var (removed, failed, unconfirmed) = Split(outcomes);
-        var where = onPrem ? " (on-premises)" : "";
+        var where = onPrem && writtenOnPrem ? " (on-premises)" : "";
 
         if (unconfirmed.Count > 0)
             return NotConfirmed(targetMailbox, where, "removed", removed, failed, unconfirmed);
@@ -154,7 +158,7 @@ public static class MailboxPermissionOutcome
         // both read these strings, so normalizing them is a separate, visible change.
         var rights = string.Join(" and ", removed);
         return onPrem
-            ? new PermissionResult { Success = true, Message = $"{rights} removed for {user} on {targetMailbox} (on-premises).", AppliedRights = removed }
+            ? new PermissionResult { Success = true, Message = $"{rights} removed for {user} on {targetMailbox}{where}.", AppliedRights = removed }
             : new PermissionResult { Success = true, Message = $"{rights} rights removed for {user} on {targetMailbox}", AppliedRights = removed };
     }
 
