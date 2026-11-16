@@ -832,9 +832,52 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.True(staged > 0 && staged < confirm, "the choice is staged with the rest of the change, before the confirmation is shown");
         Assert.Contains("var autoMap = onPremAutoMapping;", page, StringComparison.Ordinal);
         Assert.Contains("fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap)", page, StringComparison.Ordinal);
-        Assert.Contains("faSuccess, ticket, autoMapping: isAdd ? autoMap : null,", page, StringComparison.Ordinal);
+        Assert.Contains("autoMap, opResult, onPremValidation.Mailbox, onPremValidation.ServicedNote);", page, StringComparison.Ordinal);
         // The box is shown for a grant of Full Access wherever the mailbox lives, and both writes take it.
         Assert.Contains("@if (tabIndex == 0 && grantFullAccess)", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void TheRowsOfAnOnPremisesChange_AreOnePerRight_EachWithItsOwnResult_UnderTheSingleChangesOrTheCsvRowsActions(bool isAdd, bool single)
+    {
+        // Full Access applied, Send As refused, on a mailbox that is not synced: a partial result, as the outcome builds it.
+        var result = isAdd
+            ? MailboxPermissionOutcome.ForGrant(Typed, Trustee, [RightOutcome.Ok("FullAccess"), RightOutcome.Failed("SendAs", "Access is denied.")], onPrem: true)
+            : MailboxPermissionOutcome.ForRevoke(Typed, Trustee, [RightOutcome.Ok("FullAccess"), RightOutcome.Failed("SendAs", "Access is denied.")], onPrem: true);
+        var actions = single ? MailboxPermissionService.OnPremChangeActions.Single(isAdd) : MailboxPermissionService.OnPremChangeActions.CsvRow(isAdd);
+
+        var written = MailboxPermissionService.RecordOnPremChange(_h.Audit, NullLogger.Instance, SelfGrantRefusalRecord.OnPremChangeRecord, actions,
+            ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, "INC100", isAdd, fullAccess: true, sendAs: true, autoMap: false, result, NotSynced(),
+            servicedNote: null);
+
+        Assert.True(written);
+        var verb = isAdd ? "Add" : "Remove";
+        Assert.Equal(single
+            ? new MailboxPermissionService.OnPremChangeActions($"OnPrem_{verb}FullAccess", $"OnPrem_{verb}SendAs", $"{verb}SendAs")
+            : new MailboxPermissionService.OnPremChangeActions($"Bulk{verb}_OnPrem_FullAccess", $"Bulk{verb}_OnPrem_SendAs", $"Bulk{verb}_SendAs"), actions);
+        var rows = _h.AuditRows();
+        Assert.Equal([actions.FullAccess, actions.OnPremSendAs], rows.Select(row => row.GetProperty("action").GetString()));
+
+        // The right that took is a Success row though the change failed, carrying the auto-mapping choice of a grant.
+        Assert.Equal("Success", rows[0].GetProperty("result").GetString());
+        Assert.Equal("FullAccess", rows[0].GetProperty("permissionType").GetString());
+        static bool Unset(System.Text.Json.JsonElement row, string property) =>
+            !row.TryGetProperty(property, out var value) || value.ValueKind == System.Text.Json.JsonValueKind.Null;
+        if (isAdd)
+            Assert.False(rows[0].GetProperty("autoMapping").GetBoolean());
+        else
+            Assert.True(Unset(rows[0], "autoMapping"));
+        Assert.True(Unset(rows[0], "error"));
+        Assert.Equal(Mailbox.ToString("D"), rows[0].GetProperty(ValidatedMailbox.AuditKey).GetString());
+
+        Assert.Equal("Failed", rows[1].GetProperty("result").GetString());
+        Assert.Equal("SendAs", rows[1].GetProperty("permissionType").GetString());
+        Assert.Equal(result.Message, rows[1].GetProperty("error").GetString());
+        Assert.True(Unset(rows[1], "autoMapping"));
+        Assert.Equal(Mailbox.ToString("D"), rows[1].GetProperty(ValidatedMailbox.AuditKey).GetString());
     }
 
     [Fact]
@@ -1966,8 +2009,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var gate = onPrem.IndexOf("\"MailboxPermissionsOnPrem\");", StringComparison.Ordinal);
         Assert.True(gate > 0 && gate < validated && validated < bind);
 
-        Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, clientIpAddress,", onPrem, StringComparison.Ordinal);
-        Assert.Contains("MailboxPermissionService.LogExchangeOnlineSendAsSide(Audit, currentUser, clientIpAddress,", onPrem, StringComparison.Ordinal);
+        // Each side's row is written by the piece a CSV row's are written by, handed the single change's action names.
+        Assert.Contains("MailboxPermissionService.RecordOnPremChange(Audit, Logger, SelfGrantRefusalRecord.OnPremChangeRecord,", onPrem, StringComparison.Ordinal);
+        Assert.Contains("MailboxPermissionService.OnPremChangeActions.Single(isAdd), currentUser, clientIpAddress, target, user, ticket, isAdd, fullAccess, sendAs,", onPrem, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", onPrem, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);", onPrem, StringComparison.Ordinal);
 

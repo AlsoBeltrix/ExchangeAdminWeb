@@ -880,33 +880,14 @@
                 ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap)
                 : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline);
             step = PermissionChangeFailure.AfterTheWrite;
-            var actionVerb = isAdd ? "Add" : "Remove"; var rowsWritten = true; // aud-a70 (1): whether every row of the change was written
+            // aud-a70 (1): whether every row of the change was written. One row per right, each with that right's own result
+            // and in its own guard - a throw is logged and the change's result stands - and a Send As on a synced mailbox one
+            // row per side: the rows a CSV row for an on-premises mailbox is recorded with, written by the one piece both use.
+            var rowsWritten = MailboxPermissionService.RecordOnPremChange(Audit, Logger, SelfGrantRefusalRecord.OnPremChangeRecord,
+                MailboxPermissionService.OnPremChangeActions.Single(isAdd), currentUser, clientIpAddress, target, user, ticket, isAdd, fullAccess, sendAs,
+                autoMap, opResult, onPremValidation.Mailbox, onPremValidation.ServicedNote);
             // aud-a23b: rights come from AppliedRights, never from Detail (on a cloud grant, Detail is the OWA link).
             var applied = opResult.AppliedRights ?? [];
-            if (fullAccess)
-            {
-                var faSuccess = opResult.Success || applied.Contains("FullAccess");
-                rowsWritten &= SelfGrantRefusalRecord.Recorded(() => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"OnPrem_{actionVerb}FullAccess", target, user, "FullAccess",
-                    faSuccess, ticket, autoMapping: isAdd ? autoMap : null, errorDetail: faSuccess ? null : opResult.Message, extra: onPremExtra,
-                    filedAs: PermissionChangeFailure.FiledAs(opResult, "FullAccess")), Logger, target,
-                    SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged and the change's result stands; (14): an unconfirmed right's row is Undetermined
-            }
-            if (sendAs && opResult.SendAsSides is not null)
-            {
-                // A Send As on a synced mailbox has a row for each side, each with that side's own result.
-                rowsWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, clientIpAddress,
-                    $"OnPrem_{actionVerb}SendAs", target, user, ticket, opResult, onPremValidation.Mailbox,
-                    ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord);
-                rowsWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogExchangeOnlineSendAsSide(Audit, currentUser, clientIpAddress,
-                    $"{actionVerb}SendAs", target, user, ticket, opResult, onPremValidation.Mailbox,
-                    ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord);
-            }
-            else if (sendAs)
-            {
-                var saSuccess = opResult.Success || applied.Contains("SendAs");
-                rowsWritten &= SelfGrantRefusalRecord.Recorded(() => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"OnPrem_{actionVerb}SendAs", target, user, "SendAs",
-                    saSuccess, ticket, errorDetail: saSuccess ? null : opResult.Message, extra: onPremExtra, filedAs: PermissionChangeFailure.FiledAs(opResult, "SendAs")), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord);
-            }
 
             var isPartial = !opResult.Success && applied.Count > 0;
             try { await Email.SendAdminNotificationAsync(
