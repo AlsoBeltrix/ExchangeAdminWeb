@@ -433,17 +433,35 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Dev checks to add to section 2: `Get-ADDomainController -Discover -Writable -Service ADWS -DomainName` under
   the app pool identity; `Set-Mailbox -MailTip $null` clears a tip; no Exchange Online cmdlet sets the
   had-errors flag on a successful call; the wording of a real refusal under Stop.
+- Hybrid slice 7 (Emergency Disable) merged 6de95b05 (2026-11-16; Emergency Disable 1.8.0, no base bump; 9932
+  xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor). Range
+  a785b652..20a9a1ed. For a synced account the disable now warns that the cloud account stays enabled until the
+  next sync, records a second sign-out as owed (step row, audit rows, follow-up mail) and offers "Sign out
+  again"; no scheduler (the 2026-06-17 decision removed the app's only hosted service). Blind review plus narrow
+  pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: a failed first revoke is never retried because "Sign out
+  again" refused until the cloud showed disabled (the supervisor's brief); the disable's own mail says SUCCESS
+  for an incomplete run - `.agents/review/reviewer-comparison.md`. Repairs E1-E12 sent to the agent, resumed on
+  the same branch. Agent choices told to the owner 2026-11-16, no objection recorded and none asked for: a
+  synced disable keeps audit result Success with `secondSignOut=Owed` plus a separate owed row; "Sign out again"
+  is offered for any looked-up account; nothing is owed when the cloud already showed the account disabled.
+  Noticed: `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...` failed once in a baseline run
+  (another load-sensitive test). Dev checks to add to section 2: `accountEnabled` flips after the sync and Sign
+  out again then reports done; a revoke with the cloud account disabled ends sessions obtained in the window.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
   `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
   `h6` `fix/hybrid-6-migration` - Send As holders warned at eligibility; batch created but not started is partial;
-  `h7` `fix/hybrid-7-emergency-disable` - cloud lag stated; second sign-out or recorded as owed;
+  `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
+  6de95b05);
   `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
   `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: Blocked Senders, MFA Reset, AD Attribute
   Editor, Risky Users, Intune Devices;
-  `dep` `fix/deploy-premirror-backup` - deploy.ps1 binaries backup before the mirror (scripts and Pester only);
+  `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: being reviewed on
+  its branch first (two Opus passes dispatched) because it changes the prod promotion script too. The agent's edit to
+  `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
+  permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared

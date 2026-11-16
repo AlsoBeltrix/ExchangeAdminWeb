@@ -292,3 +292,32 @@ older and outside the range - `EmailSelectedDetails` ("Export details as a job")
 first (duplicate reads, nothing misfiled); stale "no handle to await" comments in `BulkJobServiceTests`;
 `MigrationSubmittedValueTests` has the same held-await shape, unlikely to bite. Queued as a small follow-up
 with the sweep of the other `*SubmittedValue*` / `*BusyGuard*` test files. Not part of the like-for-like tally.
+
+## Hybrid slice 7 merge 6de95b05 (Emergency Disable) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over a785b652..20a9a1ed, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both found the new write's guards
+on a par with the disable's (authorization re-check before the service call, ticket, protected-principal check
+failing closed, the module's own Graph client, busy guard, values copied before the yield), the cloud-state
+read failing closed, "owed" recorded only after a successful on-premises disable with no exception able to skip
+the record, and the generalised dispatch dropping no recipient. Findings, triaged by the supervisor from the
+reviewers' quoted code:
+
+- MEDIUM (both passes), real, the supervisor's own design gap: when the disable's first revoke fails, the owed
+  record and the page send the operator to "Sign out again", which refuses until the cloud shows the account
+  disabled; the sessions that existed before the disable are never ended. New rule sent to the agent: revoke
+  at once when the account is disabled on-premises though the cloud still shows it enabled (still owed after
+  the sync); refuse only when the account is not disabled anywhere or a state cannot be read.
+- MEDIUM (narrow) / LOW (general): the disable's own notice and audit row say SUCCESS for a run the page calls
+  not complete; a failed owed follow-up mail leaves only a log warning.
+- LOW: `secondSignOutDone` not reset by a new disable (both); a revoke that timed out after sending is filed
+  Failed, not unknown; refusals with no audit row (authorization denied, missing ticket, a throwing protection
+  check) against README's "every run is audited"; the confirm-card control lacks a confirmation; the checkbox
+  still promises an immediate lockout; a missing sync flag is read as cloud-only, so an owed sign-out can be
+  missed; the Graph read and revoke address the UPN string, not an object bound to the on-premises account
+  (older; unconfirmed reach); the owed decision uses a cloud read taken before the on-premises disable; the
+  window sentence states sign-in remains possible as fact; a second sign-out's notification gap reuses the
+  disable's gap action; test gaps.
+
+All sent back to the slice's agent (resumed, same branch). Overlap: the first MEDIUM, the stale done flag, the
+gap-row ambiguity and the missing audit rows by both. Not part of the like-for-like tally.
