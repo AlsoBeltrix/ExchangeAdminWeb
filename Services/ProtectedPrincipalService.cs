@@ -1498,18 +1498,10 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             return (null, ResolutionStatus.NotFound);
 
         var filter = SelfGrantDirectory.GranteeFilter(identity, canonicalAddress: null);
-        var qualified = SelfGrantDirectory.DomainQualified(identity);
-        var (answered, found) = await FindObjectsAtCatalogAsync(directory =>
-        {
-            var named = directory.FindObjectsAtCatalog(filter);
-            if (qualified is not { } account || !named.Any(candidate => NamedByAccountNameAlone(candidate, identity, account.Name)))
-                return named;
-
-            // Only now is the domain half needed: which of the forest's domains it is, or none.
-            var domain = directory.FindDomainDnsRoot(account.Domain) is { } dnsRoot ? DomainDn(dnsRoot) : null;
-            return named.Where(candidate => !NamedByAccountNameAlone(candidate, identity, account.Name)
-                || (domain is not null && string.Equals(DomainOf(candidate.DistinguishedName), domain, StringComparison.OrdinalIgnoreCase))).ToList();
-        }, "the read by name");
+        var (answered, found) = await FindObjectsAtCatalogAsync(
+            directory => OfTheNamedDomain(directory.FindObjectsAtCatalog(filter), identity, candidate => candidate.SamAccountName,
+                candidate => candidate.DistinguishedName, candidate => NamedOtherwise(candidate, identity), directory.FindDomainDnsRoot),
+            "the read by name");
         if (!answered)
             return (null, ResolutionStatus.Unavailable);
 
@@ -1542,13 +1534,40 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     /// <summary>
-    /// Whether <paramref name="candidate"/> was matched only as the account-name half of a <c>DOMAIN\name</c> identity:
-    /// its sAMAccountName is that half, and nothing else of it is the identity as typed.
+    /// Of the objects the grantee filter matched for <paramref name="identity"/>, those the identity names. The filter
+    /// (<see cref="SelfGrantDirectory.GranteeFilter"/>) matches the name half of <c>DOMAIN\name</c> in every domain, so
+    /// an object matched only as that half - its sAMAccountName is the half, and nothing else of it is what was typed
+    /// (<paramref name="namedOtherwise"/>) - is kept only when it is in the domain the other half names. Any other
+    /// identity, and any object matched some other way, is left as the filter found it.
     /// </summary>
-    private static bool NamedByAccountNameAlone(DirectorySidObject candidate, string typed, string accountName) =>
-        string.Equals(candidate.SamAccountName, accountName, StringComparison.OrdinalIgnoreCase)
-        && new[] { candidate.UserPrincipalName, candidate.Mail, candidate.DistinguishedName }
-            .All(value => !string.Equals(value, typed.Trim(), StringComparison.OrdinalIgnoreCase));
+    /// <remarks>
+    /// One piece for every reader of that filter - the binding of a grantee and the self-grant check - so both examine
+    /// the same object. The domain half is resolved only when it is needed, against the forest's own domains
+    /// (<paramref name="findDomainDnsRoot"/>: its DNS name, or null when the forest holds no such domain - which names
+    /// nothing). A domain read that throws is the caller's failed read, never an empty answer.
+    /// </remarks>
+    internal static IReadOnlyList<T> OfTheNamedDomain<T>(IReadOnlyList<T> named, string identity, Func<T, string?> samAccountName,
+        Func<T, string?> distinguishedName, Func<T, bool> namedOtherwise, Func<string, string?> findDomainDnsRoot)
+    {
+        if (SelfGrantDirectory.DomainQualified(identity) is not { } account)
+            return named;
+
+        bool ByAccountNameAlone(T candidate) =>
+            string.Equals(samAccountName(candidate), account.Name, StringComparison.OrdinalIgnoreCase) && !namedOtherwise(candidate);
+
+        if (!named.Any(ByAccountNameAlone))
+            return named;
+
+        // Only now is the domain half needed: which of the forest's domains it is, or none.
+        var domain = findDomainDnsRoot(account.Domain) is { } dnsRoot ? DomainDn(dnsRoot) : null;
+        return named.Where(candidate => !ByAccountNameAlone(candidate)
+            || (domain is not null && string.Equals(DomainOf(distinguishedName(candidate)), domain, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    /// <summary>Whether something of <paramref name="candidate"/> other than its sAMAccountName is the identity as typed.</summary>
+    private static bool NamedOtherwise(DirectorySidObject candidate, string typed) =>
+        new[] { candidate.UserPrincipalName, candidate.Mail, candidate.DistinguishedName }
+            .Any(value => string.Equals(value, typed.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The distinguished name of the domain whose DNS name is <paramref name="dnsRoot"/>: one DC component per label.</summary>
     internal static string DomainDn(string dnsRoot) =>

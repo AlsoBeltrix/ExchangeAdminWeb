@@ -1004,6 +1004,11 @@ sign-in logs, and the answer says how far it can be trusted.
   - A grant to a group the operator is in is refused too - it would grant them - and the refusal and its audit row name
     the group and how they are in it: directly, through the nested groups between (innermost first), or through their
     primary group. When the membership is confirmed but the groups between cannot be read, the refusal says so
+  - A grantee typed `DOMAIN\name` is the account of that domain only, the same object a write is bound to: an
+    account of the operator's name in another domain of the forest is not the operator. The domain half (NetBIOS or
+    DNS name) is read against the forest's own domains; the operator's own account under either name of their
+    domain is still refused, a domain the forest does not hold names nobody, and a domain that cannot be read
+    refuses the grant as incomplete
   - **Needs the Directory Read Credential** (Admin Settings, Protected principals) - the credential the
     protected-principal check reads with. While the check is on (Prevent Self-Grant, the default), every grant needs
     it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever

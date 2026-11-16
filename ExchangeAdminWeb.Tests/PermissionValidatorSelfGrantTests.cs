@@ -101,6 +101,76 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
     private EmailService Email() => Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
 
+    // ---- DOMAIN\name names the account of that domain, as the binding of a grantee takes it ---------------------------
+
+    private SelfGrantDirectoryStandIn.Entry ANamesakeInAnotherDomain()
+    {
+        _h.Forest.AddDomainCrossRefs();
+        _h.Forest.DefaultDomainDn = SelfGrantDirectoryStandIn.DomainDn; // the domain the stand-in's root DSE answers for
+        return _h.Forest.AddUser("jdoe", upn: "jdoe@fabrikam.test", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn,
+            domainSid: SelfGrantDirectoryStandIn.OtherDomainSid);
+    }
+
+    [Fact]
+    public async Task ADomainQualifiedGrantee_OfAnotherDomain_ThatSharesTheOperatorsAccountName_IsNotTheOperator_AndIsTheObjectTheBindingTakes()
+    {
+        var namesake = ANamesakeInAnotherDomain();
+        var typed = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe";
+        // A validator whose protection service reads the stand-in forest too, so the binding of the same name is made.
+        var validator = _h.ProtectedValidator(ExchangeKnowsTheTarget(), new ProtectedPrincipalConfig());
+
+        var selfGrant = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+        var bound = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.Null(selfGrant);
+        Assert.Equal(namesake.Guid, Guid.Parse(bound.DirectoryObjectGuid!));
+        Assert.NotEqual(_jdoe.Guid, namesake.Guid);
+        Assert.Empty(_h.Forest.Errors);
+    }
+
+    [Fact]
+    public async Task ADomainQualifiedGrantee_OfTheOperatorsOwnDomain_IsStillTheOperator_WithANamesakeElsewhere()
+    {
+        ANamesakeInAnotherDomain();
+        var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
+
+        // By the logon name's own domain the string refuses, before any read. By the same domain's DNS name the string
+        // cannot say, and the directory does: it reads the domain half against the forest and finds the operator's account.
+        var netBios = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.NetBiosName}\jdoe");
+        var dnsName = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.DomainDn)}\jdoe");
+
+        Assert.Equal(SelfGrantRefusal, netBios);
+        Assert.Equal(SelfGrantRefusal, dnsName);
+    }
+
+    [Fact]
+    public async Task ADomainQualifiedGrantee_WhoseDomainTheForestDoesNotHold_OrCannotBeRead_IsRefused_NeverPassedByItsNameHalf()
+    {
+        ANamesakeInAnotherDomain();
+        var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
+
+        var noSuchDomain = await validator.ValidateSelfGrantAsync(Jdoe, @"NOSUCHDOMAIN\jdoe");
+
+        _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
+        var unreadable = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe");
+
+        Assert.Equal(IncompleteBecause(@"neither Exchange Online nor the on-premises directory holds 'NOSUCHDOMAIN\jdoe', so whether it is you could not be checked"), noSuchDomain);
+        Assert.Equal(IncompleteBecause($@"the on-premises directory could not resolve '{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe'"), unreadable);
+    }
+
+    [Theory]
+    [InlineData(@"CONTOSO\jdoe", @"CONTOSO\jdoe", true)]
+    [InlineData(@"CONTOSO\jdoe", @"contoso\JDOE", true)]
+    [InlineData(@"CONTOSO\jdoe", "jdoe", true)]
+    [InlineData(@"CONTOSO\jdoe", "jdoe@contoso.test", true)]
+    [InlineData(@"CONTOSO\jdoe", @"FABRIKAM\jdoe", false)]
+    [InlineData(@"CONTOSO\jdoe", @"contoso.test\jdoe", false)]
+    [InlineData("jdoe@contoso.test", @"CONTOSO\jdoe", false)]
+    [InlineData(@"CONTOSO\jdoe", @"CONTOSO\other", false)]
+    public void TheLogonNameRefusesAGranteeAsAString_ExceptADomainQualifiedOneOfADomainItDoesNotCarry_WhichIsTheDirectorysToSay(
+        string logonName, string grantee, bool refusedAsAString) =>
+        Assert.Equal(refusedAsAString, PermissionValidator.LogonNameIsTheGrantee(logonName, grantee));
+
     // ---- who the operator is ---------------------------------------------------------------------
 
     [Fact]

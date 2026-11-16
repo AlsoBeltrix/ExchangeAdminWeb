@@ -971,7 +971,7 @@ public class PermissionValidator
 
         // Refusal-only and before any read: a grantee the logon name matches as a string is refused outright.
         var logonName = actingUser.Identity.Name;
-        if (!string.IsNullOrWhiteSpace(logonName) && IdentitiesMatch(logonName, affectedUser))
+        if (!string.IsNullOrWhiteSpace(logonName) && LogonNameIsTheGrantee(logonName, affectedUser))
         {
             _logger.LogWarning("User {User} attempted to grant permissions to themselves ({Affected})", logonName, affectedUser);
             return SelfGrantRefusal;
@@ -1549,6 +1549,26 @@ public class PermissionValidator
         (!string.IsNullOrWhiteSpace(a.ExternalDirectoryObjectId)
             && string.Equals(a.ExternalDirectoryObjectId, b.ExternalDirectoryObjectId, StringComparison.OrdinalIgnoreCase))
         || string.Equals(a.PrimarySmtpAddress, b.PrimarySmtpAddress, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether the logon name and the grantee are one identity as strings, for the refusal made before any read:
+    /// <see cref="IdentitiesMatch"/>, except for a grantee typed <c>DOMAIN\name</c>. That match compares the name half
+    /// alone, and an account of the same name in another domain is not the operator - so such a grantee is the logon
+    /// name's only when the logon name carries the same domain. Any other <c>DOMAIN\name</c> is left to the directory,
+    /// which reads the domain half against the forest's own domains and takes the account of that domain alone
+    /// (<see cref="SelfGrantDirectory.FindNamedBy"/>) - the object a write would be bound to. It still refuses the
+    /// operator's own account under another name of their domain, and a domain it cannot read.
+    /// </summary>
+    internal static bool LogonNameIsTheGrantee(string logonName, string grantee)
+    {
+        if (!IdentitiesMatch(logonName, grantee))
+            return false;
+        if (SelfGrantDirectory.DomainQualified(grantee) is not { } typed)
+            return true;
+
+        return SelfGrantDirectory.DomainQualified(logonName) is { } own
+            && string.Equals(own.Domain, typed.Domain, StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool IdentitiesMatch(string identity1, string identity2)
     {

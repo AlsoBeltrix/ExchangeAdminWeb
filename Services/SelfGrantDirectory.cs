@@ -19,6 +19,9 @@ internal sealed record SelfGrantDirectoryObject(
     string? Sid,
     int? PrimaryGroupId)
 {
+    /// <summary>The object's sAMAccountName, when it has one: what the name half of <c>DOMAIN\name</c> is matched against.</summary>
+    public string? SamAccountName { get; init; }
+
     internal bool IsGroup => string.Equals(ObjectClass, "group", StringComparison.OrdinalIgnoreCase);
 
     internal bool CarriesAddress(string address) =>
@@ -53,7 +56,7 @@ internal sealed record SelfGrantDirectoryObject(
 internal sealed class SelfGrantDirectory : IDisposable
 {
     private static readonly string[] Properties =
-        ["objectClass", "userPrincipalName", "mail", "proxyAddresses", "objectSid", "primaryGroupID"];
+        ["objectClass", "userPrincipalName", "mail", "proxyAddresses", "objectSid", "primaryGroupID", "sAMAccountName"];
 
     private readonly DirectorySessionPool.DirectorySession _session;
     private readonly PowerShell _ps;
@@ -122,9 +125,46 @@ internal sealed class SelfGrantDirectory : IDisposable
     /// identity cannot see reads as no row, and no row lets a grantee through. aud-a70 (6): the only way a grantee is looked
     /// up - the session-identity form for a grantee Exchange names is gone, and without the credential the grant is refused.
     /// </summary>
-    internal IReadOnlyList<SelfGrantDirectoryObject> FindNamedBy(string identity, string? canonicalAddress, PSCredential credential) =>
-        Search(GranteeFilter(identity, canonicalAddress), _globalCatalog,
-            credential ?? throw new ArgumentNullException(nameof(credential)));
+    /// <remarks>
+    /// The filter matches the name half of <c>DOMAIN\name</c> in every domain. Only the account of the domain named is
+    /// the one named, as the binding of a grantee takes it (<see cref="ProtectedPrincipalService.OfTheNamedDomain"/>): an
+    /// account of that name in another domain is not the grantee, and is not compared with the operator. An object the
+    /// identity or Exchange's canonical address names some other way is always kept. The domain half is read under the
+    /// same credential; a read that fails throws, as every read here does.
+    /// </remarks>
+    internal IReadOnlyList<SelfGrantDirectoryObject> FindNamedBy(string identity, string? canonicalAddress, PSCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        var named = Search(GranteeFilter(identity, canonicalAddress), _globalCatalog, credential);
+        return ProtectedPrincipalService.OfTheNamedDomain(named, identity, found => found.SamAccountName, found => found.DistinguishedName,
+            found => NamedOtherwise(found, identity, canonicalAddress), domain => DomainDnsRoot(domain, credential));
+    }
+
+    /// <summary>Whether something of <paramref name="found"/> other than its sAMAccountName is the identity as typed, or Exchange's address for it.</summary>
+    private static bool NamedOtherwise(SelfGrantDirectoryObject found, string typed, string? canonicalAddress)
+    {
+        var value = typed.Trim();
+        return string.Equals(found.UserPrincipalName, value, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(found.DistinguishedName, value, StringComparison.OrdinalIgnoreCase)
+            || found.CarriesAddress(value)
+            || (!string.IsNullOrWhiteSpace(canonicalAddress) && found.CarriesAddress(canonicalAddress));
+    }
+
+    // The DNS name of the forest's domain a DOMAIN\name identity names, or null when the forest holds none such; read in
+    // this session, and a read that fails throws the session away as a failed search does.
+    private string? DomainDnsRoot(string domain, PSCredential credential)
+    {
+        try
+        {
+            return new PowerShellProtectedGroupDirectory(_ps, credential).FindDomainDnsRoot(domain);
+        }
+        catch (Exception ex)
+        {
+            DirectoryCredentialRejection.Observe(ex);
+            _session.Fail();
+            throw;
+        }
+    }
 
     /// <summary>
     /// Every object a grantee identity can name: the identities Exchange accepts for a grantee that the directory holds -
@@ -287,7 +327,10 @@ internal sealed class SelfGrantDirectory : IDisposable
             primary ?? mail,
             addresses,
             AsSid(row.Properties["objectSid"]?.Value),
-            AsInt(row.Properties["primaryGroupID"]?.Value));
+            AsInt(row.Properties["primaryGroupID"]?.Value))
+        {
+            SamAccountName = Text(row.Properties["sAMAccountName"]?.Value),
+        };
     }
 
     private static object? Unwrap(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
