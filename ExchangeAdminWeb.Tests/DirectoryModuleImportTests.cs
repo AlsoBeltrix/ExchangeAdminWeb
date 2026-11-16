@@ -47,7 +47,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
     private static readonly (string username, string password, string domain) Creds =
         ("svc-directory", "not-a-secret", "EXAMPLE");
 
-    private enum Import
+    internal enum Import
     {
         Loads,
         ReportsErrorWithoutThrowing,
@@ -63,7 +63,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
     /// throw: a record no throw carried. Fails is a bare Write-Error, a non-terminating error that only the caller's
     /// Stop turns into a throw - the real cmdlet's shape for a module it cannot find (aud-a2r measured it).
     /// </remarks>
-    private static Runspace StandIn(Import import, List<string> calls, params (string Name, string Body)[] reads)
+    internal static Runspace StandIn(Import import, List<string> calls, params (string Name, string Body)[] reads)
     {
         var state = InitialSessionState.CreateDefault();
         state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "no autoloading"));
@@ -404,11 +404,11 @@ public sealed class DirectoryModuleImportTests : IDisposable
     private const string TargetGuid = "3c6e2a1f-9b7d-4e2a-8f51-0d4c1b2a7e90";
     private const string LockdownOu = "OU=Lockdown,DC=example,DC=test";
 
-    private static readonly ResolvedDirectoryPrincipal Target = new(
+    internal static readonly ResolvedDirectoryPrincipal Target = new(
         Source: "Test", DisplayName: "Alex Doe", UserPrincipalName: "alex.doe@example.test", SamAccountName: "adoe",
         PrimarySmtpAddress: "alex.doe@example.test", DistinguishedName: TargetDn, ObjectGuid: TargetGuid, EntraObjectId: null);
 
-    private static readonly (string Name, string Body)[] DisableDirectory =
+    internal static readonly (string Name, string Body)[] DisableDirectory =
     [
         ("Get-ADUser", $$"""
             [CmdletBinding()] param($Identity, $Properties, $Credential)

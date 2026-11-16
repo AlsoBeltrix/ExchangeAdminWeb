@@ -1348,6 +1348,9 @@ public static class ProgressRegistry
         Reports =
         [
             new("ExecuteDisable", "DisableService.DisableAsync"),
+            new("SignOutAgain", "DisableService.SignOutAgainAsync",
+                "the second sign-out: a protection check, a Graph read of the cloud account's state and, when it "
+                + "shows disabled, the revoke - the disable's shape, with the authorization re-check above the window"),
             new("PerformLookup",
                 [
                     "ProtectedPrincipalService.ResolveWithExchangeFallbackAsync(",

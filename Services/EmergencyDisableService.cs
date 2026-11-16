@@ -62,6 +62,68 @@ public static class SecurityNotificationText
     };
 }
 
+/// <summary>
+/// Whether sign-in sessions must be revoked a second time. For an account synced from on-premises the
+/// cloud copy stays enabled until the next directory sync, so a sign-in in that window gets sessions the
+/// first revoke does not cover.
+/// </summary>
+public enum SecondSignOutState
+{
+    /// <summary>A cloud-only account, an account the cloud already showed disabled, or a disable that did not happen.</summary>
+    NotNeeded,
+
+    /// <summary>The on-premises disable is done and the cloud still showed the account enabled.</summary>
+    Owed
+}
+
+/// <summary>
+/// The sentences about the cloud lag and the second sign-out, in one place so the page, the step row, the
+/// audit row and the mails say the same thing.
+/// </summary>
+public static class SecondSignOutText
+{
+    /// <summary>The label of the page's control; the texts below name it.</summary>
+    public const string Control = "Sign out again";
+
+    public const string Window =
+        "The cloud account stays enabled until the next directory sync, and sign-in remains possible until then.";
+
+    public const string Owed =
+        Window + " A second sign-out is OWED once the cloud shows the account disabled: look the account up on the Emergency Disable page and use "
+        + Control + ".";
+
+    /// <summary>The page's headline for a disable whose second sign-out is owed: what is done, then what is not.</summary>
+    public static string Headline(string displayName) =>
+        $"Account {displayName} is disabled on-premises. NOT COMPLETE in the cloud: {Owed}";
+
+    public static string OwedFor(string upn) => $"Second sign-out owed for {upn}. {Owed}";
+
+    public static string StillOwed(string reason) =>
+        $"{reason.Trim().TrimEnd('.')}. Sessions were NOT revoked again; the second sign-out is still owed.";
+
+    public static string Done(string upn) =>
+        $"The cloud shows {upn} disabled and its sign-in sessions were revoked again. The second sign-out is done.";
+}
+
+/// <summary>How one run of the second sign-out ended. Only <see cref="Done"/> revoked sessions.</summary>
+public enum SecondSignOutOutcome
+{
+    Refused,
+    CloudStateUnreadable,
+    CloudStillEnabled,
+    RevokeFailed,
+    Done
+}
+
+public sealed record SecondSignOutResult(
+    SecondSignOutOutcome Outcome,
+    string Message,
+    // Attempted only when a revoke was sent; the runs that stop before it mail nobody.
+    SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted)
+{
+    public bool Done => Outcome == SecondSignOutOutcome.Done;
+}
+
 public sealed record EmergencyDisableResult(
     bool Success,
     string? Error,
@@ -69,7 +131,9 @@ public sealed record EmergencyDisableResult(
     List<DisableStepResult> Steps,
     // Defaulted so the refusal returns above the notification step stay as they are: they did
     // not attempt it, and that is a different fact from attempting it and failing.
-    SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted);
+    SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted,
+    // Defaulted for the same reason: a refused disable owes no second sign-out.
+    SecondSignOutState SecondSignOut = SecondSignOutState.NotNeeded);
 
 /// <summary>
 /// Outcome of the lockdown-OU move. Only <see cref="NotRequested"/>, <see cref="Moved"/> and
@@ -251,7 +315,7 @@ public class EmergencyDisableService
         var graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
         if (graphClient == null)
         {
-            var msg = $"Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("GraphDelineaSecretId") ?? "GraphDelineaSecretId"}.";
+            var msg = GraphCredentialsUnavailable();
             _operationTrace.Step("GetGraphCredentials", "Failed", backend: "Delinea");
             steps.Add(new DisableStepResult("GetGraphCredentials", "FAILED", msg));
             opScope.Complete(false, msg);
@@ -402,6 +466,16 @@ public class EmergencyDisableService
         }
         steps.Add(disableEntraResult);
 
+        // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
+        // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
+        // its own, never folded into the green steps above it.
+        var secondSignOut = DecideSecondSignOut(isSynced, disableAdResult.Status == "OK", preEntraEnabled);
+        if (secondSignOut == SecondSignOutState.Owed)
+        {
+            _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName);
+            steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.Owed));
+        }
+
         // 7. Update snapshot with step results
         var finalSnapshot = snapshot with { Steps = new List<DisableStepResult>(steps) };
         try
@@ -423,7 +497,12 @@ public class EmergencyDisableService
 
         // 8. Audit the operation
         LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
-            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome);
+            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut);
+
+        // The owed second sign-out is a durable record of its own: the row above is the disable's, and
+        // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
+        if (secondSignOut == SecondSignOutState.Owed)
+            LogSecondSignOutOwed(target, performedBy, ip, ticket);
 
         // 9. Send security team notification
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
@@ -435,9 +514,14 @@ public class EmergencyDisableService
         if (notification != SecurityNotificationOutcome.Sent)
             LogNotificationGap(target, performedBy, ip, ticket, notification);
 
+        // The follow-up mail, separate from the disable's notice so it is not read as part of a
+        // finished run: it names the account and what is to be done.
+        if (secondSignOut == SecondSignOutState.Owed)
+            await SendSecondSignOutOwedMailAsync(target, performedBy, ip, ticket);
+
         // 10. Return result
         opScope.Complete(overallSuccess, overallError);
-        return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification);
+        return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut);
     }
 
     /// <summary>
@@ -524,6 +608,16 @@ public class EmergencyDisableService
     /// directory sync, so the direct Entra disable is skipped for synced users. Pure for testing.
     /// </summary>
     internal static bool ShouldSkipEntraDisable(bool isSynced) => isSynced;
+
+    /// <summary>
+    /// Whether a second sign-out is owed after this run. Only for a synced account whose on-premises
+    /// disable was made while the cloud still showed it enabled: that is the one case with a window in
+    /// which a new sign-in gets sessions the revoke of this run does not cover. A cloud-only account is
+    /// disabled in the cloud by this run, and an account the cloud already showed disabled has no window.
+    /// Pure for testing.
+    /// </summary>
+    internal static SecondSignOutState DecideSecondSignOut(bool isSynced, bool disableAdSucceeded, bool cloudWasEnabled) =>
+        isSynced && disableAdSucceeded && cloudWasEnabled ? SecondSignOutState.Owed : SecondSignOutState.NotNeeded;
 
     /// <summary>
     /// Overall success accounting. The three on-prem/cloud-action mutations must each be OK; the
@@ -945,6 +1039,159 @@ public class EmergencyDisableService
         }
     }
 
+    /// <summary>What a run is told when the module's Graph secret is missing or incomplete.</summary>
+    private string GraphCredentialsUnavailable() =>
+        $"Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("GraphDelineaSecretId") ?? "GraphDelineaSecretId"}.";
+
+    /// <summary>
+    /// The second sign-out for an account disabled on-premises earlier: revokes its sign-in sessions again,
+    /// and only once the cloud shows the account disabled, so that sessions obtained between the disable
+    /// and the directory sync end.
+    /// </summary>
+    /// <remarks>
+    /// Fail closed at every read. A cloud state that cannot be read is "could not be read", never
+    /// "disabled"; a cloud that still shows the account enabled is not revoked, because a sign-in after
+    /// that revoke would still succeed and the sign-out would be recorded as done when it is not. Every run
+    /// writes its own audit row; only a run that sent a revoke mails. It uses the module's own Graph
+    /// credential and the same ticket, protected-principal and servicing checks as the disable.
+    /// </remarks>
+    /// <param name="actingUser">The operator, for the protected-principal servicer decision; required, as on the disable.</param>
+    public async Task<SecondSignOutResult> SignOutAgainAsync(
+        ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
+        System.Security.Claims.ClaimsPrincipal? actingUser)
+    {
+        ticket = TicketGate.Sanitize(ticket);
+        var upn = target.UserPrincipalName;
+
+        using var opScope = _operationTrace.BeginOperation(
+            module: "EmergencyDisable",
+            action: "SecondSignOut",
+            actor: performedBy,
+            ipAddress: ip,
+            target: upn,
+            ticket: ticket);
+
+        // One exit for every run that sent no revoke: the trace, the audit row, the answer.
+        SecondSignOutResult NotRevoked(SecondSignOutOutcome outcome, string step, string message, string? note = null)
+        {
+            _operationTrace.Step(step, "Failed", details: new Dictionary<string, object?> { ["reason"] = message });
+            opScope.Complete(false, message);
+            LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, mutationAttempted: false, note,
+                refusedAt: outcome == SecondSignOutOutcome.Refused ? step : null);
+            return new SecondSignOutResult(outcome, message);
+        }
+
+        if (TicketGate.Problem(ticket) is { } ticketRefusal)
+            return NotRevoked(SecondSignOutOutcome.Refused, "TicketValidation", SelfGrantRefusalRecord.TicketRefused(ticketRefusal));
+
+        var protectionResult = await _protectedPrincipalService.CheckAsync(target);
+        if (protectionResult.CheckFailed)
+            return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
+                $"Protected principal check failed: {protectionResult.Reason}");
+
+        string? servicedNote = null;
+        if (protectionResult.IsProtected)
+        {
+            servicedNote = ProtectedPrincipalServicing.NoteFor(
+                _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
+            if (servicedNote is null)
+                return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
+                    $"Target is a protected principal: {protectionResult.Reason}");
+        }
+
+        GraphTokenClient? graphClient;
+        try
+        {
+            graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The Graph credential for the second sign-out of {Upn} could not be fetched", upn);
+            graphClient = null;
+        }
+        if (graphClient == null)
+            return NotRevoked(SecondSignOutOutcome.Refused, "GetGraphCredentials",
+                SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
+
+        bool cloudEnabled;
+        try
+        {
+            (cloudEnabled, _) = await ReadEntraEnabledState(upn, graphClient);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The cloud state of {Upn} could not be read for the second sign-out", upn);
+            return NotRevoked(SecondSignOutOutcome.CloudStateUnreadable, "ReadEntraState",
+                SecondSignOutText.StillOwed($"The cloud state of {upn} could not be read: {ex.Message}"), servicedNote);
+        }
+
+        if (cloudEnabled)
+            return NotRevoked(SecondSignOutOutcome.CloudStillEnabled, "ReadEntraState",
+                SecondSignOutText.StillOwed($"The cloud still shows {upn} enabled") + " Try again after the next directory sync.",
+                servicedNote);
+
+        var revokeResult = await ExecuteRevokeEntraSessions(upn, graphClient);
+        var done = revokeResult.Status == "OK";
+        var outcome = done ? SecondSignOutOutcome.Done : SecondSignOutOutcome.RevokeFailed;
+        var message = done
+            ? SecondSignOutText.Done(upn)
+            : $"The cloud shows {upn} disabled, but revoking its sessions failed: {revokeResult.Detail?.Trim().TrimEnd('.')}. The second sign-out is still owed.";
+
+        LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, mutationAttempted: true, servicedNote, refusedAt: null);
+
+        var details = new Dictionary<string, string>
+        {
+            ["Target UPN"] = upn,
+            ["Target DN"] = target.DistinguishedName ?? "(unknown)",
+            ["Cloud account"] = "Disabled",
+            [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
+            ["Second sign-out"] = done ? "DONE" : "STILL OWED",
+        };
+        var notification = await DispatchNoticeAsync(
+            target, performedBy, ip, SecondSignOutAction, done, ticket, details, done ? null : message);
+        if (notification != SecurityNotificationOutcome.Sent)
+            LogNotificationGap(target, performedBy, ip, ticket, notification);
+
+        opScope.Complete(done, done ? null : message);
+        return new SecondSignOutResult(outcome, message, notification);
+    }
+
+    /// <summary>
+    /// The audit row of one run of the second sign-out. Successful only when sessions were revoked with the
+    /// cloud showing the account disabled; every other row says what stopped it and that nothing, or what,
+    /// was sent.
+    /// </summary>
+    private void LogSecondSignOut(
+        ResolvedDirectoryPrincipal target,
+        string performedBy,
+        string ip,
+        string ticket,
+        SecondSignOutOutcome outcome,
+        string message,
+        bool mutationAttempted,
+        string? servicedNote,
+        string? refusedAt)
+    {
+        var done = outcome == SecondSignOutOutcome.Done;
+        var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? new Dictionary<string, object?>();
+        extra["outcome"] = outcome.ToString();
+        extra["mutationAttempted"] = mutationAttempted;
+        extra["secondSignOut"] = done ? "Done" : "NotDone";
+        if (refusedAt != null)
+            extra["refusedAt"] = refusedAt;
+
+        _audit.LogModuleAction(
+            performedBy,
+            ip,
+            outcome == SecondSignOutOutcome.Refused ? SecondSignOutAction + "_Refused" : SecondSignOutAction,
+            "EmergencyDisable",
+            target.UserPrincipalName,
+            done,
+            ticket,
+            done ? null : message,
+            extra);
+    }
+
     private async Task<DisableStepResult> ExecuteDisableEntra(string upn, GraphTokenClient graphClient)
     {
         try
@@ -1029,6 +1276,7 @@ public class EmergencyDisableService
     {
         "OK" => "table-success",
         "SKIPPED" or "NOT REQUESTED" => "table-secondary",
+        "OWED" => "table-warning",
         _ => "table-danger"
     };
 
@@ -1078,10 +1326,11 @@ public class EmergencyDisableService
         string? servicedNote,
         bool lockdownRequested,
         LockdownOutcome lockdownOutcome,
-        LockdownStampOutcome lockdownStampOutcome)
+        LockdownStampOutcome lockdownStampOutcome,
+        SecondSignOutState secondSignOut)
     {
         var stepSummary = steps
-            .Where(s => s.Step is "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove" or "LockdownStamp")
+            .Where(s => IsReportedStep(s.Step))
             .Select(s => $"{s.Step}={s.Status}")
             .ToArray();
 
@@ -1094,6 +1343,9 @@ public class EmergencyDisableService
         // edl-2: AuditService writes error as null on a successful event, so a stamp failure
         // that does not fail the operation reaches no other durable field.
         extra["lockdownStampOutcome"] = lockdownStampOutcome.ToString();
+        // A successful row is written with a null error, so "done on-premises, a second sign-out owed"
+        // reaches this row through extra or not at all.
+        extra["secondSignOut"] = secondSignOut.ToString();
 
         // The operation trace already records a "Serviced" step, but the trace is diagnostic and
         // the audit log is the durable record - different stores, different retention, different
@@ -1127,8 +1379,6 @@ public class EmergencyDisableService
     {
         try
         {
-            var notifyEmail = _moduleConfig.GetValue("EmergencyDisable", "NotifySecurityTeam");
-
             var stepDetails = new Dictionary<string, string>
             {
                 ["Target UPN"] = target.UserPrincipalName,
@@ -1139,12 +1389,44 @@ public class EmergencyDisableService
                 ["Lockdown"] = LockdownSummary(lockdownRequested, lockdownOutcome, lockdownStampOutcome),
             };
 
-            foreach (var step in steps.Where(s => s.Step is "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove" or "LockdownStamp"))
+            foreach (var step in steps.Where(s => IsReportedStep(s.Step)))
             {
                 stepDetails[step.Step] = step.Status + (step.Detail != null ? $" - {step.Detail}" : "");
             }
 
             var errorDetail = success ? null : "One or more steps failed. Manual follow-up required.";
+
+            return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send security team notification for EmergencyDisable of {Target}", target.UserPrincipalName);
+            return SecurityNotificationOutcome.Failed;
+        }
+    }
+
+    /// <summary>The steps the audit row and the notice report: the writes, and the second sign-out a run leaves owed.</summary>
+    private static bool IsReportedStep(string step) =>
+        step is "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove" or "LockdownStamp" or "SecondSignOut";
+
+    /// <summary>
+    /// Sends one of the module's notices to the security team and to the administrators, and says what
+    /// happened to the security team's copy. The disable's notice, the owed second sign-out and the second
+    /// sign-out itself all go to the same two recipient sets through here.
+    /// </summary>
+    private async Task<SecurityNotificationOutcome> DispatchNoticeAsync(
+        ResolvedDirectoryPrincipal target,
+        string performedBy,
+        string ip,
+        string action,
+        bool success,
+        string ticket,
+        Dictionary<string, string> stepDetails,
+        string? errorDetail)
+    {
+        try
+        {
+            var notifyEmail = _moduleConfig.GetValue("EmergencyDisable", "NotifySecurityTeam");
 
             // sweep-d item 32: BOTH recipient sets, never either. A27 made the configured address the
             // recipient (it had been read only as an on/off switch, with the mail going to the
@@ -1158,16 +1440,16 @@ public class EmergencyDisableService
             if (administrators.Count > 0)
             {
                 var adminDispatch = await _email.SendModuleNotificationAsync(
-                    string.Join(";", administrators), performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail);
+                    string.Join(";", administrators), performedBy, ip, action, success, ticket, stepDetails, errorDetail);
                 if (!adminDispatch.AllDelivered)
                     _logger.LogWarning(
-                        "EmergencyDisable notice for {Target}: {Delivered} of {Requested} administrator address(es) received it",
-                        target.UserPrincipalName, adminDispatch.Delivered, adminDispatch.Requested);
+                        "{Action} notice for {Target}: {Delivered} of {Requested} administrator address(es) received it",
+                        action, target.UserPrincipalName, adminDispatch.Delivered, adminDispatch.Requested);
             }
             else if (securityTeam.Count == 0)
             {
-                _logger.LogWarning("EmergencyDisable notice for {Target}: no administrator address is configured (Email:AdminNotificationEmail)",
-                    target.UserPrincipalName);
+                _logger.LogWarning("{Action} notice for {Target}: no administrator address is configured (Email:AdminNotificationEmail)",
+                    action, target.UserPrincipalName);
             }
 
             if (securityTeam.Count == 0)
@@ -1180,7 +1462,7 @@ public class EmergencyDisableService
                 string.Join(";", securityTeam),
                 performedBy,
                 ip,
-                "EmergencyDisable",
+                action,
                 success,
                 ticket,
                 stepDetails,
@@ -1195,9 +1477,55 @@ public class EmergencyDisableService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to send security team notification for EmergencyDisable of {Target}", target.UserPrincipalName);
+            _logger.LogError(ex, "Failed to send the {Action} notice for {Target}", action, target.UserPrincipalName);
             return SecurityNotificationOutcome.Failed;
         }
+    }
+
+    /// <summary>The audit action of the record that a second sign-out is owed, and of the mail that says so.</summary>
+    internal const string SecondSignOutOwedAction = "EmergencyDisable_SecondSignOutOwed";
+
+    /// <summary>The audit action of one run of the second sign-out, and of its mail.</summary>
+    internal const string SecondSignOutAction = "EmergencyDisable_SecondSignOut";
+
+    /// <summary>
+    /// Records that a second sign-out is owed for an account disabled on-premises while the cloud still
+    /// showed it enabled. A row of its own, not successful: something is still to be done for this account.
+    /// </summary>
+    private void LogSecondSignOutOwed(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket)
+    {
+        _audit.LogModuleAction(
+            performedBy,
+            ip,
+            SecondSignOutOwedAction,
+            "EmergencyDisable",
+            target.UserPrincipalName,
+            false,
+            ticket,
+            SecondSignOutText.OwedFor(target.UserPrincipalName),
+            new Dictionary<string, object?> { ["secondSignOut"] = SecondSignOutState.Owed.ToString() });
+    }
+
+    /// <summary>
+    /// Mails the security team and the administrators that a second sign-out is owed, naming the account
+    /// and what to do. A send that fails is logged and changes nothing: the audit row is the record.
+    /// </summary>
+    private async Task SendSecondSignOutOwedMailAsync(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket)
+    {
+        var details = new Dictionary<string, string>
+        {
+            ["Target UPN"] = target.UserPrincipalName,
+            ["Target DN"] = target.DistinguishedName ?? "(unknown)",
+            ["Second sign-out"] = "OWED",
+            ["What to do"] = SecondSignOutText.Owed,
+        };
+
+        var outcome = await DispatchNoticeAsync(
+            target, performedBy, ip, SecondSignOutOwedAction, success: false, ticket, details,
+            SecondSignOutText.OwedFor(target.UserPrincipalName));
+        if (outcome != SecurityNotificationOutcome.Sent)
+            _logger.LogWarning("The owed second sign-out for {Target} was not mailed to the security team: {Outcome}",
+                target.UserPrincipalName, outcome);
     }
 
     /// <summary>

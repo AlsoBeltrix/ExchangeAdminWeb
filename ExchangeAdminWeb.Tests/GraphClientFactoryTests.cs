@@ -263,6 +263,9 @@ internal sealed class GraphVaultHarness : IDisposable
         /// <summary>Each request sent to Graph itself.</summary>
         public List<string> GraphRequests { get; } = [];
 
+        /// <summary>A test's own answer to a Graph request; null, or a null answer, is the empty list every request gets.</summary>
+        public Func<HttpRequestMessage, HttpResponseMessage?>? Graph { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -290,7 +293,7 @@ internal sealed class GraphVaultHarness : IDisposable
             }
 
             GraphRequests.Add(path);
-            return Json("""{"value":[]}""");
+            return Graph?.Invoke(request) ?? Json("""{"value":[]}""");
         }
 
         private static HttpResponseMessage Json(string body) =>
