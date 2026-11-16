@@ -321,3 +321,31 @@ reviewers' quoted code:
 
 All sent back to the slice's agent (resumed, same branch). Overlap: the first MEDIUM, the stale done flag, the
 gap-row ambiguity and the missing audit rows by both. Not part of the like-for-like tally.
+
+## Deploy pre-mirror backup, branch `fix/deploy-premirror-backup` at e3d46893 - reviewed BEFORE merge, same-family only
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..e3d46893, 2026-11-16, run on the
+branch before merging because the range changes the prod promotion script: a general defect hunt and the narrow
+pass on misreported outcomes. NOT MERGED. The narrow pass found one HIGH; the general pass found none (it rated
+the fresh-install case MEDIUM and did not find the re-run case). Both found every `/MIR` the right way round
+with its exclusions, every exit code checked, no manifest or success line reachable after a failed mirror, the
+installer unchanged, the scripts ASCII and 5.1-compatible, and nothing that makes the promotion less safe than
+it was. Findings, triaged by the supervisor from the reviewers' quoted code:
+
+- HIGH (narrow), a regression: the backup is taken of whatever the publish folder holds. After a failed deploy
+  that could not roll back (or was interrupted), a re-run copies the MIX as if it were the previous build;
+  a second failed mirror restores the mix, reads it back equal, STARTS the pool over it and says "the site runs
+  the build it ran before this deploy". Before the range a second failure left the pool stopped. The mixed copy
+  is also kept by retention.
+- MEDIUM (both), a regression: in the fresh-install / re-point branch a rolled-back mirror starts the pool on
+  leftover binaries in the new folder and says the site runs the build it ran before.
+- LOW: the read-back walks `logs\` and `config\` and can fail a correct restore; the verdict says the copy "is
+  still at" a path that does not exist; a relative `-BackupRoot` acts on two folders; the drive-root refusal is
+  bypassed by trimming; dev and prod backups are kept apart only by folder names; an interrupted backup leaves
+  a partial folder under a valid name; the plan does not predict an uncreatable backup root; robocopy exit
+  codes below 8 are trusted on the forward mirrors and the promotion's rollback (older); a failed sweep fails a
+  completed promotion (older); the promotion checks the backup location against prod only (older); its rollback
+  copies a config database backup into the prod folder (older, unconfirmed); free-space edge cases; test gaps.
+
+All sent back to the agent (D1-D15), resumed on the same branch; the branch is re-reviewed before it merges.
+Not part of the like-for-like tally.
