@@ -1094,16 +1094,49 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     public void TheConfirmationNote_SaysSendAsIsWrittenWhereTheGranteeExists_AndKeepsToTheNoteLimits()
     {
         var page = Page();
-        var start = page.IndexOf("<strong>@onPremTarget</strong>", StringComparison.Ordinal);
-        var note = page[start..page.IndexOf("<div class=\"mt-2\">", start, StringComparison.Ordinal)].Trim();
+        var note = ConfirmationNote(page);
 
-        Assert.Equal("<strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. "
-            + "Each right is written for the one on-premises account or group the User box names, or refused. "
-            + "On a directory-synced mailbox, Send As is written on each side where the grantee exists, on-premises and in Exchange Online, or reported as failed.", note);
+        Assert.Equal(TargetShown + " is an on-premises mailbox; this runs on the on-prem Exchange server. "
+            + "Each right is written only for the one on-premises account or group the User box names. "
+            + "On a synced mailbox Send As is instead written on each side that holds the grantee.", note);
         // A grantee Exchange Online does not hold is written on-premises alone: the note may not promise Exchange Online.
         Assert.DoesNotContain("is also written in Exchange Online", page, StringComparison.Ordinal);
-        Assert.True(note.Length < 350, "a page note is under 350 characters");
-        Assert.Equal(3, note.Count(c => c == '.'));
+    }
+
+    /// <summary>How a confirmation note names the mailbox: the staged target, in bold.</summary>
+    private const string TargetShown = "<strong>@onPremTarget</strong>";
+
+    /// <summary>
+    /// The longest target a note is held to its limit for. The note shows the target as it was typed - an address, an
+    /// alias or an account name - and one of a hundred characters is already far past any in use; an SMTP address may
+    /// run to 254, and at that length no three sentences fit beside it.
+    /// </summary>
+    private const int LongestTargetHeldTo = 100;
+
+    /// <summary>The on-premises confirmation note of <paramref name="page"/>'s source, as written there.</summary>
+    private static string ConfirmationNote(string page)
+    {
+        var start = page.IndexOf(TargetShown, StringComparison.Ordinal);
+        return page[start..page.IndexOf("<div class=\"mt-2\">", start, StringComparison.Ordinal)].Trim();
+    }
+
+    [Theory]
+    [InlineData("MailboxPermissions.razor", 3)]
+    [InlineData("CalendarPermissions.razor", 2)]
+    public void TheConfirmationNote_AsTheOperatorReadsIt_StaysWithinTheNoteLimits_ForTheLongestTargetItIsHeldTo(string file, int sentences)
+    {
+        // What counts is the note as shown: its fixed text and the target in place of the markup that names it.
+        var note = ConfirmationNote(File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file)));
+        Assert.StartsWith(TargetShown + " ", note, StringComparison.Ordinal);
+        var fixedText = note[TargetShown.Length..];
+        Assert.DoesNotContain('<', fixedText); // nothing else in it is markup, or another value
+        Assert.DoesNotContain('@', fixedText);
+
+        var shown = new string('m', LongestTargetHeldTo) + fixedText;
+
+        Assert.True(shown.Length < 350, $"the note is {shown.Length} characters as shown for a target of {LongestTargetHeldTo}; a page note is under 350");
+        Assert.Equal(sentences, fixedText.Count(c => c == '.'));
+        Assert.True(sentences <= 3, "a page note is at most three short sentences");
     }
 
     // ---- who is mailed (owner ruling 2026-11-12), with the sides swapped ------------------------------------------------
