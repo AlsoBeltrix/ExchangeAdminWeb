@@ -1202,6 +1202,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var tipPlan = onPremRecipient is null ? null : PlanMailTip(roomType, site, onPremRecipient.MailTip, onPremRecipient.MailTipReported, onPremises: true);
         result.MailTip = tipPlan;
         var writesOnPremMailTip = tipPlan is { Writes: true };
+        // A mail tip write that is planned is not made until it is known to be: every way out before it is settled
+        // leaves it so.
+        if (writesOnPremMailTip)
+            result.MailTipOutcome = RoomMailTipOutcome.NotMade;
 
         // What became of a mail tip the room held in Exchange Online, once it is known: said in the result, whatever
         // the apply's outcome.
@@ -1233,6 +1237,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             {
                 var held = mailbox.Properties["MailTip"];
                 result.MailTip = tipPlan = PlanMailTip(roomType, site, held?.Value?.ToString(), held is not null, onPremises: false);
+                if (tipPlan.Writes)
+                    result.MailTipOutcome = RoomMailTipOutcome.NotMade;
             }
             else if (onPremTipProblem is not null)
             {
@@ -1241,6 +1247,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // result says was to be done, and decides nothing that is written.
                 var shown = mailbox.Properties["MailTip"];
                 result.MailTip = tipPlan = PlanMailTip(roomType, site, shown?.Value?.ToString(), shown is not null, onPremises: true);
+                if (tipPlan.Writes)
+                    result.MailTipOutcome = RoomMailTipOutcome.NotMade;
             }
 
             // The plan, before the first write. A room that is not synced has its tag written here, with the type's
@@ -1429,6 +1437,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                                 : "The room type tag (CustomAttribute9) was not set: ") + tagAnswer.Said
                     });
                 sent.Settle(tagWrite, tagAnswer.Answer);
+                // The type's mail tip goes in the tag's write: what became of that write is what became of the tip.
+                if (mailTip != null)
+                    result.MailTipOutcome = MailTipOutcomeOf(tagAnswer.Answer);
                 if (tagAnswer.Answer == WriteAnswer.Unanswered)
                 {
                     stopped = (tagWrite, tagAnswer.Error!, true);
@@ -1466,6 +1477,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                                 : "The room's mail tip was not cleared: ") + clearing.Said
                         });
                     sent.Settle(MailTipClearing, clearing.Answer);
+                    result.MailTipOutcome = MailTipOutcomeOf(clearing.Answer);
                     if (clearing.Answer == WriteAnswer.Unanswered)
                     {
                         stopped = (MailTipClearing, clearing.Error!, true);
@@ -1664,7 +1676,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var tipWrite = await WriteOnPremMailTipAsync(roomEmail, onPremRecipient, mailTip, directory);
             tip = RoomTypeOnPremOutcome.Of(tipWrite.Error, tipWrite.Written, tipWrite.Confirmed, tipWrite.Sent, tipWrite.Unknown, onPremRecipient.ObjectGuid);
             result.OnPremMailTip = tip;
-            result.WrittenDirectoryObject = tipWrite.Written;
+            result.MailTipWrittenDirectoryObject = tipWrite.Written;
+            result.MailTipOutcome = tip.State switch
+            {
+                RoomTypeOnPremState.Written or RoomTypeOnPremState.ConfirmedInPlace => RoomMailTipOutcome.Made,
+                RoomTypeOnPremState.Unknown => RoomMailTipOutcome.NotKnown,
+                _ => RoomMailTipOutcome.NotMade,
+            };
             result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremStage(cmdlet), Success = tipWrite.Error is null, Error = tipWrite.Error ?? tipWrite.Confirmed });
             var clearing = mailTip is null;
             // The text this write takes away, when the room held one the type's is not: named with what became of it.
@@ -1721,7 +1739,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 new Dictionary<string, object>(StringComparer.Ordinal) { [RoomTypeAttribute] = customAttr9 }, RoomTypeReadBack, RoomTypeWords,
                 $"Set-ADUser room type for {roomEmail}", RoomTypeNoDirectoryObject(roomEmail), adServer, directory);
             tag = RoomTypeOnPremOutcome.Of(write.Error, write.Written, write.Confirmed, write.Sent, write.Unknown, room.DirectoryObjectGuid);
-            result.WrittenDirectoryObject = write.Written ?? result.WrittenDirectoryObject;
+            result.WrittenDirectoryObject = write.Written;
             result.DirectoryAttributesConfirmed = write.Confirmed;
             result.Steps.Add(new RoomOperationStep { Stage = RoomTypeOnPremStage, Success = write.Error is null, Error = write.Error ?? write.Confirmed });
             tagSaid = tag.State switch
@@ -1860,6 +1878,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>Everything the failure said, as a step shows it.</summary>
         public string Said => Detail is null ? Error ?? "" : $"{Error} | {Detail}";
     }
+
+    /// <summary>What an Exchange Online write's answer makes of the mail tip change it carried.</summary>
+    private static RoomMailTipOutcome MailTipOutcomeOf(WriteAnswer answer) => answer switch
+    {
+        WriteAnswer.Taken => RoomMailTipOutcome.Made,
+        WriteAnswer.Refused => RoomMailTipOutcome.NotMade,
+        _ => RoomMailTipOutcome.NotKnown,
+    };
 
     /// <summary>
     /// Sends the one write queued on <paramref name="ps"/> and says what became of it. It is invoked on a tracker of its
@@ -4339,10 +4365,41 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     public static void LogOnPremRoomType(AuditService audit, string performedBy, string ipAddress, string action, string target,
         string ticket, ValidatedMailbox room, RoomOperationResult result, Dictionary<string, object?>? newValues = null)
     {
-        // The mail tip's row carries the text the apply takes away on-premises as its old value, and the type's as the new.
+        // The mail tip's row carries the change the apply planned on-premises - the text the room held as its old value,
+        // the type's as the new - and whether it was made.
         var (tipOld, tipNew) = WithMailTipChange(result, onPremises: true, newValues);
-        LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, tipNew, tipOld);
+        LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, tipNew, tipOld,
+            WithMailTipOutcome(null, result, onPremises: true));
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremRoomType, RoomTypeSideWrite, newValues);
+    }
+
+    /// <summary>
+    /// The <c>extra</c> key saying whether the mail tip change a row's old and new mail tip values describe was made:
+    /// <c>Made</c>, <c>NotMade</c> or <c>NotKnown</c> (<see cref="RoomMailTipOutcome"/>). The values are the change as
+    /// planned, whatever became of it; this says what did.
+    /// </summary>
+    public const string MailTipChangeAuditKey = "mailTipChange";
+
+    /// <summary>
+    /// The <c>extra</c> key, on the apply's own row, for the Active Directory object a synced room's mail tip was
+    /// written on. Apart from <see cref="ValidatedMailbox.DirectoryAuditKey"/>, which on that row names the object the
+    /// room type tag was written on: the two writes go to one account, and each identifier says whose it is.
+    /// </summary>
+    public const string MailTipDirectoryAuditKey = "mailTipWrittenDirectoryObject";
+
+    /// <summary>
+    /// <paramref name="extra"/> with what a Room Type apply's audit row records of the mail tip beside its old and new
+    /// values, created when absent: whether the planned change was made, on the row of the side the mail tip is written
+    /// on (<paramref name="onPremises"/>, as for <see cref="WithMailTipChange"/>); and, on the apply's own row, the
+    /// object a synced room's mail tip was written on, named as the mail tip's.
+    /// </summary>
+    public static Dictionary<string, object?>? WithMailTipOutcome(Dictionary<string, object?>? extra, RoomOperationResult result, bool onPremises)
+    {
+        if (!onPremises && result.MailTipWrittenDirectoryObject is { } written)
+            (extra ??= new Dictionary<string, object?>())[MailTipDirectoryAuditKey] = written;
+        if (result.MailTip is { Writes: true } tip && tip.OnPremises == onPremises && result.MailTipOutcome is { } outcome)
+            (extra ??= new Dictionary<string, object?>())[MailTipChangeAuditKey] = outcome.ToString();
+        return extra;
     }
 
     /// <summary>The key a room's mail tip is recorded under in an audit row's old and new values.</summary>
@@ -4351,23 +4408,25 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>
     /// The old and new values of the audit row that records the side a Room Type apply writes the room's mail tip on -
     /// the apply's own row for a room that is not synced, the on-premises mail tip row for a synced one
-    /// (<paramref name="onPremises"/>). When the apply replaces or clears a mail tip the room held, the old values are
-    /// that text, and the new values are <paramref name="newValues"/> with the type's text added - null for a tip
-    /// cleared. Otherwise no old values, and <paramref name="newValues"/> as given, which is never changed.
+    /// (<paramref name="onPremises"/>). When the apply planned a mail tip write - the type's tip set, a different one
+    /// replaced, a room type's cleared - the new values are <paramref name="newValues"/> with the type's text added,
+    /// null for a tip cleared, and the old values are the text the room held, when it held one. They are the change as
+    /// planned; whether it was made is recorded beside them (<see cref="WithMailTipOutcome"/>). Otherwise no old
+    /// values, and <paramref name="newValues"/> as given, which is never changed.
     /// </summary>
     public static (Dictionary<string, object?>? OldValues, Dictionary<string, object?>? NewValues) WithMailTipChange(
         RoomOperationResult result, bool onPremises, Dictionary<string, object?>? newValues)
     {
-        if (result.MailTip is not { Changes: true } tip || tip.OnPremises != onPremises)
+        if (result.MailTip is not { Writes: true } tip || tip.OnPremises != onPremises)
             return (null, newValues);
         var with = newValues is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(newValues);
         with[MailTipAuditKey] = tip.New;
-        return (new Dictionary<string, object?> { [MailTipAuditKey] = tip.Previous }, with);
+        return (tip.Previous is null ? null : new Dictionary<string, object?> { [MailTipAuditKey] = tip.Previous }, with);
     }
 
     private static void LogOnPremSide(AuditService audit, string performedBy, string ipAddress, string action, string target,
         string ticket, ValidatedMailbox room, RoomTypeOnPremOutcome? outcome, string write, Dictionary<string, object?>? newValues,
-        Dictionary<string, object?>? oldValues = null)
+        Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? more = null)
     {
         if (outcome is not { } side)
             return;
@@ -4375,6 +4434,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var settled = side.State is RoomTypeOnPremState.Written or RoomTypeOnPremState.ConfirmedInPlace;
         var extra = ValidatedMailbox.WithWrittenIdentity(null, room, side.State == RoomTypeOnPremState.Written ? side.DirectoryObject : null)
             ?? new Dictionary<string, object?>();
+        if (more is not null)
+        {
+            foreach (var (key, value) in more)
+                extra[key] = value;
+        }
         extra[SideAuditKey] = OnPremisesSide;
         extra[SideWriteAuditKey] = write;
         extra[SideStateAuditKey] = side.State.ToString();

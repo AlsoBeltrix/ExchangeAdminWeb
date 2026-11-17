@@ -294,23 +294,95 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         Assert.Equal(held, Field(main, "old_mailTip"));
         Assert.Equal(set, Field(main, "new_mailTip"));
         Assert.Equal(type, Field(main, "new_roomType"));
+        Assert.Equal("Made", Field(main, ConferenceRoomService.MailTipChangeAuditKey));
     }
 
     [Theory]
-    [InlineData("Video", null)]
-    [InlineData("Video", VideoTip)]
-    [InlineData("Standard", HandWritten)]
-    [InlineData("Standard", null)]
-    public async Task NoOldMailTipIsFiled_WhereNoneWasReplacedOrCleared(string type, string? held)
+    [InlineData(null)]
+    [InlineData(VideoTip)]
+    public async Task ATypesMailTipSetOnARoom_IsFiledAsTheNewValue_WithWhatTheRoomHeld_AndThatItWasMade(string? held)
     {
         ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = held;
 
-        var banner = await Apply(new Service(_h), synced: false, type: type);
+        var banner = await Apply(new Service(_h), synced: false, type: "Video");
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, _, _) = AllRows();
+        // The text written is recorded even where it replaced nothing; the old value is what the room held, when it held one.
+        Assert.Equal(VideoTip, Field(main, "new_mailTip"));
+        Assert.Equal(held, Field(main, "old_mailTip"));
+        Assert.Equal("Made", Field(main, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Theory]
+    [InlineData(HandWritten)]
+    [InlineData(null)]
+    public async Task NoMailTipValueIsFiled_WhereNoMailTipWriteWasPlanned(string? held)
+    {
+        ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = held;
+
+        var banner = await Apply(new Service(_h), synced: false, type: "Standard");
 
         Assert.True(banner.Success, banner.Message);
         var (main, _, _) = AllRows();
         Assert.Null(Field(main, "old_mailTip"));
         Assert.Null(Field(main, "new_mailTip"));
+        Assert.Null(Field(main, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Theory]
+    [InlineData(false, "NotMade", "Failed")]
+    [InlineData(true, "NotKnown", "Undetermined")]
+    public async Task AMailTipChangeThatWasPlannedAndNotMade_OrNotKnown_KeepsItsPlannedValues_AndSaysWhichItWas(bool answerLost, string change, string filed)
+    {
+        // The type's mail tip goes in the tag's write: Exchange Online refuses it, or its answer does not come back.
+        ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = HandWritten;
+        _h.Failures["Set-Mailbox"] = answerLost
+            ? new HttpRequestException("The request was not answered.")
+            : ExchangeWriteHarness.Refused("The mailbox is locked for changes.");
+
+        var banner = await Apply(new Service(_h), synced: false, type: "Video");
+
+        Assert.False(banner.Success);
+        var (main, _, _) = AllRows();
+        Assert.Equal(filed, Field(main, "result"));
+        // The values are the change as planned; the structured field says what became of it.
+        Assert.Equal(HandWritten, Field(main, "old_mailTip"));
+        Assert.Equal(VideoTip, Field(main, "new_mailTip"));
+        Assert.Equal(change, Field(main, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Fact]
+    public async Task TheApplysRow_NamesTheObjectTheMailTipWasWrittenOn_ApartFromTheTags_WhichWasWithheld()
+    {
+        // An Exchange Online step fails, so the tag is withheld; the mail tip is written all the same, on the same account.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
+
+        var banner = await Apply(new Service(_h), type: "Video");
+
+        Assert.True(banner.Partial);
+        var (main, tag, mailTip) = AllRows();
+        // The apply's own row does not say an object was written for the tag: the identifier it carries is the mail tip's, by name.
+        Assert.Null(Field(main, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal(CheckedObject, Field(main, ConferenceRoomService.MailTipDirectoryAuditKey));
+        Assert.Equal("NotAttempted", Field(tag!.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Null(Field(tag.Value, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal(CheckedObject, Field(mailTip!.Value, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal("Made", Field(mailTip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Fact]
+    public async Task TheApplysRow_OfATagConfirmedInPlace_NamesNoObjectWrittenForTheTag_AndTheMailTipsByName()
+    {
+        _h.SetAdUserFailsAfterApplying = "The operation was aborted because the client side timeout limit was exceeded.";
+
+        var banner = await Apply(new Service(_h), type: "Video");
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, _, _) = AllRows();
+        Assert.Null(Field(main, ValidatedMailbox.DirectoryAuditKey));
+        Assert.NotNull(Field(main, ConferenceRoomService.AttributesConfirmedAuditKey));
+        Assert.Equal(CheckedObject, Field(main, ConferenceRoomService.MailTipDirectoryAuditKey));
     }
 
     [Fact]
@@ -328,7 +400,12 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         Assert.Equal("Video", Field(mailTip.Value, "new_roomType"));
         Assert.Null(Field(main, "old_mailTip"));
         Assert.Null(Field(main, "new_mailTip"));
+        Assert.Null(Field(main, ConferenceRoomService.MailTipChangeAuditKey));
         Assert.Null(Field(tag!.Value, "old_mailTip"));
+        Assert.Equal("Made", Field(mailTip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        // Both writes went to the one account: the apply's own row names it for the tag, and again for the mail tip.
+        Assert.Equal(CheckedObject, Field(main, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal(CheckedObject, Field(main, ConferenceRoomService.MailTipDirectoryAuditKey));
     }
 
     [Fact]

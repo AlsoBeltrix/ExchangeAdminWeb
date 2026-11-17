@@ -785,7 +785,9 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
             result.Message, StringComparison.Ordinal);
         Assert.Equal(RoomTypeOnPremState.Written, result.OnPremMailTip!.State);
         Assert.Equal(RoomTypeOnPremState.NotAttempted, result.OnPremRoomType!.State);
-        Assert.Equal(CheckedObject, result.WrittenDirectoryObject);
+        // The object written is the mail tip's, and is named as that: none is recorded written for the withheld tag.
+        Assert.Null(result.WrittenDirectoryObject);
+        Assert.Equal(CheckedObject, result.MailTipWrittenDirectoryObject);
     }
 
     [Fact]
@@ -924,19 +926,55 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Equal("Video", Field(tip.Value, "new_roomType"));
         Assert.Null(Field(tag!.Value, "old_mailTip"));
         Assert.Null(Field(tag.Value, "new_mailTip"));
+        Assert.Equal("Made", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        Assert.Null(Field(tag.Value, ConferenceRoomService.MailTipChangeAuditKey));
     }
 
     [Theory]
-    [InlineData(RoomType.Video, null)]
-    [InlineData(RoomType.Video, VideoTip)]
-    [InlineData(RoomType.Standard, HandWritten)]
-    public async Task NoOldMailTipIsRecorded_WhereNoneWasReplacedOrCleared(RoomType type, string? held)
+    [InlineData(null)]
+    [InlineData(VideoTip)]
+    public async Task TheMailTipsRow_OfATipSet_RecordsTheTextWritten_AndWhatTheRoomHeldWhenItHeldOne(string? held)
     {
         _onPremRoom["MailTip"] = held;
         var room = Synced();
-        var (tip, tag) = SideRows(await Apply(new Service(_h), room, type), room);
+        var (tip, _) = SideRows(await Apply(new Service(_h), room), room);
 
-        Assert.All(new[] { tip, tag }.Where(row => row is not null), row => Assert.Null(Field(row!.Value, "old_mailTip")));
+        Assert.Equal(VideoTip, Field(tip!.Value, "new_mailTip"));
+        Assert.Equal(held, Field(tip.Value, "old_mailTip"));
+        Assert.Equal("Made", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Theory]
+    [InlineData("not known", "NotKnown")]
+    [InlineData("refused", "NotMade")]
+    [InlineData("never sent", "NotMade")]
+    public async Task TheMailTipsRow_OfAChangeNotMade_OrNotKnown_KeepsItsPlannedValues_AndSaysWhichItWas(string how, string change)
+    {
+        _onPremRoom["MailTip"] = HandWritten;
+        switch (how)
+        {
+            case "not known": _h.LostWrites[SetRemote] = true; break;
+            case "refused": _h.Failures[SetRemote] = ExchangeWriteHarness.RefusedOnPrem("The mail tip is longer than Exchange allows."); break;
+            default: _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved."); break;
+        }
+        var room = Synced();
+        var (tip, _) = SideRows(await Apply(new Service(_h), room), room);
+
+        Assert.Equal(HandWritten, Field(tip!.Value, "old_mailTip"));
+        Assert.Equal(VideoTip, Field(tip.Value, "new_mailTip"));
+        Assert.Equal(change, Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Fact]
+    public async Task NoMailTipValueIsRecorded_OnPremises_WhereTheMailTipWasLeft()
+    {
+        _onPremRoom["MailTip"] = HandWritten;
+        var room = Synced();
+        var (tip, tag) = SideRows(await Apply(new Service(_h), room, RoomType.Standard), room);
+
+        Assert.Null(tip);
+        Assert.Null(Field(tag!.Value, "old_mailTip"));
+        Assert.Null(Field(tag.Value, ConferenceRoomService.MailTipChangeAuditKey));
     }
 
     // ---- the pure pieces ----

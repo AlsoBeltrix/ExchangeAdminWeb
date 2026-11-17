@@ -868,9 +868,9 @@ Room mailbox metadata configuration and booking policy management.
     stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
     MailTip**) and was changed since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
     was left in place: it does not match a mail tip the current room-type settings produce." A room whose mail tip Exchange did not report has none
-    cleared, and the apply is Partial and says so. The text replaced or cleared is the audit row's old value
-    (`old_mailTip`, beside `new_mailTip`): on the apply's own row for a room that is not synced, on the on-premises mail
-    tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
+    cleared, and the apply is Partial and says so. The text the room held is the audit row's old value
+    (`old_mailTip`, beside `new_mailTip` and `mailTipChange`; see *Audit* below): on the apply's own row for a room that
+    is not synced, on the on-premises mail tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
     Cleared, Left in place or None - from the tip Exchange Online shows; a synced room's is decided at apply from the
     one on-premises, and the column says that.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
@@ -962,7 +962,12 @@ Room mailbox metadata configuration and booking policy management.
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false.
+    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. The mail tip values
+    (`old_mailTip`, `new_mailTip`) are the change as the apply planned it - a tip set on a room that held none records
+    `new_mailTip` too - on whichever row the mail tip is written on, whatever became of it; `mailTipChange` beside them
+    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown`. On the apply's own row
+    `writtenDirectoryObject` is the tag's alone, so it is absent beside a tag withheld, not written or only confirmed
+    in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
 - Room list management (add/remove rooms from room lists). A room list Exchange reports as synchronized from
   on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written):
