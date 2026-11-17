@@ -1244,8 +1244,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var removesExisting = removeExistingPermissions || roomType == RoomType.CEO;
 
         // Where the apply stopped sending, when a write was refused that the rest depends on, or was sent and not answered:
-        // the write, Exchange Online's words or the failure's, and whether the write's outcome is not known. Nothing is
-        // sent after it. A write sent and not answered is never told as not written.
+        // the write; what it stopped on - a refusal's own words, or why the outcome is not known (no answer came back, or
+        // an error did that does not show it) with the failure's words; and whether the write's outcome is not known.
+        // Nothing is sent after it. A write sent and not answered is never told as not written.
         (string At, string Error, bool Unanswered)? stopped = null;
 
         var opResult = await RunAsync((ps, tracker) =>
@@ -1361,7 +1362,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         // A removal sent and not answered: the session is not asked for the ones after it.
                         if (removal.Answer == WriteAnswer.Unanswered)
                         {
-                            unansweredRemoval = (user, removal.Error!);
+                            unansweredRemoval = (user, removal.StoppedOn);
                             break;
                         }
                     }
@@ -1416,7 +1417,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             if (booking.Answer != WriteAnswer.Taken)
             {
                 sent.Settle(BookingPolicy, booking.Answer);
-                stopped = (BookingPolicy, booking.Error!, booking.Answer == WriteAnswer.Unanswered);
+                stopped = (BookingPolicy, booking.StoppedOn, booking.Answer == WriteAnswer.Unanswered);
                 return;
             }
             result.Steps.Add(new RoomOperationStep { Stage = "Set-CalendarProcessing", Success = true });
@@ -1466,7 +1467,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     result.MailTipOutcome = MailTipOutcomeOf(tagAnswer.Answer);
                 if (tagAnswer.Answer == WriteAnswer.Unanswered)
                 {
-                    stopped = (tagWrite, tagAnswer.Error!, true);
+                    stopped = (tagWrite, tagAnswer.StoppedOn, true);
                     return;
                 }
 
@@ -1504,7 +1505,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     result.MailTipOutcome = MailTipOutcomeOf(clearing.Answer);
                     if (clearing.Answer == WriteAnswer.Unanswered)
                     {
-                        stopped = (MailTipClearing, clearing.Error!, true);
+                        stopped = (MailTipClearing, clearing.StoppedOn, true);
                         return;
                     }
                     if (clearing.Answer == WriteAnswer.Taken)
@@ -1560,7 +1561,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (zone.Answer != WriteAnswer.Taken)
                 {
                     sent.Settle(TimeZoneWrite, zone.Answer);
-                    stopped = (TimeZoneWrite, zone.Error!, zone.Answer == WriteAnswer.Unanswered);
+                    stopped = (TimeZoneWrite, zone.StoppedOn, zone.Answer == WriteAnswer.Unanswered);
                     return;
                 }
                 sent.Wrote(TimeZoneWrite);
@@ -1575,7 +1576,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (hours.Answer != WriteAnswer.Taken)
                 {
                     sent.Settle(WorkingHoursWrite, hours.Answer);
-                    stopped = (WorkingHoursWrite, hours.Error!, hours.Answer == WriteAnswer.Unanswered);
+                    stopped = (WorkingHoursWrite, hours.StoppedOn, hours.Answer == WriteAnswer.Unanswered);
                     return;
                 }
                 sent.Wrote(WorkingHoursWrite);
@@ -1893,6 +1894,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         /// <summary>Why the outcome of a write that was sent is not known, as a step says it: the cause, then the failure's own words.</summary>
         public string NotKnownBecause => $"{Because ?? ErrorShowsNoOutcome} ({Said.Trim().TrimEnd('.')}).";
+
+        /// <summary>
+        /// What an apply that stops at this write says it stopped on: why the write's outcome is not known, with the
+        /// failure's words, for a write that was not answered; a refusal's own words otherwise.
+        /// </summary>
+        public string StoppedOn => Answer == WriteAnswer.Unanswered ? NotKnownBecause : Error ?? "";
     }
 
     /// <summary>What an Exchange Online write's answer makes of the mail tip change it carried.</summary>
@@ -2787,7 +2794,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     Success = false,
                     Error = $"Whether the permission was {asked} is not known: {sent.NotKnownBecause} {read}{after}",
                 });
-            return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.Error);
+            return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.StoppedOn);
         }
 
         if (!set.Named)

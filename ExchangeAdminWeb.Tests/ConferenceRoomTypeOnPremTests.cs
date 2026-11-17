@@ -495,7 +495,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.True(result.Undetermined);
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: ||The permission could not be set. "
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||The permission could not be set.") + " "
             + "Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions. "
             + "Outcome not known: the calendar permission of Default. Not written: the other 4 calendar permission(s), the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
@@ -547,25 +547,25 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     [Theory]
     [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, false,
-        "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + SessionBroke
+        "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + NotReceived
         + " Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test."
         + " Not written: the booking policy, the room type tag, " + TheRest + ".")]
     [InlineData("Set-CalendarProcessing", RoomType.Standard, false,
-        "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+        "The Exchange Online changes stopped at the booking policy: " + NotReceived
         + " Outcome not known: the booking policy. Not written: the room type tag, " + TheRest + ".")]
     [InlineData("Set-Mailbox", RoomType.Video, true,
-        "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + NotReceived
         + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: " + TheRest + ".")]
     [InlineData("Set-MailboxFolderPermission", RoomType.Standard, true,
-        "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the calendar permissions: " + NotReceived
         + " Written before that: the booking policy, the room type tag."
         + " Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.")]
     [InlineData("Set-MailboxRegionalConfiguration", RoomType.Video, true,
-        "Partial: the Exchange Online changes stopped at the time zone: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the time zone: " + NotReceived
         + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions."
         + " Outcome not known: the time zone. Not written: the working hours.")]
     [InlineData("Set-MailboxCalendarConfiguration", RoomType.Video, true,
-        "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the working hours: " + NotReceived
         + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions, the time zone."
         + " Outcome not known: the working hours.")]
     public async Task AnExchangeOnlineWriteSentAndNotAnswered_IsListedAsOutcomeNotKnown_TheApplyUndetermined_AndNothingIsSentAfterIt(
@@ -581,9 +581,10 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(said + CheckTheRoom, result.Message);
         Assert.Equal(unanswered, _h.Writes[^1]);
         Assert.Single(_h.CallsTo(unanswered));
+        // The stop says why the outcome is not known - no answer came back - with the failure's words, as its step does.
         var stopped = Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal));
         Assert.False(stopped.Success);
-        Assert.Equal(SessionBroke, stopped.Error);
+        Assert.Equal(NotReceived, stopped.Error);
     }
 
     [Theory]
@@ -599,7 +600,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.Equal(
-            "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+            "The Exchange Online changes stopped at the booking policy: " + NotReceived
             + $" Outcome not known: the booking policy. Not written: {planned}, {TheRest}.{CheckTheRoom}",
             result.Message);
     }
@@ -689,7 +690,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.Empty(_h.CallsTo("Set-ADUser"));
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+            "Partial: the Exchange Online changes stopped at the working hours: " + NotReceived
             + " Written before that: the booking policy, the calendar permissions, the time zone. Outcome not known: the working hours."
             + " The room type was not written on-premises, because the Exchange Online changes did not complete." + CheckTheRoom,
             result.Message);
@@ -1092,7 +1093,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: ||Exchange Online refused the change. "
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||Exchange Online refused the change.") + " "
             + "Written before that: the booking policy, the room type tag. "
             + "Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
@@ -1275,7 +1276,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.True(result.Undetermined);
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: ||The group cannot be given calendar permissions. "
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||The group cannot be given calendar permissions.") + " "
             + "Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions. "
             + $"Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",

@@ -998,7 +998,10 @@ Room mailbox metadata configuration and booking policy management.
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
     under "Not written". The apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed,
-    and ends "Check the room in Exchange Online before re-running." Only a failure the rule reads as a refusal - an
+    and ends "Check the room in Exchange Online before re-running." The stop says which of the two it was, as the
+    step does: "... stopped at <step>: Exchange's answer to the command was not received (<the failure's words>)." or
+    "... stopped at <step>: the command failed with an error that does not show whether it took effect (<the
+    failure's words>)."; a stop at a refusal keeps the refusal's own words. Only a failure the rule reads as a refusal - an
     error from Exchange Online that names one, which the one refusal recorded from production does not - and the
     pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
     "Outcome not known" too.
