@@ -932,8 +932,29 @@ recorded as unreviewed.
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
 dispatched 2026-11-17, because the repair changes which failures ask a second controller and abandons a
-first attempt that runs out of time. Until its result is added here the range is recorded as unreviewed.
+first attempt that runs out of time.
 
+Result (2026-11-17): no CRITICAL, no HIGH. Checked without a defect: one failure per failed read; the
+fallback untouched and nothing from an abandoned attempt reaches it; the slot's acquire and release balanced
+on every path; the rediscovery limit's check-and-set under one lock; only three services use the shared
+directory session class and none changes behaviour with the new exception type; the new log lines carry no
+operator detail. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM, fail-open (new): a first controller that is SLOW but answering is given up at 30 seconds and its
+  late true answer ("no such account", disabled, a smaller membership) is thrown away, while a second
+  controller that has not replicated the change answers and resets the failed-read count. Before the slices
+  the read waited up to 60 seconds and saw the change.
+- MEDIUM, worse than before the slices (new): with one reachable controller, or one the locator names again,
+  an attempt that takes 30-60 seconds now FAILS for every operator at once, where it used to succeed.
+  Both come from the 30-second abandonment, which the supervisor's brief asked for; wrong.
+- LOW: reads inside the rediscovery window ask unforced before the forced discovery has run and fail; an
+  abandoned attempt can still write the report and the route cache; a transport marker anywhere in a failure
+  beats an answer type; texts that say more than is known; lost slots are not logged (unchanged from before);
+  the caller's cancel is proven for the first attempt's commands only.
+
+Third round sent to the agent (scratchpad `brief-dc3.md`): at 30 seconds a second controller is asked AS
+WELL, the first is never abandoned before the read's bound, and its answer stands. It changes behaviour on
+the authorization path again, so it is reviewed once more after merge. Not part of the like-for-like tally.
 ## Third permissions round, repairs, merge d9b5a43e - same-family only (no agy run)
 
 Two Claude Opus passes (blind, read-only) dispatched 2026-11-17 over the branch's own commits in
