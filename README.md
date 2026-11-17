@@ -2114,7 +2114,9 @@ evidence that it was refused; every other failure is `Undetermined`:
   invalid argument, permission denied or already exists, or the exception it names is a not-found, a permission
   entry that is missing or already there, or a parameter that could not be bound. A refusal for an object counts only
   when the object it names - its target, or a name it quotes - is one the command itself sent, or it names none: one
-  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. Or
+  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. So is
+  a refusal that names the command's own object otherwise than the command did - a display name or an alias for the
+  address it sent: the app does not guess that two names are one object, and says "could not be confirmed". Or
   PowerShell could not start the command at all: the session does not have it, one of its parameters could not be
   bound, or the endpoint's language mode ran none of it (read by that error's id, `ScriptsNotAllowed`, not by its
   words). `Failed`, even when the sentence speaks of a connection or a session. This is a reading of the error;
@@ -2145,10 +2147,18 @@ that breaks once the command was handed to it is `Undetermined`.
 
 The connection pool never sends a write a second time because its answer was lost: it runs a command again only on
 the one error that proves the first attempt never ran, and - for any call that may write - not when the same failure
-also shows a lost answer. A call the app makes as a read alone is run again on that error whatever else the failure
-shows: a read is safe to repeat. (The Exchange Online module has a retry of its own, inside the cmdlet: it sends a
-request again on a 401, 503 or 504 response and on some transient server errors, so a refusal such as "already
-exists" can follow a change its first attempt made.) Some writes are also read back once Exchange or the directory
+also shows a lost answer, and not once another command of the same attempt that may write has failed some other way:
+the app never sends again a write whose outcome it calls unknown. A call the app makes as a read alone is run again
+on that error whatever else the failure shows: a read is safe to repeat.
+
+The Exchange Online module has a retry of its own, inside the cmdlet: it sends a request again on a 401, 503 or 504
+response and on some transient server errors. So an answer that says the state asked for already holds - "already
+exists" on an add, "no existing permission entry" on a removal - can follow a change the module's own first send
+made. Such an answer tells what Exchange holds now, not that this attempt changed nothing, and the app's message says
+only that: a calendar removal answered "no existing permission entry" is `Failed` in Exchange's words, followed by
+"Exchange reports no permission entry for <user> on this calendar now." Send As is read back instead.
+
+Some writes are also read back once Exchange or the directory
 accepted them (Send As, an on-premises Out of Office change, a Conference Rooms directory write): a read-back that
 cannot be made leaves the result `Undetermined` as well. Send As in Exchange Online also lets the mailbox settle an
 error. After any error - a refusal, or one that names none - it is read back up to three times, as an accepted write

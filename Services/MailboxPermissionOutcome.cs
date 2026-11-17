@@ -73,7 +73,30 @@ public static class MailboxPermissionOutcome
     /// </param>
     public static PermissionResult ForGrant(
         string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem = false, bool writtenOnPrem = true)
-        => WithUnchanged(BuildGrant(targetMailbox, user, outcomes, onPrem, writtenOnPrem), outcomes);
+        => SayingWhatWasFound(targetMailbox, user, outcomes, rights => WithUnchanged(BuildGrant(targetMailbox, user, rights, onPrem, writtenOnPrem), rights));
+
+    /// <summary>
+    /// A right found as asked after its write returned an error (<see cref="RightOutcome.Note"/>) is its own outcome:
+    /// the result of <paramref name="build"/> over every right - so the record still holds it as applied and unchanged -
+    /// with a message that says granted or removed only of the other rights, and of this one what is known: the state,
+    /// Exchange's error, and that nothing shows whether this change made it so.
+    /// </summary>
+    private static PermissionResult SayingWhatWasFound(string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes,
+        Func<IReadOnlyList<RightOutcome>, PermissionResult> build)
+    {
+        var result = build(outcomes);
+        var found = outcomes.Where(outcome => outcome.Succeeded && outcome.Note is not null).ToList();
+        if (found.Count == 0)
+            return result;
+
+        var said = string.Join(" ", found.Select(outcome => FoundAfterError(outcome.Right, user, targetMailbox, outcome.Note!)));
+        var others = outcomes.Where(outcome => !found.Contains(outcome)).ToList();
+        return result.WithMessage(others.Count == 0 ? said : $"{build(others).Message.Trim().TrimEnd('.')}. {said}");
+    }
+
+    /// <summary>What is said of a right found as asked after an error: which, whose, where, and the note that keeps the error.</summary>
+    internal static string FoundAfterError(string right, string user, string targetMailbox, string note) =>
+        $"{right} for {user} on {targetMailbox}: {note}.";
 
     private static PermissionResult BuildGrant(
         string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem, bool writtenOnPrem)
@@ -129,7 +152,7 @@ public static class MailboxPermissionOutcome
     /// </summary>
     public static PermissionResult ForRevoke(
         string targetMailbox, string user, IReadOnlyList<RightOutcome> outcomes, bool onPrem = false, bool writtenOnPrem = true)
-        => WithUnchanged(BuildRevoke(targetMailbox, user, outcomes, onPrem, writtenOnPrem), outcomes);
+        => SayingWhatWasFound(targetMailbox, user, outcomes, rights => WithUnchanged(BuildRevoke(targetMailbox, user, rights, onPrem, writtenOnPrem), rights));
 
     /// <summary>
     /// Sweep item 21. The rights Exchange answered as changing nothing, named on the result as

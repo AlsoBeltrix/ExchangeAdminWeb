@@ -151,7 +151,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         return bothSides && written is not null
             ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
-            : WithSendAsNote(cloud, written);
+            : WithFoundSide(cloud, written);
     }
 
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
@@ -247,7 +247,7 @@ public class MailboxPermissionService : ExchangeServiceBase
             return await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault());
 
         // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
-        cloud = WithSendAsNote(cloud, written);
+        cloud = WithFoundSide(cloud, written);
         return cloud.Success && notes.Count > 0
             ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
             : cloud;
@@ -573,10 +573,14 @@ public class MailboxPermissionService : ExchangeServiceBase
         $"Exchange Online returned an error for the {(granted ? "grant" : "removal")} ({error}); read back, Send As is "
         + $"{(granted ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known";
 
-    /// <summary>A cloud-only mailbox has no sides to say a Send As's note in: it is said in the change's message.</summary>
-    private static PermissionResult WithSendAsNote(PermissionResult result, List<RightOutcome>? outcomes) =>
-        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs")?.Note is { } note
-            ? result.WithMessage($"{result.Message.TrimEnd('.')}. Note: {note}.")
+    /// <summary>
+    /// A cloud-only mailbox whose Send As was found as asked after an error carries that one side, so its record, its
+    /// mails and its bulk row tell it by the one shape a synced mailbox's side is told by. The message already says it
+    /// (<see cref="MailboxPermissionOutcome.FoundAfterError"/>).
+    /// </summary>
+    private static PermissionResult WithFoundSide(PermissionResult result, List<RightOutcome>? outcomes) =>
+        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { Note: not null } found
+            ? result.WithSendAsSides([ExchangeOnlineSide(found, null)], result.Message)
             : result;
 
     /// <summary>What an unknown Exchange Online outcome says of the on-premises side of a synced cloud mailbox.</summary>
@@ -1010,6 +1014,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string PeopleNotToldNotificationsOff = "user notifications are switched off";
 
     /// <summary>
+    /// Why the people are not told when the half that is in order was found so after its write returned an error: said
+    /// as that, never as a half that was already there and never as one this change made.
+    /// </summary>
+    internal const string PeopleNotToldFoundAfterError =
+        "the half that is in order was found so after Exchange returned an error, and whether this change made it so is not known";
+
+    /// <summary>
     /// Why the people are not mailed when the settled side changed nothing: it was already as the change wants it - in
     /// place for a grant, absent for a removal - on the side that is not owed.
     /// </summary>
@@ -1046,8 +1057,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
+        var foundAfterError = sides.Any(side => side.FoundAfterError); // the side in order: in place, not known whether this change made it so
         var peopleNotTold = owed.State == SendAsSideState.Unknown ? (exchangeOnlineOwed ? PeopleNotToldExchangeOnlineOutcomeUnknown : PeopleNotToldOutcomeUnknown)
-            : result.HalfAppliedRights.Count == 0 ? PeopleNotToldNothingChanged(grant, exchangeOnlineOwed)
+            : result.HalfAppliedRights.Count == 0 ? (foundAfterError ? PeopleNotToldFoundAfterError : PeopleNotToldNothingChanged(grant, exchangeOnlineOwed))
             : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
             : null;
 
@@ -1055,7 +1067,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             await email.SendHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
                 owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed,
-                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed));
+                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed),
+                settledSideFoundAfterError: foundAfterError);
         }
         catch (Exception ex)
         {
@@ -1102,6 +1115,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             if (right != "SendAs" || (changed is not null && already is null))
                 told.Add(right);
+            else if (changed is not null && already!.FoundAfterError)
+                told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; {(grant ? "in place" : "absent")} {SendAsSide.In(already.Side)})"); // found so: not said to have been so before
             else if (changed is not null)
                 told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; already {(grant ? "in place" : "absent")} {SendAsSide.In(already!.Side)})");
         }
@@ -1113,7 +1128,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// became of each side.
     /// </summary>
     internal static string RightsWithSendAsSides(string rights, PermissionResult result, bool grant) =>
-        result.SendAsSides is { Count: > 0 } sides ? $"{rights} ({SendAsSide.Summary(sides, grant)})" : rights;
+        result.SendAsSides is { Count: > 0 } sides
+            ? $"{rights} ({SendAsSide.Summary(sides, grant)}{(sides.Any(side => side.FoundAfterError) ? $" {PeopleNotToldOfAFoundSide}" : "")})"
+            : rights;
+
+    /// <summary>
+    /// What the administrators' mail says of a side found as asked after an error: the grantee and the owner are told
+    /// nothing of it, and why.
+    /// </summary>
+    internal const string PeopleNotToldOfAFoundSide =
+        "The grantee and the mailbox owner were not told of the side found so after an error: whether this change made it so is not known.";
 
     /// <summary>
     /// The on-premises half of a Send As on a synced mailbox, once Exchange Online has answered, and the change's result
@@ -2132,15 +2156,29 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (!result.Success || result.UnchangedRights is not { Count: > 0 } unchanged)
             return result.Message;
 
-        var rights = string.Join(" and ", unchanged);
-        if (result.ChangedRights.Count > 0)
+        // A Send As found as asked after its write returned an error is not one Exchange answered as nothing to change:
+        // the result's own message says what is known of it - the state, the error, and that nothing shows whether this
+        // change made it so - and the row adds nothing to that. Only the rights Exchange really answered so are said
+        // "already in place" or "already absent".
+        var found = result.SendAsSides?.FirstOrDefault(side => side.FoundAfterError);
+        var answered = found is null ? unchanged : unchanged.Where(right => right != "SendAs").ToList();
+        if (answered.Count == 0)
+            return result.Message;
+
+        // The result's message stands, with what Exchange answered added: where another right changed, and where the
+        // Send As has more than one side to tell (a synced mailbox's message says each).
+        var rights = string.Join(" and ", answered);
+        if (result.ChangedRights.Count > 0 || result.SendAsSides is { Count: > 1 })
             return isAdd
                 ? $"{result.Message} ({rights}: already in place, nothing changed.)"
                 : $"{result.Message} ({rights}: already absent, nothing changed.)";
 
-        return isAdd
+        var noChange = isAdd
             ? $"No change: {user} already had {rights} on {target} (Exchange reported nothing to grant)."
             : $"No change: {user} did not have {rights} on {target} (Exchange reported nothing to remove).";
+        return found is null
+            ? noChange
+            : $"{noChange} {MailboxPermissionOutcome.FoundAfterError("SendAs", user, target, found.Note ?? "")}";
     }
 
     // ---- a mailbox that lives on-premises ------------------------------------------------------------------------
