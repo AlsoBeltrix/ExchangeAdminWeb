@@ -219,7 +219,17 @@ public abstract class ExchangeServiceBase
         }
 
         // kd-58 E3: made by RunPooledReadAsync alone, for a read its caller may end between commands.
-        internal ConnectionErrorTracker(CancellationToken readCancellation) => ReadCancellation = readCancellation;
+        internal ConnectionErrorTracker(CancellationToken readCancellation)
+        {
+            ReadCancellation = readCancellation;
+            IsRead = true;
+        }
+
+        /// <summary>
+        /// The tracker of a call that writes nothing - <see cref="RunPooledReadAsync{T}"/>'s, the one entry point held to
+        /// reads. Such a call is safe to run again whatever its failure shows; every other call may have sent a write.
+        /// </summary>
+        internal bool IsRead { get; }
 
         /// <summary>Any dead/suspect-session error was seen - gates DISCARD.</summary>
         public bool HasConnectionError { get; set; }
@@ -1623,8 +1633,8 @@ public abstract class ExchangeServiceBase
         // aud-a70 (14): and a remoting transport failure, whatever its words - the session to on-premises Exchange breaking.
         bool conn = (thrown != null && (IsConnectionError(thrown) || IsTransportFailure(thrown)))
             || ps.Streams.Error.Any(e => IsConnectionError(e.Exception) || IsTransportFailure(e.Exception));
-        bool precheck = (thrown != null && ExoConnectionPool.IsRetriablePrecheckError(thrown))
-            || ps.Streams.Error.Any(e => ExoConnectionPool.IsRetriablePrecheckError(e.Exception));
+        bool saidPreFlight = (thrown != null && ExoConnectionPool.SaysPreFlight(thrown.Message))
+            || ps.Streams.Error.Any(e => ExoConnectionPool.SaysPreFlight(e.Exception?.Message));
 
         // The commands this invoke was asked to run, for a failure that says PowerShell could not start one of them.
         var invoked = ps.Commands.Commands.Select(command => command.CommandText).ToArray();
@@ -1637,9 +1647,10 @@ public abstract class ExchangeServiceBase
         }
 
         // The pre-flight error proves no cmdlet ran only when nothing in the whole failure shows a lost answer: its words on
-        // one error beside a failed transport on another are a request that was in flight, and it is not run again.
-        if (reading == FailureReading.AnswerLost)
-            precheck = false;
+        // one error beside a failed transport on another are a request that was in flight, and a call that may have sent a
+        // write is not run again on it. A call that writes nothing (a read's tracker says so) is: running it again is safe
+        // whatever the failure shows, and the reconnect is what heals a session that was never connected.
+        bool precheck = saidPreFlight && (tracker.IsRead || reading != FailureReading.AnswerLost);
 
         if (conn || precheck) tracker.HasConnectionError = true;
         if (precheck) tracker.HasRetriablePrecheckError = true;

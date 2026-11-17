@@ -753,4 +753,59 @@ public class LostAnswerRuleTests
             Assert.Equal(1, flagged.Borrows);
         }
     }
+
+    // ---- a call that writes nothing is run again on the pre-flight error, whatever else its failure shows ------------
+
+    private const string PreFlight = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+
+    // The pre-flight error's words on a failure that also shows a failed transport: one exception, or two errors on the
+    // stream - a token that could not be fetched, a local file that could not be read, before anything was sent.
+    private static string PreFlightBesideAFailedTransport(string how) => how == "thrown"
+        ? $"throw [System.Threading.Tasks.TaskCanceledException]::new('{PreFlight}')"
+        : $$"""
+            function Send-Both {
+                [CmdletBinding()] param()
+                Write-Error -Message '{{PreFlight}}'
+                $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
+                    [System.IO.IOException]::new('The process cannot access the file because it is being used by another process.'),
+                    'SharingViolation', 'OpenError', $null))
+            }
+            Send-Both
+            """;
+
+    [Theory]
+    [InlineData("thrown")]
+    [InlineData("written")]
+    public async Task ThePreFlightError_BesideAFailedTransport_IsRunAgainForARead_AndNeverForACallThatMayWrite(string how)
+    {
+        // A read's tracker is the one the base makes for RunPooledReadAsync: it carries the caller's token.
+        var read = new Tracker(TestContext.Current.CancellationToken);
+        var failure = Base.Failure(PreFlightBesideAFailedTransport(how), read);
+        Assert.True(read.IsRead);
+        Assert.True(read.HasConnectionError);
+        Assert.True(read.HasRetriablePrecheckError);
+
+        // What the base hands the pool for that read: the fault, retriable. The pool runs the read once more.
+        var pool = new CountingPool();
+        var attempts = 0;
+        var result = await ExoConnectionPool.RunWithRetryCoreAsync(
+            pool.Borrow, pool.Return, pool.Discard,
+            _ => Task.FromResult(++attempts == 1
+                ? PooledOutcome<string>.ConnectionFault(System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure), read.HasRetriablePrecheckError)
+                : new PooledOutcome<string>("read", false, RetriablePrecheck: false)),
+            ExoConnectionPool.IsConnectionError, ExoConnectionPool.IsRetriablePrecheckError, allowRetry: true, PoolFailurePolicy.Return,
+            TestContext.Current.CancellationToken);
+        Assert.Equal("read", result);
+        Assert.Equal(2, attempts);
+        Assert.Equal((2, 1, 1), (pool.Borrows, pool.Returns, pool.Discards));
+
+        // Any other tracker - a write's, a query's that may write: the same failure is unknown, and not run again.
+        var write = new Tracker();
+        var sent = Base.Failure(PreFlightBesideAFailedTransport(how), write);
+        Assert.False(write.IsRead);
+        Assert.True(write.HasConnectionError);
+        Assert.False(write.HasRetriablePrecheckError);
+        Assert.False(ExoConnectionPool.IsRetriablePrecheckError(sent));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(sent, write));
+    }
 }
