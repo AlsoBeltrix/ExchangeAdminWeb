@@ -3,11 +3,14 @@ using System.Text.RegularExpressions;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// Source-level guard for the Constitution rule "every mutating operation must
-/// re-check authorization immediately before the write". Razor event handlers
-/// are not unit-testable without a component host, so these tests parse the
-/// page sources (same approach as ModuleCatalogTests.RoutesHaveMatchingPagesAndPolicies)
-/// and fail if a known mutating handler loses its pre-write re-check.
+/// Source-level guards for the Constitution rule "every mutating operation must
+/// re-check authorization immediately before the write". They parse the page
+/// sources (same approach as ModuleCatalogTests.RoutesHaveMatchingPagesAndPolicies)
+/// and fail if a known mutating handler loses its pre-write re-check or moves it:
+/// they pin where the check stands, which is a fact about the source. What the
+/// check does when a permission is withdrawn is executed, by driving the compiled
+/// handlers with their services stood in - the RecheckBeforeWriteTests classes,
+/// AttributeEditorPageSaveAuditTests and EventLogUndoRefusalTests.
 /// </summary>
 public class PageAuthorizationRecheckTests
 {
