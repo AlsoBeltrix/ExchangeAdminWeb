@@ -395,12 +395,23 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     private void InPlace(string state, string? internalMessage, string? externalMessage, DateTime? start = null, DateTime? end = null)
     {
         static string? Stored(string? message) => message is null ? null : $"<html>\n<body>\n{message}\n</body>\n</html>";
-        _h.AutoReplies[OnPrem.ToString("D")] = new Hashtable
-        {
-            ["AutoReplyState"] = state, ["InternalMessage"] = Stored(internalMessage), ["ExternalMessage"] = Stored(externalMessage),
-            ["StartTime"] = start, ["EndTime"] = end,
-        };
+        _h.AutoReplies[OnPrem.ToString("D")] = Held(state, Stored(internalMessage), Stored(externalMessage), start, end);
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
+    }
+
+    /// <summary>What a mailbox holds, as the stand-in's read answers it; the external audience only when one is given.</summary>
+    private static Hashtable Held(string? state, string? internalMessage = null, string? externalMessage = null, DateTime? start = null,
+        DateTime? end = null, string? audience = null)
+    {
+        var held = new Hashtable();
+        held["AutoReplyState"] = state;
+        held["InternalMessage"] = internalMessage;
+        held["ExternalMessage"] = externalMessage;
+        held["StartTime"] = start;
+        held["EndTime"] = end;
+        if (audience is not null)
+            held["ExternalAudience"] = audience;
+        return held;
     }
 
     // The auto-reply is on, as asked, with another message than the one sent: written and in place with a difference.
@@ -618,10 +629,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     // ---- a state Exchange did not report -----------------------------------------------------------
 
     /// <summary>What the stand-in read answers for a mailbox seeded with it: an auto-reply configuration with no state.</summary>
-    private static Hashtable NoState() => new()
-    {
-        ["AutoReplyState"] = null, ["InternalMessage"] = null, ["ExternalMessage"] = null, ["StartTime"] = null, ["EndTime"] = null,
-    };
+    private static Hashtable NoState() => Held(state: null);
 
     // A read-back that carries no state says nothing about the state: a Disable is not confirmed by it.
     [Fact]
@@ -709,10 +717,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     public async Task AnOnPremReadBackWhoseMessageRunsTwoWordsTogether_IsNotTheMessageSent()
     {
         var request = OutOfOfficeRequest.FromForm(Typed, "Enabled", "Back on 3 May", "", DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
-        _h.AutoReplies[OnPrem.ToString("D")] = new Hashtable
-        {
-            ["AutoReplyState"] = "Enabled", ["InternalMessage"] = "<html><body>Back on 3May</body></html>", ["ExternalMessage"] = null, ["StartTime"] = null, ["EndTime"] = null,
-        };
+        _h.AutoReplies[OnPrem.ToString("D")] = Held("Enabled", "<html><body>Back on 3May</body></html>");
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
 
         var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
@@ -1258,10 +1263,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         var (address, mailbox) = onPrem ? (OnPremAddress, OnPrem) : (CloudAddress, Cloud);
         var (page, _, _) = BuildPage(address, mailbox);
-        _h.AutoReplies[mailbox.ToString("D")] = new Hashtable
-        {
-            ["AutoReplyState"] = "Disabled", ["InternalMessage"] = null, ["ExternalMessage"] = null, ["StartTime"] = null, ["EndTime"] = null, ["ExternalAudience"] = "None",
-        };
+        _h.AutoReplies[mailbox.ToString("D")] = Held("Disabled", audience: "None");
 
         await SetOof(page);
 
@@ -1278,11 +1280,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         var (page, _, _) = BuildPage(OnPremAddress, OnPrem);
         SetField(page, "externalMessage", "  ");
-        _h.AutoReplies[OnPrem.ToString("D")] = new Hashtable
-        {
-            ["AutoReplyState"] = "Disabled", ["InternalMessage"] = null, ["ExternalMessage"] = "<html><body>An older external message</body></html>",
-            ["StartTime"] = null, ["EndTime"] = null, ["ExternalAudience"] = "All",
-        };
+        _h.AutoReplies[OnPrem.ToString("D")] = Held("Disabled", externalMessage: "<html><body>An older external message</body></html>", audience: "All");
 
         await SetOof(page);
 
