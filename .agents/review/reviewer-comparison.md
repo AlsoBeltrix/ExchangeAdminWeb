@@ -377,3 +377,30 @@ ticket and protection unchanged in place. Findings, triaged by the supervisor fr
 
 Sent back to the slice's agent (F1-F14), resumed on the same branch; the shared lost-answer rule is queued
 separately. Overlap: the unknown-create message and the words rule by both. Not part of the like-for-like tally.
+
+## Hybrid slice 5 merge e23c9d06 (Out of Office) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over a785b652..e35a0ec8, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both found no path that reports a
+refused, unsent or unknown write as a success; the owner mailed only on success; "Nothing was written" never
+said after a send; the location read, previous-state read, write and read-back all on the validated GUID on
+the side the location read found; nothing read on-premises before the ticket, protection and authorization
+checks pass; the credential the module's own, with no fallback; the moved base helpers byte-identical for their
+existing callers. The Constitution does not require a separate on-premises permission (general pass). Findings,
+triaged by the supervisor from the reviewers' quoted code:
+
+- MEDIUM (both): the read-back's message comparison decodes entities and then strips `<[^>]+>`, so a message
+  with a lone "<" compares different and an applied write is filed Failed, the owner never told.
+- MEDIUM (narrow) / LOW (general): a read-back that differs after Exchange accepted the write is filed Failed,
+  which elsewhere means nothing was written, while the auto-reply is already on.
+- LOW: the write-that-throws row carries `writtenIdentity` and no `mutationAttempted:false` for a change never
+  sent (both); a cloud write whose session breaks after sending is plain Failed (older); the comparison is also
+  too loose (all white space and markup removed; a markup-only message equals an empty body); a missing
+  `AutoReplyState` defaults to Disabled and can confirm a Disable; a blank External box leaves the old external
+  message live and the external audience is never set or compared (older); the authorization re-check now sits
+  minutes before the write (three on-premises sessions follow it); the owner's notice goes to the typed string,
+  and a new test pins that (older); zone-less schedule times would make every on-premises schedule
+  Undetermined (unconfirmed, a dev check); README silent on one refusal; test gaps.
+
+Sent back to the slice's agent (O1-O11), resumed on the same branch. Overlap: the lone "<", the Failed filing
+of a differing read-back and the write-that-throws row by both. Not part of the like-for-like tally.

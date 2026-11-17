@@ -536,3 +536,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 hybrid slice 6 (Migration): one Fable agent, 391,101 subagent tokens, 172 tool calls; merged 7dd04d11. Re-check before write, first hand-back: 501,064 tokens, 196 tool calls; resumed.
 - 2026-11-16 hybrid slice 6 blind review: two Opus passes (general 256,478 tokens, 64 tool calls; narrow 171,725 tokens, 44 tool calls). One HIGH (from the brief), four MEDIUM.
 - 2026-11-16 hybrid slice 5 (Out of Office): one Fable agent, 471,354 subagent tokens, 184 tool calls; merged e23c9d06. Review dispatched.
+- 2026-11-16 hybrid slice 5 blind review: two Opus passes (general 250,789 tokens, 48 tool calls; narrow 189,433 tokens, 31 tool calls). No CRITICAL or HIGH; two MEDIUM.

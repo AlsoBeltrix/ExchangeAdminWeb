@@ -474,8 +474,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (new config field `DelineaSecretId` on Out of Office), bound to the validated GUID and read back; an unknown
   outcome is Undetermined; missing setup refuses in four distinct sentences; a write that throws now records
   its row and mails the administrators (the Constitution mismatch called D6 - closed by this slice, pending
-  review). `AddOnPremWrite` moved to the Exchange base. Blind review plus narrow pass: dispatched, NOT YET BACK
-  - unreviewed until recorded. OWNER DECISION ASKED 2026-11-16, not answered: no separate on-premises
+  review). `AddOnPremWrite` moved to the Exchange base. Blind review plus narrow pass (two Opus passes): no CRITICAL
+  or HIGH; MEDIUM: a message with a lone "<" makes an applied on-premises write read back as failed; a differing
+  read-back is filed Failed though the auto-reply is on - `.agents/review/reviewer-comparison.md`. Repairs O1-O11
+  sent to the agent, resumed on the same branch (`h5`, fast-forwarded to cd713e62). OWNER DECISION ASKED 2026-11-16, not answered: no separate on-premises
   permission was added (the one Out of Office permission covers both sides, per ruling 2026-11-12 (1) and as
   Migration and Message Trace do); Mailbox and Calendar Permissions have a power-user gate. Owner setup for
   dev: an on-premises Exchange secret ID in Out of Office Module Config. Dev checks to add to section 2:
