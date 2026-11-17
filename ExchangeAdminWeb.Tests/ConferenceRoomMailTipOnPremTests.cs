@@ -501,8 +501,13 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     [InlineData("The mail tip is longer than Exchange allows.", "Set-RemoteMailbox failed on on-premises Exchange: ")]
     public async Task AWriteOnPremisesExchangeRefuses_IsNotWritten_AndARefusalForMissingRightsIsToldAsThat_NamingTheCmdlet(string refusal, string told)
     {
-        // On-premises Exchange's own answer, and the read-back shows what the room held before: known not made.
-        _h.Failures[SetRemote] = ExchangeWriteHarness.RefusedOnPrem(refusal);
+        // On-premises Exchange's own answer, and the read-back shows what the room held before: known not made. A command
+        // the far end does not have comes back under PowerShell's own type for it: the type says nothing of it ran, where
+        // a refusal for an object would have to name one the command sent.
+        var answer = ExchangeWriteHarness.RefusedOnPrem(refusal);
+        if (refusal.StartsWith("The term ", StringComparison.Ordinal))
+            answer.CategoryInfo.Reason = nameof(System.Management.Automation.CommandNotFoundException);
+        _h.Failures[SetRemote] = answer;
         var service = new Service(_h);
 
         var result = await Apply(service, Synced());
