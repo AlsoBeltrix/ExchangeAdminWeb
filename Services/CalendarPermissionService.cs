@@ -228,7 +228,9 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     // Whether this attempt's command left its outcome unknown, for Unanswered: a retry's attempt replaces
                     // the first's, which the pool retries only on the pre-flight error. The failure goes on as it is.
-                    unanswered = OutcomeUnknown(removalFailure, tracker);
+                    // Exchange's answer that the user holds no entry is known whatever its shape: there is nothing of
+                    // theirs on the folder, and the removal is the plain failure that says so.
+                    unanswered = !AnsweredNoPermissionEntry(removalFailure, tracker) && OutcomeUnknown(removalFailure, tracker);
                     throw;
                 }
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,
@@ -298,8 +300,34 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         var reading = ReadFailure(setFailure, set);
         return reading != FailureReading.AnswerLost
-            && (reading == FailureReading.Answered || !(set.HasConnectionError || IsConnectionError(setFailure)));
+            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure));
     }
+
+    // Whether the failure's own words say its session failed - a dead session's words, the pre-flight error's - in every
+    // text the failure carries: its messages, its records, the errors its invoke captured. Read outside the user the
+    // no-entry sentence names: "... found for user: <name>" ends with a name, and a grantee called Session Host, or one
+    // at connection.example, is no dead session.
+    private static bool SaysItsSessionFailed(Exception failure)
+    {
+        for (var (e, depth) = (failure, 0); e is not null && depth < 16; e = e.InnerException, depth++)
+        {
+            var texts = (e.Data[PsErrorsDataKey] as string[] ?? [])
+                .Append(e.Message)
+                .Append((e as IContainsErrorRecord)?.ErrorRecord?.ToString());
+            if (texts.Any(text => text is not null && IsConnectionError(new InvalidOperationException(WithoutTheUserNamed(text)))))
+                return true;
+        }
+
+        return false;
+    }
+
+    // The no-entry sentence up to its colon: the name after it is left out - to the full stop that ends the sentence, or
+    // to the end of the line or of one captured error. What follows the sentence is still read.
+    private static readonly System.Text.RegularExpressions.Regex UserNamedByTheSentence =
+        new(@"(no (?:existing )?permission entry[^:|\r\n]*:)[^|\r\n]*?(?=\.(?:\s|$)|[|\r\n]|$)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static string WithoutTheUserNamed(string text) => UserNamedByTheSentence.Replace(text, "$1");
 
     private static readonly string[] NoPermissionEntryMarks =
         ["UserNotFoundInPermissionEntry", "no existing permission entry", "no permission entry"];
@@ -839,7 +867,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     // aud-a70 (12), (14): as SetCalendarPermissionOnPremAsync's.
                     _logger.LogWarning(ex, "The on-premises calendar permission removal on {Target} failed", targetMailbox);
                     var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-                    return OutcomeUnknown(ex, sent)
+                    return OutcomeUnknown(ex, sent) && !AnsweredNoPermissionEntry(ex, sent) // no entry of theirs to remove is known, whatever its shape
                         ? NotConfirmed($"Whether the calendar permissions of {user} on {targetMailbox} (on-premises) were removed could not be confirmed: {cause}. Check the permissions before trying again.")
                         : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.");
                 }

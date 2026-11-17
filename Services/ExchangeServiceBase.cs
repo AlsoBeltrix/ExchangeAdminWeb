@@ -52,9 +52,19 @@ public abstract class ExchangeServiceBase
     /// there. An operation that writes looks at its own token immediately before its first write command (kd-73, kd-75), and
     /// nothing after that point does. None, the default - every caller before kd-58 - changes nothing.
     /// </param>
-    protected Task<PermissionResult> RunAsync(Action<PowerShell, ConnectionErrorTracker> operation, Func<(string message, string? detail)>? successFormatter = null, bool allowRetry = false, CancellationToken cancellationToken = default)
+    /// <param name="beforeFirstCommand">
+    /// A caller's last check before its write. Awaited with the connection held and before <paramref name="operation"/>
+    /// runs, on every attempt - so a retry on a fresh connection asks again. Null lets the operation run; anything else
+    /// is a refusal, and the call ends as a failed result carrying it: nothing ran on the connection, which goes back to
+    /// the pool as it came. It must not throw. None, the default, changes nothing.
+    /// </param>
+    protected Task<PermissionResult> RunAsync(Action<PowerShell, ConnectionErrorTracker> operation, Func<(string message, string? detail)>? successFormatter = null, bool allowRetry = false, CancellationToken cancellationToken = default, Func<Task<string?>>? beforeFirstCommand = null)
     {
-        return _exoPool.RunWithRetryAsync(pooled => Task.Run(() =>
+        Func<PooledRunspace, Task<PooledOutcome<PermissionResult>>> run =
+            beforeFirstCommand is null ? Run : pooled => AfterTheCheckAsync(beforeFirstCommand, pooled, Run);
+        return _exoPool.RunWithRetryAsync(run, allowRetry, PoolFailurePolicy.Return, cancellationToken);
+
+        Task<PooledOutcome<PermissionResult>> Run(PooledRunspace pooled) => Task.Run(() =>
         {
             var tracker = new ConnectionErrorTracker();
             var ps = pooled.PowerShell;
@@ -109,8 +119,17 @@ public abstract class ExchangeServiceBase
             // pool can discard and (if eligible) retry. The base helper already cleared the
             // pipeline in Invoke, so a non-connection failure leaves the connection returnable.
             return new PooledOutcome<PermissionResult>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError);
-        }), allowRetry, PoolFailurePolicy.Return, cancellationToken);
+        });
     }
+
+    // The pooled run of a call that has a last check to make: the check with the connection held, then the operation only
+    // when it allowed it. A refusal is an ordinary failed result and not a connection failure - nothing was sent on the
+    // session, which says nothing about it.
+    private static async Task<PooledOutcome<PermissionResult>> AfterTheCheckAsync(
+        Func<Task<string?>> check, PooledRunspace pooled, Func<PooledRunspace, Task<PooledOutcome<PermissionResult>>> run) =>
+        await check() is { } refusal
+            ? new PooledOutcome<PermissionResult>(PermissionResult.Fail(refusal), ConnectionFailure: false)
+            : await run(pooled);
 
     /// <param name="allowRetry">
     /// True only for read-only or single-write queries. See <see cref="RunAsync"/>. Defaults to
@@ -219,7 +238,17 @@ public abstract class ExchangeServiceBase
         }
 
         // kd-58 E3: made by RunPooledReadAsync alone, for a read its caller may end between commands.
-        internal ConnectionErrorTracker(CancellationToken readCancellation) => ReadCancellation = readCancellation;
+        internal ConnectionErrorTracker(CancellationToken readCancellation)
+        {
+            ReadCancellation = readCancellation;
+            IsRead = true;
+        }
+
+        /// <summary>
+        /// The tracker of a call that writes nothing - <see cref="RunPooledReadAsync{T}"/>'s, the one entry point held to
+        /// reads. Such a call is safe to run again whatever its failure shows; every other call may have sent a write.
+        /// </summary>
+        internal bool IsRead { get; }
 
         /// <summary>Any dead/suspect-session error was seen - gates DISCARD.</summary>
         public bool HasConnectionError { get; set; }
@@ -1386,13 +1415,14 @@ public abstract class ExchangeServiceBase
 
     /// <summary>
     /// Whether a failure is a refusal: the cmdlet itself, or PowerShell before it ran, judged the request and turned it
-    /// down. Read from the error's structure, never from its words - a refusal may speak of a connection or a session and
-    /// is a refusal still. It takes POSITIVE evidence, of one of two kinds; a failure that shows neither is not answered,
-    /// and its outcome is unknown.
+    /// down. Read from the error's structure - a refusal may speak of a connection or a session and is a refusal still.
+    /// Its words are read for one thing only: the names it quotes, to tell whether a refusal about an object is about
+    /// the command's own request. It takes POSITIVE evidence, of one of two kinds; a failure that shows neither is not
+    /// answered, and its outcome is unknown.
     /// <list type="bullet">
     /// <item><description>PowerShell could not start the very command that was invoked: a parameter of it could not be
     /// bound, or the session does not have it (<paramref name="invoked"/> names it); or the endpoint's language mode ran
-    /// none of the script. Nothing was sent.</description></item>
+    /// none of the script, by that error's id (<see cref="LanguageModeRefusalId"/>). Nothing was sent.</description></item>
     /// <item><description>An error that came from the far end - the Exchange Online module built it from an error
     /// response (its id carries the response's server, request id and time stamp), or it came back over a remoting
     /// session - AND that names a refusal by the cmdlet: its category (<see cref="ErrorCategory.ObjectNotFound"/>,
@@ -1401,7 +1431,10 @@ public abstract class ExchangeServiceBase
     /// reason, the failure category in its id ("[FailureCategory=Cmdlet-ManagementObjectNotFoundException]"), or the
     /// class of the server's own exception the module files under <see cref="ServerExceptionDataKey"/> - when that type
     /// is a not-found, a permission entry that is missing or already there, or a parameter that could not be bound or
-    /// transformed.</description></item>
+    /// transformed. A refusal for an object - the four categories, a not-found, a permission entry - counts only when
+    /// the object it names is one the command itself sent, or it names none (<see cref="IsAboutTheCommand"/>): a
+    /// cmdlet that makes several changes can refuse a later one for something else, after its first change was made.
+    /// </description></item>
     /// </list>
     /// </summary>
     /// <remarks>
@@ -1422,26 +1455,25 @@ public abstract class ExchangeServiceBase
     /// </para>
     /// </remarks>
     /// <param name="invoked">The names of the commands the failed invoke was asked to run; none when the caller cannot say.</param>
-    internal static bool IsAnsweredError(Exception? ex, IReadOnlyCollection<string>? invoked = null)
+    /// <param name="sent">
+    /// What the failed command itself was given - its parameter values, and for an on-premises command the arguments of
+    /// its Invoke-Command; none when the caller cannot say. A refusal about an object counts only when it is about one of
+    /// these (<see cref="IsAboutTheCommand"/>).
+    /// </param>
+    internal static bool IsAnsweredError(Exception? ex, IReadOnlyCollection<string>? invoked = null, IReadOnlyCollection<string>? sent = null)
     {
-        if (ex is null)
-            return false;
-        if (ExoConnectionPool.IsLanguageModeRefusal(ex))
-            return true;
-
         foreach (var cause in Causes(ex))
         {
-            if (NeverStarted(cause, invoked) || IsRefusalType(ServerExceptionClass(cause)))
+            if (NeverStarted(cause, invoked))
                 return true;
 
-            // Never the id of an error a throw statement raised from text, which PowerShell makes of the thrown text: an
-            // id is read only from a record a command wrote - thrown under Stop, or written and rethrown, as it was.
-            if ((cause as IContainsErrorRecord)?.ErrorRecord is { } record
-                && !string.Equals(record.FullyQualifiedErrorId, cause.Message, StringComparison.Ordinal)
-                && IsRefusalRecord(record))
-            {
+            // The exception the Exchange Online module built from an error response, naming the server's own exception.
+            var server = ServerExceptionClass(cause);
+            if (NeverReachedTheCmdlet(server) || (RefusesAnObject(server) && IsAboutTheCommand(sent, null, cause.Message)))
                 return true;
-            }
+
+            if ((cause as IContainsErrorRecord)?.ErrorRecord is { } record && IsRefusalRecord(record, sent, cause))
+                return true;
         }
 
         return false;
@@ -1469,13 +1501,63 @@ public abstract class ExchangeServiceBase
             ? PSObject.AsPSObject(server).Properties["ClassName"]?.Value as string
             : null;
 
-    // An error from the far end that names a refusal by the cmdlet. Both halves are needed: where it came from, and what
-    // it names.
-    private static bool IsRefusalRecord(ErrorRecord record) =>
-        (record is RemotingErrorRecord || record.Exception is RemoteException || ExchangeResponseIds.IsMatch(record.FullyQualifiedErrorId ?? ""))
-        && (RefusalCategories.Contains(record.CategoryInfo.Category)
-            || IsRefusalType(record.CategoryInfo.Reason)
-            || Identifiers(record.FullyQualifiedErrorId).Any(IsRefusalType));
+    // A refusal, read from one error record - the only place a record's id, category and reason are read for one, for a
+    // record on the error stream and for the record of an exception alike (carrier: the exception that carries it).
+    // Never the id of an error a throw statement raised from text, which PowerShell makes of the thrown text: an id is
+    // read only from a record a command wrote - thrown under Stop, or written and rethrown, as it was.
+    // Then either the endpoint's language mode ran none of the script, by that error's own id; or the error came from
+    // the far end AND names a refusal by the cmdlet. One that names an object must be about the command's own request.
+    private static bool IsRefusalRecord(ErrorRecord record, IReadOnlyCollection<string>? sent = null, Exception? carrier = null)
+    {
+        var id = record.FullyQualifiedErrorId ?? "";
+        if (IsTheTextItself(id, record.Exception?.Message) || IsTheTextItself(id, carrier?.Message))
+            return false;
+
+        var types = Identifiers(id).Append(record.CategoryInfo.Reason).ToList();
+        if (types.Contains(LanguageModeRefusalId, StringComparer.Ordinal))
+            return true;
+        if (!(record is RemotingErrorRecord || record.Exception is RemoteException || ExchangeResponseIds.IsMatch(id)))
+            return false;
+        if (types.Any(NeverReachedTheCmdlet))
+            return true;
+
+        return (RefusalCategories.Contains(record.CategoryInfo.Category) || types.Any(RefusesAnObject))
+            && IsAboutTheCommand(sent, record.CategoryInfo.TargetName, record.ErrorDetails?.Message, record.Exception?.Message);
+    }
+
+    // An id that is the error's own text: what PowerShell gives an error a throw statement raised from text - alone, or
+    // followed by a comma and the name of the command that wrote the record on.
+    private static bool IsTheTextItself(string id, string? text) =>
+        !string.IsNullOrEmpty(text)
+        && (string.Equals(id, text, StringComparison.Ordinal) || id.StartsWith(text + ",", StringComparison.Ordinal));
+
+    /// <summary>
+    /// The id of the error a no-language endpoint raises when it is sent script text: it parsed the script and ran none
+    /// of it. PowerShell's own id for it (probed on this SDK by LostAnswerRuleTests); its words are not read here.
+    /// </summary>
+    internal const string LanguageModeRefusalId = "ScriptsNotAllowed";
+
+    // Whether a refusal that names an object is about the command's own request: what it names - its target, and every
+    // name it quotes - includes something the command itself sent, or it names nothing at all. A refusal that names only
+    // something else may be a later step's, after the command's own change was made: it decides nothing. With no word
+    // of what was sent, there is nothing to hold the names against.
+    private static bool IsAboutTheCommand(IReadOnlyCollection<string>? sent, string? target, params string?[] words)
+    {
+        if (sent is not { Count: > 0 })
+            return true;
+
+        var named = words.Where(text => !string.IsNullOrEmpty(text))
+            .SelectMany(text => QuotedName.Matches(text!).Select(match => match.Groups[1].Value))
+            .Append(target ?? "")
+            .Select(name => name.Trim())
+            .Where(name => name.Length > 0)
+            .ToList();
+        return named.Count == 0 || named.Any(name => sent.Contains(name, StringComparer.OrdinalIgnoreCase));
+    }
+
+    // A name in quotes: 'X' or "X", the opening quote not inside a word - the apostrophe of "couldn't" opens nothing.
+    private static readonly Regex QuotedName =
+        new(@"(?<![A-Za-z0-9])['""]([^'""\r\n]{1,512})['""](?![A-Za-z0-9])", RegexOptions.CultureInvariant);
 
     // The identifiers of a response, which the Exchange Online module puts in front of the id of the error it builds from
     // one ("[Server=...,RequestId=...,TimeStamp=...]") and remoting's ids carry too, with "[FailureCategory=...]". They say
@@ -1490,21 +1572,29 @@ public abstract class ExchangeServiceBase
     private static readonly ErrorCategory[] RefusalCategories =
         [ErrorCategory.ObjectNotFound, ErrorCategory.InvalidArgument, ErrorCategory.PermissionDenied, ErrorCategory.ResourceExists];
 
-    // The exception types that are a refusal of the request itself, by their name as an error carries it: a not-found
-    // (as IsNotFound reads one, and a command the far end does not have), a permission entry that is missing or already
-    // there, and a parameter the far end could not bind or transform. Every other type - a transient or service
-    // failure, one this list does not know - decides nothing.
-    private static bool IsRefusalType(string? type)
-    {
-        if (string.IsNullOrEmpty(type))
-            return false;
+    // The exception types that are a refusal of the request itself, by their name as an error carries it, in two kinds.
+    // Every other type - a transient or service failure, one these lists do not know - decides nothing.
 
-        var name = type[(type.LastIndexOf('.') + 1)..];
-        return name.EndsWith("NotFoundException", StringComparison.Ordinal)
-            || name is "UserNotFoundInPermissionEntryException" or "UserAlreadyExistsInPermissionEntryException"
-            || name.StartsWith("ParameterBinding", StringComparison.Ordinal)
-            || name is "ParameterTransformationException" or "ArgumentTransformationMetadataException" or "ValidationMetadataException";
+    // The request never reached the cmdlet's own work: the far end does not have the command, or could not bind or
+    // transform one of its parameters. Nothing of the command ran, whatever the error names.
+    private static bool NeverReachedTheCmdlet(string? type)
+    {
+        var name = SimpleName(type);
+        return name is nameof(CommandNotFoundException) or "ParameterTransformationException"
+                or "ArgumentTransformationMetadataException" or "ValidationMetadataException"
+            || name.StartsWith("ParameterBinding", StringComparison.Ordinal);
     }
+
+    // The cmdlet refused for an object: one it was asked about is not there (as IsNotFound reads one), or a permission
+    // entry is missing or already there. A refusal only when the object is the command's own (IsAboutTheCommand).
+    private static bool RefusesAnObject(string? type)
+    {
+        var name = SimpleName(type);
+        return (name.EndsWith("NotFoundException", StringComparison.Ordinal) && name != nameof(CommandNotFoundException))
+            || name is "UserNotFoundInPermissionEntryException" or "UserAlreadyExistsInPermissionEntryException";
+    }
+
+    private static string SimpleName(string? type) => string.IsNullOrEmpty(type) ? "" : type[(type.LastIndexOf('.') + 1)..];
 
     // Every exception a failure carries, each once: itself, what it wraps, an aggregate's parts, and the exception of each
     // error record on the way - PowerShell hands a cmdlet's error over inside the record of the exception it throws.
@@ -1535,14 +1625,16 @@ public abstract class ExchangeServiceBase
         }
     }
 
-    private static FailureReading ReadingOf(Exception ex, CancellationToken callerCancellation, IReadOnlyCollection<string>? invoked = null) =>
+    private static FailureReading ReadingOf(Exception ex, CancellationToken callerCancellation, IReadOnlyCollection<string>? invoked = null,
+        IReadOnlyCollection<string>? sent = null) =>
         IsAnswerLost(ex, callerCancellation) ? FailureReading.AnswerLost
-        : IsAnsweredError(ex, invoked) ? FailureReading.Answered
+        : IsAnsweredError(ex, invoked, sent) ? FailureReading.Answered
         : FailureReading.Undecided;
 
-    private static FailureReading ReadingOf(ErrorRecord record, CancellationToken callerCancellation, IReadOnlyCollection<string>? invoked) =>
+    private static FailureReading ReadingOf(ErrorRecord record, CancellationToken callerCancellation, IReadOnlyCollection<string>? invoked,
+        IReadOnlyCollection<string>? sent) =>
         IsAnswerLost(record.Exception, callerCancellation) ? FailureReading.AnswerLost
-        : IsRefusalRecord(record) || IsAnsweredError(record.Exception, invoked) ? FailureReading.Answered
+        : IsRefusalRecord(record, sent) || IsAnsweredError(record.Exception, invoked, sent) ? FailureReading.Answered
         : FailureReading.Undecided;
 
     private static bool IsCallersCancellation(Exception ex, CancellationToken callerCancellation) =>
@@ -1579,10 +1671,28 @@ public abstract class ExchangeServiceBase
         var reading = ReadFailure(ex, tracker);
         if (reading == FailureReading.AnswerLost)
             return true;
-        if (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
+        if (MetPreFlight(ex))
             return false;
 
         return reading != FailureReading.Answered;
+    }
+
+    // Whether the failure in hand is the pre-flight error: in its own words, or in those of an error its invoke captured
+    // from the stream before it threw. Read from the failure alone, never from the tracker's flag: a tracker carries the
+    // flag of every command of its operation, and one an earlier command met says nothing of this one.
+    private static bool MetPreFlight(Exception ex)
+    {
+        // The invoke's wrapper and what it wraps: one failure.
+        for (var cause = ex; cause is not null; cause = cause.InnerException)
+        {
+            if (ExoConnectionPool.SaysPreFlight(cause.Message)
+                || (cause.Data[PsErrorsDataKey] is string[] captured && captured.Any(ExoConnectionPool.SaysPreFlight)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1629,23 +1739,26 @@ public abstract class ExchangeServiceBase
         // aud-a70 (14): and a remoting transport failure, whatever its words - the session to on-premises Exchange breaking.
         bool conn = (thrown != null && (IsConnectionError(thrown) || IsTransportFailure(thrown)))
             || ps.Streams.Error.Any(e => IsConnectionError(e.Exception) || IsTransportFailure(e.Exception));
-        bool precheck = (thrown != null && ExoConnectionPool.IsRetriablePrecheckError(thrown))
-            || ps.Streams.Error.Any(e => ExoConnectionPool.IsRetriablePrecheckError(e.Exception));
+        bool saidPreFlight = (thrown != null && ExoConnectionPool.SaysPreFlight(thrown.Message))
+            || ps.Streams.Error.Any(e => ExoConnectionPool.SaysPreFlight(e.Exception?.Message));
 
-        // The commands this invoke was asked to run, for a failure that says PowerShell could not start one of them.
+        // The commands this invoke was asked to run, for a failure that says PowerShell could not start one of them, and
+        // what they were given, for a refusal that names an object.
         var invoked = ps.Commands.Commands.Select(command => command.CommandText).ToArray();
-        var reading = thrown is null ? FailureReading.None : ReadingOf(thrown, tracker.ReadCancellation, invoked);
+        var sent = SentValues(ps);
+        var reading = thrown is null ? FailureReading.None : ReadingOf(thrown, tracker.ReadCancellation, invoked, sent);
         foreach (var record in ps.Streams.Error)
         {
-            var one = ReadingOf(record, tracker.ReadCancellation, invoked);
+            var one = ReadingOf(record, tracker.ReadCancellation, invoked, sent);
             if (one > reading)
                 reading = one;
         }
 
         // The pre-flight error proves no cmdlet ran only when nothing in the whole failure shows a lost answer: its words on
-        // one error beside a failed transport on another are a request that was in flight, and it is not run again.
-        if (reading == FailureReading.AnswerLost)
-            precheck = false;
+        // one error beside a failed transport on another are a request that was in flight, and a call that may have sent a
+        // write is not run again on it. A call that writes nothing (a read's tracker says so) is: running it again is safe
+        // whatever the failure shows, and the reconnect is what heals a session that was never connected.
+        bool precheck = saidPreFlight && (tracker.IsRead || reading != FailureReading.AnswerLost);
 
         if (conn || precheck) tracker.HasConnectionError = true;
         if (precheck) tracker.HasRetriablePrecheckError = true;
@@ -1655,4 +1768,23 @@ public abstract class ExchangeServiceBase
         tracker.Note(reading);
         return reading;
     }
+
+    // What the commands on the pipeline were given: every parameter value as text, a list's items each, the arguments
+    // of an Invoke-Command among them - the identities a write names are all here.
+    private static string[] SentValues(PowerShell ps) =>
+        ps.Commands.Commands
+            .SelectMany(command => command.Parameters)
+            .SelectMany(parameter => TextsOf(parameter.Value))
+            .Where(text => !string.IsNullOrWhiteSpace(text))
+            .Select(text => text!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    private static IEnumerable<string?> TextsOf(object? value) => (value is PSObject wrapped ? wrapped.BaseObject : value) switch
+    {
+        null or ScriptBlock => Enumerable.Empty<string?>(),
+        string text => new[] { text },
+        System.Collections.IEnumerable items => items.Cast<object?>().Select(AsText),
+        var single => new[] { AsText(single) },
+    };
 }

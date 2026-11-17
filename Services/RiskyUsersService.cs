@@ -17,11 +17,16 @@ public sealed class RiskyUsersService
     private readonly GraphClientFactory? _graphClients;
     private readonly Func<Task<GraphTokenClient?>> _graphClientFactory;
 
-    public RiskyUsersService(ModuleConfigService moduleConfig, GraphClientFactory graphClients)
+    // Where a re-check that could not be made is logged; none when the service is built by hand.
+    private readonly ILogger _logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    public RiskyUsersService(ModuleConfigService moduleConfig, GraphClientFactory graphClients, ILogger<RiskyUsersService>? logger = null)
     {
         _moduleConfig = moduleConfig;
         _graphClients = graphClients;
         _graphClientFactory = async () => (await graphClients.GetClientAsync("RiskyUsers")).Client;
+        if (logger is not null)
+            _logger = logger;
     }
 
     /// <summary>
@@ -272,9 +277,19 @@ public sealed class RiskyUsersService
     /// named outcome instead. Does not check riskState or isProcessing before posting - Graph's
     /// own refusal, if any, is this call's failure result; no client-side eligibility allowlist.
     /// </summary>
-    public async Task<RiskyUserActionResult> ApplyActionAsync(string userId, RiskyUserAction action)
+    /// <param name="reauthorize">
+    /// The caller's authorization re-check: null while the operator may still act, otherwise the refusal. REQUIRED:
+    /// none handed over, or one that throws or does not answer, refuses. It is asked with the Graph client and its
+    /// access token already in hand, as the last thing awaited before the POST; a refusal sends nothing and comes
+    /// back as <see cref="RiskyUserActionResult.RecheckRefusal"/>.
+    /// </param>
+    public async Task<RiskyUserActionResult> ApplyActionAsync(string userId, RiskyUserAction action, Func<Task<string?>>? reauthorize)
     {
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Risky Users Graph credentials not available.");
+        await client.EnsureTokenAsync();
+
+        if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "a risk remediation") is { } refusal)
+            return new RiskyUserActionResult(userId, false, refusal, RecheckRefusal: refusal);
 
         var ok = await client.PostNoContentAsync(ActionEndpoint(action), new { userIds = new[] { userId } });
 
@@ -459,7 +474,11 @@ public sealed class RiskyUsersService
 public sealed record RiskyUserFilter(string? RiskLevel, string? RiskState, string? UpnContains);
 
 /// <summary>Outcome of a single-user write action (S5). One per Graph call, never a batch verdict.</summary>
-public sealed record RiskyUserActionResult(string UserId, bool Success, string Message);
+/// <param name="RecheckRefusal">
+/// Set when the authorization re-check asked immediately before the write refused: nothing was sent, and this is the
+/// refusal. Null for every outcome of a request that was sent.
+/// </param>
+public sealed record RiskyUserActionResult(string UserId, bool Success, string Message, string? RecheckRefusal = null);
 
 /// <summary>The three v1.0 remediation actions this module supports (S5). No riskState-based
 /// eligibility allowlist is derived from this - Graph decides what it will accept.</summary>

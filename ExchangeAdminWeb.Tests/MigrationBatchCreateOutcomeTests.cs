@@ -564,6 +564,21 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
     }
 
+    // The one shape a refusal has been recorded in from production names no refusal but in its words: the rule reads it
+    // as an error that shows no outcome. A start Exchange refused that way is told as not confirmed - never as started.
+    [Fact]
+    public async Task AStartRefused_InTheShapeRecordedFromProduction_IsUndetermined_ToldAsAnErrorThatShowsNoOutcome()
+    {
+        _exchange.Failures["Start-MigrationBatch"] = RecordedRefusal(Refusal);
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.StartsWith($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: {ShowsNoOutcome} (||{Refusal}). The batch exists.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(["Started"], result.UnconfirmedRights);
+    }
+
     [Fact]
     public async Task AStartExchangeRefused_InWordsThatNameAConnection_IsPartial_NotUndetermined()
     {
