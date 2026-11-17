@@ -899,12 +899,20 @@ Room mailbox metadata configuration and booking policy management.
     not show it is "The mail tip was NOT written on-premises: ..."; one that could not be made is "Whether the mail tip
     was written on-premises is not known", filed `Undetermined`. A refusal for missing rights says so, naming the cmdlet:
     "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
-  - *Checked before anything is written (synced room):* the AD credential is set and readable, the room has a validated AD
-    object, and that object answers by its objectGUID through the server the write will use; and, for the mail tip,
-    `OnPremExchange:ServerUri` is set and is an http or https address, an on-premises Exchange session opens with the
-    module's credential, and on-premises Exchange holds exactly one recipient - a remote mailbox or a mailbox - under the
-    room's validated AD object. Any of these missing refuses the apply with its reason and "Nothing was written."; so
-    does a room whose sync state was not read.
+  - *What refuses the whole apply, and what does not (synced room).* The apply is refused, with its reason and "Nothing
+    was written.", when the room's sync state was not read, the AD credential is not set or cannot be read, the room has
+    no validated AD object, or that object does not answer by its objectGUID through a writable controller of its
+    domain: the tag is the label of the configuration the Exchange Online steps write, so where it will be written is
+    proven before any of them is sent. The mail tip refuses nothing. It needs on-premises Exchange -
+    `OnPremExchange:ServerUri` set to an http or https address, a session that opens with the module's credential, and
+    exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. When any of that is
+    wanting, the mail tip is the part that is not done: the Exchange Online steps and the tag are written as for any
+    synced room, and the result is Partial with a failed step "Mail tip on-premises": "The mail tip could not be read or
+    written on-premises: <reason> <what was to be done>" - the type's mail tip was to be set, the mail tip Exchange
+    Online shows was to be replaced or cleared, or it could not be determined. What was to be done is told from the
+    copy of the mail tip Exchange Online shows, which decides nothing that is written; where that copy leaves nothing to
+    do - none to clear, one that would be left, the type's own already there - the apply is complete and says "The
+    room's mail tip could not be read on-premises: <reason> Exchange Online shows ...".
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online

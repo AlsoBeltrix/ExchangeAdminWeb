@@ -477,18 +477,10 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
             + "Reading the mail tip back afterwards failed too: The on-premises server is not operational.", result.Message, StringComparison.Ordinal);
     }
 
-    // ---- rule 4: what is knowable beforehand refuses before anything is written anywhere ----
+    // ---- when on-premises Exchange cannot be used, the mail tip is the part that is not done: the rest goes on ----
 
-    [Theory]
-    [InlineData("server not set", "The mail tip of 'boardroom', a room synchronized from on-premises, is written through on-premises Exchange, and on-premises Exchange is not configured (OnPremExchange:ServerUri is not set).")]
-    [InlineData("server not an address", "The mail tip of 'boardroom', a room synchronized from on-premises, is written through on-premises Exchange, and its server setting cannot be read as an address: OnPremExchange:ServerUri is 'exchange01', which is not an http or https URI.")]
-    [InlineData("session", "The mail tip of 'boardroom', a room synchronized from on-premises, is written through on-premises Exchange, and its session could not be opened with the module's credential: The WinRM client cannot process the request.")]
-    [InlineData("no recipient", "On-premises Exchange holds no recipient under the Active Directory object " + CheckedObject + " of 'boardroom' - neither a remote mailbox nor a mailbox - so its mail tip cannot be written there. Enable the account as a remote mailbox in on-premises Exchange, then re-run.")]
-    [InlineData("two recipients", "On-premises Exchange answered 2 recipients (Get-RemoteMailbox) for the Active Directory object " + CheckedObject + " of 'boardroom', so its mail tip cannot be bound to one.")]
-    [InlineData("another recipient", "On-premises Exchange answered the Active Directory object " + CheckedObject + " of 'boardroom' with a different recipient (" + Another + "), so its mail tip cannot be bound to it.")]
-    [InlineData("read fails", "The on-premises Exchange recipient of 'boardroom' could not be read, so its mail tip cannot be written: Get-RemoteMailbox failed on on-premises Exchange: The server is busy.")]
-    [InlineData("may not read", "The on-premises Exchange recipient of 'boardroom' could not be read, so its mail tip cannot be written: The module's account may not run Get-RemoteMailbox on on-premises Exchange: The term 'Get-RemoteMailbox' is not recognized as a name of a cmdlet, function, script file, or executable program.")]
-    public async Task WhatTheOnPremisesMailTipNeeds_AndIsNotThere_RefusesASyncedRoom_BeforeAnythingIsWrittenAnywhere(string missing, string refusal)
+    /// <summary>Makes on-premises Exchange unusable for the mail tip in one way, and returns the service to apply with.</summary>
+    private Service WithoutOnPremisesExchange(string missing)
     {
         var service = missing switch
         {
@@ -505,26 +497,134 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
             case "read fails": _h.Failures["Get-RemoteMailbox"] = "The server is busy."; break;
             case "may not read": _h.Failures["Get-RemoteMailbox"] = "The term 'Get-RemoteMailbox' is not recognized as a name of a cmdlet, function, script file, or executable program."; break;
         }
+        return service;
+    }
 
-        // A type with no mail tip, on a room that holds none: refused all the same - what the room holds is not known.
-        var result = await Apply(service, Synced(), RoomType.Standard);
+    private const string NotConfigured = "on-premises Exchange is not configured (OnPremExchange:ServerUri is not set).";
 
+    private Hashtable CloudRoom => (Hashtable)_h.Mailboxes[Checked.ToString("D")]!;
+
+    [Theory]
+    [InlineData("server not set", NotConfigured)]
+    [InlineData("server not an address", "the server setting cannot be read as an address: OnPremExchange:ServerUri is 'exchange01', which is not an http or https URI.")]
+    [InlineData("session", "its session could not be opened with the module's credential: The WinRM client cannot process the request.")]
+    [InlineData("two recipients", "on-premises Exchange answered 2 recipients (Get-RemoteMailbox) for the Active Directory object " + CheckedObject + ", so the mail tip cannot be bound to one.")]
+    [InlineData("another recipient", "on-premises Exchange answered the Active Directory object " + CheckedObject + " with a different recipient (" + Another + "), so the mail tip cannot be bound to it.")]
+    [InlineData("read fails", "the room's recipient there could not be read: Get-RemoteMailbox failed on on-premises Exchange: The server is busy.")]
+    [InlineData("may not read", "the room's recipient there could not be read: The module's account may not run Get-RemoteMailbox on on-premises Exchange: The term 'Get-RemoteMailbox' is not recognized as a name of a cmdlet, function, script file, or executable program.")]
+    public async Task WhenOnPremisesExchangeCannotBeUsed_ATypesMailTipIsAFailedStep_SayingWhatWasToBeDone_AndTheRestOfTheApplyIsDone(string missing, string reason)
+    {
+        var service = WithoutOnPremisesExchange(missing);
+
+        var result = await Apply(service, Synced());
+
+        // Partial: the Exchange Online steps and the tag are in place, the mail tip is not, and the result says each.
         Assert.False(result.Success);
-        Assert.False(result.Partial);
+        Assert.True(result.Partial);
         Assert.False(result.Undetermined);
-        Assert.Equal($"{refusal} Nothing was written.", result.Message);
-        Assert.Equal(ConferenceRoomService.OnPremExchangePreflightRefusalStep, result.RefusedBeforeWrite);
-        Assert.Empty(_h.Writes);
-        Assert.Null(result.OnPremRoomType);
-        Assert.Null(result.OnPremMailTip);
-        Assert.Null(result.WrittenDirectoryObject);
-        var step = Assert.Single(result.Steps);
-        Assert.Equal(ConferenceRoomService.MailTipOnPremPreflightStage, step.Stage);
-        Assert.False(step.Success);
-        Assert.Equal(result.Message, step.Error);
+        Assert.Null(result.RefusedBeforeWrite);
+        var notDone = $"{reason} The type's mail tip '{VideoTip}' was to be set.";
+        Assert.Equal(
+            $"Configured as Video in Exchange Online. The mail tip could not be read or written on-premises: {notDone} {TagNote} Re-run after fixing the cause.",
+            result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, notDone, null), result.OnPremMailTip);
+        var step = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal(ConferenceRoomService.MailTipOnPremUnusableStage, step.Stage);
+        Assert.Equal($"The mail tip could not be read or written on-premises: {notDone}", step.Error);
+
+        // Everything else was written as for any synced room: the Exchange Online steps, and the tag on the AD account.
+        Assert.Single(_h.CallsTo("Set-CalendarProcessing"));
+        Assert.Single(_h.CallsTo("Set-MailboxCalendarConfiguration"));
+        Assert.Equal("RoomType:Video", Text(RoomObject[Tag]));
+        Assert.Equal(RoomTypeOnPremState.Written, result.OnPremRoomType!.State);
+        // Nothing of the mail tip was sent anywhere.
+        Assert.Empty(_h.CallsTo(SetRemote));
+        Assert.Empty(_h.CallsTo("Set-Mailbox"));
         Assert.Equal(missing.StartsWith("server", StringComparison.Ordinal) ? 0 : 1, service.OnPremSessions);
     }
 
+    [Theory]
+    [InlineData("server not set")]
+    [InlineData("session")]
+    [InlineData("read fails")]
+    public async Task WhenOnPremisesExchangeCannotBeUsed_ATypeWithNoMailTip_OnARoomExchangeOnlineShowsHoldingNone_IsDone_AndSaysWhatThatRestsOn(string missing)
+    {
+        var service = WithoutOnPremisesExchange(missing);
+
+        var result = await Apply(service, Synced(), RoomType.Standard);
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Partial);
+        Assert.StartsWith("Configured as Standard. The room's mail tip could not be read on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith($" Exchange Online shows none, so there was nothing to clear. {TagNote}", result.Message, StringComparison.Ordinal);
+        Assert.Null(result.OnPremMailTip);
+        Assert.DoesNotContain(result.Steps, s => !s.Success);
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+        Assert.Empty(_h.CallsTo(SetRemote));
+    }
+
+    [Theory]
+    [InlineData(VideoTip, false, "The room's mail tip 'This is a video conference room.', as Exchange Online shows it, was to be cleared.")]
+    [InlineData(null, true, "Whether a mail tip was to be cleared could not be determined: Exchange Online did not report the room's mail tip either.")]
+    public async Task WhenOnPremisesExchangeCannotBeUsed_AMailTipThatWasToBeCleared_OrCouldNotBeDetermined_IsAFailedStep(string? shownInExchangeOnline, bool notReported, string wanted)
+    {
+        if (notReported)
+            CloudRoom.Remove("MailTip");
+        else
+            CloudRoom["MailTip"] = shownInExchangeOnline;
+
+        var result = await Apply(WithoutOnPremisesExchange("server not set"), Synced(), RoomType.Standard);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal(
+            $"Configured as Standard in Exchange Online. The mail tip could not be read or written on-premises: {NotConfigured} {wanted} {TagNote} Re-run after fixing the cause.",
+            result.Message);
+        Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
+        Assert.False(result.OnPremMailTip.Sent);
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+    }
+
+    [Fact]
+    public async Task WhenOnPremisesExchangeCannotBeUsed_AMailTipExchangeOnlineShowsThatWouldBeLeft_IsLeft_AndTheApplyIsDone()
+    {
+        CloudRoom["MailTip"] = HandWritten;
+
+        var result = await Apply(WithoutOnPremisesExchange("server not set"), Synced(), RoomType.Standard);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            $"Configured as Standard. The room's mail tip could not be read on-premises: {NotConfigured} Exchange Online shows '{HandWritten}', which is not one a room type sets, so it was left in place. {TagNote}",
+            result.Message);
+        Assert.Null(result.OnPremMailTip);
+    }
+
+    [Fact]
+    public async Task WhenOnPremisesExchangeCannotBeUsed_AndTheExchangeOnlineChangesStop_TheResultSaysTheMailTipCouldNotBeWrittenEitherWay()
+    {
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
+
+        var result = await Apply(WithoutOnPremisesExchange("server not set"), Synced());
+
+        Assert.False(result.Success);
+        Assert.Equal(
+            "The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete."
+            + $" The mail tip could not be read or written on-premises: {NotConfigured}",
+            result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, NotConfigured, null), result.OnPremMailTip);
+    }
+
+    [Fact]
+    public async Task ARoomOnPremisesExchangeHoldsNoRecipientFor_HasItsMailTipNotDone_AndIsNotToldToEnableARemoteMailbox()
+    {
+        _h.RemoteMailboxes.Remove(CheckedObject);
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Partial);
+        Assert.Contains("The mail tip could not be read or written on-premises: on-premises Exchange", result.Message, StringComparison.Ordinal);
+        Assert.Equal("RoomType:Video", Text(RoomObject[Tag]));
+    }
     // ---- rule 5: after the Exchange Online steps; not held back by a failed one; the tag not held back by it ----
 
     [Fact]

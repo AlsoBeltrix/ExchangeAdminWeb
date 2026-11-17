@@ -348,7 +348,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         var note = Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, "<p class=\"text-muted small mb-3\">([^<]*mail tip[^<]*)</p>")).Groups[1].Value;
 
         Assert.Contains("A type's mail tip replaces the room's; a type with none clears only a mail tip a room type set.", note, StringComparison.Ordinal);
-        Assert.Contains("its tag is withheld when a step fails", note, StringComparison.Ordinal);
+        Assert.Contains("A synced room's tag is written on its AD account and withheld when a step fails; its mail tip needs on-premises Exchange.", note, StringComparison.Ordinal);
         Assert.Contains("README", note, StringComparison.Ordinal);
         // A page note: at most three sentences, under 350 characters.
         Assert.True(note.Length < 350, $"the note is {note.Length} characters");
