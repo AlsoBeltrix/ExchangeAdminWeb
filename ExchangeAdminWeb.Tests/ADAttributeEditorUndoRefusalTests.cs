@@ -23,7 +23,7 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
 
     private Task<UndoResult> Undo(Dictionary<string, object?> record, ADAttributeEditorUndoService? service = null) =>
         (service ?? _h.CreateUndoService()).ExecuteUndoAsync(
-            record, "EXAMPLE\\operator", "10.0.0.5", "CHG0200", AttributeEditorHarness.Operator());
+            record, "EXAMPLE\\operator", "10.0.0.5", "CHG0200", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
     private static string Text(JsonElement record, string property) =>
         record.GetProperty(property).GetString() ?? "";
@@ -192,7 +192,7 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
     {
         var saved = await _h.Service.SaveAsync(
             AttributeEditorHarness.PrincipalFor(user), values, "EXAMPLE\\operator", "10.0.0.5", "CHG0100",
-            AttributeEditorHarness.Operator());
+            AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
         Assert.True(saved.Success, saved.Error);
 
         var edit = AsTheEventLogReadsIt(Assert.Single(_h.AuditEvents()));
@@ -270,7 +270,7 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
         _h.Ad.SetFailure = "Insufficient access rights to perform the operation";
         var saved = await _h.Service.SaveAsync(
             AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Lead Analyst" }, "EXAMPLE\\operator", "10.0.0.5",
-            "CHG0100", AttributeEditorHarness.Operator());
+            "CHG0100", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
         Assert.False(saved.Success);
 
         var failed = AsTheEventLogReadsIt(Assert.Single(_h.AuditEvents()));

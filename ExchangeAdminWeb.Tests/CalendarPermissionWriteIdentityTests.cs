@@ -190,7 +190,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public async Task AnOnPremSetRefusedForAnotherReason_IsThatFailure_NoAdd_NotUnconfirmed()
     {
-        _h.Failures["Set-MailboxFolderPermission"] = "The user 'jdoe' isn't valid for this operation.";
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem("The user 'jdoe' isn't valid for this operation.");
 
         var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken);
 

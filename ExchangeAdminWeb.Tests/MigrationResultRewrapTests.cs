@@ -141,7 +141,9 @@ public class MigrationResultRewrapTests
     public void TheExclusionPath_ReturnsThroughTheHelper_AndTheServiceHoldsNoOtherCopy()
     {
         var code = RazorSyntax.CommentsBlanked(File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "MigrationService.cs")));
-        var create = AuditCategoryFilingTests.MethodBody(code, "public async Task<PermissionResult> CreateMigrationBatchAsync(");
+        // The create's body: the public method hands it to the one that makes the writes, so that a throw before the
+        // first of them is told from one after it.
+        var create = AuditCategoryFilingTests.MethodBody(code, "private async Task<PermissionResult> CreateMigrationBatchAsync(");
 
         Assert.Contains("return WithProtectionOutcome(result, excludedTargets, servicedSummary, unverifiedTargets);", create);
         Assert.DoesNotMatch(FieldByFieldCopy, create);

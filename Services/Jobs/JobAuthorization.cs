@@ -15,7 +15,10 @@ public enum JobRefusal
     /// <summary>The job's module is disabled, or its enablement cannot be read.</summary>
     ModuleDisabled,
 
-    /// <summary>No group that authorized the submitter is allowed for the section now, or section access cannot be read.</summary>
+    /// <summary>
+    /// For a permission the job needs, no group that authorized the submitter is allowed now - or
+    /// the job carries no decision for it, or section access cannot be read.
+    /// </summary>
     AccessRemoved,
 
     /// <summary>The job's module is not in the catalog, or a store threw while it was read.</summary>
@@ -35,7 +38,9 @@ public interface IJobAuthorization
 /// <summary>
 /// Re-checks a job against the live stores: its module must be enabled, and a group that authorized
 /// the submitter when the job was queued (<see cref="JobAuthorizationSnapshot"/>) must still be
-/// allowed for the module's main permission. Anything it cannot establish is a refusal.
+/// allowed for the module's main permission - and, the same way, for each granular permission the
+/// module declares its jobs need (<see cref="ModulePermission.RequiredByJobs"/>). Anything it cannot
+/// establish is a refusal.
 /// </summary>
 public sealed class JobAuthorization : IJobAuthorization
 {
@@ -60,10 +65,12 @@ public sealed class JobAuthorization : IJobAuthorization
     {
         ArgumentNullException.ThrowIfNull(job);
 
-        // A module's jobs are authorized against its main permission.
-        var section = _catalog.GetById(job.ModuleId)?.MainPermission.PolicyAlias;
-        if (section is null)
+        // A module's jobs are authorized against its main permission, and against each granular
+        // permission it declares they need.
+        var module = _catalog.GetById(job.ModuleId);
+        if (module is null)
             return JobRefusal.Unverifiable;
+        var section = module.MainPermission.PolicyAlias;
 
         var snapshot = JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson);
         if (snapshot is null)
@@ -78,9 +85,18 @@ public sealed class JobAuthorization : IJobAuthorization
 
             // Only a group captured when the job was queued may keep it running. A group allowed
             // since then is not a replacement for that decision.
-            var groups = _sectionAccess.GetGroupsForSection(section)
-                .Where(SectionAccessGroupIdentity.IsUsableGroupSid).ToArray();
-            return snapshot.IsStillAuthorized(groups) ? null : JobRefusal.AccessRemoved;
+            if (!snapshot.IsStillAuthorized(UsableGroups(section)))
+                return JobRefusal.AccessRemoved;
+
+            // A granular permission the jobs need is held to the same rule, on its own captured
+            // decision: a job that carries none for it - one queued before it was needed - is refused.
+            foreach (var granular in module.GranularPermissions.Where(permission => permission.RequiredByJobs))
+            {
+                if (!snapshot.IsStillAuthorizedFor(granular.PolicyAlias, UsableGroups(granular.PolicyAlias)))
+                    return JobRefusal.AccessRemoved;
+            }
+
+            return null;
         }
         catch (Exception ex)
         {
@@ -88,4 +104,7 @@ public sealed class JobAuthorization : IJobAuthorization
             return JobRefusal.Unverifiable;
         }
     }
+
+    private string[] UsableGroups(string section) =>
+        _sectionAccess.GetGroupsForSection(section).Where(SectionAccessGroupIdentity.IsUsableGroupSid).ToArray();
 }

@@ -1188,15 +1188,23 @@
                 return;
             }
 
-            // Re-check authorization immediately before the write: hasUndoPermission
-            // is evaluated at render and only hides UI, which is not security. A
-            // user whose undo (or page) permission was revoked mid-session must be
-            // denied here, on the live circuit.
-            var pageAuth = await AuthorizationService.AuthorizeAsync(authState.User, "EventLog");
-            var undoAuth = await AuthorizationService.AuthorizeAsync(authState.User, "UndoAuditedActions");
-            if (!pageAuth.Succeeded || !undoAuth.Succeeded)
+            // The operator's authorization to undo - the page's own policy and the undo permission -
+            // read afresh each time it is asked: null while both hold, otherwise the refusal.
+            // hasUndoPermission is evaluated at render and only hides UI, which is not security. A
+            // user whose undo (or page) permission was revoked mid-session must be denied on the
+            // live circuit: here, before the module is called, and again by the module, which is
+            // handed this and asks it as the last thing awaited before it writes.
+            async Task<string?> UndoRefusalAsync()
             {
-                undoError = "Authorization denied.";
+                var undoState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var pageAuth = await AuthorizationService.AuthorizeAsync(undoState.User, "EventLog");
+                var undoAuth = await AuthorizationService.AuthorizeAsync(undoState.User, "UndoAuditedActions");
+                return pageAuth.Succeeded && undoAuth.Succeeded ? null : "Authorization denied.";
+            }
+
+            if (await UndoRefusalAsync() is { } denied)
+            {
+                undoError = denied;
                 // aud-a28l: refused before the module is called, so the module never sees this
                 // attempt; it is recorded here, in the module's own refused-undo record. Failed, so
                 // the edit keeps its Undo button (aud-a26c); not announced, as it never was.
@@ -1224,7 +1232,8 @@
                 userName,
                 clientIp,
                 ticket,
-                authState.User);
+                authState.User,
+                UndoRefusalAsync);
 
             if (result.Success)
             {

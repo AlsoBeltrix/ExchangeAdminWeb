@@ -23,18 +23,30 @@
 <div class="container-fluid mt-4 message-analysis-page">
     <div class="alert alert-info py-2 mb-3"><small>Message analysis actions are logged for audit purposes. Ticket number is optional and audit-only.</small></div>
     <h2>Message Analysis<ModuleVersion /></h2>
-    <p class="text-muted">Analyze message headers, then trace the same message across Exchange Online and on-premises mail flow. A warning above the results says when only one on-premises server could be searched.</p>
+    @if (canTrace)
+    {
+        <p class="text-muted">Analyze message headers, then trace the same message across Exchange Online and on-premises mail flow. A warning above the results says when only one on-premises server could be searched.</p>
+    }
+    else
+    {
+        <p class="text-muted">Analyze message headers pasted in or uploaded as an .eml or .msg file. The analysis runs in this app and reads nothing from Exchange.</p>
+    }
 
     <ul class="nav nav-tabs mb-3">
         <li class="nav-item">
             <button type="button" class="nav-link @(activeTab == "headers" ? "active" : "")" @onclick="ShowHeadersTab">Header Analysis</button>
         </li>
-        <li class="nav-item">
-            <button type="button" class="nav-link @(activeTab == "trace" ? "active" : "")" @onclick="ShowTraceTab">Trace Search</button>
-        </li>
+        @* Trace search is a permission of its own. An operator without it is shown no tab, no hand-off from
+           an analysis and no trace panel; what refuses them is each handler's own check, not this. *@
+        @if (canTrace)
+        {
+            <li class="nav-item">
+                <button type="button" class="nav-link @(activeTab == "trace" ? "active" : "")" @onclick="ShowTraceTab">Trace Search</button>
+            </li>
+        }
     </ul>
 
-    @if (activeTab == "headers")
+    @if (activeTab == "headers" || !canTrace)
     {
         <div class="border rounded p-3 mb-3">
             <div class="row g-3 align-items-end">
@@ -52,7 +64,7 @@
                     </button>
                 </div>
                 <div class="col-xl-4 col-lg-3 d-flex gap-2 justify-content-lg-end">
-                    @if (headerAnalysis != null)
+                    @if (headerAnalysis != null && canTrace)
                     {
                         <button class="btn btn-outline-primary" @onclick="() => UseHeaderTraceSuggestion(false)">Fill Trace Form</button>
                         <button class="btn btn-primary" @onclick="() => UseHeaderTraceSuggestion(true)" disabled="@isLoading">Run Trace Now</button>
@@ -464,7 +476,7 @@
                                 <div class="form-text mb-0">
                                     Separate addresses with commas. The message contains a link to the
                                     <a href="message-analysis/reports">Downloadable Reports</a> page, never the report itself,
-                                    so recipients must sign in and have Message Analysis access to open it.
+                                    so recipients must sign in and hold the Trace Search permission to open it.
                                     Clear the box to notify no one - the export is still produced and still listed there.
                                 </div>
                             </div>
@@ -646,7 +658,22 @@
     private HeaderAnalysisResult? headerAnalysis;
 
     private bool IsFormValid => !string.IsNullOrWhiteSpace(sender) || !string.IsNullOrWhiteSpace(recipient) || !string.IsNullOrWhiteSpace(messageId);
-    private void ShowTraceTab() => activeTab = "trace";
+
+    // Whether the operator holds Trace Search, read once as the page opens. It decides what is drawn and
+    // whether the trace tab can be opened; every search, detail read and export asks again for itself.
+    private bool canTrace;
+
+    private const string SearchDenied =
+        "Authorization denied. Message trace search, delivery detail and exports require the Trace Search permission.";
+
+    private void ShowTraceTab()
+    {
+        if (!canTrace)
+            return;
+
+        activeTab = "trace";
+    }
+
     private void ShowHeadersTab() => activeTab = "headers";
     private void TogglePasteInput() => showPasteInput = !showPasteInput;
 
@@ -664,6 +691,7 @@
         }
 
         operatorPrincipal = user;
+        canTrace = (await AuthorizationService.AuthorizeAsync(user, "MessageTraceSearch")).Succeeded;
 
         // The Negotiate token carries no mail, email, or UPN claim - only the account name and
         // SIDs - so the address has to be looked up. The SID is the key, never the account name:
@@ -797,6 +825,24 @@
     private int RenderedResultCount =>
         Math.Min(response?.Results.Count ?? 0, MaxRenderedResults);
 
+    /// <summary>
+    /// Whether the operator may search traces now. Every search, delivery detail read and export asks this
+    /// immediately before its work: the trace tab not being drawn stops nobody, and access held when the
+    /// page opened may since have been taken away. A refusal is recorded under <paramref name="action"/>;
+    /// the caller shows <see cref="SearchDenied"/> and does none of its work.
+    /// </summary>
+    private async Task<bool> MaySearchAsync(string action, string target, string ticket)
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var auth = await AuthorizationService.AuthorizeAsync(authState.User, "MessageTraceSearch");
+        if (auth.Succeeded)
+            return true;
+
+        Audit.LogLookupAction(currentUser, clientIpAddress, action, target, false, SearchDenied, ticket,
+            SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+        return false;
+    }
+
     private async Task RunTrace()
     {
         // kd-72. A second submit while a trace runs is ignored, not run beside it: Trace and Run Trace Now are
@@ -824,6 +870,12 @@
 
         try
         {
+            if (!await MaySearchAsync("MessageTrace", TraceTarget(), ticketNumber))
+            {
+                response = new MessageTraceResponse { Error = SearchDenied };
+                return;
+            }
+
             // EVERY range runs here, including a 90-day one. There is no second path.
             //
             // There used to be: a range wider than 9 days was submitted to Start-HistoricalSearch
@@ -942,6 +994,11 @@
 
     private async Task UseHeaderTraceSuggestion(bool runNow)
     {
+        // The second way into the trace tab, and with runNow into a search: closed to an operator without
+        // Trace Search as the tab itself is.
+        if (!canTrace)
+            return;
+
         if (headerAnalysis == null)
             return;
 
@@ -1023,6 +1080,14 @@
         var rows = response.Results;
         var rangeStart = startDate;
         var rangeEnd = endDate;
+
+        // The file carries every result the search found, not the rows on screen, so it is asked for like
+        // the search itself - before a row is read.
+        if (!await MaySearchAsync("MessageTrace_ExportCsv", $"{rows.Count} result(s)", ticketNumber))
+        {
+            detailActionError = SearchDenied;
+            return;
+        }
 
         using var activity = Progress.Begin(
             "Message Trace",
@@ -1106,6 +1171,17 @@
 
         try
         {
+            // Inside the try, so the finally below lowers detailLoading on a refusal as on any other end.
+            if (!await MaySearchAsync("MessageTrace_Detail", target, ticket))
+            {
+                if (token == detailRequestToken)
+                {
+                    detail = new MessageTraceDetail { Summary = msg, Error = SearchDenied };
+                }
+
+                return;
+            }
+
             // Fail-soft: the seam sets Error rather than throwing; render it inline, never blank the list.
             var fetched = await MsgTrace.GetMessageDetailAsync(msg, detailActivity.CancellationToken); // kd-59: the token the navigation guard cancels, to the on-premises read's credential fetch
             // kd-59. The seam never throws (the detail job relies on that), so it says when the token it was given - this
@@ -1233,6 +1309,12 @@
             "Message Trace", "Downloading delivery detail", ActivitySize.Items(messages.Count).TakingTheCancel()); // kd-58 3.8a: each detail read and the loop take the cancel (kd-70, kd-58 A10)
         try
         {
+            if (!await MaySearchAsync("MessageTrace_DetailDownload", target, ticket))
+            {
+                detailActionError = SearchDenied;
+                return;
+            }
+
             // Fetch each selected message's detail (one cloud call each; on-prem free), then build the
             // same CSV the email path produces. Fail-soft: a per-message error is carried into the export.
             var details = new List<MessageTraceDetail>(messages.Count);
@@ -1283,15 +1365,18 @@
     private System.Security.Claims.ClaimsPrincipal? operatorPrincipal;
     [Inject] private SectionAccessService SectionAccess { get; set; } = default!;
 
-    private Task EmailSelectedDetails()
+    private async Task EmailSelectedDetails()
     {
+        // A second click while a submit waits on its permission check is ignored, as the disabled button intends.
+        if (detailActionBusy) return;
+
         var messages = SelectedMessages();
         if (messages.Count == 0 || operatorPrincipal is null)
-            return Task.CompletedTask;
+            return;
         if (messages.Count > MessageTraceDetailReport.EmailMax)
         {
             detailActionError = $"Selection is capped at {MessageTraceDetailReport.EmailMax} messages.";
-            return Task.CompletedTask;
+            return;
         }
 
         // Format check only, and a cleared box stays valid (plan D4). No domain allow-listing: the
@@ -1300,7 +1385,7 @@
         if (invalid.Count > 0)
         {
             recipientInputError = $"Not a valid email address: {string.Join(", ", invalid)}";
-            return Task.CompletedTask;
+            return;
         }
         recipientInputError = null;
 
@@ -1315,7 +1400,7 @@
                 "Your email address could not be looked up, so the notify box is empty. "
                 + "Enter an address to be notified, or clear this message and submit again to produce the export without a notification.";
             recipientTouched = true; // a second submit is now an explicit choice
-            return Task.CompletedTask;
+            return;
         }
 
         detailActionError = null;
@@ -1326,8 +1411,17 @@
         using var exportActivity = Progress.Begin(
             "Message Trace", "Submitting the detail export job", ActivitySize.Unknown);
         var target = string.Join(",", messages.Select(m => string.IsNullOrWhiteSpace(m.MessageId) ? m.MessageTraceId : m.MessageId));
+        // The ticket the job and its record carry, read before the permission check's await: the box is not
+        // disabled while a submit runs.
+        var ticket = ticketNumber;
         try
         {
+            if (!await MaySearchAsync("MessageTrace_DetailEmailJob", target, ticket))
+            {
+                detailActionError = SearchDenied;
+                return;
+            }
+
             // Off-circuit bulk job (decision 5). The processor mails a LINK to the reports page to
             // whatever the operator left in the box - an empty set means notify nobody, and the
             // export is still produced (docs/MessageTraceDownloadLink-Plan.md D4).
@@ -1346,9 +1440,12 @@
                 SubmittedBy = currentUser,
                 SubmittedByDisplay = currentUser,
                 SubmittedIp = clientIpAddress,
-                Ticket = ticketNumber,
+                Ticket = ticket,
+                // The operator's access to the module and, beside it, to trace search: the export is trace
+                // search's work, so the job carries both decisions.
                 AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                    operatorPrincipal, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace")).ToJson(),
+                    operatorPrincipal, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace"))
+                    .WithGranular(operatorPrincipal, "MessageTraceSearch", SectionAccess.GetGroupsForSection("MessageTraceSearch")).ToJson(),
                 PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
                 SubmittedAtUtc = DateTime.UtcNow,
             };
@@ -1357,19 +1454,18 @@
             exportActivity.Complete(true, $"Queued as job {job.Id}.");
             submittedRecipientsDisplay = string.Join(", ", recipients);
             var notified = recipients.Count == 0 ? "no notification" : string.Join(", ", recipients);
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {job.Id}; notify: {notified}", ticketNumber);
+            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {job.Id}; notify: {notified}", ticket);
         }
         catch (Exception ex)
         {
             detailActionError = ex.Message;
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, ex.Message, ticketNumber);
+            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, ex.Message, ticket);
         }
         finally
         {
             detailActionBusy = false;
             detailActionKind = null;
         }
-        return Task.CompletedTask;
     }
 
     private string TraceTarget()

@@ -189,7 +189,7 @@ public sealed class ConferenceRoomBulkCancellationTests : IDisposable
         var services = new ServiceCollection();
         services.AddScoped(_ => new ConferenceRoomBulkProcessor(service, Binder(), _h.Trace, _h.Audit,
             Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance), NullLogger<ConferenceRoomBulkProcessor>.Instance,
-            _jobs));
+            _jobs, _jobs));
         var provider = services.BuildServiceProvider();
         var registry = new BulkJobProcessorRegistry(
             [new KeyValuePair<string, Type>(ConferenceRoomBulkProcessor.ModuleName, typeof(ConferenceRoomBulkProcessor))]);

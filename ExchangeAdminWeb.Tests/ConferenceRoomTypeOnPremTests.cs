@@ -29,10 +29,6 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     private static readonly string RoomController = ExchangeWriteHarness.DomainController(RoomDomain);
     private const string Tag = ConferenceRoomService.RoomTypeAttribute;
     private static readonly string SyncNote = $"The room type was written on-premises, read back from {ExchangeWriteHarness.DomainController("contoso.test")}, and will show in Exchange Online after the next directory sync (typically ~30 min).";
-    private const string OnPremMastered = "The operation on mailbox \"room1\" failed because it's out of the current user's write scope. The action 'Set-Mailbox', 'MailTip', can't be performed on the object because the object is being synchronized from your on-premises organization.";
-
-    private const string WrittenBarTheMailTip = "Written in Exchange Online: the booking policy, the calendar permissions, the time zone, the working hours.";
-
     private readonly ExchangeWriteHarness _h = new();
 
     public ConferenceRoomTypeOnPremTests()
@@ -44,23 +40,37 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             ["ObjectGUID"] = Guid.Parse(CheckedObject),
             ["DistinguishedName"] = "CN=Room 1,OU=Rooms,DC=contoso,DC=test",
         };
+        // The room as on-premises Exchange holds it: a remote mailbox under its account's objectGUID, with no mail tip.
+        _h.AddRemoteMailbox(CheckedObject);
         var groups = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
         _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", groups);
     }
 
     public void Dispose() => _h.Dispose();
 
-    /// <summary>The room service with its credential and directory runspace replaced by the harness.</summary>
+    /// <summary>
+    /// The room service with its credential, its directory runspace and its on-premises Exchange session replaced by the
+    /// harness: no vault, no directory and no remoting session is reached.
+    /// </summary>
     private sealed class Service : ConferenceRoomService
     {
         private readonly ExchangeWriteHarness _h;
 
-        public Service(ExchangeWriteHarness h)
-            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance) => _h = h;
+        public Service(ExchangeWriteHarness h, string? onPremServerUri = ExchangeWriteHarness.OnPremServerUri)
+            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.ConfigWithOnPremExchange(onPremServerUri), NullLogger<ConferenceRoomService>.Instance)
+        {
+            _h = h;
+            MailTipReadBackPause = Pauses.Add; // no test sleeps: the wait between two read-backs is recorded instead
+        }
 
         public int CredentialRequests;
         public bool NoCredential;
         public int DirectoryRunspaces;
+
+        /// <summary>How many on-premises Exchange sessions were opened.</summary>
+        public int OnPremSessions;
+
+        public List<TimeSpan> Pauses { get; } = [];
 
         protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken)
         {
@@ -72,6 +82,13 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         {
             DirectoryRunspaces++;
             return _h.OpenDirectoryRunspace();
+        }
+
+        // The on-premises Exchange session is the harness's: no remoting session is opened.
+        protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
+        {
+            OnPremSessions++;
+            _h.DefineOnPremSession(ps);
         }
     }
 
@@ -89,6 +106,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     private List<Hashtable> AllCalls => _h.Calls.Cast<Hashtable>().ToList();
 
     private int IndexOf(string command) => AllCalls.FindIndex(c => (string)c["__Command"]! == command);
+
+    /// <summary>Each time the DC locator was asked, in order.</summary>
+    private List<Hashtable> Locates => _h.CallsTo("Get-ADDomainController").ToList();
 
     private static Hashtable Replace(Hashtable setAdUser) => Assert.IsType<Hashtable>(ExchangeWriteHarness.Bound(setAdUser, "Replace"));
 
@@ -133,8 +153,12 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(calls.Take(firstExchangeWrite).Count(c => (string)c["__Command"]! == "Get-ADUser") >= 2, "the preflight reads the object, and reads it through the write's server");
         Assert.True(IndexOf("Set-ADUser") > calls.FindLastIndex(c => (string)c["__Command"]! == "Set-MailboxCalendarConfiguration"));
 
-        // Exchange Online is not asked to write the tag, and a type with no mail tip sends no Set-Mailbox at all.
+        // Exchange Online is not asked to write the tag or a mail tip, and a type with no mail tip, on a room that holds
+        // none on-premises, writes none there either: the one on-premises Exchange session is the pre-check's read.
         Assert.Empty(_h.CallsTo("Set-Mailbox"));
+        Assert.Empty(_h.CallsTo("Set-RemoteMailbox"));
+        Assert.Equal(1, service.OnPremSessions);
+        Assert.Null(result.OnPremMailTip);
 
         Assert.Equal(CheckedObject, result.WrittenDirectoryObject);
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, CheckedObject), result.OnPremRoomType);
@@ -145,18 +169,14 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     }
 
     [Fact]
-    public async Task ASyncedRoomsMailTip_GoesToExchangeOnlineByItself_AndTheSiteTagOnPremises()
+    public async Task ASyncedRoomAtASite_HasItsSiteTagWrittenOnPremises_AndNothingOfItsTagOrMailTipSentToExchangeOnline()
     {
         var result = await Apply(new Service(_h), Synced(), RoomType.Restricted, site: "ADGT");
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"Configured as Restricted (ADGT). {SyncNote}", result.Message);
         Assert.Equal("RoomType:ADGT-Restricted", Text(RoomObject[Tag]));
-        var mailTip = Assert.Single(_h.CallsTo("Set-Mailbox"));
-        Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Bound(mailTip, "Identity"));
-        Assert.NotNull(ExchangeWriteHarness.Bound(mailTip, "MailTip"));
-        Assert.False(mailTip.ContainsKey("CustomAttribute9"));
-        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Success);
+        Assert.Empty(_h.CallsTo("Set-Mailbox"));
+        Assert.EndsWith(SyncNote, result.Message, StringComparison.Ordinal);
     }
 
     // ---- rule 1: success only when the read-back shows the value; unknown is Undetermined ----
@@ -285,9 +305,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     // ---- a write Exchange Online refuses is a failed step, never a step counted as done ----
 
     [Theory]
-    [InlineData(RoomType.Video, "The room type tag (CustomAttribute9) and the mail tip were not set: ")]
-    [InlineData(RoomType.Standard, "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ")]
-    public async Task ATagWriteExchangeOnlineRefuses_OnARoomThatIsNotSynced_IsAFailedStep_NamingWhatWasNotSet(RoomType type, string notSet)
+    [InlineData(RoomType.Video, ConferenceRoomService.TagAndMailTipStage, "The room type tag (CustomAttribute9) and the mail tip were not set: ")]
+    [InlineData(RoomType.Standard, ConferenceRoomService.TagStage, "The room type tag (CustomAttribute9) was not set: ")]
+    public async Task ATagWriteExchangeOnlineRefuses_OnARoomThatIsNotSynced_IsAFailedStep_NamingWhatWasNotSet(RoomType type, string stage, string notSet)
     {
         _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
 
@@ -295,37 +315,47 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Single(_h.CallsTo("Set-Mailbox"));
-        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
+        var step = Assert.Single(result.Steps, s => s.Stage == stage);
         Assert.False(step.Success);
-        Assert.StartsWith(notSet, step.Error, StringComparison.Ordinal);
-        Assert.Contains("The mailbox is locked for changes.", step.Error, StringComparison.Ordinal);
-        Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(notSet + "The mailbox is locked for changes.", step.Error);
+        Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {stage}.", result.Message, StringComparison.Ordinal);
     }
 
+    // A write PowerShell flagged as failed, with no error record: the flag carries no answer from Exchange Online and no
+    // failed transport either, so nothing says what became of the write. It is a failed step and an outcome that is not
+    // known - never a step counted as done, and never a refusal - and the apply stops there.
+
     [Fact]
-    public async Task AMailTipWriteExchangeOnlineFlagsWithoutAnError_OnASyncedRoom_IsAFailedStep()
+    public async Task ATagAndMailTipWriteExchangeOnlineFlagsWithoutAnError_IsAFailedStep_WhoseOutcomeIsNotKnown()
     {
         _h.Flagged["Set-Mailbox"] = true;
 
-        var result = await Apply(new Service(_h), Synced(), RoomType.Video);
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
 
         Assert.False(result.Success);
-        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.True(result.Undetermined);
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
         Assert.False(step.Success);
-        Assert.Equal(ExchangeServiceBase.ErrorNotSurfaced, step.Error);
+        Assert.Equal("Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: " + ExchangeServiceBase.ErrorNotSurfaced, step.Error);
+        Assert.Contains(" Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: the calendar permissions, the time zone, the working hours.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal("Set-Mailbox", _h.Writes[^1]);
     }
 
     [Fact]
-    public async Task ARemovalOfAnExistingPermissionExchangeOnlineFlagsWithoutAnError_IsAFailedStep()
+    public async Task ARemovalOfAnExistingPermissionExchangeOnlineFlagsWithoutAnError_IsAFailedStep_WhoseOutcomeIsNotKnown()
     {
         _h.Flagged["Remove-MailboxFolderPermission"] = true;
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
 
         Assert.False(result.Success);
+        Assert.True(result.Undetermined);
         var step = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
         Assert.False(step.Success);
         Assert.Equal($"previous.editor@contoso.test: {ExchangeServiceBase.ErrorNotSurfaced}", step.Error);
+        Assert.Contains(" Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test.", result.Message, StringComparison.Ordinal);
+        Assert.Equal("Remove-MailboxFolderPermission", _h.Writes[^1]);
     }
 
     // ---- an apply that stops after Exchange Online took earlier writes is partial, and says what was and was not written ----
@@ -333,7 +363,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsAtTheTimeZone_OnARoomThatIsNotSynced_IsPartial_NamingWhatWasWrittenAndWhatWasNot()
     {
-        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
 
@@ -354,7 +384,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsAtTheWorkingHours_OnASyncedRoom_IsPartial_AndTheOnPremisesSideIsNotStarted()
     {
-        _h.Failures["Set-MailboxCalendarConfiguration"] = "The calendar settings are locked.";
+        _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
 
         var result = await Apply(new Service(_h), Synced());
 
@@ -373,7 +403,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsAtTheBookingPolicy_AfterRemovingExistingPermissions_IsPartial_AndSaysTheyWereRemoved()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
 
@@ -383,14 +413,80 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the booking policy: The calendar settings could not be saved. "
             + "Written before that: the removal of the existing calendar permissions. "
-            + "Not written: the booking policy, the room type tag and the clearing of the mail tip, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+    }
+
+    // ---- a removal, and the calendar permissions, that went part-way are counted in what was written and what was not ----
+
+    [Fact]
+    public async Task ARemovalThatTookSomeExistingPermissionsAndNotOthers_IsListedAsSuch_OnBothSidesOfTheLedger()
+    {
+        // Two existing permissions to remove: Exchange Online takes one removal and refuses the other. The apply goes on,
+        // and stops at the time zone, so the result lists what was written and what was not.
+        _h.FolderPermissionUsers.Add("second.editor@contoso.test");
+        _h.FolderPermissionRefusals["Remove-MailboxFolderPermission|second.editor@contoso.test"] = "The permission could not be removed.";
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(2, _h.CallsTo("Remove-MailboxFolderPermission").Count);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
+            + "Written before that: the removal of 1 existing calendar permission(s), the booking policy, the room type tag, the calendar permissions. "
+            + "Not written: the removal of the other existing calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(removal.Success);
+        Assert.Equal("second.editor@contoso.test: The permission could not be removed.", removal.Error);
+    }
+
+    [Fact]
+    public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_AreCounted_OnBothSidesOfTheLedger()
+    {
+        // Every permission exists already, so each is decided by its Set: Exchange Online refuses one of the six. The apply
+        // goes on, and stops at the working hours.
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
+        _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: The calendar settings are locked. "
+            + "Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone. "
+            + "Not written: the other 1 calendar permission(s), the working hours. Re-run after fixing the cause.",
+            result.Message);
+        var refused = Assert.Single(PermissionSteps(result), s => !s.Success);
+        Assert.Equal("Permission: Default -> LimitedDetails", refused.Stage);
+        Assert.Equal("The permission could not be set.", refused.Error);
+    }
+
+    [Fact]
+    public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_MakeTheApplyPartial_AndTheCountIsInWhatWasWritten()
+    {
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partially configured as Standard. 1 step(s) failed: Permission: Default -> LimitedDetails. "
+            + "Written in Exchange Online: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone, the working hours.",
             result.Message);
     }
 
     [Fact]
     public async Task AnApplyThatStopsBeforeExchangeOnlineTookAnything_IsAFailure_NotPartial()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -398,6 +494,280 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Partial);
         Assert.Equal("The calendar settings could not be saved.", result.Message);
         Assert.DoesNotContain(result.Steps, s => !s.Success);
+    }
+
+    // ---- an Exchange Online write that was sent and not answered is told as outcome unknown, never as not written ----
+
+    /// <summary>What a request that failed once the command was sent says.</summary>
+    private const string SessionBroke = "The session was closed before the command completed.";
+
+    /// <summary>
+    /// A failure that carries no answer from Exchange Online: the request itself failed in transit, once the command was
+    /// sent. It is told from a refusal by what it is, not by its words.
+    /// </summary>
+    private static Exception AnswerLost() => new HttpRequestException(SessionBroke);
+
+    private const string CheckTheRoom = " Check the room in Exchange Online before re-running.";
+
+    private const string TheRest = "the calendar permissions, the time zone, the working hours";
+
+    [Theory]
+    [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, false,
+        "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + SessionBroke
+        + " Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test."
+        + " Not written: the booking policy, the room type tag, " + TheRest + ".")]
+    [InlineData("Set-CalendarProcessing", RoomType.Standard, false,
+        "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+        + " Outcome not known: the booking policy. Not written: the room type tag, " + TheRest + ".")]
+    [InlineData("Set-Mailbox", RoomType.Video, true,
+        "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + SessionBroke
+        + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: " + TheRest + ".")]
+    [InlineData("Set-MailboxFolderPermission", RoomType.Standard, true,
+        "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
+        + " Written before that: the booking policy, the room type tag."
+        + " Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.")]
+    [InlineData("Set-MailboxRegionalConfiguration", RoomType.Video, true,
+        "Partial: the Exchange Online changes stopped at the time zone: " + SessionBroke
+        + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions."
+        + " Outcome not known: the time zone. Not written: the working hours.")]
+    [InlineData("Set-MailboxCalendarConfiguration", RoomType.Video, true,
+        "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+        + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions, the time zone."
+        + " Outcome not known: the working hours.")]
+    public async Task AnExchangeOnlineWriteSentAndNotAnswered_IsListedAsOutcomeNotKnown_TheApplyUndetermined_AndNothingIsSentAfterIt(
+        string unanswered, RoomType type, bool somethingWritten, string said)
+    {
+        _h.Failures[unanswered] = AnswerLost();
+        // The permission exists already, so its Add is refused and its Set is the write that decides it.
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+
+        var result = await Apply(new Service(_h), CloudOnly(), type);
+
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        Assert.Equal(somethingWritten, result.Partial);
+        Assert.Equal(said + CheckTheRoom, result.Message);
+        Assert.Equal(unanswered, _h.Writes[^1]);
+        Assert.Single(_h.CallsTo(unanswered));
+        var stopped = Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal));
+        Assert.False(stopped.Success);
+        Assert.Equal(SessionBroke, stopped.Error);
+    }
+
+    [Theory]
+    [InlineData(null, "the room type tag")]
+    [InlineData("This is a video conference room.", "the room type tag, the clearing of the mail tip")]
+    public async Task WhatIsListedAsNotWritten_NamesTheClearingOfAMailTip_OnlyForARoomThatHoldsOneToClear(string? held, string planned)
+    {
+        // The apply stops at its first write, so everything after it is listed as not written: the plan itself. A room
+        // read as holding no mail tip has no clearing to send, and none is listed for it.
+        RoomMailbox["MailTip"] = held;
+        _h.Failures["Set-CalendarProcessing"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.Equal(
+            "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+            + $" Outcome not known: the booking policy. Not written: {planned}, {TheRest}.{CheckTheRoom}",
+            result.Message);
+    }
+
+    [Fact]
+    public async Task WhenTheOnlyWritesSendThrew_TheApplyIsUndetermined_NotFailed()
+    {
+        _h.Failures["Set-CalendarProcessing"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.Contains("Outcome not known: the booking policy.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not written: the booking policy", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["Set-CalendarProcessing"], _h.Writes);
+    }
+
+    [Theory]
+    [InlineData("timed out")]
+    [InlineData("pipeline stopped")]
+    [InlineData("cancelled")]
+    public async Task AWriteThatTimedOut_OrWhosePipelineWasStopped_IsNotAnswered(string how)
+    {
+        // The command is under way when its call is recorded: a failure raised there carries no answer from Exchange Online.
+        Exception failure = how switch
+        {
+            "timed out" => new TimeoutException("The operation has timed out."),
+            "pipeline stopped" => new PipelineStoppedException(),
+            _ => new OperationCanceledException("The operation was canceled."),
+        };
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxRegionalConfiguration")
+                throw failure;
+        };
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the time zone. Not written: the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
+    }
+
+    [Fact]
+    public async Task AFailureThatShowsNeitherAnAnswerNorAFailedTransport_IsNotARefusal_TheOutcomeIsNotKnown()
+    {
+        // Bare text, thrown: nothing in it says Exchange Online answered, and nothing that the request failed.
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "Something went wrong.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the time zone. Not written: the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
+    }
+
+    [Theory]
+    [InlineData("The regional settings could not be saved.", true)]
+    [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.", false)]
+    public async Task AWriteExchangeOnlineRefused_OrThatProvablyNeverRan_IsNotWritten_AndTheApplyIsNotUndetermined(string answer, bool answeredByExchange)
+    {
+        // Exchange Online's own refusal carries its answer; the pre-flight error is the module's, raised before any cmdlet
+        // ran, and carries none - it is known not to have written all the same.
+        _h.Failures["Set-MailboxRegionalConfiguration"] = answeredByExchange ? ExchangeWriteHarness.Refused(answer) : answer;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Contains(" Not written: the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Outcome not known", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Re-run after fixing the cause.", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUnansweredExchangeOnlineWrite_OnASyncedRoom_LeavesTheOnPremisesSideNotStarted_AndItsRowSaysNothingWasSent()
+    {
+        _h.Failures["Set-MailboxCalendarConfiguration"] = AnswerLost();
+        var room = Synced();
+
+        var result = await Apply(new Service(_h), room);
+
+        Assert.True(result.Undetermined);
+        Assert.True(result.Partial);
+        Assert.Empty(_h.CallsTo("Set-ADUser"));
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+            + " Written before that: the booking policy, the calendar permissions, the time zone. Outcome not known: the working hours."
+            + " The room type was not written on-premises, because the Exchange Online changes did not complete." + CheckTheRoom,
+            result.Message);
+        var row = OnPremRow(result, room);
+        Assert.Equal("Failed", Field(row, "result"));
+        Assert.Equal("NotAttempted", Field(row, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(row, "mutationAttempted"));
+    }
+
+    // ---- a calendar permission is decided from what Exchange Online granted: the Add's answer is read, then the Set's ----
+
+    /// <summary>Exchange Online's refusal of an Add for a user who already holds an entry on the folder.</summary>
+    private const string ExistingEntry = "An existing permission entry was found for user.";
+
+    private static List<RoomOperationStep> PermissionSteps(RoomOperationResult result) =>
+        result.Steps.Where(s => s.Stage.StartsWith("Permission: ", StringComparison.Ordinal)).ToList();
+
+    [Fact]
+    public async Task APermissionTheAddGranted_IsWritten_ThoughTheSetThatFollowedItWasRefused()
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        var permissions = PermissionSteps(result);
+        Assert.Equal(6, permissions.Count);
+        Assert.All(permissions, step =>
+        {
+            Assert.True(step.Success);
+            Assert.Equal("Granted by Add-MailboxFolderPermission. The Set-MailboxFolderPermission that followed was refused: Exchange Online refused the change.", step.Error);
+        });
+        Assert.Equal(6, _h.CallsTo("Add-MailboxFolderPermission").Count);
+        Assert.Equal(6, _h.CallsTo("Set-MailboxFolderPermission").Count);
+    }
+
+    [Fact]
+    public async Task APermissionThatExists_IsDecidedByItsSet_AndItsAddIsStillSentFirst()
+    {
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        var sent = _h.Commands.Where(c => c is "Add-MailboxFolderPermission" or "Set-MailboxFolderPermission").ToList();
+        Assert.Equal(12, sent.Count);
+        Assert.All(sent.Chunk(2), pair => Assert.Equal(["Add-MailboxFolderPermission", "Set-MailboxFolderPermission"], pair));
+        Assert.All(PermissionSteps(result), step =>
+        {
+            Assert.True(step.Success);
+            Assert.Null(step.Error);
+        });
+    }
+
+    [Fact]
+    public async Task APermissionThatExists_WhoseSetIsRefused_IsNotWritten()
+    {
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.All(PermissionSteps(result), step =>
+        {
+            Assert.False(step.Success);
+            Assert.Equal("Exchange Online refused the change.", step.Error);
+        });
+        Assert.EndsWith(" Written in Exchange Online: the booking policy, the room type tag, the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task APermissionTheAddGranted_WhoseSetWasNotAnswered_IsWritten_AndTheApplyStopsThere_WithNoOutcomeUnknown()
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
+            + " Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions."
+            + " Not written: the other 5 calendar permission(s), the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        var step = Assert.Single(PermissionSteps(result));
+        Assert.True(step.Success);
+        Assert.Equal("Granted by Add-MailboxFolderPermission. The Set-MailboxFolderPermission that followed was not answered: " + SessionBroke, step.Error);
+    }
+
+    [Fact]
+    public async Task AnAddSentAndNotAnswered_LeavesThePermissionNotKnown_AndNoSetFollowsIt()
+    {
+        _h.Failures["Add-MailboxFolderPermission"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Set-MailboxFolderPermission"));
+        var step = Assert.Single(PermissionSteps(result));
+        Assert.False(step.Success);
+        Assert.Equal("Whether the permission was set is not known: " + SessionBroke, step.Error);
     }
 
     // ---- one rule for the status: partial when something was written and something was not, on either side ----
@@ -412,16 +782,21 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
-        Assert.Equal($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}. {WrittenBarTheMailTip}", result.Message);
+        Assert.Equal(
+            $"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the calendar permissions, the time zone, the working hours.",
+            result.Message);
     }
 
     [Theory]
     [InlineData("Set-MailboxFolderPermission", RoomType.Standard, "the booking policy, the time zone, the working hours")]
     [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, "the booking policy, the calendar permissions, the time zone, the working hours")]
-    public async Task WhenAnExchangeOnlineStepOtherThanTheMailTipFails_TheTagIsNotWrittenOnPremises_AndTheApplyIsPartial(
+    public async Task WhenAnExchangeOnlineStepFails_TheTagIsNotWrittenOnPremises_AndTheApplyIsPartial(
         string failing, RoomType type, string written)
     {
-        _h.Failures[failing] = "Exchange Online refused the change.";
+        _h.Failures[failing] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
+        // Each permission exists already, so its Add is refused and its Set is the write that decides it.
+        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
         var room = Synced();
 
         var result = await Apply(new Service(_h), room, type);
@@ -433,10 +808,10 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(RoomObject.ContainsKey(Tag));
         Assert.StartsWith($"Partially configured as {type}. ", result.Message, StringComparison.Ordinal);
         Assert.EndsWith(
-            $" Written in Exchange Online: {written}. The room type was not written on-premises, because an Exchange Online step other than the mail tip failed: "
+            $" Written in Exchange Online: {written}. The room type was not written on-premises, because an Exchange Online step failed: "
             + "the tag is written only once the configuration it names is in place. Re-run after fixing the cause.",
             result.Message, StringComparison.Ordinal);
-        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, "an Exchange Online step other than the mail tip failed", null), result.OnPremRoomType);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, "an Exchange Online step failed", null), result.OnPremRoomType);
         Assert.DoesNotContain(result.Steps, s => s.Stage == ConferenceRoomService.RoomTypeOnPremStage);
 
         var row = OnPremRow(result, room);
@@ -450,67 +825,310 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     private Hashtable RoomMailbox => (Hashtable)_h.Mailboxes[Checked.ToString("D")]!;
 
     [Fact]
-    public async Task ATypeWithNoMailTip_OnARoomThatIsNotSynced_ClearsTheMailTip_InTheWriteThatSetsTheTag()
+    public async Task ATypeWithNoMailTip_OnARoomThatIsNotSynced_SendsTheTagAlone_ThenClearsTheMailTipInACommandOfItsOwn()
     {
         RoomMailbox["MailTip"] = "This is a video conference room.";
 
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal("Configured as Standard.", result.Message);
+        var writes = _h.CallsTo("Set-Mailbox");
+        Assert.Equal(2, writes.Count);
+        // The tag, alone.
+        Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(writes[0], "CustomAttribute9"));
+        Assert.False(writes[0].ContainsKey("MailTip"), "the tag's write carried a mail tip");
+        // Then the clearing, alone, on the same mailbox.
+        Assert.False(writes[1].ContainsKey("CustomAttribute9"), "the clearing carried the tag");
+        Assert.True(writes[1].ContainsKey("MailTip"), "the mail tip was not sent");
+        Assert.Null(ExchangeWriteHarness.Bound(writes[1], "MailTip"));
+        Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Bound(writes[1], "Identity"));
+        Assert.Null(RoomMailbox["MailTip"]);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Success);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared.", result.Message);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, VideoTip, null, OnPremises: false), result.MailTip);
+    }
+
+    // ---- the mail tip a room already holds: cleared only when a room type sets it, and what became of it is said ----
+
+    private const string VideoTip = "This is a video conference room.";
+    private const string HandWritten = "Closed for renovation until March";
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_LeavesAMailTipNoRoomTypeSets_InPlace_AndTheResultQuotesIt()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{HandWritten}' was left in place: it is not one a room type sets.", result.Message);
         var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
         Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(write, "CustomAttribute9"));
-        Assert.True(write.ContainsKey("MailTip"), "the mail tip was not sent");
-        Assert.Null(ExchangeWriteHarness.Bound(write, "MailTip"));
+        Assert.False(write.ContainsKey("MailTip"), "a mail tip no room type sets was written over");
+        Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
+        Assert.DoesNotContain(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Leave, HandWritten, null, OnPremises: false), result.MailTip);
+    }
+
+    [Theory]
+    [InlineData(RoomType.Video, "none")]
+    [InlineData(RoomType.Restricted, "none")]
+    [InlineData(RoomType.Restricted, "ADGT")]
+    [InlineData(RoomType.Executive, "none")]
+    public async Task TheMailTipEachRoomTypeSets_AtEachSite_IsTakenForARoomTypes_AndClearedByATypeWithNone(RoomType setBy, string site)
+    {
+        // The tip as the type itself writes it, whatever its text is built from.
+        var service = new Service(_h);
+        var set = await Apply(service, CloudOnly(), setBy, site);
+        Assert.True(set.Success, set.Message);
+        var held = ConferenceRoomService.MailTipText(Text(RoomMailbox["MailTip"]));
+        Assert.NotNull(held);
+
+        var result = await Apply(service, CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}', one a room type sets, was cleared.", result.Message);
+        Assert.Null(RoomMailbox["MailTip"]);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, held, null, OnPremises: false), result.MailTip);
     }
 
     [Fact]
-    public async Task ATypeWithNoMailTip_OnASyncedRoomThatHoldsOne_SendsTheClearToExchangeOnlineByItself_AndWritesNoMailTipOnPremises()
+    public async Task AMailTipARoomTypeSets_KeptByExchangeInItsHtmlWrapper_IsTakenForARoomTypes_AndCleared()
     {
+        RoomMailbox["MailTip"] = $"<html>\n<body>\n{VideoTip}\n</body>\n</html>";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared.", result.Message);
+        Assert.Null(RoomMailbox["MailTip"]);
+    }
+
+    [Fact]
+    public async Task AMailTipARoomTypeSetUnderASettingSinceChanged_IsNotTakenForARoomTypes_AndIsLeft()
+    {
+        var service = new Service(_h);
+        Assert.True((await Apply(service, CloudOnly(), RoomType.Executive)).Success);
+        var held = Text(RoomMailbox["MailTip"]);
+        Assert.NotNull(held);
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        settings["ExecMailTip"] = "Executives only.";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+
+        var result = await Apply(service, CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}' was left in place: it is not one a room type sets.", result.Message);
+        Assert.Equal(held, Text(RoomMailbox["MailTip"]));
+    }
+
+    [Fact]
+    public async Task ATypeWhoseMailTipIsStoredBlank_IsATypeWithNoMailTip_AndWritesNoEmptyTipOverTheRooms()
+    {
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        settings["ExecMailTip"] = "";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Equal("", _h.ModuleConfig.GetValue("ConferenceRooms", "ExecMailTip"));
+        RoomMailbox["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Executive);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Executive. The room's mail tip '{HandWritten}' was left in place: it is not one a room type sets.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.False(write.ContainsKey("MailTip"), "an empty mail tip was written over the room's own");
+        Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+    }
+
+    [Fact]
+    public async Task ATypeWithAMailTip_SetOverADifferentOne_NamesTheReplacement()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Video. The room's mail tip '{HandWritten}' was replaced with '{VideoTip}'.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal(VideoTip, Text(ExchangeWriteHarness.Bound(write, "MailTip")));
+        Assert.Equal(VideoTip, Text(RoomMailbox["MailTip"]));
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Replace, HandWritten, VideoTip, OnPremises: false), result.MailTip);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(VideoTip)]
+    public async Task ATypeWithAMailTip_OnARoomThatHoldsNone_OrThatTip_SaysNothingOfAReplacement(string? held)
+    {
+        RoomMailbox["MailTip"] = held;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Video.", result.Message);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Set, held, VideoTip, OnPremises: false), result.MailTip);
+    }
+
+    [Fact]
+    public async Task AReplacementExchangeOnlineRefuses_IsNotSaidToHaveBeenMade()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+        _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.False(result.Success);
+        Assert.Equal(
+            $"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the calendar permissions, the time zone, the working hours.",
+            result.Message);
+        Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
+    }
+
+    [Fact]
+    public async Task AnApplyThatStopsAfterTheMailTipWasReplaced_StillNamesTheReplacement()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.EndsWith(
+            $" Not written: the time zone, the working hours. The room's mail tip '{HandWritten}' was replaced with '{VideoTip}'. Re-run after fixing the cause.",
+            result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnARoomWhoseMailTipWasNotReported_ClearsNothing_AndIsNotASuccess()
+    {
+        RoomMailbox.Remove("MailTip");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        // Whose the tip is cannot be told, so none is cleared; and the room may still hold one, so the apply is partial.
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            $"Partially configured as Standard. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours.",
+            result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.False(write.ContainsKey("MailTip"), "a mail tip that was not reported was cleared");
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(step.Success);
+        Assert.Equal("Exchange Online did not report whether the room holds a mail tip, so none was cleared: only a mail tip a room type sets is cleared.", step.Error);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, OnPremises: false), result.MailTip);
+    }
+
+    // ---- what the Type CSV preview says will happen to a room's mail tip: what the apply then does ----
+
+    [Theory]
+    [InlineData(RoomType.Video, null, true, false, "Set: This is a video conference room.")]
+    [InlineData(RoomType.Video, VideoTip, true, false, "Set (the room already holds it): This is a video conference room.")]
+    [InlineData(RoomType.Video, HandWritten, true, false, "Replaced: 'Closed for renovation until March' with 'This is a video conference room.'")]
+    [InlineData(RoomType.Standard, VideoTip, true, false, "Cleared: 'This is a video conference room.'")]
+    [InlineData(RoomType.Standard, HandWritten, true, false, "Left in place: 'Closed for renovation until March' (not one a room type sets)")]
+    [InlineData(RoomType.Standard, null, true, false, "None: the type has no mail tip and the room holds none")]
+    [InlineData(RoomType.Standard, null, false, false, "Not cleared: the room's mail tip was not reported")]
+    [InlineData(RoomType.Standard, VideoTip, true, true,
+        "Cleared: 'This is a video conference room.' - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises")]
+    public void ThePreviewSaysForARow_WhatWillHappenToTheRoomsMailTip(RoomType type, string? held, bool reported, bool synced, string said)
+    {
+        var room = new RoomInfo { Email = "room1@contoso.test", MailTip = held, MailTipReported = reported, Synced = synced };
+
+        var row = new Service(_h).BuildTypePreview("room1@contoso.test", "Room 1", type, "GMT Standard Time", "none", "", false, room);
+
+        Assert.Equal(said, row.MailTipAction);
+    }
+
+    [Fact]
+    public void ThePreviewOfARowWhoseRoomWasNotRead_ShowsTheTypesOwnMailTip()
+    {
+        var row = new Service(_h).BuildTypePreview("ghost@contoso.test", "", RoomType.Video, "GMT Standard Time", "none", "", false);
+
+        Assert.Equal(VideoTip, row.MailTipAction);
+        Assert.Equal(VideoTip, row.MailTip);
+    }
+
+    [Theory]
+    [InlineData(HandWritten, true, HandWritten)]
+    [InlineData("<html>\n<body>\nClosed for renovation until March\n</body>\n</html>", true, HandWritten)]
+    [InlineData(null, true, null)]
+    [InlineData(null, false, null)]
+    public async Task TheRoomReadThePreviewIsBuiltFrom_CarriesTheRoomsMailTip_AndWhetherItWasReported(string? held, bool reported, string? read)
+    {
+        if (reported)
+            RoomMailbox["MailTip"] = held;
+        else
+            RoomMailbox.Remove("MailTip");
+
+        var room = await new Service(_h).GetRoomInfoAsync("room1@contoso.test");
+
+        Assert.NotNull(room);
+        Assert.Equal(read, room.MailTip);
+        Assert.Equal(reported, room.MailTipReported);
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnARoomThatHoldsNone_SendsTheTagAlone_AndNoClearing()
+    {
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(write, "CustomAttribute9"));
+        Assert.False(write.ContainsKey("MailTip"), "a mail tip was sent for a room that holds none");
+        Assert.DoesNotContain(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+    }
+
+    [Fact]
+    public async Task AClearingExchangeOnlineRefuses_FailsTheClearingAlone_AndTheTagStaysWritten()
+    {
+        RoomMailbox["MailTip"] = "This is a video conference room.";
+        // Exchange Online takes the tag's write and refuses the clearing that follows it.
+        _h.AtCall = command =>
+        {
+            if (command == "Set-Mailbox" && _h.CallsTo("Set-Mailbox").Count == 2)
+                throw ExchangeWriteHarness.Thrown(ExchangeWriteHarness.Refused("The mail tip could not be cleared."));
+        };
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            $"Partially configured as Standard. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours.",
+            result.Message);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+        var clearing = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(clearing.Success);
+        Assert.StartsWith("The room's mail tip was not cleared: ", clearing.Error, StringComparison.Ordinal);
+        Assert.Contains("The mail tip could not be cleared.", clearing.Error, StringComparison.Ordinal);
+        Assert.Equal("This is a video conference room.", RoomMailbox["MailTip"]);
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnASyncedRoomThatHoldsOneInExchangeOnly_SendsNothingToExchangeOnline_AndTheOnPremisesWriteIsTheTagAlone()
+    {
+        // What Exchange Online shows of a synced room's mail tip is the directory's copy: the tip is read, and cleared,
+        // on-premises (ConferenceRoomMailTipOnPremTests). Here on-premises Exchange holds none, so nothing is cleared.
         RoomMailbox["MailTip"] = "This is a video conference room.";
 
         var result = await Apply(new Service(_h), Synced());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Configured as Standard. {SyncNote}", result.Message);
-        var clear = Assert.Single(_h.CallsTo("Set-Mailbox"));
-        Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Bound(clear, "Identity"));
-        Assert.True(clear.ContainsKey("MailTip"), "the mail tip was not sent");
-        Assert.Null(ExchangeWriteHarness.Bound(clear, "MailTip"));
-        Assert.False(clear.ContainsKey("CustomAttribute9"));
-        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Success);
-        // The on-premises write is the tag alone.
+        Assert.Empty(_h.CallsTo("Set-Mailbox"));
+        Assert.Empty(_h.CallsTo("Set-RemoteMailbox"));
         Assert.Equal([Tag], Replace(Assert.Single(_h.CallsTo("Set-ADUser"))).Keys.Cast<object>().Select(k => k.ToString()));
-    }
-
-    [Fact]
-    public async Task AClearExchangeOnlineRefuses_OnASyncedRoom_IsAFailedStepThatSaysSo_AndTheTagIsStillWritten()
-    {
-        RoomMailbox["MailTip"] = "This is a video conference room.";
-        _h.Failures["Set-Mailbox"] = OnPremMastered;
-
-        var result = await Apply(new Service(_h), Synced());
-
-        Assert.False(result.Success);
-        Assert.True(result.Partial);
-        Assert.Equal($"Partially configured as Standard. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {WrittenBarTheMailTip} {SyncNote}", result.Message);
-        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
-        Assert.False(step.Success);
-        Assert.Equal("Exchange Online refused to clear the mail tip because the room is synchronized from on-premises, so any previous mail tip was not cleared: " + OnPremMastered, step.Error);
-        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
-    }
-
-    [Fact]
-    public async Task ATypeWithNoMailTip_OnASyncedRoomWhoseMailTipWasNotReported_SendsTheClear()
-    {
-        RoomMailbox.Remove("MailTip");
-
-        var result = await Apply(new Service(_h), Synced());
-
-        Assert.True(result.Success, result.Message);
-        var clear = Assert.Single(_h.CallsTo("Set-Mailbox"));
-        Assert.True(clear.ContainsKey("MailTip"), "the mail tip was not sent");
-        Assert.Null(ExchangeWriteHarness.Bound(clear, "MailTip"));
     }
 
     // ---- the read before the write, the write and the read-back are asked of one domain controller ----
@@ -569,6 +1187,185 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Contains($"reading {Tag} back from {RoomController} failed: ", result.Message, StringComparison.Ordinal);
         Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(AllCalls, c => RoomDomain.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
+    // ---- the locator's answer is read whichever shape its HostName has ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheLocatorsHostName_IsReadWhetherItAnswersACollectionOrAString(bool asString)
+    {
+        // The real discovery answers HostName as a collection holding the name; a plain string is read as well.
+        _h.DomainControllers[RoomDomain] = "dc7.contoso.test";
+        _h.DomainControllerHostNameAsString = asString;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("dc7.contoso.test", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Server"));
+        using var rs = _h.OpenDirectoryRunspace();
+        using var ps = PowerShell.Create();
+        ps.Runspace = rs;
+        var hostName = ps.AddCommand("Get-ADDomainController").AddParameter("Discover").AddParameter("DomainName", RoomDomain).Invoke().Single().Properties["HostName"].Value;
+        Assert.Equal(asString, (hostName is PSObject wrapped ? wrapped.BaseObject : hostName) is string);
+    }
+
+    // ---- a located controller that cannot be used is replaced once, before any write, by a freshly discovered one ----
+
+    private const string Unreachable = "Unable to contact the server.";
+    private const string Rediscovered = "dc2.contoso.test";
+
+    [Theory]
+    [InlineData("unreachable")]
+    [InlineData("read-only")]
+    [InlineData("RootDSE unreadable")]
+    public async Task ALocatedControllerThatCannotBeUsed_IsReplacedOnceByAFreshlyDiscoveredDifferentOne_AndEverythingGoesThroughThatOne(string why)
+    {
+        switch (why)
+        {
+            case "unreachable": _h.DirectoryServerFailures[RoomController] = Unreachable; break;
+            case "read-only": _h.ReadOnlyDomainControllers.Add(RoomController); break;
+            default:
+                _h.AtCall = command =>
+                {
+                    // The first controller's RootDSE cannot be read; the one discovered afresh answers.
+                    if (command == "Get-ADRootDSE" && Locates.Count == 1)
+                        throw new InvalidOperationException("The RootDSE could not be read.");
+                };
+                break;
+        }
+        _h.RediscoveredDomainControllers[RoomDomain] = Rediscovered;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {Rediscovered}, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        Assert.Equal(2, Locates.Count);
+        Assert.False(Locates[0].ContainsKey("ForceDiscover"));
+        Assert.True(Locates[1].ContainsKey("ForceDiscover") && Locates[1].ContainsKey("Writable"));
+        Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(Locates[1], "DomainName"));
+        var calls = AllCalls;
+        Assert.True(calls.IndexOf(Locates[1]) < IndexOf("Set-CalendarProcessing"), "the controller is replaced before the first write");
+        var after = calls.Skip(calls.IndexOf(Locates[1]) + 1).Where(c => (string)c["__Command"]! is "Get-ADUser" or "Set-ADUser" or "Get-ADRootDSE").ToList();
+        Assert.All(after, c => Assert.Equal(Rediscovered, ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.Equal(Rediscovered, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Server"));
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+    }
+
+    [Theory]
+    [InlineData("the same one", " A fresh discovery named no other domain controller of contoso.test. Nothing was written.")]
+    [InlineData("none", " A fresh discovery named no other domain controller of contoso.test: the locator named no domain controller. Nothing was written.")]
+    [InlineData("another that fails too", " dc2.contoso.test, freshly discovered in its place, was tried once and could not be read there: Unable to contact the server. Nothing was written.")]
+    public async Task WhenTheFreshDiscoveryGivesNoControllerThatCanBeUsed_TheRoomIsRefused_BeforeAnyWrite_NamingEach(string rediscovery, string ending)
+    {
+        _h.DirectoryServerFailures[RoomController] = Unreachable;
+        if (rediscovery == "none")
+            _h.RediscoveredDomainControllers[RoomDomain] = null;
+        if (rediscovery == "another that fails too")
+        {
+            _h.RediscoveredDomainControllers[RoomDomain] = Rediscovered;
+            _h.DirectoryServerFailures[Rediscovered] = Unreachable;
+        }
+
+        var result = await Apply(new Service(_h), Synced());
+
+        AssertRefusedBeforeAnyWrite(result);
+        Assert.Equal(
+            $"The room type could not be written for '{Typed}': its AD object {CheckedObject} is written through {RoomController}, a domain controller of {RoomDomain}, "
+            + $"the domain its distinguished name names, and could not be read there: {Unreachable}{ending}",
+            result.Message);
+        Assert.Equal(2, Locates.Count);
+        Assert.True(Locates[1].ContainsKey("ForceDiscover"));
+    }
+
+    [Fact]
+    public async Task AReadOnlyControllerWithNoOtherToReplaceIt_RefusesTheRoom_SayingItTakesNoWrite()
+    {
+        _h.ReadOnlyDomainControllers.Add(RoomController);
+
+        var result = await Apply(new Service(_h), Synced());
+
+        AssertRefusedBeforeAnyWrite(result);
+        Assert.Equal(
+            $"The room type could not be written for '{Typed}': its AD object {CheckedObject} is written through {RoomController}, a domain controller of {RoomDomain}, "
+            + "the domain its distinguished name names, and reports itself a read-only domain controller, which takes no write. "
+            + $"A fresh discovery named no other domain controller of {RoomDomain}. Nothing was written.",
+            result.Message);
+        var rootDse = Assert.Single(_h.CallsTo("Get-ADRootDSE"));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Bound(rootDse, "Server"));
+    }
+
+    [Fact]
+    public async Task AControllerThatStopsAnsweringOnceTheWriteWasSent_IsNeverReplaced()
+    {
+        _h.AttributeReadBackFailure = "The server is not operational.";
+        _h.RediscoveredDomainControllers[RoomDomain] = Rediscovered;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Undetermined);
+        Assert.Single(Locates);
+        Assert.DoesNotContain(AllCalls, c => Rediscovered.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
+    // ---- a room account in another domain of the forest is found through the forest's catalog, and written in its own domain ----
+
+    private const string OtherDomain = "fabrikam.test";
+    private static readonly string OtherDomainController = ExchangeWriteHarness.DomainController(OtherDomain);
+
+    private void TheRoomAccountLivesInTheForestsOtherDomain() =>
+        RoomObject["DistinguishedName"] = "CN=Room 1,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn;
+
+    [Fact]
+    public async Task ARoomAccountInAnotherDomainOfTheForest_IsFoundThroughTheForestsCatalog_AndWrittenThroughAControllerOfItsOwnDomain()
+    {
+        TheRoomAccountLivesInTheForestsOtherDomain();
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {OtherDomainController}, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        var reads = _h.CallsTo("Get-ADUser");
+        Assert.All(reads, c => Assert.Equal(CheckedObject, ExchangeWriteHarness.Bound(c, "Identity")));
+        // The default domain is asked first and does not hold it; the forest's own catalog finds it; from then on one
+        // controller of the domain its distinguished name names is asked, and written.
+        Assert.Null(ExchangeWriteHarness.Bound(reads[0], "Server"));
+        Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(reads[1], "Server"));
+        Assert.All(reads.Skip(2), c => Assert.Equal(OtherDomainController, ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.Equal(OtherDomain, ExchangeWriteHarness.Bound(Assert.Single(Locates), "DomainName"));
+        Assert.Equal(OtherDomainController, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Server"));
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+        Assert.True(IndexOf("Get-ADForest") < IndexOf("Set-CalendarProcessing"), "the object is found before the first write");
+    }
+
+    [Theory]
+    [InlineData("no domain of the forest holds it")]
+    [InlineData("the forest reports no catalog")]
+    public async Task ARoomAccountTheForestCannotBeAskedFor_OrDoesNotHold_IsRefused_BeforeAnyWrite_InBothReadsWords(string why)
+    {
+        if (why == "the forest reports no catalog")
+        {
+            TheRoomAccountLivesInTheForestsOtherDomain();
+            _h.GlobalCatalogs.Clear();
+        }
+        else
+        {
+            _h.DirectoryObjects.Remove(CheckedObject);
+        }
+
+        var result = await Apply(new Service(_h), Synced());
+
+        AssertRefusedBeforeAnyWrite(result);
+        var notHere = $"Cannot find an object with identity: '{CheckedObject}'.";
+        Assert.Equal(
+            $"The room type could not be validated before writing on the AD object {CheckedObject}: reading the AD object failed: {notHere} "
+            + (why == "the forest reports no catalog"
+                ? "It could not be looked for in the forest's other domains: the forest's global catalog could not be resolved (the forest reported no global catalog)."
+                : $"Looked for in the forest's other domains through the global catalog {ExchangeWriteHarness.GlobalCatalogEndpoint}, it could not be read there either: {notHere}")
+            + " Nothing was written.",
+            result.Message);
+        Assert.Empty(Locates);
     }
 
     // ---- rule 3: what is knowable beforehand refuses before the first write ----
@@ -653,7 +1450,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task WhenTheExchangeOnlineChangesDoNotComplete_TheOnPremisesSideIsNotStarted_AndTheMessageSaysSo()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
 
         var result = await Apply(new Service(_h), Synced());
 
@@ -665,44 +1462,15 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Null(result.WrittenDirectoryObject);
     }
 
-    [Fact]
-    public async Task AFailedExchangeOnlineStep_IsNotHiddenByAWrittenOnPremisesSide()
-    {
-        _h.Failures["Set-Mailbox"] = OnPremMastered;
-
-        var result = await Apply(new Service(_h), Synced(), RoomType.Video);
-
-        Assert.False(result.Success);
-        Assert.True(result.Partial);
-        Assert.Equal($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {WrittenBarTheMailTip} {SyncNote}", result.Message);
-        var mailTip = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
-        Assert.False(mailTip.Success);
-        Assert.StartsWith("Exchange Online refused the mail tip because the room is synchronized from on-premises, so the mail tip was not set: ", mailTip.Error, StringComparison.Ordinal);
-        Assert.Equal("RoomType:Video", Text(RoomObject[Tag]));
-        Assert.Equal(RoomTypeOnPremState.Written, result.OnPremRoomType!.State);
-    }
-
-    [Fact]
-    public async Task AFailedExchangeOnlineStep_AndAFailedOnPremisesSide_AreBothTold()
-    {
-        _h.Failures["Set-Mailbox"] = "Exchange Online is busy.";
-        _h.SetAdUserChangesNothing = true;
-
-        var result = await Apply(new Service(_h), Synced(), RoomType.Video);
-
-        Assert.False(result.Success);
-        Assert.True(result.Partial);
-        Assert.StartsWith($"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. {WrittenBarTheMailTip} The room type was NOT written on-premises: ", result.Message, StringComparison.Ordinal);
-        Assert.Equal("Exchange Online is busy.", Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Error);
-    }
-
     // ---- rule 5: the on-premises side's own audit row ----
 
     private JsonElement OnPremRow(RoomOperationResult result, ValidatedMailbox room)
     {
         ConferenceRoomService.LogOnPremRoomType(_h.Audit, @"CONTOSO\operator", "10.0.0.9", "ConferenceRooms_SetType", Typed, "INC1", room, result,
             new Dictionary<string, object?> { ["roomType"] = "Standard" });
-        var row = Assert.Single(_h.AuditRows(), r => r.TryGetProperty(ConferenceRoomService.SideAuditKey, out _));
+        // The tag's row: an apply with a mail tip to write on-premises has a second, the mail tip's.
+        var row = Assert.Single(_h.AuditRows(), r => r.TryGetProperty(ConferenceRoomService.SideWriteAuditKey, out var write)
+            && write.GetString() == ConferenceRoomService.RoomTypeSideWrite);
         Assert.Equal(ConferenceRoomService.OnPremisesSide, row.GetProperty(ConferenceRoomService.SideAuditKey).GetString());
         Assert.Equal("ConferenceRooms_SetType", row.GetProperty("action").GetString());
         Assert.Equal(Typed, row.GetProperty("target").GetString());
@@ -760,7 +1528,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task TheOnPremisesRow_OfASideNeverStarted_SaysNothingWasSent()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
         var room = Synced();
         var row = OnPremRow(await Apply(new Service(_h), room), room);
 

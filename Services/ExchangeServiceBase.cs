@@ -236,6 +236,39 @@ public abstract class ExchangeServiceBase
         /// None on every other tracker - a write's, a query's, one made by hand - so it changes nothing there.
         /// </summary>
         internal CancellationToken ReadCancellation { get; }
+
+        /// <summary>
+        /// What the failures the invoke helpers classified on this tracker show of the failed command's answer, read from
+        /// each error's structure while its records were still on the stream: the strongest reading seen
+        /// (<see cref="FailureReading"/>). None while no command on it has failed. <see cref="OutcomeUnknown"/> reads it.
+        /// </summary>
+        internal FailureReading Reading { get; private set; }
+
+        /// <summary>Records <paramref name="reading"/> when it is stronger than what this tracker holds.</summary>
+        internal void Note(FailureReading reading)
+        {
+            if (reading > Reading)
+                Reading = reading;
+        }
+    }
+
+    /// <summary>
+    /// What a failed command's error shows of its answer, by the error's structure and never by its words. In order: a
+    /// stronger reading replaces a weaker one, so one command that got no answer is never hidden by another that did.
+    /// </summary>
+    protected internal enum FailureReading
+    {
+        /// <summary>No command has failed.</summary>
+        None,
+
+        /// <summary>The command was answered with an error - by Exchange, or by PowerShell before anything was sent: it was refused.</summary>
+        Answered,
+
+        /// <summary>The error shows neither an answer nor a failed transport: nothing says what became of the command.</summary>
+        Undecided,
+
+        /// <summary>The transport failed - a timeout, a dropped request, a broken session: no answer came back.</summary>
+        AnswerLost,
     }
 
     // -------------------------------------------------------------------------
@@ -251,7 +284,9 @@ public abstract class ExchangeServiceBase
     // none. It said "An unknown error occurred.", but the shape is known: an error suppressed by -ErrorAction
     // SilentlyContinue or Ignore - on a command the call ran, or on the call itself - sets HadErrors and writes no record
     // (probed on this host's PowerShell 7.6 SDK). Still a failure: a write PowerShell flagged is not confirmed. Worded with
-    // none of the words IsConnectionError looks for, so it is not read as a dead session.
+    // none of the words IsConnectionError looks for, so it is not read as a dead session. Nothing in it is an answer
+    // either: the invoke helpers note it Undecided, and OutcomeUnknown reads a write flagged so as one whose outcome is
+    // unknown - not confirmed, as said here - never as Exchange's refusal.
     internal const string ErrorNotSurfaced =
         "The command flagged an error but surfaced none: an error suppressed by -ErrorAction SilentlyContinue or Ignore, "
         + "on a command it ran or on itself, sets that flag without writing an error record.";
@@ -270,15 +305,23 @@ public abstract class ExchangeServiceBase
           .Where(m => !string.IsNullOrWhiteSpace(m))
           .ToList();
 
-    private static InvalidOperationException BuildPsException(string primary, IReadOnlyList<string> allErrors, Exception? inner = null)
+    private static InvalidOperationException BuildPsException(string primary, IReadOnlyList<string> allErrors, Exception? inner = null,
+        FailureReading reading = FailureReading.None)
     {
         var ex = inner is null
             ? new InvalidOperationException(primary)
             : new InvalidOperationException(primary, inner);
         if (allErrors.Count > 0)
             ex.Data[PsErrorsDataKey] = allErrors.ToArray();
+        if (reading == FailureReading.AnswerLost)
+            ex.Data[AnswerLostDataKey] = true;
         return ex;
     }
+
+    // Set on what an invoke helper throws when the failure it classified shows a lost answer. The error stream's records
+    // are cleared before the throw, so the exception's text and chain may no longer show it: with this it still does, to
+    // IsAnswerLost and so to the pool's retry gate, which reads a thrown exception alone.
+    internal const string AnswerLostDataKey = "AnswerLost";
 
     /// <summary>
     /// Recover the captured PowerShell error messages from an exception thrown by
@@ -350,7 +393,7 @@ public abstract class ExchangeServiceBase
             // Capture detail, then clear BOTH before throwing so the next step on this pooled
             // runspace starts clean (the pipeline is shared across steps in one operation).
             var psErrors = SnapshotErrorMessages(ps);
-            ClassifyConnectionError(tracker, ex, ps);
+            var reading = ClassifyConnectionError(tracker, ex, ps);
 
             // sweep-c item 13: Exchange's not-found for the mailbox GUID the command named is said as that - read off the
             // command before the pipeline is cleared, in Exchange's own words (an error under Stop is its ErrorRecord).
@@ -361,13 +404,13 @@ public abstract class ExchangeServiceBase
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
 
-            throw BuildPsException(primary, psErrors, ex);
+            throw BuildPsException(primary, psErrors, ex, reading);
         }
 
         if (ps.HadErrors)
         {
             var psErrors = SnapshotErrorMessages(ps);
-            ClassifyConnectionError(tracker, null, ps);
+            var reading = ClassifyConnectionError(tracker, null, ps, flagged: true);
 
             var primary = psErrors.FirstOrDefault() ?? ErrorNotSurfaced;
             if (MailboxGuidIdentityRefusal.Describe(ps, primary, psErrors) is { } described) // sweep-c item 13
@@ -376,7 +419,7 @@ public abstract class ExchangeServiceBase
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
 
-            throw BuildPsException(primary, psErrors);
+            throw BuildPsException(primary, psErrors, reading: reading);
         }
 
         ps.Commands.Clear();
@@ -413,7 +456,7 @@ public abstract class ExchangeServiceBase
         }
 
         var streamErrors = SnapshotErrorMessages(ps);
-        ClassifyConnectionError(tracker, null, ps);
+        ClassifyConnectionError(tracker, null, ps, flagged: ps.HadErrors);
         // A call PowerShell flagged as having errors, with no record to take, is an error all the same, as Invoke takes
         // it: a command the caller reads this list to judge is not confirmed by an empty list alone.
         if (streamErrors.Count == 0 && ps.HadErrors)
@@ -444,7 +487,8 @@ public abstract class ExchangeServiceBase
             // Optional non-terminating errors are consumed, but a terminating failure must
             // retain its diagnostics for RunAsync after this shared pipeline is cleaned.
             var psErrors = SnapshotErrorMessages(ps);
-            ClassifyConnectionError(tracker, ex, ps);
+            if (ClassifyConnectionError(tracker, ex, ps) == FailureReading.AnswerLost)
+                ex.Data[AnswerLostDataKey] = true;
             if (psErrors.Count > 0)
                 ex.Data[PsErrorsDataKey] = psErrors.ToArray();
             throw;
@@ -812,7 +856,13 @@ public abstract class ExchangeServiceBase
     // Undetermined - visible, never a guess, and one dev check of that error record settles it.
     // kd-37: the token for its credential read. kd-58 E7: and for the server's queue, the session's runspace, each connect
     // attempt and the gaps between the reads; a read already sent finishes, and the session is still removed, with no token.
-    protected async Task<MailboxSizes> GetOnPremMailboxSizeAsync(string emailAddress, CancellationToken cancellationToken = default)
+    // thenInSession: a further read its caller makes in the same session once both sizes are settled, read or not, so a
+    // mailbox that needs both costs one session and one of the server's two slots, not two. It is handed the session's
+    // PowerShell, its pipeline clear, and the session; it keeps its own result. Whatever it throws is logged and dropped -
+    // it cannot lose the sizes - unless the caller's token was cancelled. It is not run when no session could be opened.
+    // Null, the default - every caller but Migration's eligibility check - changes nothing.
+    protected async Task<MailboxSizes> GetOnPremMailboxSizeAsync(string emailAddress, CancellationToken cancellationToken = default,
+        Action<PowerShell, object?>? thenInSession = null)
     {
         if (string.IsNullOrEmpty(_onPremServerUri))
         {
@@ -876,7 +926,21 @@ public abstract class ExchangeServiceBase
                     archiveUnreadable = $"Get-MailboxStatistics -Archive failed: {ResolveFailure(ex).primary.TrimEnd('.')}";
                 }
 
-                return new MailboxSizes(mailboxGB, mailboxUnreadable, archiveGB, archiveUnreadable) { ArchiveFound = archiveFound };
+                var sizes = new MailboxSizes(mailboxGB, mailboxUnreadable, archiveGB, archiveUnreadable) { ArchiveFound = archiveFound };
+                if (thenInSession is not null)
+                {
+                    cancellationToken.ThrowIfCancellationRequested(); // between the size reads and the caller's
+                    try
+                    {
+                        thenInSession(ps, session);
+                    }
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        _logger.LogWarning(ex, "The read made in the on-premises session after the size reads failed for {Email}; the sizes stand", emailAddress);
+                    }
+                }
+
+                return sizes;
             }
             catch (Exception ex) when (!IsCancellation(ex))
             {
@@ -1260,28 +1324,301 @@ public abstract class ExchangeServiceBase
         return false;
     }
 
+    // -------------------------------------------------------------------------
+    // What became of a command that failed once it was sent
+    // -------------------------------------------------------------------------
+
+    // Three questions are asked of a failed command, and they are kept apart. Whether its SESSION is dead or suspect, so
+    // the pooled connection is discarded: IsConnectionError's words and IsTransportFailure, above. Whether the command
+    // provably never ran, so the pool may run it once more: ExoConnectionPool.IsRetriablePrecheckError, the only retry.
+    // And whether its ANSWER was lost, so that a write may have taken: the pieces below, read from the error's structure
+    // and never from its words. A lost answer is no reason to send a command again, and nothing below reaches the pool.
+
     /// <summary>
-    /// aud-a70 (14). Whether a write command whose invoke failed once it was sent may still have taken: the failure is its
-    /// session's - a dead or broken connection, as the pool reads one (<see cref="IsConnectionError"/>, a remoting transport
-    /// failure) - and not the pre-flight error that proves no cmdlet ran (<see cref="ExoConnectionPool.IsRetriablePrecheckError"/>).
-    /// Any other failure is Exchange's answer: it refused the write, and nothing was written by it.
+    /// Whether <paramref name="ex"/>, or anything it carries, shows that no answer came back: the transport failed once the
+    /// command was sent. Read from the types in the whole failure - what it wraps, an <see cref="AggregateException"/>'s
+    /// parts and the exception of each error record on the way - never from a message. A request that failed in transit
+    /// (<see cref="HttpRequestException"/>, <see cref="System.Net.WebException"/>, <see cref="System.Net.Sockets.SocketException"/>,
+    /// <see cref="IOException"/>); a timeout (<see cref="TimeoutException"/>); a cancellation nobody here asked for - an
+    /// HTTP client's own timeout is a <see cref="TaskCanceledException"/>; and a PowerShell remoting transport failure,
+    /// the session to on-premises Exchange breaking. Not the <see cref="IOException"/>s of the file system - a file, a
+    /// directory or a drive that is not there, a file that could not be loaded - which a module that fails to load
+    /// throws: no request was in flight.
     /// </summary>
+    /// <param name="callerCancellation">
+    /// The caller's own token; none when it has none. A cancellation of that token - cancelled, and the one the throw
+    /// names (<see cref="ExoConnectionPool.IsCancellationOf"/>) - is the caller's cancel, which has its own handling: it
+    /// is never a lost answer. Every other cancellation is.
+    /// </param>
+    internal static bool IsAnswerLost(Exception? ex, CancellationToken callerCancellation)
+    {
+        foreach (var cause in Causes(ex))
+        {
+            // What an invoke helper threw once it had read a lost answer in the error stream's records, now cleared.
+            if (cause.Data.Contains(AnswerLostDataKey))
+                return true;
+
+            if (cause is OperationCanceledException cancellation)
+            {
+                if (!ExoConnectionPool.IsCancellationOf(cancellation, callerCancellation))
+                    return true;
+            }
+            else if (cause is HttpRequestException
+                or System.Net.WebException
+                or System.Net.Sockets.SocketException
+                or TimeoutException
+                or System.Management.Automation.Remoting.PSRemotingTransportException
+                || cause is IOException and not (FileNotFoundException or FileLoadException or DirectoryNotFoundException
+                    or System.IO.DriveNotFoundException or PathTooLongException))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a failure is a refusal: the cmdlet itself, or PowerShell before it ran, judged the request and turned it
+    /// down. Read from the error's structure, never from its words - a refusal may speak of a connection or a session and
+    /// is a refusal still. It takes POSITIVE evidence, of one of two kinds; a failure that shows neither is not answered,
+    /// and its outcome is unknown.
+    /// <list type="bullet">
+    /// <item><description>PowerShell could not start the very command that was invoked: a parameter of it could not be
+    /// bound, or the session does not have it (<paramref name="invoked"/> names it); or the endpoint's language mode ran
+    /// none of the script. Nothing was sent.</description></item>
+    /// <item><description>An error that came from the far end - the Exchange Online module built it from an error
+    /// response (its id carries the response's server, request id and time stamp), or it came back over a remoting
+    /// session - AND that names a refusal by the cmdlet: its category (<see cref="ErrorCategory.ObjectNotFound"/>,
+    /// <see cref="ErrorCategory.InvalidArgument"/>, <see cref="ErrorCategory.PermissionDenied"/>,
+    /// <see cref="ErrorCategory.ResourceExists"/>), or the type of the exception the cmdlet raised - the record's
+    /// reason, the failure category in its id ("[FailureCategory=Cmdlet-ManagementObjectNotFoundException]"), or the
+    /// class of the server's own exception the module files under <see cref="ServerExceptionDataKey"/> - when that type
+    /// is a not-found, a permission entry that is missing or already there, or a parameter that could not be bound or
+    /// transformed.</description></item>
+    /// </list>
+    /// </summary>
+    /// <remarks>
+    /// The response's ids alone are the envelope of ANY error response - a failure at the service's edge after the write
+    /// was committed, a timeout between its front and back ends, a throttling answer - and prove no refusal: an error that
+    /// carries them and names no refusal by the cmdlet (a transient, service or unrecognised category or type) is
+    /// undecided. So is an error that came back over a remoting session and names none: on-premises Exchange reporting a
+    /// lost answer of its own - its directory or store call timed out, a transient directory error - or the remoting
+    /// client reporting a failed job. A category or type on an error made on THIS side is no evidence either: the
+    /// module's proxies are script, and one of their own commands can fail after the response came back.
+    /// <para>
+    /// ASSUMPTION, unverified (no live call): that a refusal by an Exchange cmdlet carries one of those marks. The one
+    /// Exchange Online refusal on record (the not-found in <see cref="IsNotFound"/>'s remarks: no category, the reason
+    /// "Exception", an id of the server and request that names no type) carries none, so it reads undecided here: until a refusal is seen to carry its type or
+    /// category, a write Exchange Online refused is told as one whose outcome could not be confirmed - visible, and the
+    /// operator checks before repeating; never a committed write told as refused. And that each mark cannot follow a
+    /// change already made: a cmdlet that makes several changes could refuse a later one.
+    /// </para>
+    /// </remarks>
+    /// <param name="invoked">The names of the commands the failed invoke was asked to run; none when the caller cannot say.</param>
+    internal static bool IsAnsweredError(Exception? ex, IReadOnlyCollection<string>? invoked = null)
+    {
+        if (ex is null)
+            return false;
+        if (ExoConnectionPool.IsLanguageModeRefusal(ex))
+            return true;
+
+        foreach (var cause in Causes(ex))
+        {
+            if (NeverStarted(cause, invoked) || IsRefusalType(ServerExceptionClass(cause)))
+                return true;
+
+            // Never the id of an error a throw statement raised from text, which PowerShell makes of the thrown text: an
+            // id is read only from a record a command wrote - thrown under Stop, or written and rethrown, as it was.
+            if ((cause as IContainsErrorRecord)?.ErrorRecord is { } record
+                && !string.Equals(record.FullyQualifiedErrorId, cause.Message, StringComparison.Ordinal)
+                && IsRefusalRecord(record))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The key the Exchange Online module files the server's own exception under, on the exception it builds from an error response.</summary>
+    internal const string ServerExceptionDataKey = "RemoteException";
+
+    // PowerShell could not start the command the invoke was asked to run - not one a script further down ran, which can
+    // fail in the same ways once a response has come back.
+    private static bool NeverStarted(Exception cause, IReadOnlyCollection<string>? invoked) =>
+        invoked is { Count: > 0 }
+        && cause switch
+        {
+            CommandNotFoundException missing => invoked.Contains(missing.CommandName ?? "", StringComparer.OrdinalIgnoreCase),
+            ParameterBindingException unbound => unbound.CommandInvocation?.MyCommand?.Name is { } command
+                && invoked.Contains(command, StringComparer.OrdinalIgnoreCase),
+            _ => false,
+        };
+
+    // The class of the server's own exception, when the exception is the one the Exchange Online module built from an
+    // error response: the module files what it deserialised under ServerExceptionDataKey.
+    private static string? ServerExceptionClass(Exception cause) =>
+        cause.Data[ServerExceptionDataKey] is { } server
+            ? PSObject.AsPSObject(server).Properties["ClassName"]?.Value as string
+            : null;
+
+    // An error from the far end that names a refusal by the cmdlet. Both halves are needed: where it came from, and what
+    // it names.
+    private static bool IsRefusalRecord(ErrorRecord record) =>
+        (record is RemotingErrorRecord || record.Exception is RemoteException || ExchangeResponseIds.IsMatch(record.FullyQualifiedErrorId ?? ""))
+        && (RefusalCategories.Contains(record.CategoryInfo.Category)
+            || IsRefusalType(record.CategoryInfo.Reason)
+            || Identifiers(record.FullyQualifiedErrorId).Any(IsRefusalType));
+
+    // The identifiers of a response, which the Exchange Online module puts in front of the id of the error it builds from
+    // one ("[Server=...,RequestId=...,TimeStamp=...]") and remoting's ids carry too, with "[FailureCategory=...]". They say
+    // where an error came from - not that it is a refusal.
+    private static readonly Regex ExchangeResponseIds =
+        new(@"\[[^\]]*\b(?:Server|RequestId|TimeStamp|FailureCategory)=", RegexOptions.CultureInvariant);
+
+    // The categories a cmdlet files a refusal of the request itself under: an object it was asked about is not there, an
+    // argument is not valid, the caller may not do it, what was to be made is already there. Never a category of a
+    // failure in carrying the request out (a read or write error, a timeout, a resource that is busy or unavailable, an
+    // operation that is not valid now) and never NotSpecified.
+    private static readonly ErrorCategory[] RefusalCategories =
+        [ErrorCategory.ObjectNotFound, ErrorCategory.InvalidArgument, ErrorCategory.PermissionDenied, ErrorCategory.ResourceExists];
+
+    // The exception types that are a refusal of the request itself, by their name as an error carries it: a not-found
+    // (as IsNotFound reads one, and a command the far end does not have), a permission entry that is missing or already
+    // there, and a parameter the far end could not bind or transform. Every other type - a transient or service
+    // failure, one this list does not know - decides nothing.
+    private static bool IsRefusalType(string? type)
+    {
+        if (string.IsNullOrEmpty(type))
+            return false;
+
+        var name = type[(type.LastIndexOf('.') + 1)..];
+        return name.EndsWith("NotFoundException", StringComparison.Ordinal)
+            || name is "UserNotFoundInPermissionEntryException" or "UserAlreadyExistsInPermissionEntryException"
+            || name.StartsWith("ParameterBinding", StringComparison.Ordinal)
+            || name is "ParameterTransformationException" or "ArgumentTransformationMetadataException" or "ValidationMetadataException";
+    }
+
+    // Every exception a failure carries, each once: itself, what it wraps, an aggregate's parts, and the exception of each
+    // error record on the way - PowerShell hands a cmdlet's error over inside the record of the exception it throws.
+    private static IEnumerable<Exception> Causes(Exception? ex)
+    {
+        if (ex is null)
+            yield break;
+
+        var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<Exception>();
+        pending.Push(ex);
+        while (pending.Count > 0 && seen.Count < 64)
+        {
+            var cause = pending.Pop();
+            if (!seen.Add(cause))
+                continue;
+
+            yield return cause;
+            if (cause.InnerException is { } inner)
+                pending.Push(inner);
+            if (cause is AggregateException aggregate)
+            {
+                foreach (var part in aggregate.InnerExceptions)
+                    pending.Push(part);
+            }
+            if ((cause as IContainsErrorRecord)?.ErrorRecord?.Exception is { } carried)
+                pending.Push(carried);
+        }
+    }
+
+    private static FailureReading ReadingOf(Exception ex, CancellationToken callerCancellation, IReadOnlyCollection<string>? invoked = null) =>
+        IsAnswerLost(ex, callerCancellation) ? FailureReading.AnswerLost
+        : IsAnsweredError(ex, invoked) ? FailureReading.Answered
+        : FailureReading.Undecided;
+
+    private static FailureReading ReadingOf(ErrorRecord record, CancellationToken callerCancellation, IReadOnlyCollection<string>? invoked) =>
+        IsAnswerLost(record.Exception, callerCancellation) ? FailureReading.AnswerLost
+        : IsRefusalRecord(record) || IsAnsweredError(record.Exception, invoked) ? FailureReading.Answered
+        : FailureReading.Undecided;
+
+    private static bool IsCallersCancellation(Exception ex, CancellationToken callerCancellation) =>
+        callerCancellation.IsCancellationRequested
+        && Causes(ex).Any(cause => cause is OperationCanceledException cancellation && ExoConnectionPool.IsCancellationOf(cancellation, callerCancellation));
+
+    /// <summary>
+    /// Whether a write command whose invoke failed once it was sent may still have taken. Decided by the failure's
+    /// structure (<see cref="FailureReading"/>), never by its words. No answer came back (<see cref="IsAnswerLost"/>): it
+    /// may have. Exchange answered with an error (<see cref="IsAnsweredError"/>): it refused the write, and nothing was
+    /// written by it. Both, or neither - an error that shows no answer and no failed transport, a call PowerShell flagged
+    /// with no error record (<see cref="ErrorNotSurfaced"/>): unknown, so the operator checks before repeating; never
+    /// "refused". Never unknown: the pre-flight error that proves no cmdlet ran
+    /// (<see cref="ExoConnectionPool.IsRetriablePrecheckError"/>), and the caller's own cancellation - one of the token
+    /// its tracker carries. Only a read's tracker carries one: nothing hands a write's invoke its caller's token, so a
+    /// cancellation that comes out of a write's invoke is somebody else's - a timeout - and a lost answer.
+    /// </summary>
+    /// <remarks>
+    /// For a command that was SENT: a failure before the send - a check, a connect, a credential - never comes here, and
+    /// each caller keeps its own mark of the send.
+    /// </remarks>
     /// <param name="ex">What the command's invoke threw.</param>
     /// <param name="tracker">
     /// What that invoke classified, its error stream's records included - <see cref="Invoke(PowerShell, ConnectionErrorTracker)"/>
     /// clears them before it throws, so the exception alone no longer carries them.
     /// </param>
-    protected internal static bool OutcomeUnknown(Exception ex, ConnectionErrorTracker tracker) =>
-        (tracker.HasConnectionError || IsConnectionError(ex) || IsTransportFailure(ex))
-        && !(tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex));
+    protected internal static bool OutcomeUnknown(Exception ex, ConnectionErrorTracker tracker)
+    {
+        if (IsCallersCancellation(ex, tracker.ReadCancellation))
+            return false;
+
+        // A lost answer's structure first, whatever the failure's words: the pre-flight error's words beside a failed
+        // transport are a request that was in flight, not a cmdlet that never ran.
+        var reading = ReadFailure(ex, tracker);
+        if (reading == FailureReading.AnswerLost)
+            return true;
+        if (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
+            return false;
+
+        return reading != FailureReading.Answered;
+    }
+
+    /// <summary>
+    /// What a failed command's error shows of its answer, from what its invoke threw and what that invoke classified: the
+    /// exception alone when the invoke classified nothing; otherwise the invoke's reading, which saw the error stream's
+    /// records - unless the exception itself shows the answer was lost. Never None.
+    /// </summary>
+    protected internal static FailureReading ReadFailure(Exception ex, ConnectionErrorTracker tracker)
+    {
+        var thrown = ReadingOf(ex, tracker.ReadCancellation);
+        return thrown == FailureReading.AnswerLost || tracker.Reading == FailureReading.None ? thrown : tracker.Reading;
+    }
+
+    /// <summary>
+    /// What an unknown outcome is said to come of when the failure shows that no answer came back, for a caller whose
+    /// message names it: the answer, not the connection - a timeout is no failed connection. The error's own words follow it.
+    /// </summary>
+    internal const string AnswerNotReceived = "Exchange's answer to the command was not received";
+
+    /// <summary>
+    /// What an unknown outcome is said to come of when an error did come back and names no refusal. Said of the command:
+    /// such an error may be Exchange's or one made on this side, and nothing in it says which. The error's own words
+    /// follow it.
+    /// </summary>
+    internal const string ErrorShowsNoOutcome = "the command failed with an error that does not show whether it took effect";
+
+    /// <summary>
+    /// What an outcome <see cref="OutcomeUnknown"/> found unknown came of, in words: <see cref="AnswerNotReceived"/> only
+    /// when the failure's structure shows a lost answer, <see cref="ErrorShowsNoOutcome"/> for every other.
+    /// </summary>
+    protected internal static string UnknownOutcomeCause(Exception ex, ConnectionErrorTracker tracker) =>
+        ReadFailure(ex, tracker) == FailureReading.AnswerLost ? AnswerNotReceived : ErrorShowsNoOutcome;
 
     /// <summary>
     /// Set the tracker's connection/precheck flags from a thrown exception and/or the error
     /// stream. Discard is gated by the broad <see cref="IsConnectionError"/>; retry by the narrow
     /// <see cref="ExoConnectionPool.IsRetriablePrecheckError"/> (which implies a connection error).
-    /// Call BEFORE clearing <c>ps.Streams.Error</c>.
+    /// Call BEFORE clearing <c>ps.Streams.Error</c>. And note what the failure shows of the command's answer
+    /// (<see cref="ConnectionErrorTracker.Reading"/>): every error is read, and one that decides nothing leaves the whole
+    /// undecided. <paramref name="flagged"/>: the call failed though it may have left no error at all.
     /// </summary>
-    private static void ClassifyConnectionError(ConnectionErrorTracker tracker, Exception? thrown, PowerShell ps)
+    private static FailureReading ClassifyConnectionError(ConnectionErrorTracker tracker, Exception? thrown, PowerShell ps, bool flagged = false)
     {
         // aud-a70 (14): and a remoting transport failure, whatever its words - the session to on-premises Exchange breaking.
         bool conn = (thrown != null && (IsConnectionError(thrown) || IsTransportFailure(thrown)))
@@ -1289,7 +1626,27 @@ public abstract class ExchangeServiceBase
         bool precheck = (thrown != null && ExoConnectionPool.IsRetriablePrecheckError(thrown))
             || ps.Streams.Error.Any(e => ExoConnectionPool.IsRetriablePrecheckError(e.Exception));
 
+        // The commands this invoke was asked to run, for a failure that says PowerShell could not start one of them.
+        var invoked = ps.Commands.Commands.Select(command => command.CommandText).ToArray();
+        var reading = thrown is null ? FailureReading.None : ReadingOf(thrown, tracker.ReadCancellation, invoked);
+        foreach (var record in ps.Streams.Error)
+        {
+            var one = ReadingOf(record, tracker.ReadCancellation, invoked);
+            if (one > reading)
+                reading = one;
+        }
+
+        // The pre-flight error proves no cmdlet ran only when nothing in the whole failure shows a lost answer: its words on
+        // one error beside a failed transport on another are a request that was in flight, and it is not run again.
+        if (reading == FailureReading.AnswerLost)
+            precheck = false;
+
         if (conn || precheck) tracker.HasConnectionError = true;
         if (precheck) tracker.HasRetriablePrecheckError = true;
+
+        if (reading == FailureReading.None && flagged)
+            reading = FailureReading.Undecided;
+        tracker.Note(reading);
+        return reading;
     }
 }

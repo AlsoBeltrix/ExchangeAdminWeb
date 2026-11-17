@@ -82,7 +82,7 @@ position follows from them.
 ### ModulePermission
 
 ```csharp
-public sealed record ModulePermission(string Name, string PolicyAlias, string Description, bool FailClosed = false, string? DisplayName = null);
+public sealed record ModulePermission(string Name, string PolicyAlias, string Description, bool FailClosed = false, string? DisplayName = null, bool RequiredByJobs = false);
 ```
 
 - **Name**: Logical permission name (e.g., "Access", "OnPrem", "Create", "Manage")
@@ -97,6 +97,7 @@ public sealed record ModulePermission(string Name, string PolicyAlias, string De
   `Security:AdminGroups` - say so plainly instead of inventing a capability.
 - **FailClosed**: If true, this permission denies all users when no section access is configured (instead of falling back to AllowedGroups)
 - **DisplayName**: Optional. The heading the permission has on the Module Config Access tab; the alias when it is not given.
+- **RequiredByJobs**: Set on a granular permission whose work the module's background jobs do. A queued job of the module is then re-checked against this permission as well as the main one, before every row and as it ends, and its enqueuer saves the submitter's decision for it on the job (`JobAuthorizationSnapshot.WithGranular`). A job that carries no decision for it is refused. Message Analysis sets it on `MessageTraceSearch`.
 
 ### Authorization Layering
 
@@ -248,7 +249,7 @@ var auth = await AuthorizationService.AuthorizeAsync(user, "MyModuleAdmin");
 if (!auth.Succeeded) { /* deny */ }
 ```
 
-The rule is the Constitution's: every mutating operation re-checks authorization immediately before the write. The code differs in seven modules, where the re-check runs before the protected-principal check, so that check stands between the re-check and the write: Blocked Senders, MFA Reset, AD Attribute Editor, Risky Users, Intune Devices, Mailbox Permissions and Calendar Permissions. Out of Office runs the protection check first and the re-check after it. A new module follows the rule, not those pages.
+The rule is the Constitution's: every mutating operation re-checks authorization immediately before the write - after the protected-principal check and after every read that prepares the write (a re-read of the object, its verification), as the last thing awaited before the write is sent. Where the write is inside a service, the page hands the service its check and the service asks it immediately before each write (`AuthorizationRecheck.RefusalAsync`; a missing check, or one that throws, refuses): AD Attribute Editor's save asks it once the object is re-read and verified, for a page save and for an undo from the Event Log, and MFA Reset's service asks it before each method it deletes. Blocked Senders, MFA Reset, AD Attribute Editor, Risky Users and Intune Devices also check once before the target is looked up for the operator; that first check is in addition to the one before the write, never instead of it. The code differs in three modules: in Mailbox Permissions and Calendar Permissions the re-check runs before the protected-principal check, so that check stands between the re-check and the write; Out of Office runs the protection check first and the re-check after it, and then reads the current auto-reply state before it writes. A new module follows the rule, not those pages.
 
 Admin Bulk Jobs does not redirect on a failed re-check in `OnInitializedAsync`; it renders nothing in place.
 

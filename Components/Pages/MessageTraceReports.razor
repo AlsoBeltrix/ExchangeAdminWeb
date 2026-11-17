@@ -1,7 +1,7 @@
 @page "/message-analysis/reports"
 @using ExchangeAdminWeb.Services
 @using Microsoft.AspNetCore.Authorization
-@attribute [Authorize(Policy = "MessageTrace")]
+@attribute [Authorize(Policy = "MessageTraceSearch")]
 @rendermode InteractiveServer
 @inject MessageTraceExportListing Exports
 @inject AuditService Audit
@@ -15,10 +15,11 @@
 <PageTitle>Downloadable Reports</PageTitle>
 
 <div class="container-fluid mt-4">
-    @* Sub-page of the Message Analysis module, so it reuses that module's policy and version.
-       ModuleVersion resolves the descriptor from the route, which only matches the module's own
-       route - on this sub-route it renders nothing. Kept per docs/AdminModuleSpec.md rather than
-       hand-rolling the lookup; the sub-route gap is recorded in .agents/state.md. *@
+    @* Sub-page of the Message Analysis module, under its Trace Search permission: every export listed
+       here is trace detail, whoever asked for it. ModuleVersion resolves the descriptor from the
+       route, which only matches the module's own route - on this sub-route it renders nothing. Kept
+       per docs/AdminModuleSpec.md rather than hand-rolling the lookup; the sub-route gap is recorded
+       in .agents/state.md. *@
     <h2>Downloadable Reports<ModuleVersion /></h2>
     <p class="text-muted">
         Message Analysis detail exports produced as background jobs. Downloads are logged for audit;
@@ -114,6 +115,8 @@
     private string clientIpAddress = "Unknown";
 
     private const string AuditAction = "MessageTrace_ExportDownload";
+    private const string ListAuditAction = "MessageTrace_ExportList";
+    private const string SearchDenied = "Authorization denied. The trace exports require the Trace Search permission.";
 
     protected override async Task OnInitializedAsync()
     {
@@ -121,7 +124,7 @@
         var user = authState.User;
         currentUser = user.Identity?.Name ?? "Unknown";
 
-        var authResult = await AuthorizationService.AuthorizeAsync(user, "MessageTrace");
+        var authResult = await AuthorizationService.AuthorizeAsync(user, "MessageTraceSearch");
         if (!authResult.Succeeded)
         {
             Navigation.NavigateTo("access-denied", forceLoad: true);
@@ -132,12 +135,40 @@
             ? ClientInfo.IpAddress
             : ClientInfo.GetIpForUser(currentUser);
 
-        Refresh();
+        await Refresh();
     }
 
-    private void Refresh()
+    /// <summary>
+    /// Whether the operator holds Trace Search now. The list and every download ask this for themselves:
+    /// the page being open is not the permission, which may have been taken away since it opened. A
+    /// refusal is recorded under <paramref name="action"/>, and the list - which names who traced what -
+    /// is taken off the page.
+    /// </summary>
+    private async Task<bool> MaySearchAsync(string action, string target, string ticket)
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var auth = await AuthorizationService.AuthorizeAsync(authState.User, "MessageTraceSearch");
+        if (auth.Succeeded)
+            return true;
+
+        items = Array.Empty<MessageTraceExportListItem>();
+        error = SearchDenied;
+        try
+        {
+            Audit.LogLookupAction(currentUser, clientIpAddress, action, target, false, SearchDenied, ticket,
+                SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+        }
+        catch { }
+
+        return false;
+    }
+
+    private async Task Refresh()
     {
         error = null;
+        if (!await MaySearchAsync(ListAuditAction, "export list", ticketNumber))
+            return;
+
         items = Exports.GetExports();
     }
 
@@ -153,6 +184,9 @@
         var ticket = ticketNumber;
         try
         {
+            if (!await MaySearchAsync(AuditAction, $"job {jobId}", ticket))
+                return;
+
             using var activity = Progress.Begin(
                 "Message Trace Reports", $"Preparing export {jobId}", ActivitySize.Unknown);
 

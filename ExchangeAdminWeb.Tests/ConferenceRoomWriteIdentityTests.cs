@@ -119,6 +119,49 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.Equal(Identity(Checked), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-DistributionGroupMember")), "Member"));
     }
 
+    // Set-Place opts in to the pool's retry, which runs a command again only on the error that proves it never ran. An
+    // answer that never came back - a timeout, a dropped request, the module's bare word for one - is not that error:
+    // the write may have been made, and it is sent once.
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("a dropped request")]
+    [InlineData("no answer, as the module reports it")]
+    [InlineData("a timeout in the pre-flight error's words")]
+    public async Task ASetPlaceWhoseAnswerNeverCameBack_IsNotSentAgain_AndIsNoSuccess(string how)
+    {
+        _h.Failures["Set-Place"] = how switch
+        {
+            "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+            // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+            "a timeout in the pre-flight error's words" => new TaskCanceledException("You must call Connect-ExchangeOnline before calling any other cmdlet."),
+            "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+            _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
+        };
+
+        var result = await Finder(new Service(_h), Room());
+
+        Assert.False(result.Success);
+        Assert.Single(_h.CallsTo("Set-Place"));
+    }
+
+    [Fact]
+    public async Task ASetPlaceThatMeetsThePreFlightError_IsStillRunOnceMore_AsBefore()
+    {
+        // The one retry there is: the error that proves the first attempt ran no cmdlet.
+        var calls = 0;
+        _h.Failures["Set-Place"] = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+        _h.AtCall = command =>
+        {
+            if (command == "Set-Place" && ++calls == 2)
+                _h.Failures.Remove("Set-Place");
+        };
+
+        var result = await Finder(new Service(_h), Room());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, _h.CallsTo("Set-Place").Count);
+    }
+
     [Fact]
     public async Task CityStateAndCountry_AreWrittenToTheProvenDirectoryObject_NotAUserPrincipalNameMatch()
     {
@@ -767,6 +810,33 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
             ["ObjectGUID"] = Guid.Parse(OtherDomainObject),
             ["DistinguishedName"] = "CN=Room 3,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn,
         };
+
+    [Fact]
+    public async Task CityStateAndCountry_OfARoomAccountInAnotherDomainOfTheForest_AreWrittenThroughAControllerOfThatDomain()
+    {
+        // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's
+        // own catalog finds it by its objectGUID, and the write and its read-back go to one controller of the domain its
+        // distinguished name names. The default domain's read alone would refuse it as not found.
+        AddOtherDomainObject();
+        var otherController = ExchangeWriteHarness.DomainController(OtherDomain);
+
+        var result = await Finder(new Service(_h), Room(OtherDomainObject), city: "Dublin");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(OtherDomainObject, result.WrittenDirectoryObject);
+        var (before, _) = AroundSetPlace();
+        var preflight = Named(before, "Get-ADUser");
+        Assert.Null(ExchangeWriteHarness.Bound(preflight[0], "Server"));
+        Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(preflight[1], "Server"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(preflight[2], "Server"));
+        Assert.Equal(OtherDomain, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-ADDomainController")), "DomainName"));
+        var (write, readBack) = TheWriteAndItsReadBack();
+        Assert.Equal(OtherDomainObject, ExchangeWriteHarness.Bound(write, "Identity"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(write, "Server"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(readBack, "Server"));
+        Assert.Equal("Dublin", Text(((System.Collections.Hashtable)_h.DirectoryObjects[OtherDomainObject]!)["l"]));
+        Assert.Contains($"read back from {otherController}", result.Message, StringComparison.Ordinal);
+    }
 
     // The Building's list synchronized from on-premises, refusing the cloud add: the row's room-list add is made on-prem.
     private void SyncedListTakingTheRoomOnPrem()

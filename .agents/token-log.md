@@ -536,3 +536,21 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 hybrid slice 6 (Migration): one Fable agent, 391,101 subagent tokens, 172 tool calls; merged 7dd04d11. Re-check before write, first hand-back: 501,064 tokens, 196 tool calls; resumed.
 - 2026-11-16 hybrid slice 6 blind review: two Opus passes (general 256,478 tokens, 64 tool calls; narrow 171,725 tokens, 44 tool calls). One HIGH (from the brief), four MEDIUM.
 - 2026-11-16 hybrid slice 5 (Out of Office): one Fable agent, 471,354 subagent tokens, 184 tool calls; merged e23c9d06. Review dispatched.
+- 2026-11-16 hybrid slice 5 blind review: two Opus passes (general 250,789 tokens, 48 tool calls; narrow 189,433 tokens, 31 tool calls). No CRITICAL or HIGH; two MEDIUM.
+- 2026-11-16 re-check before the write, first batch: one Fable agent, resumed once, 793,299 subagent tokens, 368 tool calls; merged 6862b375. Review dispatched; narrow pass 189,315 tokens, 42 tool calls.
+- 2026-11-16 re-check batch blind review, general pass: 275,673 tokens, 66 tool calls. No CRITICAL or HIGH; five MEDIUM.
+- 2026-11-16 third permissions round: one Fable agent, 694,718 subagent tokens, 257 tool calls; merged ec08796f. Review dispatched.
+- 2026-11-16 third permissions round blind review: two Opus passes (general 293,220 tokens, 51 tool calls; narrow 256,611 tokens, 52 tool calls). No CRITICAL or HIGH; two MEDIUM.
+- 2026-11-16 lost-answer rule: one Fable agent, 707,168 subagent tokens, 290 tool calls; handed back, merge aborted (4 tests of a later merge), resumed. Deploy backup repairs: 541,562 tokens, 608 tool calls; second pre-merge review dispatched.
+- 2026-11-16 deploy backup, second pre-merge review: two Opus passes (general 337,184 tokens, 40 tool calls; narrow 252,436 tokens, 21 tool calls). Dev side clean of the HIGH; promotion: two HIGH (one older and deliberate, held for the owner).
+- 2026-11-16 lost-answer rule merged c110ca19 (agent total 773,680 tokens, 318 tool calls); review dispatched. Message Trace permission split: one Fable agent, 603,153 tokens, 321 tool calls; handed back; blind review 232,413 tokens, 58 tool calls, clean of CRITICAL/HIGH; trial merge in progress.
+- 2026-11-16 lost-answer rule blind review: two Opus passes (general 282,213 tokens, 44 tool calls; narrow 263,562 tokens, 36 tool calls). One HIGH (unconfirmed shape), MEDIUM items; repairs sent. Message Analysis permission split merged c0b897c4.
+- 2026-11-16 hybrid slice 5 repairs: the same agent resumed, 748,318 tokens in total, 385 tool calls; merged (Out of Office 1.2.1); not re-reviewed (MEDIUM/LOW repairs).
+- 2026-11-16 hybrid slice 6 repairs: the same agent resumed, 749,471 tokens in total, 466 tool calls; merged (Migration 1.27.14); one blind review of the repair commits dispatched.
+- 2026-11-16 hybrid slice 6 repair review: one Opus pass, 273,489 tokens, 53 tool calls. No CRITICAL or HIGH; one MEDIUM.
+- 2026-11-16 Conference Rooms mail tip plus review repairs: one Fable agent, 507,771 subagent tokens (after a context compaction), 608 tool calls; merged f1e971d4. Review dispatched. Slice 7 repairs: 841,386 tokens, 387 tool calls; handed back, trial merge and review in progress, not merged.
+- 2026-11-16 hybrid slice 7 repair review (pre-merge): one Opus pass, 304,703 tokens, 56 tool calls. Two HIGH (failures to act); not merged; second repair round sent.
+- 2026-11-16 Conference Rooms mail tip blind review: two Opus passes (general 320,309 tokens, 70 tool calls; narrow 291,859 tokens, 64 tool calls). One HIGH (unverified shape), MEDIUM items; repairs sent.
+- 2026-11-16 lost-answer rule repairs: the same agent resumed, 409,779 tokens this round, 348 tool calls; merged d946a51e; one blind review of the repair commits dispatched. Deploy backup round 3: 340,692 tokens, 586 tool calls; third pre-merge review dispatched.
+- 2026-11-17 lost-answer repair review: one Opus pass, 344,212 tokens, 64 tool calls. No CRITICAL; one HIGH (the Conference Rooms stall, on master), MEDIUM items. Deploy backup third review, narrow pass: 300,498 tokens, 25 tool calls; one HIGH (Ctrl+C mid-promotion starts prod on a partial mirror).
+- 2026-11-17 deploy backup third review, general pass: 409,235 tokens, 52 tool calls. No HIGH confirmed by it; a test-suite junction hazard; round 4 sent.
