@@ -581,6 +581,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and one holds Trace Search); export jobs queued or running at deploy are refused (Denied) with no mail;
   until Trace Search has a group an error is logged on every page open. The plan's status line still says
   awaiting merge - to set to Implemented with its dev checklist (items 1-13) pending.
+- Conference Rooms mail tip and repairs merged f1e971d4, app 2.37.19 at 3314a24f by the supervisor (2026-11-16;
+  Conference Rooms 2.22.0). The branch had merged master e9d94a2b into itself and passed there: 10508 xUnit, 19
+  warnings, format, diff-check, ASCII clean, AGENT-RUN; master's tree after the merge is identical to that tree
+  (verified by diff); the supervisor's own full run rides with the next trial merge. Branch commits:
+  `git log --first-parent --no-merges 1dcf9ac6..f7bebb97`. A synced room's mail tip is written through
+  on-premises Exchange (`Set-RemoteMailbox -MailTip`, the module's one credential, bound by object GUID, read
+  back); every synced room-type apply pre-checks on-premises Exchange before anything is written; only a mail
+  tip the module's own types set is cleared, any other is left and quoted, old and new texts in the audit row,
+  the preview says what will happen; every Exchange Online write of the apply asks the shared lost-answer
+  rule and the ledger has an "outcome not known" list; the Add-then-Set permission step reads the Add's answer;
+  a controller that does not answer or is read-only is replaced once before any write; a room account in
+  another domain is found through the global catalog; Room Finder's unknown outcome is said as that; an
+  interrupted job's notice counts unknown rows from the stored rows (`IBulkJobRows`). Blind review plus narrow
+  pass: dispatched, NOT YET BACK - unreviewed until recorded. Told to the owner: a synced room with no
+  on-premises Exchange recipient, or a deployment with no on-premises Exchange server setting, can set no room
+  type on a synced room (refused whole). Agent-noticed: a tip setting stored empty is empty though its help
+  says blank uses the default; `MigrationStubExchange.CallList()` races (one unrelated test failure in one
+  run); one shared DC locator for Conference Rooms and AD Attribute Editor is the right end state. Dev checks
+  to add: `Set-`/`Get-RemoteMailbox` accept the object GUID on the restricted endpoint and `-MailTip $null`
+  clears; the wrapper Exchange keeps a tip in; `Add-MailboxFolderPermission -ErrorAction Stop` refuses an
+  existing entry with an answered error; `Get-ADDomainController -ForceDiscover` returns another controller.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
@@ -607,10 +628,8 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
   domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
-  `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
-  Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.18). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.19). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
