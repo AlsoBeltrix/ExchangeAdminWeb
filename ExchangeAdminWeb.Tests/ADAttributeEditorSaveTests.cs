@@ -38,7 +38,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         ResolvedDirectoryPrincipal? principal = null) =>
         _h.Service.SaveAsync(
             principal ?? AttributeEditorHarness.PrincipalFor(user), values, Actor, Ip, Ticket,
-            actingUser ?? AttributeEditorHarness.Operator(), maxLevel);
+            actingUser ?? AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized, maxLevel);
 
     private static string Text(JsonElement record, string property) =>
         record.GetProperty(property).GetString() ?? "";
@@ -790,7 +790,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         var undo = _h.CreateUndoService();
         Assert.True(undo.CanUndo(edit));
 
-        var reversed = await undo.ExecuteUndoAsync(edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator());
+        var reversed = await undo.ExecuteUndoAsync(edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
         Assert.True(reversed.Success, reversed.Error);
         Assert.Equal(OldBoss, jordan.Attributes["manager"]);
@@ -1175,7 +1175,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         Assert.True(preview.CanUndo, preview.Error);
         Assert.Null(Assert.Single(preview.Changes!).RevertToValue);
 
-        var reversed = await undo.ExecuteUndoAsync(edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator());
+        var reversed = await undo.ExecuteUndoAsync(edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
         Assert.True(reversed.Success, reversed.Error);
         var write = Assert.Single(_h.Ad.Sets);
@@ -1235,7 +1235,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         Assert.False(preview.HasConflict);
         Assert.Equal("555-0199", Assert.Single(preview.Changes!).CurrentValue);
 
-        var reversed = await undo.ExecuteUndoAsync(edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator());
+        var reversed = await undo.ExecuteUndoAsync(edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
         Assert.True(reversed.Success, reversed.Error);
         Assert.Equal("555-0100", Assert.Single(_h.Ad.Sets).Replace[Phones]);

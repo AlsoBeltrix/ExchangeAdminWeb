@@ -196,7 +196,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.4",
+            Version = "1.8.5",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -223,7 +223,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.4.19",
+            Version = "1.4.20",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -249,7 +249,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.12",
+            Version = "1.27.13",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -371,7 +371,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -479,7 +479,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.11",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -670,7 +670,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -807,7 +807,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -897,7 +897,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.18",
+            Version = "1.7.19",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -946,7 +946,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             MainPermission = new(
                 "Access",
                 "EventLog",

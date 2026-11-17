@@ -536,3 +536,11 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 hybrid slice 6 (Migration): one Fable agent, 391,101 subagent tokens, 172 tool calls; merged 7dd04d11. Re-check before write, first hand-back: 501,064 tokens, 196 tool calls; resumed.
 - 2026-11-16 hybrid slice 6 blind review: two Opus passes (general 256,478 tokens, 64 tool calls; narrow 171,725 tokens, 44 tool calls). One HIGH (from the brief), four MEDIUM.
 - 2026-11-16 hybrid slice 5 (Out of Office): one Fable agent, 471,354 subagent tokens, 184 tool calls; merged e23c9d06. Review dispatched.
+- 2026-11-16 hybrid slice 5 blind review: two Opus passes (general 250,789 tokens, 48 tool calls; narrow 189,433 tokens, 31 tool calls). No CRITICAL or HIGH; two MEDIUM.
+- 2026-11-16 re-check before the write, first batch: one Fable agent, resumed once, 793,299 subagent tokens, 368 tool calls; merged 6862b375. Review dispatched; narrow pass 189,315 tokens, 42 tool calls.
+- 2026-11-16 re-check batch blind review, general pass: 275,673 tokens, 66 tool calls. No CRITICAL or HIGH; five MEDIUM.
+- 2026-11-16 third permissions round: one Fable agent, 694,718 subagent tokens, 257 tool calls; merged ec08796f. Review dispatched.
+- 2026-11-16 third permissions round blind review: two Opus passes (general 293,220 tokens, 51 tool calls; narrow 256,611 tokens, 52 tool calls). No CRITICAL or HIGH; two MEDIUM.
+- 2026-11-16 lost-answer rule: one Fable agent, 707,168 subagent tokens, 290 tool calls; handed back, merge aborted (4 tests of a later merge), resumed. Deploy backup repairs: 541,562 tokens, 608 tool calls; second pre-merge review dispatched.
+- 2026-11-16 deploy backup, second pre-merge review: two Opus passes (general 337,184 tokens, 40 tool calls; narrow 252,436 tokens, 21 tool calls). Dev side clean of the HIGH; promotion: two HIGH (one older and deliberate, held for the owner).
+- 2026-11-16 lost-answer rule merged c110ca19 (agent total 773,680 tokens, 318 tool calls); review dispatched. Message Trace permission split: one Fable agent, 603,153 tokens, 321 tool calls; handed back; blind review 232,413 tokens, 58 tool calls, clean of CRITICAL/HIGH; trial merge in progress.

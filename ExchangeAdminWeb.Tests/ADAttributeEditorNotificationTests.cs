@@ -23,7 +23,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
         _h.Service.SaveAsync(
             AttributeEditorHarness.PrincipalFor(user),
             new Dictionary<string, string?> { ["title"] = title },
-            "EXAMPLE\\operator", "10.0.0.5", ticket, AttributeEditorHarness.Operator());
+            "EXAMPLE\\operator", "10.0.0.5", ticket, AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
     [Fact]
     public async Task ASave_AnnouncesItself_WithNoPageInvolved()
@@ -130,7 +130,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
 
         var result = await undo.ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
-            "EXAMPLE\\operator", "10.0.0.5", "CHG0002", AttributeEditorHarness.Operator());
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0002", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
@@ -155,7 +155,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
 
         var result = await undo.ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
-            "EXAMPLE\\operator", "10.0.0.5", "CHG0003", AttributeEditorHarness.Operator());
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0003", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
         Assert.False(result.Success);
         var notice = Assert.Single(_h.Notices);
@@ -216,7 +216,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
                 var result = await editor.SaveAsync(
                     AttributeEditorHarness.PrincipalFor(user),
                     new Dictionary<string, string?> { ["department"] = department },
-                    "svc-bulk-jobs", "-", "CHG-BULK-7", actingUser: null);
+                    "svc-bulk-jobs", "-", "CHG-BULK-7", actingUser: null, reauthorize: AttributeEditorHarness.StillAuthorized);
                 if (result.Success)
                     saved++;
             }

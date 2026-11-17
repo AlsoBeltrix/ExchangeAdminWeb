@@ -291,7 +291,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task ExchangeOnlineWritten_AndOnPremisesRefusing_FailsTheRight_NamesBothSides_AndRollsNothingBack()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var result = await Change(new Service(_h), grant: true, Synced(), Bound());
 
@@ -416,7 +416,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task FullAccessApplied_AndSendAsMissingItsOnPremisesHalf_IsPartial_WithOnlyFullAccessApplied()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var result = await Change(new Service(_h), grant: true, Synced(), Bound(), fullAccess: true);
 
@@ -927,7 +927,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             _h.SendAsEntries[ExoEntry] = true;
             _h.SendAsEntries[OnPremEntry] = true;
         }
-        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var (email, result) = await Notified(new Service(_h), grant, Synced(), Bound());
 
@@ -994,7 +994,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task WithUserNotificationsSwitchedOff_TheFollowUpSaysThePeopleWereNotTold_AndTheyAreNotMailed()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound(), notifyUsers: false);
 
@@ -1027,7 +1027,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.True(ExchangeNoChangeWarning.SaysNothingChanged([alreadyThere]));
         _h.SendAsEntries[ExoEntry] = true;
         _h.Warnings["Add-RecipientPermission"] = alreadyThere;
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
 
@@ -1044,7 +1044,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         _h.SendAsEntries[OnPremEntry] = true;
         _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
-        _h.Failures["Remove-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Remove-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var (email, result) = await Notified(new Service(_h), grant: false, Synced(), Bound());
 
@@ -1070,7 +1070,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             _h.SendAsEntries[OnPremEntry] = true;
             _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
         }
-        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var (email, result) = await Notified(new Service(_h), grant, Synced(), Bound());
 
@@ -1096,7 +1096,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task AnExchangeOnlineSideThisChangeWrote_IsStillSaidAsGrantedAndConfirmed_InTheFollowUp()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
 
         var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
 
@@ -1134,7 +1134,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task ARunAfterAHalfAppliedGrant_TellsThePeopleOfTheSideItCompleted_NotOfAGrantAsIfNew()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
         var first = await Change(new Service(_h), grant: true, Synced(), Bound());
         Assert.Equal(["SendAs"], first.HalfAppliedRights);
         Assert.Empty(MailboxPermissionService.RightsToTellPeopleOf(first.AppliedRights ?? [], first, grant: true));
@@ -1739,7 +1739,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Fact]
     public async Task AnOnPremisesWriteThatWasRefused_IsRecordedFailed_AsAttempted()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
         var result = await Change(new Service(_h), grant: true, Synced(), Bound());
 
         var onPrem = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "OnPrem_AddSendAs");
