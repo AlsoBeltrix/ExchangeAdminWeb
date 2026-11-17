@@ -164,6 +164,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
         new(new Exception(message), AnsweredErrorId, category, null);
 
     /// <summary>
+    /// One of those records for a test that throws it from C# - out of <see cref="AtCall"/>, say - where a record cannot
+    /// be thrown: the exception PowerShell throws a record under, carrying it, its message the record's own.
+    /// </summary>
+    public static RuntimeException Thrown(ErrorRecord record) => new(record.Exception.Message, null, record);
+
+    /// <summary>
     /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
     /// and suppresses an error of a cmdlet it runs in its own body, so the call is flagged as having errors whatever the
     /// caller's <c>-ErrorAction</c>, with nothing thrown and no record left. In its own body because that is where
@@ -1492,10 +1498,11 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -ne $entry) { [pscustomobject]@{ FolderPath = '\' + $entry.CalendarFolder; FolderType = 'Calendar'; Name = $entry.CalendarFolder } }
         }
         # A folder permission command refused for one user (FolderPermissionRefusals, '<command>|<user>'): a
-        # non-terminating error carrying the id of an error Exchange answers with, as Refusals is for the whole command.
+        # non-terminating error carrying the id of an error Exchange answers with and a refusal's category, as Refusals
+        # is for the whole command.
         function global:Write-StandInFolderPermissionRefusal([string] $Command, $User) {
             $refusal = $global:FolderPermissionRefusals["$Command|$User"]
-            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
         }
         function global:Get-MailboxFolderPermission {
             [CmdletBinding()] param($Identity)
