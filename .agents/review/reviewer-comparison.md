@@ -586,3 +586,66 @@ was bound, and an empty identifier never equals an empty one. Findings, triaged 
 
 Sent back to the agent (H1, H1b, H1c, H2, M1, L1-L10; the unreadable-cloud case held for the owner), resumed on
 the same branch; the branch is reviewed again before it merges. Not part of the like-for-like tally.
+
+## Conference Rooms mail tip merge f1e971d4 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over the branch's 19 own commits in
+1dcf9ac6..f7bebb97, 2026-11-16: a general defect hunt and the narrow write-path pass. No CRITICAL. Both: no
+write goes to the wrong recipient or object, none to a global catalog, nothing on-premises for a room that is
+not synced; the ledger never lists a refused, undecided or unsent write as written; every unanswered write
+stops the apply; the controller is replaced only before any write; credential isolation holds; no injection;
+bulk counts come from stored rows. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (general, rests on an unverified shape): the permission step now sends `Add-MailboxFolderPermission
+  -ErrorAction Stop` first and lets its answer decide; `Anonymous` and `Default` always exist, so the Add is
+  refused on EVERY apply, and if that refusal is not recognised as answered every Room Type apply stops
+  Undetermined at "Permission: Anonymous" with earlier steps written. Calendar Permissions sends the Set first
+  and does not depend on the marks. ON MASTER NOW; repair sent.
+- MEDIUM (general): every synced apply is refused whole when on-premises Exchange is unset, unreachable or
+  holds no recipient, even with no mail tip to write - the tag used to be written through AD; a tip a type
+  set under an earlier setting is never cleared and the result says "not one a room type sets"; a room
+  account in another domain is probably refused by the on-premises Exchange lookup's scope, with wrong advice
+  (unconfirmed).
+- MEDIUM (narrow): the on-premises mail tip write and read-back name no controller, so an accepted write can
+  read back old and be filed "NOT written" rather than unknown (unconfirmed); administrator notices say FAILED
+  for Partial and Undetermined outcomes (Undetermined-as-FAILED is new).
+- LOW: the audit row's old/new tip values come from the plan whatever the outcome; a tip set on a room that
+  held none is not recorded; the main row can contradict itself about the written directory object; a clear's
+  read-back cannot tell no tip from tip not reported; an apply that is complete can stop as Partial; a Room
+  Finder row stopped at City/State/Country does not say what was skipped; the Add's own refusal reason is
+  dropped; the global-catalog fallback runs on any failure; the preview plans an unread sync state as not
+  synced; translated tips may survive a clear (unconfirmed); two tests assert on source text; a list of
+  unverified Exchange/AD shapes for the dev check.
+
+Sent back to the agent (R1-R13), resumed in a new worktree (`cr3`); the notice labels wait for the shared mail
+shape another branch adds. Not part of the like-for-like tally.
+
+## Lost-answer repair-round merge d946a51e - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's own commits in 8e8e0797..06ee78a8,
+2026-11-17, one pass: no CRITICAL. It took as its premise the one Exchange Online refusal shape recorded from
+production (a rethrown RuntimeException, category NotSpecified, reason "Exception", an id of response ids and
+no type), which the tightened rule now reads Undecided. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH, ON MASTER until repaired, confirmed by two independent passes (this one and the Conference Rooms
+  review): the Conference Rooms room-type apply sends `Add-MailboxFolderPermission` first; Anonymous and
+  Default always exist; the Add's refusal reads Undecided; the apply stops at the first permission on every
+  run (a CEO conversion has by then removed the other editors). The tests pass only because the refusal
+  stand-ins were given `-Category InvalidArgument`, which production has never been seen to carry.
+- MEDIUM: a Migration create refused for a name that already exists is "could not be confirmed" and tells the
+  operator the batch listed under that name "is the batch that was asked for" - it is somebody else's;
+  "from the far end" is read from records the module's own proxy builds, so a local post-response failure
+  may pass as a refusal (unconfirmed); refusal marks are not tied to the write's own target, so a later step
+  of a multi-effect cmdlet failing can file a committed change as Failed (unconfirmed); Send As's ANSWERED
+  refusal path is still judged by one immediate read; nothing in the module suites drives the recorded shape.
+- LOW: the calendar Set -> Add fallback reads dead-session words in text that quotes the grantee, so a
+  grantee named with "session" or "connection" never gets an Add; the pool's retry is withheld for a READ
+  when a transport type appears in a pre-flight failure; stream records skip the throw-statement guard; a
+  stale pre-flight flag makes an undecided failure "known" (latent); a Send As confirmed by read-back drops
+  the error and mails an already-present state as new; four seconds of read-backs on every undecided Send As
+  error; README overstates in three places; the language-mode refusal is still matched by words.
+
+Sent to three agents: the lost-answer agent (B1-B10, new worktree `lost2`, including tests of every module's
+ordinary flows under the recorded shape - the rule "no normal path may depend on a refusal being recognised"),
+the Migration agent (the name collision, G9), the Conference Rooms agent (R1 sharpened). Not part of the
+like-for-like tally.

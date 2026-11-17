@@ -100,7 +100,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Command name to error message: that stand-in records its call, then throws the message - or, given an
-    /// exception, throws it as it is, so it becomes the <c>InnerException</c> of what PowerShell throws (aud-a2n).
+    /// exception, throws it as it is, so it becomes the <c>InnerException</c> of what PowerShell throws; or,
+    /// given an error record (<see cref="Refused"/>, <see cref="ServiceError"/>), throws that record, as the Exchange
+    /// Online module's proxy rethrows the one it wrote. A message alone is a failure that shows neither a refusal nor a
+    /// lost answer: its outcome reads unknown.
     /// </summary>
     /// <remarks>
     /// Only for a command the code calls with <c>-ErrorAction Stop</c> (or none). Called with
@@ -118,30 +121,53 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The error id a refusal carries: what Exchange puts on an error it answers a command with - the server, request id
-    /// and time stamp of its response. It is how the services tell Exchange's refusal from a command that got no answer:
-    /// by the error's structure, whatever its words. A failure thrown through <see cref="Failures"/> carries none.
+    /// The error id of an error Exchange answered with, as the Exchange Online module builds it from an error response:
+    /// the server, request id and time stamp of that response (the form on record from production). It says where
+    /// the error came from - not that it is a refusal: an error at the service's edge carries the same. A refusal also
+    /// names what the cmdlet refused, in its category (<see cref="Refused"/>).
     /// </summary>
     public const string AnsweredErrorId = "[Server=STANDIN,RequestId=00000000-0000-0000-0000-000000000001,TimeStamp=stand-in]";
 
     /// <summary>
-    /// A failure for <see cref="Failures"/> that is Exchange's own answer to the command - a refusal - thrown as it is,
-    /// <paramref name="message"/> its words: it holds the server's exception, as the exception the Exchange Online module
-    /// builds from an error response does. A bare string in <see cref="Failures"/> holds nothing of the kind: thrown, it
-    /// is a failure that does not say what became of the command.
+    /// A failure for <see cref="Failures"/> that is a refusal by the cmdlet itself, <paramref name="message"/> its words:
+    /// the error record the Exchange Online module builds from an error response - a plain exception under
+    /// <see cref="AnsweredErrorId"/> - carrying the category the cmdlet refused under, and thrown as the module's proxy
+    /// rethrows it. The category is the evidence: the same record with no category that names a refusal (use
+    /// <see cref="ErrorCategory.NotSpecified"/>) is an error of the service that does not say what became of the command,
+    /// as a bare string in <see cref="Failures"/> is.
     /// </summary>
-    public static Exception Refused(string message)
-    {
-        var refusal = new Exception(message);
-        refusal.Data[ExchangeServiceBase.ServerExceptionDataKey] = message;
-        return refusal;
-    }
+    /// <param name="category">
+    /// What the cmdlet refused under: an argument that is not valid by default; <see cref="ErrorCategory.PermissionDenied"/>,
+    /// <see cref="ErrorCategory.ObjectNotFound"/> and <see cref="ErrorCategory.ResourceExists"/> are refusals too.
+    /// </param>
+    public static ErrorRecord Refused(string message, ErrorCategory category = ErrorCategory.InvalidArgument) =>
+        new(new Exception(message), AnsweredErrorId, category, null);
 
     /// <summary>
-    /// <see cref="Refused"/> for a command run in the on-premises session: on-premises Exchange's own answer, as remoting
-    /// hands back an error of the far end - a <see cref="RemoteException"/>, <paramref name="message"/> its words.
+    /// <see cref="Refused"/>, named for a command run in the on-premises session. The same refusal: the stand-in remote
+    /// session hands an error Exchange answered the remote command with back as remoting does - a
+    /// <see cref="RemotingErrorRecord"/> over a <see cref="RemoteException"/>, with the remote record's id and category, on
+    /// the error stream of the stand-in <c>Invoke-Command</c>. Non-terminating, as in production, where a write's
+    /// <c>Invoke-Command</c> sets no <c>-ErrorAction</c>; a read's sets Stop, and throws it.
     /// </summary>
-    public static Exception RefusedOnPrem(string message) => new RemoteException(message);
+    public static ErrorRecord RefusedOnPrem(string message, ErrorCategory category = ErrorCategory.InvalidArgument) => Refused(message, category);
+
+    /// <summary>
+    /// A failure for <see cref="Failures"/> that the far end answered with and that names no refusal by the cmdlet: the
+    /// same record under <see cref="AnsweredErrorId"/>, in a category that is no refusal's - none by default, as a failure
+    /// at the service's edge or a throttling answer carries; <see cref="ErrorCategory.ResourceUnavailable"/> or
+    /// <see cref="ErrorCategory.OperationTimeout"/> for a transient failure of the cmdlet's own, such as an unavailable
+    /// directory. It does not say what became of the command. On-premises it comes back as <see cref="RefusedOnPrem"/>'s
+    /// does.
+    /// </summary>
+    public static ErrorRecord ServiceError(string message, ErrorCategory category = ErrorCategory.NotSpecified) =>
+        new(new Exception(message), AnsweredErrorId, category, null);
+
+    /// <summary>
+    /// One of those records for a test that throws it from C# - out of <see cref="AtCall"/>, say - where a record cannot
+    /// be thrown: the exception PowerShell throws a record under, carrying it, its message the record's own.
+    /// </summary>
+    public static RuntimeException Thrown(ErrorRecord record) => new(record.Exception.Message, null, record);
 
     /// <summary>
     /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
@@ -1405,7 +1431,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
             # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
             $refusal = $global:Refusals[$Command]
-            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }
@@ -1533,10 +1559,11 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -ne $entry) { [pscustomobject]@{ FolderPath = '\' + $entry.CalendarFolder; FolderType = 'Calendar'; Name = $entry.CalendarFolder } }
         }
         # A folder permission command refused for one user (FolderPermissionRefusals, '<command>|<user>'): a
-        # non-terminating error carrying the id of an error Exchange answers with, as Refusals is for the whole command.
+        # non-terminating error carrying the id of an error Exchange answers with and a refusal's category, as Refusals
+        # is for the whole command.
         function global:Write-StandInFolderPermissionRefusal([string] $Command, $User) {
             $refusal = $global:FolderPermissionRefusals["$Command|$User"]
-            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
         }
         function global:Get-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User)
@@ -1775,7 +1802,21 @@ internal sealed class ExchangeWriteHarness : IDisposable
                     'ScriptsNotAllowed', [System.Management.Automation.ErrorCategory]::ParserError, $null))
                 return
             }
-            & $ScriptBlock @ArgumentList
+            # An error Exchange answered the remote command with comes back as remoting hands it back: a record of the far
+            # end - a RemotingErrorRecord over a RemoteException, with the remote record's id, category and reason - on
+            # this command's error stream. Non-terminating, so a write, whose Invoke-Command sets no -ErrorAction, does not
+            # throw here; a read's sets Stop, which throws it. Any other failure of the script leaves as it did.
+            try { & $ScriptBlock @ArgumentList }
+            catch {
+                if (-not "$($_.FullyQualifiedErrorId)".StartsWith($global:AnsweredErrorId)) { throw }
+                $answer = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new($_.Exception.Message),
+                    $_.FullyQualifiedErrorId, $_.CategoryInfo.Category, $_.TargetObject)
+                $answer.CategoryInfo.Reason = $_.CategoryInfo.Reason
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $answer, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+                return
+            }
             # aud-a70 (14). The session breaking once the command was sent: it ran, and its answer never came back.
             foreach ($key in @($global:OnPremTransportFailures.Keys)) {
                 if ($ScriptBlock.ToString().Contains("$key")) {
@@ -1819,12 +1860,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
         }
         # The account an on-premises write is bound to, by its objectGUID: a remote mailbox's user object, which the
         # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet - Exchange's
-        # own answer, under the id an answered error carries: a write piped from it was refused, not left unknown.
+        # own answer, in the not-found category: a write piped from it was refused, not left unknown.
         function global:Get-User {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-User' $PSBoundParameters
             $entry = $global:OnPremAccounts["$Identity"]
-            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId; return }
+            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId -Category ObjectNotFound; return }
             New-Object psobject -Property $entry
         }
         # As on-premises Exchange answers: the right is written 'Send As' and read back 'Send-As'.
