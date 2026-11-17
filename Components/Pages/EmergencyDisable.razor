@@ -184,7 +184,7 @@
                             Disable Account Now
                         </button>
                         <button class="btn btn-outline-danger w-100 mt-2" @onclick="SignOutAgain"
-                                title="For an account disabled here earlier: revokes its sign-in sessions again, once the cloud shows it disabled."
+                                title="For an account that has been disabled: revokes its sign-in sessions; an account that is not disabled is refused."
                                 disabled="@(isDisabling || !TicketGate.IsPresent(ticketNumber))">
                             Sign out again
                         </button>
@@ -212,7 +212,7 @@
                         @if (SecondSignOutOwed)
                         {
                             <button class="btn btn-warning w-100" @onclick="SignOutAgain"
-                                    title="Revokes the account's sign-in sessions again, once the cloud shows it disabled."
+                                    title="Revokes the disabled account's sign-in sessions now, and says whether a further sign-out stays owed."
                                     disabled="@isDisabling">
                                 Sign out again
                             </button>
@@ -289,8 +289,9 @@
     private string? secondSignOutNotice;
     private bool secondSignOutDone;
 
+    // Owed after the sync, owed now because the run's own sign-out was not made, or both: the button is offered for each.
     private bool SecondSignOutOwed =>
-        disableResult is { SecondSignOut: SecondSignOutState.Owed } && !secondSignOutDone;
+        disableResult is { } run && run.SecondSignOut != SecondSignOutState.NotNeeded && !secondSignOutDone;
 
     protected override async Task OnInitializedAsync()
     {
@@ -505,13 +506,14 @@
                 "Emergency Disable", $"Disabling {principal.DisplayName}", ActivitySize.Unknown);
 
             disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, moveToLockdown);
-            var owed = disableResult.SecondSignOut == SecondSignOutState.Owed;
+            var owed = disableResult.SecondSignOut != SecondSignOutState.NotNeeded;
             activity.Complete(disableResult.Success,
                 disableResult.Error ?? (owed ? "Disabled on-premises; a second sign-out is owed." : null));
 
-            // Said whether or not the run succeeded: the on-premises disable is made, and the cloud is not done.
+            // Said whether or not the run succeeded: the account is disabled, and what is owed for it - after
+            // the sync, or now when this run's own sign-out was not made.
             if (owed)
-                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName)} {SecurityNotificationText.For(disableResult.Notification)}";
+                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)} {SecurityNotificationText.For(disableResult.Notification)}";
 
             if (!disableResult.Success)
             {
@@ -535,14 +537,14 @@
     }
 
     /// <summary>
-    /// The second sign-out for the account on the page: revokes its sessions again, once the cloud shows it
-    /// disabled. Offered after a disable that left it owed, and for an account looked up later.
+    /// Sign out again for the account on the page: revokes the sessions of an account that has been disabled.
+    /// Offered after a disable that left a sign-out owed, and for an account looked up later.
     /// </summary>
     /// <remarks>
     /// The disable's own shape: ignored while a disable or a sign-out runs, the account and the ticket read
     /// once above the yield, authorization re-checked before the service is called. The service decides
-    /// whether a revoke is sent - it reads the cloud state first and sends none while the account still
-    /// shows enabled or cannot be read - and the page repeats what it decided.
+    /// whether a revoke is sent, from the account's state as it reads it then - none for an account that is
+    /// not disabled, or whose state cannot be read - and the page repeats what it decided.
     /// </remarks>
     private async Task SignOutAgain()
     {
@@ -570,17 +572,27 @@
                 "Emergency Disable", $"Signing out {principal.DisplayName} again", ActivitySize.Unknown);
 
             var result = await DisableService.SignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User);
-            activity.Complete(result.Done, result.Message);
+            activity.Complete(result.SessionsRevoked, result.Message);
 
             // The notification sentence only for a run that sent a revoke; the others mailed nobody and say so by saying nothing.
-            operationResult = (result.Done, result.Notification == SecurityNotificationOutcome.NotAttempted
+            var said = result.Notification == SecurityNotificationOutcome.NotAttempted
                 ? result.Message
-                : $"{result.Message} {SecurityNotificationText.For(result.Notification)}");
+                : $"{result.Message} {SecurityNotificationText.For(result.Notification)}";
 
             if (result.Done)
             {
+                operationResult = (true, said);
                 secondSignOutDone = true;
                 secondSignOutNotice = null;
+            }
+            else if (result.Outcome == SecondSignOutOutcome.SignedOutNowStillOwed)
+            {
+                // Signed out now, and more is owed: neither green nor red, and the button stays.
+                secondSignOutNotice = said;
+            }
+            else
+            {
+                operationResult = (false, said);
             }
         }
         catch (Exception ex)

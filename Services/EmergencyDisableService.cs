@@ -72,8 +72,20 @@ public enum SecondSignOutState
     /// <summary>A cloud-only account, an account the cloud already showed disabled, or a disable that did not happen.</summary>
     NotNeeded,
 
-    /// <summary>The on-premises disable is done and the cloud still showed the account enabled.</summary>
-    Owed
+    /// <summary>
+    /// The on-premises disable is done, this run's sign-out was made, and the cloud still shows the account
+    /// enabled: one more sign-out is owed once the cloud shows it disabled.
+    /// </summary>
+    Owed,
+
+    /// <summary>
+    /// The account is disabled and this run's own sign-out is not confirmed, so its existing sessions were not
+    /// ended: a sign-out is owed now, and no sync mends it.
+    /// </summary>
+    OwedNow,
+
+    /// <summary>Both: a sign-out now, for the sessions this run did not end, and another once the cloud shows the account disabled.</summary>
+    OwedNowAndAfterSync
 }
 
 /// <summary>
@@ -97,17 +109,59 @@ public static class SecondSignOutText
         Window + " A second sign-out is OWED once the cloud shows the account disabled: look the account up on the Emergency Disable page and use "
         + Control + ".";
 
-    /// <summary>The page's headline for a disable whose second sign-out is owed: what is done, then what is not.</summary>
-    public static string Headline(string displayName) =>
-        $"Account {displayName} is disabled on-premises. NOT COMPLETE in the cloud: {Owed}";
+    /// <summary>
+    /// What a disable says of its own sign-out when that was not confirmed: the sessions the account already
+    /// had were not ended - or, for a revoke sent and not answered, may not have been.
+    /// </summary>
+    public static string FirstSignOutNotMade(RevokeOutcome revoke) => revoke == RevokeOutcome.Undetermined
+        ? "Whether this run's sign-out was made could not be confirmed, so existing sessions may NOT have been ended"
+        : "This run's sign-out was NOT made, so existing sessions were NOT ended";
 
-    public static string OwedFor(string upn) => $"Second sign-out owed for {upn}. {Owed}";
+    /// <summary>What is owed after a disable, and when: the step row, the audit row and the mail all say this.</summary>
+    public static string For(SecondSignOutState state, RevokeOutcome revoke) => state switch
+    {
+        SecondSignOutState.Owed => Owed,
+        SecondSignOutState.OwedNow =>
+            $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW.",
+        SecondSignOutState.OwedNowAndAfterSync =>
+            $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW, not after the sync. "
+            + $"{Window} A further sign-out is OWED once the cloud shows the account disabled.",
+        _ => "",
+    };
 
+    /// <summary>The page's headline for a disable that leaves a sign-out owed: what is done, then what is not.</summary>
+    public static string Headline(string displayName, SecondSignOutState state, RevokeOutcome revoke) =>
+        state == SecondSignOutState.Owed
+            ? $"Account {displayName} is disabled on-premises. NOT COMPLETE in the cloud: {Owed}"
+            : $"Account {displayName} is disabled, and NOT signed out: {For(state, revoke)}";
+
+    public static string OwedFor(string upn, SecondSignOutState state, RevokeOutcome revoke) =>
+        $"{(state == SecondSignOutState.Owed ? "Second sign-out" : "Sign-out")} owed for {upn}. {For(state, revoke)}";
+
+    /// <summary>A run that sent nothing: why, that no session was ended by it, and that the sign-out stays owed.</summary>
     public static string StillOwed(string reason) =>
-        $"{reason.Trim().TrimEnd('.')}. Sessions were NOT revoked again; the second sign-out is still owed.";
+        $"{reason.Trim().TrimEnd('.')}. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
     public static string Done(string upn) =>
-        $"The cloud shows {upn} disabled and its sign-in sessions were revoked again. The second sign-out is done.";
+        $"The cloud shows {upn} disabled and its sign-in sessions were revoked. The sign-out is done.";
+
+    /// <summary>
+    /// A revoke made while the cloud still shows the account enabled: it ended every session there was, and it
+    /// is not the last one owed. Never "done".
+    /// </summary>
+    public static string SignedOutNowStillOwed(string upn, bool synced) => synced
+        ? $"{upn} is disabled on-premises and the cloud still shows it enabled. Its sign-in sessions were revoked now, which ends every session issued before now. "
+          + "A further sign-out is STILL OWED once the cloud shows the account disabled: until the next directory sync the cloud account stays enabled, and new sign-in may remain possible."
+        : $"{upn} is disabled on-premises and its cloud account is still enabled. Its sign-in sessions were revoked now, which ends every session issued before now. "
+          + "The cloud account is not synced from on-premises, so no sync will disable it: it is NOT disabled in the cloud, new sign-in may remain possible, and a sign-out is STILL OWED once it is disabled there.";
+
+    /// <summary>An account that is not disabled anywhere: the control signs out a disabled account, and is no general sign-out.</summary>
+    public static string NotDisabled(string upn) =>
+        $"{upn} is not disabled: it is enabled on-premises and in the cloud. Nothing was sent. {Control} signs out an account that has been disabled; disable it first.";
+
+    /// <summary>The same for an account with no on-premises half: no sync is spoken of, since none concerns it.</summary>
+    public static string NotDisabledCloudOnly(string upn) =>
+        $"{upn} is not disabled: its cloud account is enabled. Nothing was sent. {Control} signs out an account that has been disabled; disable it first.";
 
     /// <summary>A cloud account that is gone: said as that, since there is nothing to sign out and nothing left owed.</summary>
     public static string NoCloudAccount(string upn) =>
@@ -168,14 +222,23 @@ public sealed record CloudAccountRead(CloudAccountStatus Status, CloudAccount? A
     public static CloudAccountRead Unreadable(string problem) => new(CloudAccountStatus.Unreadable, null, problem);
 }
 
-/// <summary>How one run of the second sign-out ended. Only <see cref="Done"/> revoked sessions.</summary>
+/// <summary>
+/// How one run of Sign out again ended. <see cref="Done"/> and <see cref="SignedOutNowStillOwed"/> revoked
+/// sessions; only <see cref="Done"/> leaves nothing owed.
+/// </summary>
 public enum SecondSignOutOutcome
 {
+    /// <summary>The ticket, the protection check or the module's Graph secret stopped it.</summary>
     Refused,
     CloudStateUnreadable,
     CloudAccountNotFound,
     CloudAccountNotBound,
-    CloudStillEnabled,
+
+    /// <summary>The cloud shows the account enabled and its on-premises state could not be read.</summary>
+    OnPremisesStateUnreadable,
+
+    /// <summary>The account is enabled in the cloud and on-premises (or has no on-premises half): there is no disable to follow.</summary>
+    AccountNotDisabled,
 
     /// <summary>The revoke was never sent; nothing was written.</summary>
     RevokeNotSent,
@@ -185,6 +248,14 @@ public enum SecondSignOutOutcome
 
     /// <summary>The revoke was sent and not answered: the sessions may or may not have been revoked.</summary>
     RevokeUndetermined,
+
+    /// <summary>
+    /// Sessions were revoked while the cloud still shows the account enabled - it is disabled on-premises - so
+    /// every session there was is ended and a further sign-out stays owed.
+    /// </summary>
+    SignedOutNowStillOwed,
+
+    /// <summary>Sessions were revoked with the cloud showing the account disabled.</summary>
     Done
 }
 
@@ -195,6 +266,33 @@ public sealed record SecondSignOutResult(
     SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted)
 {
     public bool Done => Outcome == SecondSignOutOutcome.Done;
+
+    /// <summary>Whether this run ended the account's sessions, done or not.</summary>
+    public bool SessionsRevoked => Outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed;
+}
+
+/// <summary>What Sign out again would do for an account as it stands: refuse, complete the sign-out, or sign out now with more owed.</summary>
+public enum SignOutPlanKind
+{
+    Refuse,
+    CompleteTheSignOut,
+    SignOutNowStillOwed
+}
+
+/// <summary>
+/// The states of an account read for Sign out again, and what follows from them. <see cref="Cloud"/> is the
+/// bound cloud account a revoke goes to, set unless the plan is to refuse; <see cref="Text"/> is the refusal
+/// when it is.
+/// </summary>
+public sealed record SignOutPlan(
+    SignOutPlanKind Kind,
+    CloudAccount? Cloud,
+    SecondSignOutOutcome RefusalOutcome,
+    string Step,
+    string Text)
+{
+    public static SignOutPlan Refuse(SecondSignOutOutcome outcome, string step, string message) =>
+        new(SignOutPlanKind.Refuse, null, outcome, step, message);
 }
 
 public sealed record EmergencyDisableResult(
@@ -206,7 +304,9 @@ public sealed record EmergencyDisableResult(
     // not attempt it, and that is a different fact from attempting it and failing.
     SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted,
     // Defaulted for the same reason: a refused disable owes no second sign-out.
-    SecondSignOutState SecondSignOut = SecondSignOutState.NotNeeded);
+    SecondSignOutState SecondSignOut = SecondSignOutState.NotNeeded,
+    // What became of this run's own sign-out; the texts about what is owed read it.
+    RevokeOutcome Revoke = RevokeOutcome.Revoked);
 
 /// <summary>
 /// Outcome of the lockdown-OU move. Only <see cref="NotRequested"/>, <see cref="Moved"/> and
@@ -375,7 +475,7 @@ public class EmergencyDisableService
         var adCreds = await _moduleCredentials.GetCredentialsAsync("EmergencyDisable", "disable compromised account");
         if (adCreds == null)
         {
-            var msg = $"AD credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("DelineaSecretId") ?? "DelineaSecretId"}.";
+            var msg = AdCredentialsUnavailable();
             _operationTrace.Step("GetADCredentials", "Failed", backend: "Delinea");
             steps.Add(new DisableStepResult("GetADCredentials", "FAILED", msg));
             opScope.Complete(false, msg);
@@ -545,15 +645,19 @@ public class EmergencyDisableService
         // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
         // its own, never folded into the green steps above it. Decided on the cloud state as it is now,
         // after the on-premises disable - the read taken before it is stale by every step since.
+        // And on whether this run's own sign-out was made: one that was not leaves the sessions the account
+        // already had, which no sync ends, so a sign-out is owed now and the row says so.
         var disabledOnPremises = disableAdResult.Status == "OK";
-        var cloudEnabledNow = isSynced && disabledOnPremises
-            ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
-            : preEntraEnabled;
-        var secondSignOut = DecideSecondSignOut(isSynced, disabledOnPremises, cloudEnabledNow);
-        if (secondSignOut == SecondSignOutState.Owed)
+        var cloudEnabledNow = isSynced
+            ? (disabledOnPremises ? await IsCloudStillEnabledAsync(target, cloud, graphClient) : preEntraEnabled)
+            : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
+        var secondSignOut = DecideSecondSignOut(
+            isSynced, disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
+        if (secondSignOut != SecondSignOutState.NotNeeded)
         {
-            _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName);
-            steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.Owed));
+            _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName,
+                details: new Dictionary<string, object?> { ["owed"] = secondSignOut.ToString(), ["revoke"] = revokeOutcome.ToString() });
+            steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.For(secondSignOut, revokeOutcome)));
         }
 
         // 7. Update snapshot with step results
@@ -589,8 +693,9 @@ public class EmergencyDisableService
 
         // The owed second sign-out is a durable record of its own: the row above is the disable's, and
         // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
-        if (secondSignOut == SecondSignOutState.Owed)
-            LogSecondSignOutOwed(target, performedBy, ip, ticket);
+        if (secondSignOut != SecondSignOutState.NotNeeded)
+            LogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
+                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome));
 
         // 9. Send security team notification
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
@@ -604,12 +709,12 @@ public class EmergencyDisableService
 
         // The follow-up mail, separate from the disable's notice so it is not read as part of a
         // finished run: it names the account and what is to be done.
-        if (secondSignOut == SecondSignOutState.Owed)
-            await SendSecondSignOutOwedMailAsync(target, performedBy, ip, ticket);
+        if (secondSignOut != SecondSignOutState.NotNeeded)
+            await SendSecondSignOutOwedMailAsync(target, performedBy, ip, ticket, secondSignOut, revokeOutcome);
 
         // 10. Return result
         opScope.Complete(overallSuccess, overallError);
-        return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut);
+        return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome);
     }
 
     /// <summary>
@@ -649,7 +754,7 @@ public class EmergencyDisableService
 
                 ps.AddCommand("Get-ADUser")
                   .AddParameter("Identity", target.DistinguishedName)
-                  .AddParameter("Properties", new[] { "Enabled" })
+                  .AddParameter("Properties", new[] { "Enabled", "ObjectGUID" })
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
                 var result = ps.Invoke();
@@ -661,7 +766,19 @@ public class EmergencyDisableService
                     throw new InvalidOperationException(err);
                 }
 
-                return result[0].Properties["Enabled"]?.Value as bool? ?? false;
+                // The state read is the validated account's: the object now at the recorded DN must be the
+                // one that was validated, as every write re-checks. Sign out again decides on this read
+                // whether to revoke, so an object that took the DN since is not read in its place.
+                if (!string.IsNullOrEmpty(target.ObjectGuid))
+                {
+                    var freshGuid = result[0].Properties["ObjectGUID"]?.Value?.ToString();
+                    if (!string.Equals(freshGuid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"Bound-object mismatch: expected GUID {target.ObjectGuid}, found {freshGuid}.");
+                }
+
+                // And an answer without the state is not "disabled".
+                return result[0].Properties["Enabled"]?.Value as bool?
+                    ?? throw new InvalidOperationException("Active Directory did not report whether the account is enabled.");
             });
         }
         finally
@@ -813,12 +930,28 @@ public class EmergencyDisableService
     /// is disabled in the cloud by this run, and an account the cloud shows disabled has no window.
     /// Pure for testing.
     /// </summary>
+    /// <remarks>
+    /// And, apart from that window, whenever this run's own sign-out is not confirmed for an account the run
+    /// left disabled somewhere: the sessions it already had were not ended, and no sync ends them. That
+    /// sign-out is owed NOW - not once the cloud shows the account disabled - and, where the window is open
+    /// too, another after it. An account disabled nowhere owes nothing: the run failed, and is run again.
+    /// </remarks>
     /// <param name="cloudStillEnabled">
-    /// The cloud state read AFTER the on-premises disable (<see cref="IsCloudStillEnabledAsync"/>), true when
-    /// that read could not be made.
+    /// The cloud state after this run: for a synced account the read made AFTER the on-premises disable
+    /// (<see cref="IsCloudStillEnabledAsync"/>), true when that read could not be made.
     /// </param>
-    internal static SecondSignOutState DecideSecondSignOut(bool isSynced, bool disableAdSucceeded, bool cloudStillEnabled) =>
-        isSynced && disableAdSucceeded && cloudStillEnabled ? SecondSignOutState.Owed : SecondSignOutState.NotNeeded;
+    /// <param name="revokeConfirmed">Whether Entra ID answered that this run's revoke was made.</param>
+    internal static SecondSignOutState DecideSecondSignOut(
+        bool isSynced, bool disableAdSucceeded, bool cloudStillEnabled, bool revokeConfirmed)
+    {
+        var windowOpen = isSynced && disableAdSucceeded && cloudStillEnabled;
+        var disabledSomewhere = disableAdSucceeded || !cloudStillEnabled;
+
+        if (!revokeConfirmed && disabledSomewhere)
+            return windowOpen ? SecondSignOutState.OwedNowAndAfterSync : SecondSignOutState.OwedNow;
+
+        return windowOpen ? SecondSignOutState.Owed : SecondSignOutState.NotNeeded;
+    }
 
     /// <summary>
     /// Overall success accounting. The three on-prem/cloud-action mutations must each be OK; the
@@ -1274,17 +1407,22 @@ public class EmergencyDisableService
     private string GraphCredentialsUnavailable() =>
         $"Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("GraphDelineaSecretId") ?? "GraphDelineaSecretId"}.";
 
+    /// <summary>What a run is told when the module's directory secret is missing or incomplete.</summary>
+    private string AdCredentialsUnavailable() =>
+        $"AD credentials unavailable from Delinea. Configure EmergencyDisable module's {_moduleConfig?.SecretIdFieldName("DelineaSecretId") ?? "DelineaSecretId"}.";
+
     /// <summary>
-    /// The second sign-out for an account disabled on-premises earlier: revokes its sign-in sessions again,
-    /// and only once the cloud shows the account disabled, so that sessions obtained between the disable
-    /// and the directory sync end.
+    /// Sign out again: revokes the sign-in sessions of an account that has been disabled, when a disable left
+    /// a sign-out owed for it.
     /// </summary>
     /// <remarks>
-    /// Fail closed at every read. A cloud state that cannot be read is "could not be read", never
-    /// "disabled"; a cloud that still shows the account enabled is not revoked, because a sign-in after
-    /// that revoke would still succeed and the sign-out would be recorded as done when it is not. Every run
-    /// writes its own audit row; only a run that sent a revoke mails. It uses the module's own Graph
-    /// credential and the same ticket, protected-principal and servicing checks as the disable.
+    /// What it does follows from the account's state at the time of the run (<see cref="AssessSignOutAsync"/>).
+    /// The cloud showing it disabled: the revoke completes the sign-out. Disabled on-premises with the cloud
+    /// still showing it enabled: the revoke is made now - it ends every session there is, and so covers a
+    /// disable whose own revoke was not made - and a further sign-out stays owed; that run is never "done".
+    /// Disabled nowhere: refused, because this is not a general sign-out. A state that cannot be read: nothing
+    /// is sent. Every run writes its own audit row; only a run that sent a revoke mails. It uses the module's
+    /// own credentials and the same ticket, protected-principal and servicing checks as the disable.
     /// </remarks>
     /// <param name="actingUser">The operator, for the protected-principal servicer decision; required, as on the disable.</param>
     public async Task<SecondSignOutResult> SignOutAgainAsync(
@@ -1336,78 +1474,139 @@ public class EmergencyDisableService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The Graph credential for the second sign-out of {Upn} could not be fetched", upn);
+            _logger.LogError(ex, "The Graph credential for the sign-out of {Upn} could not be fetched", upn);
             graphClient = null;
         }
         if (graphClient == null)
             return NotRevoked(SecondSignOutOutcome.Refused, "GetGraphCredentials",
                 SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
 
-        // The cloud account, read now and bound to the validated account, as the disable binds it. One that
-        // no longer exists is said as that - there is nothing to sign out, and nothing left owed for it - and
-        // one that is another account's is not acted on.
-        var cloudRead = await ReadCloudAccountAsync(target, graphClient);
-        if (cloudRead.Status == CloudAccountStatus.NotFound)
-            return NotRevoked(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState",
-                SecondSignOutText.NoCloudAccount(upn), servicedNote);
-        if (cloudRead.Status == CloudAccountStatus.NotBound)
-            return NotRevoked(SecondSignOutOutcome.CloudAccountNotBound, "ReadEntraState",
-                $"{cloudRead.Problem} Nothing was sent.", servicedNote);
-        if (cloudRead.Account is not { } cloud)
-            return NotRevoked(SecondSignOutOutcome.CloudStateUnreadable, "ReadEntraState",
-                SecondSignOutText.StillOwed($"The cloud state of {upn} could not be read: {cloudRead.Problem}"), servicedNote);
-
-        if (cloud.Enabled)
-            return NotRevoked(SecondSignOutOutcome.CloudStillEnabled, "ReadEntraState",
-                SecondSignOutText.StillOwed($"The cloud still shows {upn} enabled") + " Try again after the next directory sync.",
-                servicedNote);
+        var plan = await AssessSignOutAsync(target, graphClient);
+        if (plan.Cloud is not { } cloud)
+            return NotRevoked(plan.RefusalOutcome, plan.Step, plan.Text, servicedNote);
 
         var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
 
         // Never sent: nothing was written, so it is a refusal like the ones above it, with its row and no mail.
         if (revoke == RevokeOutcome.NotSent)
             return NotRevoked(SecondSignOutOutcome.RevokeNotSent, "RevokeEntraSessions",
-                $"{revokeResult.Detail} The second sign-out is still owed.", servicedNote);
+                $"{revokeResult.Detail} The sign-out is still owed.", servicedNote);
 
-        var outcome = revoke switch
+        // What the revoke came to, said with the state it was sent in. One made while the cloud still shows
+        // the account enabled is never "done".
+        var completes = plan.Kind == SignOutPlanKind.CompleteTheSignOut;
+        var state = completes
+            ? $"The cloud shows {upn} disabled."
+            : $"{upn} is disabled on-premises and the cloud still shows it enabled.";
+        var (outcome, message) = revoke switch
         {
-            RevokeOutcome.Revoked => SecondSignOutOutcome.Done,
-            RevokeOutcome.Undetermined => SecondSignOutOutcome.RevokeUndetermined,
-            _ => SecondSignOutOutcome.RevokeFailed,
+            RevokeOutcome.Revoked when completes => (SecondSignOutOutcome.Done, SecondSignOutText.Done(upn)),
+            RevokeOutcome.Revoked => (SecondSignOutOutcome.SignedOutNowStillOwed, SecondSignOutText.SignedOutNowStillOwed(upn, cloud.IsSynced)),
+            RevokeOutcome.Undetermined => (SecondSignOutOutcome.RevokeUndetermined,
+                $"{state} {revokeResult.Detail} Use {SecondSignOutText.Control} to send it again; until it is confirmed the sign-out is still owed."),
+            _ => (SecondSignOutOutcome.RevokeFailed,
+                $"{state} Its sessions were not revoked. {revokeResult.Detail} The sign-out is still owed."),
         };
         var done = outcome == SecondSignOutOutcome.Done;
-        var message = revoke switch
-        {
-            RevokeOutcome.Revoked => SecondSignOutText.Done(upn),
-            RevokeOutcome.Undetermined =>
-                $"The cloud shows {upn} disabled. {revokeResult.Detail} Use {SecondSignOutText.Control} to send it again; until it is confirmed the second sign-out is still owed.",
-            _ => $"The cloud shows {upn} disabled, but its sessions were not revoked. {revokeResult.Detail} The second sign-out is still owed.",
-        };
+        var revoked = revoke == RevokeOutcome.Revoked;
 
         LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
             filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null);
+
+        // Signed out now, and not done: what is still owed is its own durable row, as after a disable.
+        if (outcome == SecondSignOutOutcome.SignedOutNowStillOwed)
+            LogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message);
 
         var details = new Dictionary<string, string>
         {
             ["Target UPN"] = upn,
             ["Target DN"] = target.DistinguishedName ?? "(unknown)",
-            ["Cloud account"] = "Disabled",
+            ["Cloud account"] = cloud.Enabled ? "Enabled" : "Disabled",
             [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
             ["Second sign-out"] = done ? "DONE" : revoke == RevokeOutcome.Undetermined ? "NOT CONFIRMED" : "STILL OWED",
         };
         var notification = await DispatchNoticeAsync(
-            target, performedBy, ip, SecondSignOutAction, done, ticket, details, done ? null : message);
+            target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message);
         if (notification != SecurityNotificationOutcome.Sent)
             LogNotificationGap(target, performedBy, ip, ticket, notification);
 
-        opScope.Complete(done, done ? null : message);
+        opScope.Complete(revoked, revoked ? null : message);
         return new SecondSignOutResult(outcome, message, notification);
     }
 
     /// <summary>
-    /// The audit row of one run of the second sign-out. Successful only when sessions were revoked with the
-    /// cloud showing the account disabled. A run that sent no revoke is a refusal row, as a refused disable
-    /// is: it names the step that stopped it (<paramref name="refusedAt"/>) and that nothing was sent.
+    /// Reads the account's state for Sign out again - the cloud account, bound as the disable binds it, and,
+    /// while the cloud still shows it enabled, the on-premises account - and says what follows from it. It
+    /// writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Fail closed at every read: a state that cannot be read sends nothing, and is "could not be read", never
+    /// "disabled". The on-premises state is read with the module's own directory credential, at the time of
+    /// the run, from the validated account itself (<see cref="ReadAdEnabledState"/>). A cloud account that no
+    /// longer exists is said as that - there is nothing to sign out, and nothing left owed for it - and one
+    /// that is another account's is not acted on.
+    /// </remarks>
+    private async Task<SignOutPlan> AssessSignOutAsync(ResolvedDirectoryPrincipal target, GraphTokenClient graphClient)
+    {
+        var upn = target.UserPrincipalName;
+
+        var cloudRead = await ReadCloudAccountAsync(target, graphClient);
+        if (cloudRead.Status == CloudAccountStatus.NotFound)
+            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState", SecondSignOutText.NoCloudAccount(upn));
+        if (cloudRead.Status == CloudAccountStatus.NotBound)
+            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotBound, "ReadEntraState", $"{cloudRead.Problem} Nothing was sent.");
+        if (cloudRead.Account is not { } cloud)
+            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudStateUnreadable, "ReadEntraState",
+                SecondSignOutText.StillOwed($"The cloud state of {upn} could not be read: {cloudRead.Problem}"));
+
+        // Disabled in the cloud: a revoke now ends every session it has, and no sign-in can follow it.
+        if (!cloud.Enabled)
+            return new SignOutPlan(SignOutPlanKind.CompleteTheSignOut, cloud, SecondSignOutOutcome.Done, "RevokeEntraSessions", "");
+
+        // Still enabled in the cloud. Whether there is a disable to follow is the on-premises account's state;
+        // an account with no on-premises half has none, and no sync concerns it.
+        if (string.IsNullOrWhiteSpace(target.DistinguishedName))
+        {
+            return cloud.IsSynced
+                ? SignOutPlan.Refuse(SecondSignOutOutcome.OnPremisesStateUnreadable, "ReadADState", SecondSignOutText.StillOwed(
+                    $"The cloud still shows {upn} enabled, and no on-premises account is bound to it whose state could be read"))
+                : SignOutPlan.Refuse(SecondSignOutOutcome.AccountNotDisabled, "ReadEntraState", SecondSignOutText.NotDisabledCloudOnly(upn));
+        }
+
+        bool enabledOnPremises;
+        try
+        {
+            var adCreds = await _moduleCredentials.GetCredentialsAsync("EmergencyDisable", "sign out again");
+            if (adCreds == null)
+            {
+                return SignOutPlan.Refuse(SecondSignOutOutcome.OnPremisesStateUnreadable, "GetADCredentials", SecondSignOutText.StillOwed(
+                    $"The cloud still shows {upn} enabled, and its on-premises state could not be read: {AdCredentialsUnavailable()}"));
+            }
+
+            enabledOnPremises = await ReadAdEnabledState(target, adCreds.Value);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The on-premises state of {Upn} could not be read for the sign-out", upn);
+            return SignOutPlan.Refuse(SecondSignOutOutcome.OnPremisesStateUnreadable, "ReadADState", SecondSignOutText.StillOwed(
+                $"The cloud still shows {upn} enabled, and its on-premises state could not be read: {ex.Message}"));
+        }
+
+        return enabledOnPremises
+            ? SignOutPlan.Refuse(SecondSignOutOutcome.AccountNotDisabled, "ReadADState", SecondSignOutText.NotDisabled(upn))
+            : new SignOutPlan(SignOutPlanKind.SignOutNowStillOwed, cloud, SecondSignOutOutcome.SignedOutNowStillOwed, "RevokeEntraSessions", "");
+    }
+
+    /// <summary>The action a run that sent a revoke is filed and mailed under: its own when more is owed after it.</summary>
+    private static string NoticeActionFor(SecondSignOutOutcome outcome) =>
+        outcome == SecondSignOutOutcome.SignedOutNowStillOwed ? SignOutNowAction : SecondSignOutAction;
+
+    /// <summary>
+    /// The audit row of one run of Sign out again. A run that sent no revoke is a refusal row, as a refused
+    /// disable is: it names the step that stopped it (<paramref name="refusedAt"/>) and that nothing was sent.
+    /// The row of a revoke that was made is a success; whether the sign-out is thereby done is its own field,
+    /// and a revoke made with more owed after it is filed under its own action, so no reader counts it as the
+    /// last one.
     /// </summary>
     private void LogSecondSignOut(
         ResolvedDirectoryPrincipal target,
@@ -1420,7 +1619,7 @@ public class EmergencyDisableService
         string? refusedAt,
         AuditResult? filedAs = null)
     {
-        var done = outcome == SecondSignOutOutcome.Done;
+        var revoked = outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed;
         var extra = refusedAt != null
             ? SelfGrantRefusalRecord.RefusalExtra(refusedAt)
             : new Dictionary<string, object?>();
@@ -1430,17 +1629,22 @@ public class EmergencyDisableService
                 extra[key] = value;
         }
         extra["outcome"] = outcome.ToString();
-        extra["secondSignOut"] = done ? "Done" : "NotDone";
+        extra["secondSignOut"] = outcome switch
+        {
+            SecondSignOutOutcome.Done => "Done",
+            SecondSignOutOutcome.SignedOutNowStillOwed => "Owed",
+            _ => "NotDone",
+        };
 
         _audit.LogModuleAction(
             performedBy,
             ip,
-            refusedAt != null ? SecondSignOutAction + "_Refused" : SecondSignOutAction,
+            refusedAt != null ? SecondSignOutAction + "_Refused" : NoticeActionFor(outcome),
             "EmergencyDisable",
             target.UserPrincipalName,
-            done,
+            revoked,
             ticket,
-            done ? null : message,
+            revoked ? null : message,
             extra,
             filedAs);
     }
@@ -1748,11 +1952,17 @@ public class EmergencyDisableService
     /// <summary>The audit action of one run of the second sign-out, and of its mail.</summary>
     internal const string SecondSignOutAction = "EmergencyDisable_SecondSignOut";
 
+    /// <summary>The audit action of a revoke made while the cloud still shows the account enabled, and of its mail.</summary>
+    internal const string SignOutNowAction = "EmergencyDisable_SignOutNow";
+
     /// <summary>
-    /// Records that a second sign-out is owed for an account disabled on-premises while the cloud still
-    /// showed it enabled. A row of its own, not successful: something is still to be done for this account.
+    /// Records that a sign-out is owed for an account: the one after the sync, the one this run did not make,
+    /// or both - <paramref name="state"/> and <paramref name="revoke"/> say which, and <paramref name="text"/>
+    /// says it in words. A row of its own, not successful: something is still to be done for this account.
     /// </summary>
-    private void LogSecondSignOutOwed(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket)
+    private void LogSecondSignOutOwed(
+        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
+        SecondSignOutState state, RevokeOutcome revoke, string text)
     {
         _audit.LogModuleAction(
             performedBy,
@@ -1762,27 +1972,29 @@ public class EmergencyDisableService
             target.UserPrincipalName,
             false,
             ticket,
-            SecondSignOutText.OwedFor(target.UserPrincipalName),
-            new Dictionary<string, object?> { ["secondSignOut"] = SecondSignOutState.Owed.ToString() });
+            text,
+            new Dictionary<string, object?> { ["secondSignOut"] = state.ToString(), ["revoke"] = revoke.ToString() });
     }
 
     /// <summary>
-    /// Mails the security team and the administrators that a second sign-out is owed, naming the account
-    /// and what to do. A send that fails is logged and changes nothing: the audit row is the record.
+    /// Mails the security team and the administrators that a sign-out is owed, naming the account, when it
+    /// is owed and what to do. A send that fails is logged and changes nothing: the audit row is the record.
     /// </summary>
-    private async Task SendSecondSignOutOwedMailAsync(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket)
+    private async Task SendSecondSignOutOwedMailAsync(
+        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
+        SecondSignOutState state, RevokeOutcome revoke)
     {
         var details = new Dictionary<string, string>
         {
             ["Target UPN"] = target.UserPrincipalName,
             ["Target DN"] = target.DistinguishedName ?? "(unknown)",
-            ["Second sign-out"] = "OWED",
-            ["What to do"] = SecondSignOutText.Owed,
+            ["Second sign-out"] = state == SecondSignOutState.Owed ? "OWED" : "OWED NOW",
+            ["What to do"] = SecondSignOutText.For(state, revoke),
         };
 
         var outcome = await DispatchNoticeAsync(
             target, performedBy, ip, SecondSignOutOwedAction, success: false, ticket, details,
-            SecondSignOutText.OwedFor(target.UserPrincipalName));
+            SecondSignOutText.OwedFor(target.UserPrincipalName, state, revoke));
         if (outcome != SecurityNotificationOutcome.Sent)
             _logger.LogWarning("The owed second sign-out for {Target} was not mailed to the security team: {Outcome}",
                 target.UserPrincipalName, outcome);

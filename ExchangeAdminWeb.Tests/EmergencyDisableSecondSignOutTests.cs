@@ -75,6 +75,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private int? _tokensBeforeTheEndpointRefuses;
     private int _tokenRequests;
     private bool _directoryRefusesTheDisable;
+
+    // The on-premises account as the directory answers it: its enabled state before this test's own disable is sent,
+    // and whether the directory answers a read at all.
+    private bool _enabledOnPremises = true;
+    private bool _directoryCannotBeRead;
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
 
     public EmergencyDisableSecondSignOutTests()
@@ -151,7 +156,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("Failed", Text(owedRow, "result"));
         Assert.Equal(Account.UserPrincipalName, Text(owedRow, "target"));
         Assert.Equal(Ticket, Text(owedRow, "ticket"));
-        Assert.Equal(SecondSignOutText.OwedFor(Account.UserPrincipalName), Text(owedRow, "error"));
+        Assert.Equal($"Second sign-out owed for {Account.UserPrincipalName}. {SecondSignOutText.Owed}", Text(owedRow, "error"));
+        Assert.Equal("Owed", Text(owedRow, "secondSignOut"));
+        Assert.Equal("Revoked", Text(owedRow, "revoke"));
 
         // The disable's notice says it, and the follow-up mail goes to the administrators and the security team.
         var mails = Mails();
@@ -383,27 +390,148 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true, true, SecondSignOutState.Owed)]
-    [InlineData(false, true, true, SecondSignOutState.NotNeeded)]
-    [InlineData(true, false, true, SecondSignOutState.NotNeeded)]
-    [InlineData(true, true, false, SecondSignOutState.NotNeeded)]
-    public void TheSecondSignOut_IsOwedOnlyForASyncedAccountDisabledWhileTheCloudShowedItEnabled(
-        bool synced, bool disabledOnPremises, bool cloudWasEnabled, SecondSignOutState expected)
+    // synced, disabled on-premises, cloud still enabled, this run's revoke confirmed
+    [InlineData(true, true, true, true, SecondSignOutState.Owed)]
+    [InlineData(true, true, false, true, SecondSignOutState.NotNeeded)]
+    [InlineData(false, true, false, true, SecondSignOutState.NotNeeded)]
+    [InlineData(false, true, true, true, SecondSignOutState.NotNeeded)]
+    [InlineData(true, false, true, true, SecondSignOutState.NotNeeded)]
+    // The run's own revoke not confirmed, for an account it left disabled somewhere: owed now, and after the sync too
+    // where the cloud will take the disable only then.
+    [InlineData(true, true, true, false, SecondSignOutState.OwedNowAndAfterSync)]
+    [InlineData(true, true, false, false, SecondSignOutState.OwedNow)]
+    [InlineData(false, true, false, false, SecondSignOutState.OwedNow)]
+    [InlineData(false, true, true, false, SecondSignOutState.OwedNow)]
+    [InlineData(false, false, false, false, SecondSignOutState.OwedNow)]
+    [InlineData(true, false, false, false, SecondSignOutState.OwedNow)]
+    // Disabled nowhere: the run failed, and nothing is owed for an account that is not disabled.
+    [InlineData(true, false, true, false, SecondSignOutState.NotNeeded)]
+    [InlineData(false, false, true, false, SecondSignOutState.NotNeeded)]
+    public void WhatIsOwedAfterADisable_FollowsFromWhereTheAccountIsDisabled_AndWhetherTheRunsOwnSignOutWasMade(
+        bool synced, bool disabledOnPremises, bool cloudStillEnabled, bool revokeConfirmed, SecondSignOutState expected)
     {
-        Assert.Equal(expected, EmergencyDisableService.DecideSecondSignOut(synced, disabledOnPremises, cloudWasEnabled));
+        Assert.Equal(expected, EmergencyDisableService.DecideSecondSignOut(synced, disabledOnPremises, cloudStillEnabled, revokeConfirmed));
     }
 
-    // ---- the second sign-out ---------------------------------------------------------------------------
+    [Theory]
+    [InlineData("refused", "This run's sign-out was NOT made, so existing sessions were NOT ended")]
+    [InlineData("not answered", "Whether this run's sign-out was made could not be confirmed, so existing sessions may NOT have been ended")]
+    public async Task ASyncedDisableWhoseOwnRevokeIsNotMade_SaysExistingSessionsWereNotEnded_AndToSignOutAgainNow(string revoke, string said)
+    {
+        var outcome = revoke == "refused" ? RevokeOutcome.Refused : RevokeOutcome.Undetermined;
+        _revokeAnswers = revoke != "refused";
+        _revokeConnectionDrops = revoke == "not answered";
+        var service = Service();
+
+        var result = await service.DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, result.SecondSignOut);
+        Assert.Equal(outcome, result.Revoke);
+        var what = $"{said}: look the account up on the Emergency Disable page and use Sign out again NOW, not after the sync. "
+            + $"{SecondSignOutText.Window} A further sign-out is OWED once the cloud shows the account disabled.";
+        Assert.Equal(what, SecondSignOutText.For(result.SecondSignOut, result.Revoke));
+
+        // The step row, the owed row and the owed mail all say it; the page's headline too.
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", what), result.Steps[^1]);
+        var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal($"Sign-out owed for {Account.UserPrincipalName}. {what}", Text(owedRow, "error"));
+        Assert.Equal("OwedNowAndAfterSync", Text(owedRow, "secondSignOut"));
+        Assert.Equal(outcome.ToString(), Text(owedRow, "revoke"));
+        var owedMails = Mails().Where(mail => mail.Action == "EmergencyDisable_SecondSignOutOwed").ToList();
+        Assert.Equal([Administrators, SecurityTeam], owedMails.Select(mail => mail.Recipients));
+        Assert.All(owedMails, mail =>
+        {
+            Assert.Equal("OWED NOW", mail.Details["Second sign-out"]);
+            Assert.Equal(what, mail.Details["What to do"]);
+        });
+        Assert.Equal(
+            $"Account {Account.DisplayName} is disabled, and NOT signed out: {what}",
+            SecondSignOutText.Headline(Account.DisplayName, result.SecondSignOut, result.Revoke));
+
+        // And Sign out again, used now as the texts say, is not refused until the sync: it revokes at once.
+        _revokeAnswers = true;
+        _revokeConnectionDrops = false;
+        _graphCalls.Clear();
+
+        var signOut = await service.SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
+        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+    }
 
     [Fact]
-    public async Task WhileTheCloudStillShowsTheAccountEnabled_NothingIsRevoked_AndTheSignOutStaysOwed()
+    public async Task ACloudOnlyDisableWhoseOwnRevokeIsNotMade_OwesASignOutNow_AndSpeaksOfNoSync()
+    {
+        _synced = false;
+        _revokeAnswers = false;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal(SecondSignOutState.OwedNow, result.SecondSignOut);
+        var what = SecondSignOutText.For(result.SecondSignOut, result.Revoke);
+        Assert.Equal(
+            "This run's sign-out was NOT made, so existing sessions were NOT ended: look the account up on the Emergency Disable page and use Sign out again NOW.",
+            what);
+        Assert.DoesNotContain("sync", what, StringComparison.Ordinal);
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", what), result.Steps[^1]);
+    }
+
+    // ---- Sign out again, by the state the account is in --------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisabledOnPremisesWithTheCloudStillEnabled_SessionsAreRevokedNow_AndTheRunIsNeverDone(bool synced)
+    {
+        _synced = synced;
+        _enabledOnPremises = false;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, result.Outcome);
+        Assert.False(result.Done);
+        Assert.True(result.SessionsRevoked);
+        Assert.Equal(SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced), result.Message);
+        Assert.Contains("Its sign-in sessions were revoked now, which ends every session issued before now.", result.Message, StringComparison.Ordinal);
+        Assert.Contains("STILL OWED", result.Message, StringComparison.Ordinal);
+        Assert.Equal(synced, result.Message.Contains("until the next directory sync", StringComparison.Ordinal));
+        Assert.DoesNotContain("is done", result.Message, StringComparison.Ordinal);
+
+        // The on-premises state is read from the validated account, at the time of the run; then the revoke goes to the bound object.
+        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
+        Assert.Contains($"Get-ADUser|{Account.DistinguishedName}", _directoryCalls);
+
+        // A revoke that was made, filed under its own action; and what is still owed, in a row of its own.
+        var rows = AuditRows(_h.Root);
+        Assert.Equal(["EmergencyDisable_SignOutNow", "EmergencyDisable_SecondSignOutOwed"], rows.Select(row => Text(row, "action")));
+        Assert.Equal("Success", Text(rows[0], "result"));
+        Assert.Equal("SignedOutNowStillOwed", Text(rows[0], "outcome"));
+        Assert.Equal("Owed", Text(rows[0], "secondSignOut"));
+        Assert.Equal("Failed", Text(rows[1], "result"));
+        Assert.Equal(result.Message, Text(rows[1], "error"));
+
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        Assert.All(mails, mail =>
+        {
+            Assert.Equal("EmergencyDisable_SignOutNow", mail.Action);
+            Assert.Equal("STILL OWED", mail.Details["Second sign-out"]);
+            Assert.Equal("Enabled", mail.Details["Cloud account"]);
+        });
+    }
+
+    [Fact]
+    public async Task EnabledOnPremisesAndInTheCloud_IsRefused_TheControlIsNoGeneralSignOut()
     {
         var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
-        Assert.Equal(SecondSignOutOutcome.CloudStillEnabled, result.Outcome);
-        Assert.False(result.Done);
+        Assert.Equal(SecondSignOutOutcome.AccountNotDisabled, result.Outcome);
+        Assert.False(result.SessionsRevoked);
         Assert.Equal(
-            $"The cloud still shows {Account.UserPrincipalName} enabled. Sessions were NOT revoked again; the second sign-out is still owed. Try again after the next directory sync.",
+            $"{Account.UserPrincipalName} is not disabled: it is enabled on-premises and in the cloud. Nothing was sent. Sign out again signs out an account that has been disabled; disable it first.",
             result.Message);
         Assert.Equal(["GET user"], _graphCalls);
 
@@ -411,9 +539,54 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(result.Message, Text(row, "error"));
-        Assert.Equal("ReadEntraState", Text(row, "refusedAt"));
-        Assert.Equal("CloudStillEnabled", Text(row, "outcome"));
+        Assert.Equal("ReadADState", Text(row, "refusedAt"));
+        Assert.Equal("AccountNotDisabled", Text(row, "outcome"));
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task ACloudOnlyAccountThatIsEnabled_IsRefused_AndNoSyncIsSpokenOf()
+    {
+        // No on-premises half: the resolver bound it by its object id, and Entra ID reports no on-premises identifier.
+        _synced = false;
+        _cloudSid = null;
+        var cloudOnly = Account with { DistinguishedName = null, ObjectGuid = null, ObjectSid = null, EntraObjectId = CloudId };
+
+        var result = await Service().SignOutAgainAsync(cloudOnly, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.AccountNotDisabled, result.Outcome);
+        Assert.Equal(
+            $"{Account.UserPrincipalName} is not disabled: its cloud account is enabled. Nothing was sent. Sign out again signs out an account that has been disabled; disable it first.",
+            result.Message);
+        Assert.DoesNotContain("sync", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.Empty(_directoryCalls);
+        Assert.Equal("AccountNotDisabled", Text(Assert.Single(AuditRows(_h.Root)), "outcome"));
+    }
+
+    [Theory]
+    [InlineData("the directory does not answer", "ReadADState")]
+    [InlineData("the module's directory secret is missing", "GetADCredentials")]
+    public async Task AnOnPremisesStateThatCannotBeRead_IsNotTakenForDisabled_NothingIsSent(string cannot, string refusedAt)
+    {
+        if (cannot == "the directory does not answer")
+            _directoryCannotBeRead = true;
+        else
+            _h.Network.Secrets.Remove(7);
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.OnPremisesStateUnreadable, result.Outcome);
+        Assert.StartsWith(
+            $"The cloud still shows {Account.UserPrincipalName} enabled, and its on-premises state could not be read: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was sent, so no session was ended by this run; the sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["GET user"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal(refusedAt, Text(row, "refusedAt"));
+        Assert.Equal("OnPremisesStateUnreadable", Text(row, "outcome"));
         Assert.Empty(Mails());
     }
 
@@ -427,7 +600,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecondSignOutOutcome.CloudStateUnreadable, result.Outcome);
         Assert.False(result.Done);
         Assert.StartsWith($"The cloud state of {Account.UserPrincipalName} could not be read: ", result.Message, StringComparison.Ordinal);
-        Assert.EndsWith("Sessions were NOT revoked again; the second sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was sent, so no session was ended by this run; the sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("revoked again", result.Message, StringComparison.Ordinal);
         Assert.Equal(["GET user"], _graphCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
@@ -449,9 +623,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
         Assert.True(result.Done);
-        Assert.Equal(SecondSignOutText.Done(Account.UserPrincipalName), result.Message);
+        Assert.Equal(
+            $"The cloud shows {Account.UserPrincipalName} disabled and its sign-in sessions were revoked. The sign-out is done.",
+            result.Message);
         Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
         Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+
+        // The cloud's own answer decides it: the on-premises account is not read.
+        Assert.Empty(_directoryCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
@@ -480,7 +659,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.RevokeFailed, result.Outcome);
         Assert.False(result.Done);
-        Assert.EndsWith("The second sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            $"The cloud shows {Account.UserPrincipalName} disabled. Its sessions were not revoked. Entra ID refused the revoke (503). No session was ended. The sign-out is still owed.",
+            result.Message);
 
         // A revoke was sent, so this is the sign-out's own row, failed - not a refusal's.
         var row = Assert.Single(AuditRows(_h.Root));
@@ -510,7 +691,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecondSignOutOutcome.RevokeUndetermined, result.Outcome);
         Assert.False(result.Done);
         Assert.Equal(
-            $"The cloud shows {Account.UserPrincipalName} disabled. Whether the sessions were revoked could not be confirmed: the request was sent and no answer was received (The connection was closed before an answer was received). Use Sign out again to send it again; until it is confirmed the second sign-out is still owed.",
+            $"The cloud shows {Account.UserPrincipalName} disabled. Whether the sessions were revoked could not be confirmed: the request was sent and no answer was received (The connection was closed before an answer was received). Use Sign out again to send it again; until it is confirmed the sign-out is still owed.",
             result.Message);
         Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
 
@@ -537,7 +718,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.RevokeNotSent, result.Outcome);
         Assert.StartsWith("The revoke was not sent: ", result.Message, StringComparison.Ordinal);
-        Assert.EndsWith("No session was ended. The second sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("No session was ended. The sign-out is still owed.", result.Message, StringComparison.Ordinal);
         Assert.Equal(["GET user"], _graphCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
@@ -605,7 +786,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.Refused, result.Outcome);
         Assert.Equal(
-            "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. Sessions were NOT revoked again; the second sign-out is still owed.",
+            "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. Nothing was sent, so no session was ended by this run; the sign-out is still owed.",
             result.Message);
         Assert.Empty(_graphCalls);
 
@@ -666,21 +847,22 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             notice);
         Assert.Contains(SecondSignOutText.Window, notice, StringComparison.Ordinal);
 
-        // The control: while the cloud still shows the account enabled it revokes nothing and says so.
+        // The control, used before the sync: it signs the account out now, shows no green banner, and stays owed.
         _graphCalls.Clear();
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        var answer = Field<(bool success, string message)?>(page, "operationResult");
-        Assert.False(answer!.Value.success);
-        Assert.StartsWith($"The cloud still shows {Account.UserPrincipalName} enabled.", answer.Value.message, StringComparison.Ordinal);
-        Assert.Equal(["GET user"], _graphCalls);
-        Assert.NotNull(Field<string>(page, "secondSignOutNotice"));
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.Equal(
+            $"{SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced: true)} Security team notified.",
+            Field<string>(page, "secondSignOutNotice"));
+        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.False(Field<bool>(page, "secondSignOutDone"));
 
-        // Once it shows disabled, the sign-out is done and the notice goes.
+        // Once the cloud shows it disabled, the sign-out is done and the notice goes.
         _cloudEnabled = false;
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        answer = Field<(bool success, string message)?>(page, "operationResult");
+        var answer = Field<(bool success, string message)?>(page, "operationResult");
         Assert.True(answer!.Value.success);
         Assert.Equal($"{SecondSignOutText.Done(Account.UserPrincipalName)} Security team notified.", answer.Value.message);
         Assert.Null(Field<string>(page, "secondSignOutNotice"));
@@ -794,10 +976,25 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             _h.Config, NullLogger<SectionAccessService>.Instance, _h.Environment, new ModuleCatalog(),
             new Services.Storage.SectionAccessRepository(TestConfigStore.Create(_h.Root)));
 
-        var directory = _directoryRefusesTheDisable
-            ? [.. DirectoryModuleImportTests.DisableDirectory.Where(command => command.Name != "Set-ADUser"),
-                ("Set-ADUser", "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'")]
-            : DirectoryModuleImportTests.DisableDirectory;
+        // The stand-in directory with the account's enabled state made real: it reads enabled as the test set it, until
+        // this run's own disable has been sent - which is what Sign out again reads after a disable.
+        (string Name, string Body)[] directory =
+        [
+            .. DirectoryModuleImportTests.DisableDirectory.Where(command => command.Name is not ("Get-ADUser" or "Set-ADUser")),
+            ("Get-ADUser", $$"""
+                [CmdletBinding()] param($Identity, $Properties, $Credential)
+                $global:DirectoryCalls.Add("Get-ADUser|$Identity")
+                {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
+                $enabled = ${{(_enabledOnPremises ? "true" : "false")}} -and -not ($global:DirectoryCalls -contains 'Set-ADUser|{{Account.DistinguishedName}}')
+                [pscustomobject]@{ DistinguishedName = '{{Account.DistinguishedName}}'; ObjectGUID = [guid]'{{DirectoryModuleImportTests.Target.ObjectGuid}}'; Enabled = $enabled; info = $null }
+                """),
+            ("Set-ADUser", _directoryRefusesTheDisable
+                ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'"
+                : """
+                    [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)
+                    $global:DirectoryCalls.Add("Set-ADUser|$Identity")
+                    """),
+        ];
 
         return new StandInDirectoryDisable(
             () => DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory),
