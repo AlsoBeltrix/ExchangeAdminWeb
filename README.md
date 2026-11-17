@@ -906,16 +906,24 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
   write with a confirmation of its own. The button reads the account's state - the cloud account, found as above
   (one that is another account's is not signed out; one matched by name is, and the run says so),
-  and, while the cloud still shows it enabled, the on-premises account, with the module's own directory secret -
+  and the on-premises account, whichever way the cloud stands, with the module's own directory secret -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
-  - the cloud shows the account disabled: its sessions are revoked and the sign-out is done;
+  - the cloud shows the account disabled, and so does the directory (or the account has no on-premises half): its
+    sessions are revoked and the sign-out is done;
+  - the cloud shows it disabled and the directory shows it ENABLED: its sessions are revoked, and the run is a
+    warning, never done - the next directory sync re-enables a synced account in the cloud, so the account has to
+    be disabled again. Filed `EmergencyDisable_SignOutNow` with an owed row; the notice states
+    `SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN`;
+  - the cloud shows it disabled and the directory cannot be read: its sessions are revoked, and the run says the
+    on-premises state is not known (`SIGNED OUT - ON-PREMISES STATE NOT READ`). Not reported as done;
   - disabled on-premises, the cloud still enabled: its sessions are revoked now, which ends every session there is,
     and a further sign-out stays owed until the cloud shows it disabled. That run is never reported as done: its
     own audit action is `EmergencyDisable_SignOutNow`, an owed row follows it, and its notice states
     `SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED`;
   - enabled on-premises and in the cloud, or a cloud-only account that is enabled: refused - the control signs out
     an account that has been disabled and is no general sign-out;
-  - a state that cannot be read, on either side: nothing is sent.
+  - the cloud state cannot be read, or the cloud still shows the account enabled and the directory cannot be read:
+    nothing is sent.
   Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke
   (filed Undetermined when it was not answered), and `EmergencyDisable_SecondSignOut_Refused`, naming the step, for
   one that sent none - at the button or at the confirm - including the page's own authorization re-check and an

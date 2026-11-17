@@ -97,7 +97,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     // The on-premises account as the directory answers it: its enabled state before this test's own disable is sent,
     // and whether the directory answers a read at all.
-    private bool _enabledOnPremises = true;
+    // Until a test says otherwise it is what the cloud shows: the cloud takes its state from the directory, so an
+    // account the cloud shows disabled is disabled on-premises, and one it shows enabled is enabled there.
+    private bool? _enabledOnPremises;
+    private bool EnabledOnPremises => _enabledOnPremises ?? _cloudEnabled != false;
     private bool _directoryCannotBeRead;
 
     // The lockdown OU a test configures, and the name the account has once it is moved there. And where the directory
@@ -1295,8 +1298,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
         Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
 
-        // The cloud's own answer decides it: the on-premises account is not read.
-        Assert.Empty(_directoryCalls);
+        // "Done" is not the cloud's word alone: the on-premises account was read too, by its GUID, and is disabled.
+        Assert.Equal([$"Get-ADUser|{Account.ObjectGuid}"], _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
 
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
@@ -1313,7 +1316,152 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Assert.True(mail.Success);
             Assert.Null(mail.State);
             Assert.Equal("DONE", mail.Details["Second sign-out"]);
+            Assert.Equal("Disabled", mail.Details["On-premises account"]);
         }
+    }
+
+    // ---- the cloud showing the account disabled is not the whole answer: the on-premises account is read -----
+
+    [Theory]
+    [InlineData(true, "the next directory sync will re-enable it in the cloud")]
+    [InlineData(false, "it can still sign in on-premises (its cloud account is not synced from it, so the cloud stays disabled)")]
+    public async Task TheCloudShowsTheAccountDisabled_AndItIsEnabledOnPremises_ItIsSignedOut_AndTheRunIsAWarning_NeverDone(
+        bool synced, string means)
+    {
+        // Re-enabled on-premises since the disable - or never disabled there: the cloud's state is the last sync's word.
+        _synced = synced;
+        _cloudEnabled = false;
+        _enabledOnPremises = true;
+        var upn = Account.UserPrincipalName;
+        var matched = synced ? "" : $" {CloudLookupText.MatchedByName(upn)}";
+
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
+        Assert.Equal(
+            $"The cloud shows {upn} disabled, but the account is ENABLED on-premises: {means}. Confirm to revoke its sign-in sessions now; "
+            + $"that does not complete the sign-out - disable the account again, then sign it out again.{matched}",
+            check.Message);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        // The sessions are revoked - the cloud is disabled - and the run is not done.
+        Assert.Equal(SecondSignOutOutcome.SignedOutEnabledOnPremises, result.Outcome);
+        Assert.False(result.Done);
+        Assert.True(result.SessionsRevoked);
+        Assert.Equal(
+            $"The cloud shows {upn} disabled and its sign-in sessions were revoked. But the account is ENABLED on-premises: {means}. "
+            + $"This sign-out is NOT the last one owed: disable the account again, then sign it out again.{matched}",
+            result.Message);
+        Assert.DoesNotContain("is done", result.Message, StringComparison.Ordinal);
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
+
+        // Filed as a revoke with more owed after it, and what is owed in a row of its own.
+        var rows = AuditRows(_h.Root);
+        Assert.Equal(["EmergencyDisable_SignOutNow", "EmergencyDisable_SecondSignOutOwed"], rows.Select(row => Text(row, "action")));
+        Assert.Equal("Success", Text(rows[0], "result"));
+        Assert.Equal("SignedOutEnabledOnPremises", Text(rows[0], "outcome"));
+        Assert.Equal("Owed", Text(rows[0], "secondSignOut"));
+        Assert.Equal("Failed", Text(rows[1], "result"));
+        Assert.Equal(result.Message, Text(rows[1], "error"));
+
+        // The notice is a failure's in colour and says what is to be done.
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
+        {
+            Assert.Equal("EmergencyDisable_SignOutNow", mail.Action);
+            Assert.Equal(new ModuleNoticeState("SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN", IsFailure: true), mail.State);
+            Assert.Equal("ENABLED", mail.Details["On-premises account"]);
+            Assert.Equal("Disabled", mail.Details["Cloud account"]);
+            Assert.Equal("STILL OWED", mail.Details["Second sign-out"]);
+            Assert.Equal(result.Message, mail.Error);
+        }
+    }
+
+    [Theory]
+    [InlineData("the directory does not answer", "The server is not operational")]
+    [InlineData("the module's directory secret is missing", "AD credentials unavailable from Delinea. Configure EmergencyDisable module's DelineaSecretId")]
+    public async Task TheCloudShowsTheAccountDisabled_AndItsOnPremisesStateCannotBeRead_ItIsSignedOut_AndTheRunSaysThatStateIsNotKnown(
+        string cannot, string why)
+    {
+        _cloudEnabled = false;
+        if (cannot == "the directory does not answer")
+            _directoryCannotBeRead = true;
+        else
+            _h.Network.Secrets.Remove(7);
+        var upn = Account.UserPrincipalName;
+
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
+        Assert.Equal(
+            $"The cloud shows {upn} disabled. Its on-premises state could not be read ({why}), so whether the account is disabled there is "
+            + "not known. Confirm to revoke its sign-in sessions; then check the on-premises account.",
+            check.Message);
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.SignedOutOnPremisesUnread, result.Outcome);
+        Assert.False(result.Done);
+        Assert.True(result.SessionsRevoked);
+        Assert.Equal(
+            $"The cloud shows {upn} disabled and its sign-in sessions were revoked. Its on-premises state could not be read ({why}), "
+            + "so whether the account is disabled there is NOT known: check it, and if it is enabled disable it again and sign it out again.",
+            result.Message);
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
+
+        // The revoke was made, so the row is the sign-out's own - and it does not say "done".
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("SignedOutOnPremisesUnread", Text(row, "outcome"));
+        Assert.Equal("OnPremisesNotRead", Text(row, "secondSignOut"));
+
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal(new ModuleNoticeState("SIGNED OUT - ON-PREMISES STATE NOT READ"), mail.State);
+            Assert.Equal("DONE IN THE CLOUD - ON-PREMISES STATE NOT READ", mail.Details["Second sign-out"]);
+            Assert.StartsWith("Not read: ", mail.Details["On-premises account"], StringComparison.Ordinal);
+            Assert.Equal(result.Message, mail.Error);
+        });
+    }
+
+    [Fact]
+    public async Task ACloudOnlyAccountTheCloudShowsDisabled_HasNoOnPremisesHalfToRead_AndItsSignOutIsDone()
+    {
+        _synced = false;
+        _cloudSid = null;
+        _cloudEnabled = false;
+        var cloudOnly = Account with { DistinguishedName = null, ObjectGuid = null, ObjectSid = null, EntraObjectId = CloudId };
+
+        var result = await Service().SignOutAgainAsync(cloudOnly, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.True(result.Done);
+        Assert.Empty(_directoryCalls);
+        Assert.All(Mails(), mail => Assert.DoesNotContain("On-premises account", mail.Details.Keys));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThePage_AfterASignOutThatIsNotDone_ShowsAWarning_AndKeepsTheSignOutOwed(bool enabledOnPremises)
+    {
+        // Enabled on-premises, or its state there not readable: signed out either way, and neither is "done".
+        _cloudEnabled = false;
+        _enabledOnPremises = enabledOnPremises;
+        _directoryCannotBeRead = !enabledOnPremises;
+        var page = PageFor();
+
+        SignOutAgainOn(page);
+
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.False(Field<bool>(page, "secondSignOutDone"));
+        var said = Field<string>(page, "secondSignOutNotice")!;
+        Assert.Contains(enabledOnPremises ? "ENABLED on-premises" : "could not be read", said, StringComparison.Ordinal);
+        Assert.EndsWith("Security team notified of this sign-out.", said, StringComparison.Ordinal);
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
     }
 
     [Fact]
@@ -1601,13 +1749,18 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(SecondSignOutOutcome.Done, null)]
-    [InlineData(SecondSignOutOutcome.RevokeFailed, null)]
-    [InlineData(SecondSignOutOutcome.SignedOutNowStillOwed, "SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED")]
-    [InlineData(SecondSignOutOutcome.RevokeUndetermined, "UNDETERMINED - SIGN-OUT NOT CONFIRMED")]
-    public void TheNoticeOfASignOut_IsNeverASuccess_WhenMoreIsOwedOrTheOutcomeIsUnknown(SecondSignOutOutcome outcome, string? stated)
+    [InlineData(SecondSignOutOutcome.Done, null, false)]
+    [InlineData(SecondSignOutOutcome.RevokeFailed, null, false)]
+    [InlineData(SecondSignOutOutcome.SignedOutNowStillOwed, "SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED", false)]
+    [InlineData(SecondSignOutOutcome.SignedOutEnabledOnPremises, "SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN", true)]
+    [InlineData(SecondSignOutOutcome.SignedOutOnPremisesUnread, "SIGNED OUT - ON-PREMISES STATE NOT READ", false)]
+    [InlineData(SecondSignOutOutcome.RevokeUndetermined, "UNDETERMINED - SIGN-OUT NOT CONFIRMED", false)]
+    public void TheNoticeOfASignOut_IsNeverASuccess_WhenMoreIsOwedOrTheOutcomeIsUnknown(
+        SecondSignOutOutcome outcome, string? stated, bool asAFailure)
     {
-        Assert.Equal(stated is null ? null : new ModuleNoticeState(stated), EmergencyDisableService.SignOutNoticeState(outcome));
+        Assert.Equal(
+            stated is null ? null : new ModuleNoticeState(stated, asAFailure),
+            EmergencyDisableService.SignOutNoticeState(outcome));
     }
 
     private static readonly IReadOnlyDictionary<string, string> NoticeDetails =
@@ -2391,7 +2544,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
                 if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
                 $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
-                $enabled = ${{(_enabledOnPremises ? "true" : "false")}} -and -not $disabled
+                $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
                 [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $null }
                 """),
             ("Set-ADUser", _directoryRefusesTheDisable
