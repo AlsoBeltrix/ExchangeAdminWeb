@@ -196,7 +196,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.8",
+            Version = "1.8.10",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -249,7 +249,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.16",
+            Version = "1.27.17",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",

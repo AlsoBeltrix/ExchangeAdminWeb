@@ -1423,13 +1423,75 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the new mails are plain ASCII")));
     }
 
+    // A reading weighs the grantee's entries in the order Windows weighs an object's: a Deny written on the object, an
+    // allow written on it, an inherited Deny, an inherited allow - the weighing the listing of a mailbox's holders reads.
     [Fact]
-    public void AReading_GrantsOnlyWithAnAllowAndNoDeny()
+    public void AReading_GrantsByTheOrderWindowsWeighsEntries()
     {
-        Assert.True(new MailboxPermissionService.SendAsReading(Allows: true, InheritedAllows: false, Denies: false).Grants);
-        Assert.True(new MailboxPermissionService.SendAsReading(Allows: false, InheritedAllows: true, Denies: false).Grants);
-        Assert.False(new MailboxPermissionService.SendAsReading(Allows: true, InheritedAllows: true, Denies: true).Grants);
-        Assert.False(new MailboxPermissionService.SendAsReading(Allows: false, InheritedAllows: false, Denies: false).Grants);
+        static MailboxPermissionService.SendAsReading Of(params (bool Deny, bool? Inherited)[] entries) =>
+            new(entries.Aggregate(default(MailboxPermissionService.SendAsWeighing), (weighed, entry) => weighed.With(entry.Deny, entry.Inherited)));
+
+        Assert.True(Of((false, false)).Grants);
+        Assert.True(Of((false, true)).Grants);
+        Assert.False(Of().Grants);
+
+        // A Deny written on the object beats every allow.
+        Assert.False(Of((false, false), (false, true), (true, false)).Grants);
+
+        // An allow written on the object beats an inherited Deny: the grant is in effect, and no Deny is said to stand.
+        var exception = Of((false, false), (true, true));
+        Assert.True(exception.Grants);
+        Assert.False(exception.Denies);
+        Assert.Null(exception.Doubt);
+
+        // Every allow inherited beside an inherited Deny: not known either way, said as that doubt, and not a Deny
+        // that waiting cannot get past - an allow written on the object would beat it.
+        var inherited = Of((false, true), (true, true));
+        Assert.False(inherited.Grants);
+        Assert.False(inherited.Denies);
+        Assert.Equal("an inherited Deny may override it", inherited.Doubt);
+
+        // A Deny whose row does not say whether it is inherited may be written on the object: nothing is known to beat it.
+        var unplaced = Of((false, false), (true, null));
+        Assert.False(unplaced.Grants);
+        Assert.True(unplaced.Denies);
+        Assert.Equal("a Deny whose inheritance was not reported may override it", unplaced.Doubt);
+    }
+
+    // The exception allowed on the mailbox under a Deny on its container: the grant's own entry stands beside an
+    // inherited Deny, and is confirmed on the first read - on either side.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGrantWhoseOwnEntryStandsBesideAnInheritedDeny_IsConfirmed(bool inExchangeOnline)
+    {
+        _h.SendAsDenies[inExchangeOnline ? ExoEntry : OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(SendAsSideState.Confirmed, Side(result, inExchangeOnline ? SendAsSide.ExchangeOnline : SendAsSide.OnPremises).State);
+        Assert.Empty(service.Pauses);
+    }
+
+    // The grant was accepted and its own entry is not shown; what is shown is an inherited allow beside an inherited
+    // Deny. Which of those wins the rows do not say: not confirmed, with that reason - and read again first, since the
+    // grant's own entry would settle it.
+    [Fact]
+    public async Task AGrantShownOnlyByAnInheritedEntryBesideAnInheritedDeny_IsNotConfirmed_SayingTheDoubt()
+    {
+        _h.LostWrites["Add-RecipientPermission"] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsDenies[ExoEntry] = ExchangeWriteHarness.InheritedDeny;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Contains("Exchange Online accepted the grant, but reading it back leaves it in doubt (an inherited Deny may override it), so Send As is NOT confirmed in Exchange Online",
+            result.Message, StringComparison.Ordinal);
+        Assert.NotEmpty(service.Pauses); // an inherited Deny does not end the read-back: the grant's own entry may yet show
     }
 
     // ---- one grantee on both sides: Exchange Online is told the bound recipient, never the typed string ------------

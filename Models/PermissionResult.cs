@@ -102,6 +102,13 @@ public class PermissionResult
     /// </remarks>
     public string? ServicedNote { get; init; }
 
+    /// <summary>
+    /// The step that stopped this operation before any write was sent, when one did: nothing was attempted, and its
+    /// record says so (<c>mutationAttempted</c> false, <c>refusedAt</c> this step). Null for every other result - a
+    /// write was sent, or may have been. A field, so that no reader takes "nothing was sent" from the message's words.
+    /// </summary>
+    public string? RefusedBeforeWrite { get; init; }
+
     public static PermissionResult Ok(string message = "Operation completed successfully.", string? servicedNote = null) =>
         new() { Success = true, Message = message, ServicedNote = servicedNote };
 
@@ -149,6 +156,7 @@ public class PermissionResult
                 Changed = Changed,
                 ServicedNote = servicedNote,
                 SendAsSides = SendAsSides,
+                RefusedBeforeWrite = RefusedBeforeWrite,
             };
 
     /// <summary>
@@ -168,6 +176,7 @@ public class PermissionResult
         Changed = Changed,
         ServicedNote = ServicedNote,
         SendAsSides = SendAsSides,
+        RefusedBeforeWrite = RefusedBeforeWrite,
     };
 
     /// <summary>
@@ -187,6 +196,7 @@ public class PermissionResult
         Changed = Changed,
         ServicedNote = ServicedNote,
         SendAsSides = sides,
+        RefusedBeforeWrite = RefusedBeforeWrite,
     };
 
     /// <summary>
@@ -208,5 +218,6 @@ public class PermissionResult
             Changed = Changed,
             ServicedNote = ServicedNote,
             SendAsSides = SendAsSides,
+            RefusedBeforeWrite = RefusedBeforeWrite,
         };
 }
