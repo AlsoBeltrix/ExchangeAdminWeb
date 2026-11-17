@@ -762,7 +762,75 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         var step = Assert.Single(PermissionSteps(result));
         Assert.False(step.Success);
-        Assert.Equal("Whether the permission was set is not known: " + SessionBroke, step.Error);
+        // The permission was read back before it was given up: the read answered, and does not show the rights asked for.
+        Assert.Equal("Whether the permission was set is not known: " + SessionBroke + " Read back afterwards, the user holds None on the folder, not AvailabilityOnly.", step.Error);
+        Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APermissionWhoseAnswerWasNotReceived_ButThatTheReadShowsInPlace_IsDone_AndTheApplyCarriesOnToItsEnd(bool synced)
+    {
+        // Exchange Online applies every Set, and the answer to each is lost on the way back.
+        _h.FailsAfterApplying["Set-MailboxFolderPermission"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), synced ? Synced() : CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(synced ? $"Configured as Standard. {SyncNote}" : "Configured as Standard.", result.Message);
+        var steps = PermissionSteps(result);
+        Assert.Equal(6, steps.Count);
+        Assert.All(steps, step =>
+        {
+            Assert.True(step.Success);
+            Assert.Equal("Exchange Online's answer to Set-MailboxFolderPermission was not received: " + SessionBroke + " Read back, the permission is in place.", step.Error);
+        });
+        // Each read-back names the folder and the user of the Set before it.
+        var calls = AllCalls.Where(c => (string)c["__Command"]! is "Set-MailboxFolderPermission" or "Get-MailboxFolderPermission").ToList();
+        Assert.Equal(12, calls.Count);
+        Assert.All(calls.Chunk(2), pair =>
+        {
+            Assert.Equal("Set-MailboxFolderPermission", (string)pair[0]["__Command"]!);
+            Assert.Equal("Get-MailboxFolderPermission", (string)pair[1]["__Command"]!);
+            Assert.Equal(Text(ExchangeWriteHarness.Bound(pair[0], "User")), Text(ExchangeWriteHarness.Bound(pair[1], "User")));
+            Assert.Equal(Text(ExchangeWriteHarness.Bound(pair[0], "Identity")), Text(ExchangeWriteHarness.Bound(pair[1], "Identity")));
+        });
+        // The steps after the permissions ran, and a synced room's tag was written.
+        Assert.Single(_h.CallsTo("Set-MailboxCalendarConfiguration"));
+        Assert.Equal(synced ? 1 : 0, _h.CallsTo("Set-ADUser").Count);
+    }
+
+    [Fact]
+    public async Task AnAddWhoseAnswerWasNotReceived_ButThatTheReadShowsInPlace_IsDone()
+    {
+        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal("Exchange Online's answer to Add-MailboxFolderPermission was not received: " + SessionBroke + " Read back, the permission is in place.", step.Error);
+    }
+
+    [Fact]
+    public async Task APermissionWhoseAnswerWasNotReceived_AndWhoseReadBackFailsToo_IsNotKnown()
+    {
+        _h.FailsAfterApplying["Set-MailboxFolderPermission"] = AnswerLost();
+        _h.Failures["Get-MailboxFolderPermission"] = new HttpRequestException("The read was not answered either.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the calendar permission of Anonymous.", result.Message, StringComparison.Ordinal);
+        var step = Assert.Single(PermissionSteps(result));
+        Assert.False(step.Success);
+        Assert.Equal("Whether the permission was set is not known: " + SessionBroke + " Reading the permission back failed too: The read was not answered either.", step.Error);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
     }
 
     [Fact]
@@ -784,7 +852,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var step = PermissionSteps(result)[^1];
         Assert.False(step.Success);
         Assert.Equal(
-            "Whether the permission was added is not known: " + SessionBroke
+            "Whether the permission was added is not known: " + SessionBroke + " Read back afterwards, the user holds no entry on the folder."
             + $" It followed Set-MailboxFolderPermission, which answered: There is no existing permission entry found for user: {Coordinators}.",
             step.Error);
     }

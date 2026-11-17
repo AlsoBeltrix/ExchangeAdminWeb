@@ -173,6 +173,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public IList FolderPermissionsWithNoEntry { get; } = ArrayList.Synchronized(new ArrayList());
 
     /// <summary>
+    /// User to access rights: what the stand-in <c>Set-</c> and <c>Add-MailboxFolderPermission</c> left on a calendar
+    /// folder, so that <c>Get-MailboxFolderPermission -User</c> reads back what a write did. A write named in
+    /// <see cref="LostWrites"/> changes nothing here; one named in <see cref="FailsAfterApplying"/> changes it and then
+    /// fails. A user who holds an entry no write set reads back as <c>None</c>.
+    /// </summary>
+    public Hashtable FolderPermissionRights { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
     /// carries on - as Exchange answers a permission write that changed nothing.
     /// </summary>
@@ -1282,6 +1290,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("FolderPermissionUsers", FolderPermissionUsers);
         rs.SessionStateProxy.SetVariable("FolderPermissionRefusals", FolderPermissionRefusals);
         rs.SessionStateProxy.SetVariable("FolderPermissionsWithNoEntry", FolderPermissionsWithNoEntry);
+        rs.SessionStateProxy.SetVariable("FolderPermissionRights", FolderPermissionRights);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
         rs.SessionStateProxy.SetVariable("AutoReplies", AutoReplies);
@@ -1487,9 +1496,24 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
         }
         function global:Get-MailboxFolderPermission {
-            [CmdletBinding()] param($Identity)
+            [CmdletBinding()] param($Identity, $User)
             Write-StandInCall 'Get-MailboxFolderPermission' $PSBoundParameters
+            # With -User, that user's one entry: the rights the last Set or Add that was applied left (None when no
+            # write set them), or Exchange's answer that the user holds no entry.
+            if ($PSBoundParameters.ContainsKey('User')) {
+                if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId; return }
+                $rights = $global:FolderPermissionRights["$User"]
+                if ($null -eq $rights) { $rights = 'None' }
+                [pscustomobject]@{ User = "$User"; AccessRights = @("$rights") }
+                return
+            }
             foreach ($user in @($global:FolderPermissionUsers)) { [pscustomobject]@{ User = "$user" } }
+        }
+        # A folder permission write as the stand-in applies it: the rights are kept for a read-back unless LostWrites
+        # names the command, and FailsAfterApplying then fails the call whose write was applied.
+        function global:Set-StandInFolderPermission([string] $Command, $User, $AccessRights) {
+            if (-not $global:LostWrites[$Command]) { $global:FolderPermissionRights["$User"] = "$AccessRights" }
+            if ($global:FailsAfterApplying[$Command]) { throw $global:FailsAfterApplying[$Command] }
         }
         # A Set for a user who holds no entry on the folder (FolderPermissionsWithNoEntry) is answered as Exchange answers
         # it - there is no entry to set - and an Add gives that user an entry.
@@ -1497,13 +1521,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Set-MailboxFolderPermission' $PSBoundParameters
             Write-StandInFolderPermissionRefusal 'Set-MailboxFolderPermission' $User
-            if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId }
+            if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId; return }
+            Set-StandInFolderPermission 'Set-MailboxFolderPermission' $User $AccessRights
         }
         function global:Add-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Add-MailboxFolderPermission' $PSBoundParameters
             Write-StandInFolderPermissionRefusal 'Add-MailboxFolderPermission' $User
-            [void]$global:FolderPermissionsWithNoEntry.Remove("$User")
+            if (-not $global:LostWrites['Add-MailboxFolderPermission']) { [void]$global:FolderPermissionsWithNoEntry.Remove("$User") }
+            Set-StandInFolderPermission 'Add-MailboxFolderPermission' $User $AccessRights
         }
         function global:Remove-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $Confirm)

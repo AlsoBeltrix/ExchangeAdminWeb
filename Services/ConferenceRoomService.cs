@@ -1839,8 +1839,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
         finally
         {
-            apply.HasConnectionError |= own.HasConnectionError;
-            apply.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
+            CalendarPermissionService.Carry(own, apply);
         }
     }
 
@@ -2601,16 +2600,35 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Steps.Add(new RoomOperationStep { Stage = stage, Success = true });
             return new PermissionAnswer(WriteAnswer.Taken, null);
         }
+
+        // A command sent and not answered may have taken, so the permission is read back before it is given up as not
+        // known. In place at the rights asked for, the permission is done: its step says the answer was not received
+        // and that the read shows it, and the apply carries on. Anything else - a read that fails included - leaves it
+        // not known, and the apply stops there.
+        PermissionAnswer NotAnswered(string command, string asked, SentWrite sent, string after = "")
+        {
+            var (inPlace, read) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights);
+            result.Steps.Add(inPlace
+                ? new RoomOperationStep
+                {
+                    Stage = stage,
+                    Success = true,
+                    Error = $"Exchange Online's answer to {command} was not received: {Sentence(sent.Said)} Read back, the permission is in place.",
+                }
+                : new RoomOperationStep
+                {
+                    Stage = stage,
+                    Success = false,
+                    Error = $"Whether the permission was {asked} is not known: {Sentence(sent.Said)} {read}{after}",
+                });
+            return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.Error);
+        }
+
         if (!set.Named)
         {
-            result.Steps.Add(new RoomOperationStep
-            {
-                Stage = stage,
-                Success = false,
-                Error = set.Answer == WriteAnswer.Unanswered
-                    ? $"Whether the permission was set is not known: {set.Said}"
-                    : $"Set-MailboxFolderPermission was refused: {set.Said}",
-            });
+            if (set.Answer == WriteAnswer.Unanswered)
+                return NotAnswered("Set-MailboxFolderPermission", "set", set);
+            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"Set-MailboxFolderPermission was refused: {set.Said}" });
             return new PermissionAnswer(set.Answer, set.Error);
         }
 
@@ -2622,18 +2640,67 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var add = SendWrite(ps, tracker);
         // An Add that did not grant the permission keeps both commands' words: its own, and the Set's answer it followed.
         var followed = $" It followed Set-MailboxFolderPermission, which answered: {Sentence(set.Said)}";
+        if (add.Answer == WriteAnswer.Unanswered)
+            return NotAnswered("Add-MailboxFolderPermission", "added", add, followed);
         result.Steps.Add(new RoomOperationStep
         {
             Stage = stage,
             Success = add.Answer == WriteAnswer.Taken,
-            Error = add.Answer switch
-            {
-                WriteAnswer.Taken => "Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder.",
-                WriteAnswer.Unanswered => $"Whether the permission was added is not known: {Sentence(add.Said)}{followed}",
-                _ => $"Add-MailboxFolderPermission was refused: {Sentence(add.Said)}{followed}",
-            },
+            Error = add.Answer == WriteAnswer.Taken
+                ? "Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder."
+                : $"Add-MailboxFolderPermission was refused: {Sentence(add.Said)}{followed}",
         });
         return new PermissionAnswer(add.Answer, add.Error);
+    }
+
+    // A calendar permission read back after a command for it was sent and not answered: whether the user holds exactly
+    // the rights asked for on the folder, and otherwise what the read showed, in words - what the user holds, that the
+    // user holds no entry, or that the read failed too. Exchange's answer that the user holds no entry is a reading,
+    // told by the piece that recognises it for a Set.
+    private static (bool InPlace, string Said) ReadPermissionBack(
+        PowerShell ps, ConnectionErrorTracker apply, string calFolderPath, string user, string accessRights)
+    {
+        const string NoEntry = "Read back afterwards, the user holds no entry on the folder.";
+        ps.AddCommand("Get-MailboxFolderPermission")
+          .AddParameter("Identity", calFolderPath)
+          .AddParameter("User", user)
+          .AddParameter("ErrorAction", "Stop");
+        var own = new ConnectionErrorTracker();
+        try
+        {
+            var held = Invoke(ps, own).SelectMany(FolderRights).ToList();
+            if (held.Count == 1 && string.Equals(held[0], accessRights, StringComparison.OrdinalIgnoreCase))
+                return (true, "");
+            return (false, held.Count == 0 ? NoEntry : $"Read back afterwards, the user holds {string.Join(", ", held)} on the folder, not {accessRights}.");
+        }
+        catch (Exception ex) when (CalendarPermissionService.AnsweredNoPermissionEntry(ex, own))
+        {
+            return (false, NoEntry);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Reading the permission back failed too: {Sentence(ResolveFailure(ex).primary)}");
+        }
+        finally
+        {
+            CalendarPermissionService.Carry(own, apply);
+        }
+    }
+
+    // The rights one folder permission row holds, each as its text: Exchange answers them as a collection, and a row
+    // that crossed a serialisation boundary may carry them as one text.
+    private static List<string> FolderRights(PSObject row)
+    {
+        var value = row.Properties["AccessRights"]?.Value;
+        if (value is PSObject wrapped)
+            value = wrapped.BaseObject;
+        return value switch
+        {
+            null => [],
+            string one => [.. one.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
+            System.Collections.IEnumerable many => [.. many.Cast<object?>().Select(right => right?.ToString()?.Trim() ?? "").Where(right => right.Length > 0)],
+            _ => [value.ToString() ?? ""],
+        };
     }
 
     // virtual: a test seam (aud-a2d) so the Active Directory steps can be driven against an

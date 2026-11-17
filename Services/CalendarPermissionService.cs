@@ -242,7 +242,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     }
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
-    private static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
+    internal static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
     {
         to.HasConnectionError |= from.HasConnectionError;
         to.HasRetriablePrecheckError |= from.HasRetriablePrecheckError;
