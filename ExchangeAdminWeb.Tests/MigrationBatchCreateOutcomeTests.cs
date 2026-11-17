@@ -323,20 +323,24 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     // the name does not make it so. It says how to tell - its creation time against this attempt, which it names to the
     // minute, and the mailboxes in it - and that one which was already there is not to be started or deleted on this
     // message's say-so.
-    [Fact]
-    public async Task AnUnknownCreate_SaysHowToTellABatchFoundUnderItsNameIsThisOne_AndNeverThatItIs()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AnUnknownCreate_SaysHowToTellABatchFoundUnderItsNameIsThisOne_AndNeverThatItIs(bool autoStart, bool autoComplete)
     {
         _exchange.Failures["New-MigrationBatch"] = ServiceError("the operation could not be completed");
         var before = DateTime.UtcNow.AddMinutes(-1);
 
-        var result = await Create(autoStart: true, autoComplete: true);
+        var result = await Create(autoStart, autoComplete);
 
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
         Assert.DoesNotContain("is the batch that was asked for", result.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("if it is listed, start it", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("if it is listed", result.Message, StringComparison.Ordinal);
         Assert.Contains("No batch of that name existed when it was checked just before the create was sent.", result.Message, StringComparison.Ordinal);
         Assert.Contains("and holds the 2 mailbox(es) of this attempt; one that was already there before this attempt is not this one, "
-            + "and must not be started or deleted on the strength of this message. If it is this one, start it there with Resume and complete it there once it has synced, or delete it.",
+            + "and must not be started or deleted on the strength of this message. If it is this one, ",
             result.Message, StringComparison.Ordinal);
 
         var named = System.Text.RegularExpressions.Regex.Match(result.Message, @"only if it was created at about (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC, the time of this attempt,");
