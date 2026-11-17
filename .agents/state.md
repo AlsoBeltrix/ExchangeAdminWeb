@@ -837,7 +837,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Agent disclosures: a single-sided Exchange Online write binds by name on its own connection just before the
   write and is not handed the checks' identity (the both-sides path is); the CSV loops' catch after a returned
   write is covered by its rule's tests, not executed; one `git fetch --all`. A blind review and the narrow pass
-  follow the merge (new refusals and new identities on every write path);
+  follow the merge (new refusals and new identities on every write path). HANDED BACK AGAIN 2026-11-17 at
+  76e6db7b, merged with master 746876f3 (11122 xUnit = 10962 + 160, gates clean, agent-reported; Mailbox
+  Permissions 1.8.11, Calendar Permissions 1.4.24): `Default` and `Anonymous` restored on-premises as they
+  were, refused in Exchange Online with a truthful message, a grant to either refused with Prevent Self-Grant
+  on and saying why; the stand-in folder seeded by the identities a command names. Master gained the
+  domain-controller repairs after its merge (shared directory session code), so the supervisor's trial merge
+  (no conflicts) is being gated before the merge. TWO CONSEQUENCES of commands now sending GUIDs, found by the
+  agent and QUEUED as one shared repair (the names a sent identity stands for are handed to the rule): a
+  refusal that names the grantee by a name now reads "could not be confirmed" where it read Failed (matters
+  on-premises; the one recorded Exchange Online refusal carries no mark either way); and a calendar first
+  grant to a grantee whose name holds a full stop, a space and a dead-session word is held back, because
+  Exchange echoes a name the command did not send;
   `d1a` `fix/recheck-before-write-a` - merged with its repairs (above); worktree and branch removed;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
@@ -980,14 +991,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   REPAIR ROUND sent 2026-11-17 (the agent resumed in worktree `dc2`, branch `fix/session-recheck-dc-retry-2`;
   scratchpad `brief-dc2.md`): a second controller is asked only when the first did not ANSWER; rediscovery
   rate-limited and once per attempt; the first attempt gets a time bound of its own so a hung controller leaves
-  time for the second; reviewed once more after merge. Dev checks to add, FIRST of this slice: under the app pool identity the locator answers
+  time for the second; reviewed once more after merge. REPAIRS MERGED 3d1b5c02, app 2.37.28 at 968827a7 by the
+  supervisor (2026-11-17). The branch contained master's head (070e64b4) and passed there: 11023 xUnit
+  (10962 + 61), 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master's tree after the merge is
+  identical to that tree (verified by diff); worktree and branch removed; the plan record is Implemented.
+  Branch commits: `git log --first-parent --no-merges 85343efb..c1abf398` (7). A failure is read by its
+  structure (`Services/DirectoryFailure.cs`): did not answer (server down, timeout, a communication failure,
+  the first attempt's own time) / answered / the session itself failed; only "did not answer" asks a second
+  controller; anything unrecognised is an answer (one failed read, the cautious side); forced rediscovery at
+  most once per domain in 60 s across the process and once per attempt; the first attempt is bounded at 30 s
+  inside the unchanged 60 s and is not waited for when it runs out; directory sessions no longer mount the
+  `AD:` drive (`ADPS_LoadDefaultDrive=0`, process-wide; nothing in the app uses the drive, by grep); the texts
+  use one vocabulary and the new log lines carry the kind of failure, not the cmdlet's words. One blind review
+  dispatched 2026-11-17. DEV CHECKS to add, the first the biggest open item: a read against an unreachable
+  controller really fails with one of the recognised shapes (if not, no second controller is asked and the log
+  line "answered ... with a failure (<type>, <category>)" names the shape to add); the locator's answer
+  carries a Domain property; with the drive switch a new session's first command does not wait on the
+  remembered controller. Agent-noticed, for the queued shared-locator slice: Conference Rooms forces a
+  rediscovery of its own outside the new limit, and has a private copy of the exception walk. Dev checks to add, FIRST of this slice: under the app pool identity the locator answers
   and its host name is accepted as `-Server` by `Get-ADRootDSE`, `Get-ADObject` and `Get-ADUser` (the log shows
   "Membership read:" warnings at the first re-check if not); `-ForceDiscover` names a different controller when
   the first is down; how long a read against a powered-off controller takes to fail. Agent-noticed: a fourth
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.27). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.28). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

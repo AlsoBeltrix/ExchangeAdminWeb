@@ -927,3 +927,9 @@ Merged 2026-11-17 on the agent's guard proofs and the supervisor's own gates on 
 small round follows; the fourth and fifth are to be reviewed blind together once the fifth merges. Until that
 review's result is added here, the fourth round's commits (a747f144..5b050219, first-parent, no merges) are
 recorded as unreviewed.
+
+## Session re-check, second domain controller - review repairs, merge 3d1b5c02 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
+dispatched 2026-11-17, because the repair changes which failures ask a second controller and abandons a
+first attempt that runs out of time. Until its result is added here the range is recorded as unreviewed.
