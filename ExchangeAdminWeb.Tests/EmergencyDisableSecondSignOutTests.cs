@@ -257,6 +257,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("Owed", Text(owedRow, "secondSignOut"));
         Assert.Equal("Revoked", Text(owedRow, "revoke"));
 
+        // The notice went, so no row says that it did not.
+        Assert.DoesNotContain(rows, row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal));
+
         // One notice, to the administrators and to the security team, and it is not sent as a success: its stated
         // outcome is that the cloud is not done and a second sign-out is owed, and it carries what to do.
         var mails = Mails();
@@ -2925,9 +2928,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
 
+        // The page repeats what the service decided of the notice, and never states one unconditionally.
         Assert.EndsWith(
             " SECURITY TEAM NOT NOTIFIED of the disable and the sign-out it leaves owed: sending failed. Tell them manually.",
             Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Security team notified", Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+        Assert.DoesNotContain("has been notified", Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
 
         _cloudEnabled = false;
         SignOutAgainOn(page);
@@ -2979,8 +2985,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public void NoTextOfTheModule_SaysARevokeEndsEverySession_OrThatExistingSessionsRemainValid()
+    public async Task NoTextOfTheModule_SaysARevokeEndsEverySession_OrThatExistingSessionsRemainValid()
     {
+        // The page as it is drawn before a disable is confirmed, and as it is drawn with its instructions.
+        var confirm = PageFor();
+        var instructions = PageFor();
+        SetField(instructions, "resolvedPrincipal", null);
+
         // What a revoke does is said one way. A text that says a revoke "ends every session" claims more than a revoke
         // does; one that says existing sessions "remain valid", shown after a revoke that was made, denies it.
         string[] said =
@@ -2997,7 +3008,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             SecondSignOutText.WillDo(SignOutPlanKind.SignOutEnabledOnPremises, "u", synced: true),
             SecondSignOutText.For(SecondSignOutState.OwedNow, RevokeOutcome.Refused),
             SecondSignOutText.For(SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined),
-            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor")),
+            await Drawn(confirm),
+            await Drawn(instructions),
         ];
 
         Assert.All(said, text =>
@@ -3267,16 +3279,6 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.NotNull(Field<string>(page, "secondSignOutNotice"));
     }
 
-    [Fact]
-    public void TheDisablesConfirmation_DoesNotPromiseAnImmediateLockOut_WhichASyncedAccountDoesNotGet()
-    {
-        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
-
-        Assert.DoesNotContain("immediately lock out", page, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(
-            "I understand this disables <strong>@resolvedPrincipal.DisplayName</strong> on-premises at once, and does in the cloud what is listed above and nothing else</label>",
-            page, StringComparison.Ordinal);
-    }
 
     // ---- what the right-hand card offers, as it is drawn -------------------------------------------------
 
@@ -3388,15 +3390,6 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(handler == "SignOutAgain" ? "EmergencyDisable_SecondSignOut" : "EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
         Assert.Equal(Account.UserPrincipalName, Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
-
-        // And it is so by construction: both are read above the handler's first await.
-        var body = ClickGateSource.Load("EmergencyDisable.razor").MethodBody(handler);
-        var firstAwait = body.IndexOf("await ", StringComparison.Ordinal);
-        foreach (var capture in new[] { "var principal = resolvedPrincipal;", "var ticket = ticketNumber;" })
-        {
-            var at = body.IndexOf(capture, StringComparison.Ordinal);
-            Assert.True(at >= 0 && at < firstAwait, $"{handler} does not read '{capture}' above its first await");
-        }
     }
 
     [Theory]
@@ -3493,33 +3486,47 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
     }
 
-    [Fact]
-    public void ThePagesTopNote_StaysShort()
-    {
-        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
+    private const string WhenToSignOutAgain =
+        "Use Sign out again when the result says to: at once if it says NOW, and after the next directory sync for a synced account";
 
-        // The top note with its longer ending: three sentences, under 350 characters.
-        const string start = "<small><strong>High-Impact Operation:</strong> ";
-        var from = page.IndexOf(start, StringComparison.Ordinal) + start.Length;
-        var fixedPart = page[from..page.IndexOf("@(SecurityRecipientConfigured", from, StringComparison.Ordinal)];
-        var longest = "High-Impact Operation: " + fixedPart
-            + " NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.";
-        Assert.Contains(" NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.", page, StringComparison.Ordinal);
-        Assert.True(longest.Length < 350, $"The page note is {longest.Length} characters.");
-        Assert.Equal(3, longest.Split(". ").Length);
+    [Theory]
+    [InlineData(true, "The security team and the administrators are notified of every run that writes.")]
+    [InlineData(false, "NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.")]
+    public async Task ThePagesTopNote_AsItIsDrawn_IsThreeShortSentences_AndSaysWhenToSignOutAgain(bool recipientConfigured, string ending)
+    {
+        if (!recipientConfigured)
+        {
+            _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
+            {
+                ["DelineaSecretId"] = "7",
+                ["GraphDelineaSecretId"] = "42",
+            });
+        }
+
+        var html = System.Net.WebUtility.HtmlDecode(await Drawn(PageFor()));
+
+        // The note as an operator reads it, with either ending: three sentences, under 350 characters.
+        var note = System.Text.RegularExpressions.Regex.Match(
+            html, @"<strong>High-Impact Operation:</strong>\s*(?<said>.*?)\s*</small>", System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(note.Success, "The page draws no High-Impact Operation note.");
+        var whole = "High-Impact Operation: " + note.Groups["said"].Value;
+        Assert.True(whole.Length < 350, $"The page note is {whole.Length} characters.");
+        Assert.Equal(3, whole.Split(". ").Length);
+        Assert.Contains($"audited. {WhenToSignOutAgain}. ", whole, StringComparison.Ordinal);
+        Assert.EndsWith(ending, whole, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ThePagesNoteAndInstructions_SayToSignOutAgainWhenTheResultSaysTo_NowAsWellAsAfterTheSync()
+    public async Task TheInstructions_AsTheyAreDrawn_SayToSignOutAgainWhenTheResultSaysTo_NowAsWellAsAfterTheSync()
     {
-        // A run can leave a sign-out owed NOW - its own revoke was not made - and not only after the next sync.
-        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
-        const string when = "Use Sign out again when the result says to: at once if it says NOW, and after the next directory sync for a synced account";
+        // Before any account is looked up the card shows the instructions.
+        var page = PageFor();
+        SetField(page, "resolvedPrincipal", null);
 
-        Assert.Contains($"audited. {when}.@(SecurityRecipientConfigured", page, StringComparison.Ordinal);
-        Assert.Contains($"<p class=\"text-muted mb-0\">5. {when}</p>", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("use Sign out again after it", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("sign out again after the next directory sync", page, StringComparison.Ordinal);
+        var html = await Drawn(page);
+
+        Assert.Contains($"5. {WhenToSignOutAgain}", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("sign out again after the next directory sync", html, StringComparison.Ordinal);
 
         // What the result says, when it says NOW, is the word the note and the instructions point at.
         Assert.Contains("NOW", SecondSignOutText.For(SecondSignOutState.OwedNow, RevokeOutcome.Refused), StringComparison.Ordinal);

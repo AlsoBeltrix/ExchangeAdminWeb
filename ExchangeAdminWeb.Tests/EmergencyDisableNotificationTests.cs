@@ -134,37 +134,10 @@ public class EmergencyDisableNotificationTests : IDisposable
         Assert.False(new NotificationDispatch(0, 0, null).AllDelivered);
     }
 
-    [Fact]
-    public void ThePageNoLongerStatesTheNotificationUnconditionally()
-    {
-        // The service decides; the page may only repeat what it decided. Without this, the
-        // next edit to the page can reintroduce the sentence with nothing to stop it.
-        var page = File.ReadAllText(
-            AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
-
-        Assert.DoesNotContain("Security team has been notified.", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("disabled. Security team notified.", page, StringComparison.Ordinal);
-        // The sentence names the notice it speaks of - the page sends for more than one - and is still the service's.
-        Assert.Contains("SecurityNotificationText.For(disableResult.Notification, ", page, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void TheNotificationGapIsStillRecordedByDisableAsync()
-    {
-        // Review of the A27 batch: every other guard here drives the notification in
-        // isolation, and the page scan pins one specific sentence. Nothing checked that
-        // DisableAsync still WRITES the gap record - the helper could keep working while
-        // nothing called it, which is how aud-a40 nearly shipped.
-        var body = AuditCategoryFilingTests.MethodBody(
-            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "EmergencyDisableService.cs")),
-            "public async Task<EmergencyDisableResult> DisableAsync");
-
-        // The gap row names the notice it is about: the disable's own action, and the notice as it is said.
-        Assert.Contains("LogNotificationGap(target, performedBy, ip, ticket, notification, \"EmergencyDisable\", disableNotice)", body, StringComparison.Ordinal);
-
-        // And it is gated on the outcome, not written unconditionally.
-        Assert.Contains("if (notification != SecurityNotificationOutcome.Sent)", body, StringComparison.Ordinal);
-    }
+    // That the page repeats the service's sentence about the notice and never states one unconditionally, and that a
+    // disable writes the gap row of a notice that did not go - and none for one that went - are tested as behaviour,
+    // over the real page and the real DisableAsync, in EmergencyDisableSecondSignOutTests
+    // (ThePage_SaysWhichNoticeWasNotSent, ANoticeThatIsNotSent_LeavesAGapRowOfItsOwn_NamingWhichNoticeItWas).
 
     // ----- sweep-d item 32: the administrators are sent the notice again, as well as the security team -----
 
