@@ -214,13 +214,16 @@ public enum RevokeOutcome
     /// <summary>Entra ID answered that the sessions were revoked.</summary>
     Revoked,
 
-    /// <summary>The request was never sent: the access token for it could not be had. No session can have been ended.</summary>
+    /// <summary>The request provably never left: no token for it, or no connection to send it on. Nothing can have been revoked.</summary>
     NotSent,
 
-    /// <summary>Entra ID answered, and refused. No session was ended.</summary>
+    /// <summary>Entra ID answered that the request was not carried out (a 4xx). Nothing was revoked.</summary>
     Refused,
 
-    /// <summary>The request was sent and no answer was received: the sessions may or may not have been revoked.</summary>
+    /// <summary>
+    /// No answer was received, or the answer was a server failure that does not say whether the revoke was made:
+    /// the sessions may or may not have been revoked.
+    /// </summary>
     Undetermined
 }
 
@@ -228,13 +231,16 @@ public enum RevokeOutcome
 public static class SessionRevokeText
 {
     public static string NotSent(string cause) =>
-        $"The revoke was not sent: {cause.Trim().TrimEnd('.')}. No session was ended.";
+        $"The revoke was not sent: {cause.Trim().TrimEnd('.')}. Nothing was revoked.";
 
     public static string Refused(int status, string? graphError) =>
-        $"Entra ID refused the revoke ({status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $": {graphError}")}). No session was ended.";
+        $"Entra ID refused the revoke ({status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $": {graphError}")}). Nothing was revoked.";
 
-    public static string Undetermined(string cause) =>
-        $"Whether the sessions were revoked could not be confirmed: the request was sent and no answer was received ({cause.Trim().TrimEnd('.')}).";
+    public static string Unanswered(string cause) =>
+        $"Whether the sessions were revoked could not be confirmed: no answer was received ({cause.Trim().TrimEnd('.')}).";
+
+    public static string AnsweredWithoutSaying(int status, string? graphError) =>
+        $"Whether the sessions were revoked could not be confirmed: Entra ID answered {status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $" ({graphError})")}, which does not say whether the revoke was made.";
 }
 
 /// <summary>The cloud account a run acts on: the object Entra ID holds, bound to the validated on-premises account.</summary>
@@ -1404,47 +1410,65 @@ public class EmergencyDisableService
     /// resolves to at the moment of the write.
     /// </summary>
     /// <remarks>
-    /// It says which of four things happened, because they call for different next steps. The token is
-    /// acquired first and on its own: a revoke that stops there was never sent, and no session can have been
-    /// ended. A request that was sent and not answered - a timeout, a dropped connection - is not a failure:
-    /// the sessions may have been revoked, and it is filed as that.
+    /// It says which of four things happened (<see cref="ClassifyRevoke"/>), because they call for different
+    /// next steps, and it never says more than it knows: "not sent" only for a request that provably never
+    /// left, "refused" only for an answer that says the revoke was not made.
     /// </remarks>
     private async Task<(DisableStepResult Step, RevokeOutcome Outcome)> ExecuteRevokeEntraSessions(
         CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
         const string command = "POST /users/{id}/revokeSignInSessions";
 
+        GraphWriteAttempt attempt;
         try
         {
-            await graphClient.EnsureAccessTokenAsync();
+            attempt = await graphClient.PostNoContentAttemptAsync($"/users/{Uri.EscapeDataString(cloud.ObjectId)}/revokeSignInSessions");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "RevokeEntraSessions was not sent for {Upn}: no access token", upn);
-            _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: command, exception: ex);
-            return (new DisableStepResult("RevokeEntraSessions", "FAILED", SessionRevokeText.NotSent(ex.Message)), RevokeOutcome.NotSent);
+            // The attempt reports its own failures; whatever still escapes it is not known to be before the send.
+            attempt = new GraphWriteAttempt(GraphWriteStage.Unanswered, null, null, ex);
         }
 
-        try
+        var (outcome, detail) = ClassifyRevoke(attempt);
+        if (outcome == RevokeOutcome.Revoked)
         {
-            var (ok, status, safeError) = await graphClient.PostNoContentWithStatusAsync(
-                $"/users/{Uri.EscapeDataString(cloud.ObjectId)}/revokeSignInSessions");
-            if (!ok)
-            {
-                _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: command,
-                    details: new Dictionary<string, object?> { ["status"] = (int)status, ["graphError"] = safeError });
-                return (new DisableStepResult("RevokeEntraSessions", "FAILED", SessionRevokeText.Refused((int)status, safeError)), RevokeOutcome.Refused);
-            }
-
             _operationTrace.Step("RevokeEntraSessions", "Success", backend: "MicrosoftGraph", command: command, target: upn);
-            return (new DisableStepResult("RevokeEntraSessions", "OK", null), RevokeOutcome.Revoked);
+            return (new DisableStepResult("RevokeEntraSessions", "OK", null), outcome);
         }
-        catch (Exception ex)
+
+        _logger.LogError(attempt.Failure, "RevokeEntraSessions for {Upn}: {Outcome} (status {Status})", upn, outcome, attempt.Status);
+        _operationTrace.Step("RevokeEntraSessions", outcome == RevokeOutcome.Undetermined ? "Undetermined" : "Failed",
+            backend: "MicrosoftGraph", command: command, exception: attempt.Failure,
+            details: new Dictionary<string, object?> { ["outcome"] = outcome.ToString(), ["status"] = (int?)attempt.Status, ["graphError"] = attempt.SafeError });
+        return (new DisableStepResult("RevokeEntraSessions", outcome == RevokeOutcome.Undetermined ? "UNDETERMINED" : "FAILED", detail), outcome);
+    }
+
+    /// <summary>
+    /// What a revoke came to, from how far its request got and what was answered. Pure for testing.
+    /// </summary>
+    /// <remarks>
+    /// Made: a 2xx. Not sent: the request provably never left - nothing can have been revoked. Refused: an
+    /// answered 4xx, which says the request was not carried out. Unknown: no answer at all, and equally a 5xx
+    /// (or a 408), which says the service failed and not whether the revoke was made before it did. "Nothing
+    /// was revoked" is said only where it is known.
+    /// </remarks>
+    internal static (RevokeOutcome Outcome, string? Detail) ClassifyRevoke(GraphWriteAttempt attempt)
+    {
+        switch (attempt.Stage)
         {
-            _logger.LogError(ex, "RevokeEntraSessions for {Upn} was sent and not answered", upn);
-            _operationTrace.Step("RevokeEntraSessions", "Undetermined", backend: "MicrosoftGraph", command: command, exception: ex);
-            return (new DisableStepResult("RevokeEntraSessions", "UNDETERMINED", SessionRevokeText.Undetermined(ex.Message)), RevokeOutcome.Undetermined);
+            case GraphWriteStage.NotSent:
+                return (RevokeOutcome.NotSent, SessionRevokeText.NotSent(attempt.Failure?.Message ?? "the request could not be made"));
+            case GraphWriteStage.Unanswered:
+                return (RevokeOutcome.Undetermined, SessionRevokeText.Unanswered(attempt.Failure?.Message ?? "no answer was received"));
         }
+
+        var status = attempt.Status is { } answered ? (int)answered : 0;
+        if (status is >= 200 and < 300)
+            return (RevokeOutcome.Revoked, null);
+        if (status is >= 400 and < 500 and not 408)
+            return (RevokeOutcome.Refused, SessionRevokeText.Refused(status, attempt.SafeError));
+        return (RevokeOutcome.Undetermined, SessionRevokeText.AnsweredWithoutSaying(status, attempt.SafeError));
     }
 
     /// <summary>What a run is told when the module's Graph secret is missing or incomplete.</summary>

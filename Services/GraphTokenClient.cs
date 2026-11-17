@@ -3,6 +3,26 @@ using System.Text.Json;
 
 namespace ExchangeAdminWeb.Services;
 
+/// <summary>How far a Graph write got (<see cref="GraphTokenClient.PostNoContentAttemptAsync"/>).</summary>
+public enum GraphWriteStage
+{
+    /// <summary>The request provably never left: nothing can have been written.</summary>
+    NotSent,
+
+    /// <summary>The request may have arrived, and no answer was received.</summary>
+    Unanswered,
+
+    /// <summary>Graph answered; <see cref="GraphWriteAttempt.Status"/> is what it said.</summary>
+    Answered
+}
+
+/// <summary>
+/// One attempt at a Graph write: its stage, the status when it was answered, Graph's own error text when it
+/// gave one (never the token or the raw body), and the failure when it was not answered.
+/// </summary>
+public sealed record GraphWriteAttempt(
+    GraphWriteStage Stage, System.Net.HttpStatusCode? Status, string? SafeError, Exception? Failure);
+
 public sealed class GraphTokenClient
 {
     private readonly HttpClient _httpClient;
@@ -156,12 +176,77 @@ public sealed class GraphTokenClient
     }
 
     /// <summary>
-    /// Acquires the access token a request would need, and sends nothing else. For a caller that must be able
-    /// to say afterwards whether a write was SENT: a failure here is before any request, and a failure of the
-    /// request that follows is not.
+    /// POST-for-effect that says how far the write got, for a caller that must say afterwards whether it can
+    /// have taken effect. It does not throw for a failed write: the failure is the attempt's.
     /// </summary>
-    public async Task EnsureAccessTokenAsync(CancellationToken cancellationToken = default) =>
-        await GetAccessTokenAsync(cancellationToken);
+    /// <remarks>
+    /// Three stages, and a caller must not merge them. <see cref="GraphWriteStage.NotSent"/> only when the
+    /// request provably never left: the token for it could not be had - at the first fetch or at a refetch -
+    /// or the connection it needed was never made (<see cref="ProvablyNotSent"/>). Any other failure of the
+    /// send is <see cref="GraphWriteStage.Unanswered"/>: the request may have arrived, and nothing came back.
+    /// <see cref="GraphWriteStage.Answered"/> carries the status, whatever it is - what a status means for the
+    /// write is the caller's reading, not this client's.
+    /// </remarks>
+    public async Task<GraphWriteAttempt> PostNoContentAttemptAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
+    {
+        string token;
+        try
+        {
+            token = await GetAccessTokenAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return new GraphWriteAttempt(GraphWriteStage.NotSent, null, null, ex);
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphBaseUrl}{endpoint}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body != null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.SendAsync(request, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return new GraphWriteAttempt(ProvablyNotSent(ex) ? GraphWriteStage.NotSent : GraphWriteStage.Unanswered, null, null, ex);
+        }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+                return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null);
+
+            string? error = null;
+            try
+            {
+                error = ExtractGraphError(await response.Content.ReadAsStringAsync(cancellationToken));
+            }
+            catch (Exception)
+            {
+                // The status was received; a body that cannot be read changes nothing about it.
+            }
+
+            return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, error, null);
+        }
+    }
+
+    /// <summary>
+    /// Whether a failed send shows that the request never left this machine: the name did not resolve, the
+    /// connection was refused or never made, the secure channel was not set up, or the proxy would not open a
+    /// tunnel. Each happens before a byte of the request is written. Anything else - a timeout, a connection
+    /// that ended, a response that could not be read - does not show it.
+    /// </summary>
+    internal static bool ProvablyNotSent(Exception failure) =>
+        failure is HttpRequestException
+        {
+            HttpRequestError: HttpRequestError.NameResolutionError
+                or HttpRequestError.ConnectionError
+                or HttpRequestError.SecureConnectionError
+                or HttpRequestError.ProxyTunnelError
+        };
 
     public async Task<bool> PostNoContentAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
     {
