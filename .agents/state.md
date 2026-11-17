@@ -542,8 +542,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `.agents/review/reviewer-comparison.md`. Repairs D1-D15 done at 11202f59 (817 Pester, 0 new analyzer findings,
   agent-reported): pool restarted after a rollback only when the folder was being served at the start; an incomplete-mirror
   record under the backup root (a deploy over a marked folder refuses and prints the restore command); per-backup records
-  (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged: second pair
-  of blind reviews dispatched on 1709262f..11202f59. Agent decisions told to the owner: refuse-and-print rather than
+  (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged. Second pair of blind reviews
+  (2026-11-16): the dev deploy is clean of the earlier HIGH; the PROMOTION has the same class (a re-run after a failed
+  promotion restores a mix and starts prod) and still starts prod after a failed rollback; MEDIUM and LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 sent, the agent resumed; a third review before any merge.
+  OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
+  leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
   still restarts prod after a failed rollback (older - queued as a finding). The agent's edit to
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the

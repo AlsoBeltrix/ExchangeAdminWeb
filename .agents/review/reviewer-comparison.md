@@ -458,3 +458,33 @@ quoted code:
 
 Sent back to the round's agent (V1-V8), resumed on the same branch, with the root cause named: the write must
 name the object the self-grant check examined on every path. Not part of the like-for-like tally.
+
+## Deploy pre-mirror backup, branch at 11202f59 - second pre-merge review, same-family only
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..11202f59, 2026-11-16: a general
+defect hunt and a narrow pass told to trace SEQUENCES of runs. Still NOT MERGED. Both: the dev deploy is clean of
+the earlier HIGH (no path restarts the pool over a mix under a "previous build" verdict); no `Remove-Item`,
+sweep, restore or `/MIR` can act on a folder other than the publish folder or the backup it names; scripts
+ASCII and 5.1-compatible; tests stay in `TestDrive:`. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (narrow) / MEDIUM (general), older, deliberate and tested, no owner ruling found: the PROMOTION starts
+  prod after a rollback that failed or did not read back equal, and the verdict does not say prod is running
+  on that folder. Put to the owner 2026-11-16 (leave stopped, recommended, or start as today); held.
+- HIGH (narrow): the earlier dev defect's class on prod - the promotion backs up whatever prod holds as a
+  good copy, never reads prod's pool state, treats an already-stopped pool as one it stopped; a re-run after a
+  failed promotion restores the mix, starts prod and says it was restored from backup.
+- MEDIUM: the promotion never reads dev's incomplete-mirror record, so a dev mix can be promoted and read
+  back "equal" (both); a record that cannot be written is handled as a failed mirror, restoring over an
+  untouched folder and, when that fails too, leaving an intact build down under a "may hold a mix" verdict
+  (both); after a failed re-point the "re-run" advice can take an old `appsettings.json` in the new folder as
+  the site's own and open another config database (narrow); no lock against two runs at once (both).
+- LOW: a record outliving a verified mirror tells the operator to restore an older backup over a complete
+  build; folder identity is lexical (8.3 names, junctions); the record is looked for only under the run's own
+  backup root and an unreachable root reads as no records; a restore is checked against the backup as it is
+  now, not against its record; the refusal can loop when a backup's record was deleted; plan gaps; the
+  ACL-based prediction can be wrong; the printed robocopy commands hide the summary they tell the operator to
+  read; an unreadable record of another folder breaks record removal; a 32-bit hash in the record name; exact
+  file times fail on coarse file systems.
+
+Sent back to the agent (P1-P17; P0 held for the owner), resumed on the same branch; a third review before any
+merge. Not part of the like-for-like tally.

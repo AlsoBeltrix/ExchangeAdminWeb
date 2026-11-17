@@ -542,3 +542,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 third permissions round: one Fable agent, 694,718 subagent tokens, 257 tool calls; merged ec08796f. Review dispatched.
 - 2026-11-16 third permissions round blind review: two Opus passes (general 293,220 tokens, 51 tool calls; narrow 256,611 tokens, 52 tool calls). No CRITICAL or HIGH; two MEDIUM.
 - 2026-11-16 lost-answer rule: one Fable agent, 707,168 subagent tokens, 290 tool calls; handed back, merge aborted (4 tests of a later merge), resumed. Deploy backup repairs: 541,562 tokens, 608 tool calls; second pre-merge review dispatched.
+- 2026-11-16 deploy backup, second pre-merge review: two Opus passes (general 337,184 tokens, 40 tool calls; narrow 252,436 tokens, 21 tool calls). Dev side clean of the HIGH; promotion: two HIGH (one older and deliberate, held for the owner).
