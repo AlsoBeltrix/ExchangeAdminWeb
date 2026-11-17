@@ -302,19 +302,20 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.16",
+            Version = "1.9.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
                 "MessageTrace",
-                "Open the module, analyse message headers AND search message traces - NOT YET SPLIT: until Search below is enforced this also grants trace search, so do not grant it to anyone limited to header analysis.",
+                "Open the module and analyse message headers pasted in or uploaded as a file; the analysis runs in the app and reads nothing from Exchange. Searching message traces needs Trace Search below as well.",
                 FailClosed: true,
                 DisplayName: "Header Analysis"),
             GranularPermissions = [
                 new("Search", "MessageTraceSearch",
-                    "Will grant message trace search (any user's senders, recipients, subjects, delivery status and IP addresses, and their exports) - NOT YET ENFORCED: today it gives and withholds nothing, so grant it now to the groups that should keep trace search.",
+                    "Search message traces: read any user's senders, recipients, subjects, delivery status and IP addresses across Exchange Online and the on-premises transport logs, each message's delivery trail, and every operator's detail exports. Works only for members who also hold Header Analysis above.",
                     FailClosed: true,
-                    DisplayName: "Trace Search")
+                    DisplayName: "Trace Search",
+                    RequiredByJobs: true)
             ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by message tracking", Required: false)
@@ -350,7 +351,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.0",
+            Version = "1.2.1",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -557,7 +558,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.21.1",
+            Version = "2.22.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -565,7 +566,7 @@ public sealed class ModuleCatalog
                 "Open the module and change room metadata, room lists, booking policies, calendar permissions and room-type templates, which decides who may book each room.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the on-prem AD credential that writes a synced room's City/State/Country (Room Finder) and its room type tag (Room Type) with Set-ADUser"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the on-premises account that writes a synced room's AD attributes (City/State/Country, room type tag, room-list membership) and, through on-premises Exchange, its mail tip"),
                 new("DefaultArbiterGroup", "Default Arbiter Group", "Default group with editor permissions on room calendars (e.g. room-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ExecConfCoordinatorsGroup", "Exec Conf Coordinators Group", "Group for executive conference coordinators (e.g. exec-coordinators@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ConfExecAdminsGroup", "Conf Exec Admins Group", "Executive conference admins group (e.g. exec-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),

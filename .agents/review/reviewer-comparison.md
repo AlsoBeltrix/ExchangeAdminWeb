@@ -488,3 +488,101 @@ ASCII and 5.1-compatible; tests stay in `TestDrive:`. Findings, triaged by the s
 
 Sent back to the agent (P1-P17; P0 held for the owner), resumed on the same branch; a third review before any
 merge. Not part of the like-for-like tally.
+
+## Lost-answer rule merge c110ca19 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 47885fe6..2d90126f plus 8e8e0797,
+2026-11-16: a general defect hunt and the narrow write-path pass. Both: no stale reading (every caller reads a
+tracker made for that one command); the pool is unchanged and never re-sends after a lost answer; the shared
+helpers behave as before for modules that do not ask the question; the calendar Set -> Add fallback never
+follows a typed lost answer. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (general, unconfirmed shape) / MEDIUM (narrow): the evidence for "Exchange answered" is the response
+  envelope (an error id carrying Server= / RequestId= / TimeStamp= / FailureCategory=, or any id beginning
+  with a bracket), which a 5xx after the back end committed, a proxy timeout or a throttling answer would
+  also carry - read Answered, reported Failed, the operator repeats the write. It also now overrides the
+  dead-session words. Invariant 7: an environment fact is verified or the code fails closed; this fails
+  toward "refused".
+- MEDIUM (both, confirmed by reading): Send As in Exchange Online judges an undecided error by ONE immediate
+  read-back; a committed grant that lags reads absent and is filed Failed (on a synced mailbox the on-premises
+  half is then skipped and nobody is told).
+- MEDIUM (both, unconfirmed shape): on-premises, any `RemoteException` / `RemotingErrorRecord` is a refusal
+  and the words fallback is gone, so on-premises Exchange reporting its own downstream timeout is Failed.
+- LOW: the pre-flight words outrank a lost answer's structure (a write with `allowRetry: true` could be
+  re-sent); a failure before the send, or a file-load exception, read as a lost answer; Migration's wording
+  says no answer was received and then quotes one; the test stand-ins do not match production shapes (the
+  rule is tested against itself); README inconsistencies.
+
+Sent back to the agent (A1-A8), resumed on the same branch. The dev check for this rule (provoke a refusal,
+a timeout and an on-premises refusal; see how each is reported) is required before prod. Not part of the
+like-for-like tally.
+
+## Message Analysis permission split merge c0b897c4 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over 3e0f11c9..37be77ca, 2026-11-16, one pass told the
+range is an authorization boundary: no CRITICAL or HIGH. No path lets an operator holding only the module
+permission read, show, export or queue trace data; the granular policy requires the main permission and
+module enablement; unknown policy names throw; jobs are refused for every snapshot state that should be;
+other modules' snapshots serialise and behave as before. MEDIUM: no base app version bump in the range (the
+supervisor's at merge - done, 2.37.16). LOW, queued as a Message Analysis follow-up slice: the refusal audit
+call on the main page is unguarded (a failing audit store ends the circuit); "This did not finish." in the
+status bar on every refusal; `RunTrace` reads its search values after the check's await; successful Export CSV
+and reports views write no audit row though the Constitution says all reads audit (older); a job refusal's
+row lacks `refusedAt`; the Denied text names Trace Search whatever the cause; jobs in flight at deploy are
+refused with no mail; a header-only operator still triggers the directory lookup and sees "Notifications will
+go to ..."; two-sentence permission descriptions; README's Background Jobs section does not mention
+job-required granulars; the drawing conditions are source assertions; an error is logged on every page open
+until Trace Search has a group. Not part of the like-for-like tally.
+
+## Hybrid slice 6 repair-round merge 02a6d2a0 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's 18 own commits in db91238f..e8912699,
+2026-11-16, one pass (the round fixed a HIGH and changed reading pieces Mailbox Permissions shares): no CRITICAL
+or HIGH. Mailbox Permissions regression check: every changed helper compared row shape by row shape - the
+read-back changes only toward the right answer (a remoted child-only inheritance no longer applies; a remoted
+Deny now reads Deny; remoted extended-right items now read by name); no shape gains a false allow or loses a
+real one. The shared on-premises session: no leak, no effect on sizes or verdicts. Findings, triaged by the
+supervisor from the quoted code:
+
+- MEDIUM, from the supervisor's repair instruction: any Deny, inherited or not, drops the trustee from the
+  holders list, though an explicit allow beats an inherited Deny - "deny on the container, allow the exception
+  on the mailbox" gives a false "no one". Mailbox Permissions' own `SendAsReading.Grants` has the same order
+  blindness (an explicit grant beside an inherited Deny is reported not confirmed when it works) - older, the
+  safe direction, a finding for its own slice.
+- LOW: merging a trustee's entries loses the "(inherited)" mark; "no one is granted by name" stated on an
+  incomplete list; the bulk mail says "not as requested" for an undetermined create; a throw after a write may
+  have been sent shows a plain failure on the page while the record is Undetermined (believed unreachable);
+  the Send As read runs and is waited on for mailboxes then found ineligible; the page note overclaims; the
+  full-control sentence on nearly every on-premises mailbox (put to the owner); no Mailbox Permissions version
+  bump for the changed reading.
+- Unverified assumptions about real `Get-ADPermission` / `Get-RecipientPermission` output, listed for the dev
+  check (eight).
+
+Sent back to the agent (G1-G7; G8 held for the owner). This second repair round closes on guard proofs and is
+not re-reviewed. Not part of the like-for-like tally.
+
+## Hybrid slice 7 repair round, branch at b095b213 - reviewed BEFORE merge, same-family only
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's 15 own commits in 6de95b05..b095b213,
+2026-11-16, one pass told to weigh failing to act as well as acting wrongly. NOT MERGED (trial merge passed:
+10459 xUnit on master before the Conference Rooms merge). No CRITICAL: every cloud write goes to the id that
+was bound, and an empty identifier never equals an empty one. Findings, triaged by the supervisor:
+
+- HIGH, a regression of the round's own binding (E9): the whole disable is refused before the on-premises
+  write when the cloud object cannot be bound by on-premises SID - an out-of-scope on-premises account with a
+  separately created same-named cloud account, a synced object reported with no SID, a SID of another object;
+  the code at 6de95b05 disabled these, and no other module can (`userAccountControl` is denied in the AD
+  Attribute Editor). Older and the same class: a definite 404 (no cloud account at all - on-premises-only and
+  service accounts) refuses the whole disable; a Graph 429/5xx on the first read does too (put to the owner).
+- HIGH: after a disable with the lockdown-OU move, "Sign out again" reads the on-premises state by the old
+  distinguished name and is refused on every retry, in the case the run says to sign out now.
+- MEDIUM: with the cloud showing disabled, "Sign out again" reports done without reading the on-premises
+  state; an account re-enabled on-premises before the sync comes back at the next sync.
+- LOW: an unknown revoke plus another failed step mails an amber notice with no FAILED; the owed read comes
+  after the revoke; the texts overclaim what a revoke ends and contradict the window sentence; revoke outcome
+  classes (a pre-send failure filed as sent, a 5xx filed Refused); a 404 by name read as "no sign-out owed";
+  a cloud-only enabled account told "disable it first" though the module cannot; the notice outcome set before
+  the owed row; stale page note; a throwing protection check leaves no row (older); tests hide the HIGH.
+
+Sent back to the agent (H1, H1b, H1c, H2, M1, L1-L10; the unreadable-cloud case held for the owner), resumed on
+the same branch; the branch is reviewed again before it merges. Not part of the like-for-like tally.
