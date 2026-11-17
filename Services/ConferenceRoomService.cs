@@ -999,9 +999,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return result;
 
                 // Exchange Online refused the add as one for an on-prem-mastered group, on a list it did not
-                // report as synchronized from on-premises (aud-a2f): surfaced. Nothing proved an on-prem add
-                // could complete, and an on-prem group found by the list's name would not be the list
-                // Exchange holds. A list it did report as synchronized is never sent the cloud add.
+                // report as synchronized from on-premises: surfaced. Nothing proved an on-prem add could
+                // complete, and an on-prem group found by the list's name would not be the list Exchange
+                // holds. A list it did report as synchronized is never sent the cloud add.
                 case RoomListAddAction.OnPremFallback:
                     result.Success = false;
                     result.Message = $"{opResult.Message} Exchange reported room list '{roomListName}' as not synchronized from on-premises, so the room was not added on-prem instead.";
@@ -1025,19 +1025,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             if (adError == null)
             {
                 result.Success = true;
-                result.WrittenDirectoryObject = adWritten; // null when it was already a member (aud-a2g)
-                // aud-a2n. Confirmed only by the read-back, after the write was refused or erred: no
-                // object written, and the detail, with the write's error, on the step and the row.
+                result.WrittenDirectoryObject = adWritten; // null when it was already a member
+                // Confirmed only by the read-back, after the write was refused or erred: no object written,
+                // and the detail, with the write's error, on the step and the row.
                 result.DirectoryMembershipConfirmed = adConfirmed;
-                // aud-a2o. Neither a written object nor a confirmed membership is the add's already-a-member
-                // no-op, which wrote nothing: its step says the room was already there - the cloud no-op's
-                // label, on-prem - rather than reading as the add it used to share a label with.
+                // Neither a written object nor a confirmed membership is the add's already-a-member no-op,
+                // which wrote nothing: its step says the room was already there - the cloud no-op's label,
+                // on-prem - and not the add's.
                 var alreadyMember = adWritten is null && adConfirmed is null;
                 result.Steps.Add(new RoomOperationStep { Stage = alreadyMember ? $"Already in '{roomListName}' (on-prem)" : $"Add to '{roomListName}' (on-prem)", Success = true, Error = adConfirmed });
-                // aud-a2p. The message says what the add did: only the add whose write put the room there says it
-                // was written. The no-op wrote nothing, and a membership confirmed after a refused or failing write
-                // is not recorded as this row's (aud-a2n). The caller shows a failure's message and replaces a
-                // success's, so none of these is shown today; each is true if one ever is.
+                // The message says what the add did: only the add whose write put the room there says it was
+                // written. The no-op wrote nothing, and a membership confirmed after a refused or failing write
+                // is not recorded as this row's. The caller shows a failure's message and replaces a
+                // success's, so none of these is shown; each is true if one ever is.
                 result.Message = adWritten is not null
                     ? BuildRoomListAddedMessage(roomListName, viaOnPrem: true)
                     : BuildOnPremRoomListNotWrittenMessage(roomListName, confirmedAfterWrite: adConfirmed is not null);
