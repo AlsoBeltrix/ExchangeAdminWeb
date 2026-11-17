@@ -87,6 +87,23 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
     }
 
+    // Withdrawn while the reset signs in to Graph, which it does once and before anything else: its first ask refuses.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheResetGotItsToken_RemovesNothing_IsThePlainRefusal_AndMailsNobody(bool byRevokingTheCircuit)
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.OnTokenRequest = () => _h.Withdraw(byRevokingTheCircuit);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods], _h.Graph.Requests);
+        Assert.Equal(1, _h.Graph.TokenRequests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+        AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
+    }
+
     [Fact]
     public async Task PermissionWithdrawnBetweenDeletes_StopsTheReset_NamesWhatWasRemovedAndWhatWasNot_AndMailsAdministrators()
     {
@@ -130,6 +147,15 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
         // The page before the lookup and again before the reset; the reset before each of its three deletes.
         Assert.Equal([Policy, ProtectionCheck, Policy, Policy, Policy, Policy], _h.Asked);
+
+        // One Graph sign-in for the whole reset, made before its first ask: nothing but the delete follows each ask.
+        const string ask = $"ask {Policy}";
+        Assert.Equal(
+            [
+                ask, ProtectionCheck, ask, StandInGraph.TokenRequest, ListMethods,
+                ask, DeleteThePhone, ask, DeleteTheAuthenticator, ask, DeleteTheEmail,
+            ],
+            _h.Sequence);
 
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("MfaReset_Execute", Text(row, "action"));

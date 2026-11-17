@@ -19,8 +19,13 @@ public class MfaResetService
 
     public async Task<List<AuthMethod>> GetUserMethodsAsync(string userPrincipalName)
     {
-        var methods = new List<AuthMethod>();
         var client = await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.");
+        return await ReadMethodsAsync(client, userPrincipalName);
+    }
+
+    private static async Task<List<AuthMethod>> ReadMethodsAsync(GraphTokenClient client, string userPrincipalName)
+    {
+        var methods = new List<AuthMethod>();
         var (doc, status) = await client.GetWithStatusAsync($"/users/{Uri.EscapeDataString(userPrincipalName)}/authentication/methods");
 
         // A failed request must not read as "user has no methods" - that turned
@@ -54,7 +59,9 @@ public class MfaResetService
 
     /// <summary>
     /// Removes the user's registered methods one by one. Each delete is a write of its own, so the caller's
-    /// authorization re-check is asked as the last thing awaited before each one is sent.
+    /// authorization re-check is asked as the last thing awaited before each one is sent: the whole reset uses one
+    /// Graph client, obtained with its access token before the first delete, so nothing is fetched between a
+    /// delete's re-check and the delete.
     /// </summary>
     /// <param name="reauthorize">
     /// The caller's re-check: null while the operator may still reset, otherwise the refusal. REQUIRED: none handed
@@ -64,10 +71,12 @@ public class MfaResetService
     /// </param>
     public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName, Func<Task<string?>>? reauthorize)
     {
+        GraphTokenClient client;
         List<AuthMethod> methods;
         try
         {
-            methods = await GetUserMethodsAsync(userPrincipalName);
+            client = await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.");
+            methods = await ReadMethodsAsync(client, userPrincipalName);
         }
         catch (InvalidOperationException ex)
         {
@@ -94,10 +103,11 @@ public class MfaResetService
                 continue;
             }
 
-            var client = await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.");
+            // The token is renewed here if it has run out, so that only the delete follows the ask.
+            await client.EnsureTokenAsync();
 
-            // Asked with the client in hand, as the last thing awaited before this delete is sent: the deletes before
-            // it took time, and an operator whose permission went meanwhile removes nothing more.
+            // Asked with the client and its token in hand, as the last thing awaited before this delete is sent: the
+            // deletes before it took time, and an operator whose permission went meanwhile removes nothing more.
             if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an MFA method delete") is { } refusal)
                 return StoppedByTheRecheck(userPrincipalName, refusal, ordered, removed, errors, deletesSent);
 
