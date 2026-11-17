@@ -170,6 +170,69 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
             alreadyGone: [Authenticator], undeletable: [Undeletable], total: 4);
     }
 
+    // ---- a reset that throws once deletes have been sent ---------------------------------------------
+
+    // A delete that fails with no answer may have reached Graph. The reset stops there as a part-way result with the
+    // cause, and that method is listed as outcome unknown - not as never attempted, and not as still registered.
+    [Fact]
+    public async Task ADeleteThatThrowsMidWay_IsThePartWayResultWithTheCause_AndItsMethodIsListedAsOutcomeUnknown()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.Faults[DeleteTheAuthenticator] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator], _h.Graph.Requests);
+        const string stopped =
+            $"MFA reset stopped part-way: no answer came back to the delete of {Authenticator} (The connection was reset). "
+            + $"Removed 1 of 3 method(s): {Phone}. "
+            + $"Outcome unknown - no answer came back to its delete, so it may or may not have been removed: {Authenticator}. "
+            + $"Never attempted: {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Email], outcomeUnknown: [Authenticator]);
+    }
+
+    // The first delete of all is no different: it was sent, so the result is the part-way one and not a bare error.
+    [Fact]
+    public async Task TheFirstDeleteThrowing_IsStillThePartWayResult_WithItsMethodOutcomeUnknown()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.Faults[DeleteThePhone] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone], _h.Graph.Requests);
+        const string stopped =
+            $"MFA reset stopped part-way: no answer came back to the delete of {Phone} "
+            + "(The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing). "
+            + "Removed 0 of 3 method(s): none. "
+            + $"Outcome unknown - no answer came back to its delete, so it may or may not have been removed: {Phone}. "
+            + $"Never attempted: {Authenticator}, {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [], notAttempted: [Authenticator, Email], outcomeUnknown: [Phone]);
+    }
+
+    // The Graph sign-in running out between deletes and failing to renew: nothing was sent for the method it was
+    // renewed for, so that one was never attempted, and the deletes before it stand.
+    [Fact]
+    public async Task ASignInThatCannotBeRenewedMidWay_IsThePartWayResultWithTheCause_AndSendsNothingMore()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.TokenLifetimeSeconds = 60;
+        _h.Graph.OnTokenRequest = () =>
+        {
+            if (_h.Graph.Requests.Contains(DeleteThePhone))
+                throw new HttpRequestException("login.microsoftonline.com could not be reached.");
+        };
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone], _h.Graph.Requests);
+        const string stopped =
+            $"MFA reset stopped part-way: the Graph sign-in could not be renewed before the delete of {Authenticator} "
+            + "(login.microsoftonline.com could not be reached). "
+            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
+    }
+
     [Theory]
     [InlineData("Phone", "mobile", "3179e48a", "Phone (mobile, id 3179e48a)")]
     [InlineData("Phone", "", "3179e48a", "Phone (id 3179e48a)")]
@@ -268,7 +331,8 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
     /// it - the sentence, and in the row one field for each group.
     /// </summary>
     private void AssertNotEveryMethodRemoved(Page page, string said, string[] removed, string[]? notAttempted = null,
-        string[]? refusedByGraph = null, string[]? alreadyGone = null, string[]? undeletable = null, int total = 3)
+        string[]? refusedByGraph = null, string[]? alreadyGone = null, string[]? undeletable = null, int total = 3,
+        string[]? outcomeUnknown = null)
     {
         var shown = Shown(page);
         Assert.False(shown.Success);
@@ -282,6 +346,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal(removed.Length, row.GetProperty("removedCount").GetInt32());
         Assert.Equal(total, row.GetProperty("totalMethods").GetInt32());
         Assert.Equal(removed, Strings(row, "removedMethods"));
+        Assert.Equal(outcomeUnknown ?? [], Strings(row, "outcomeUnknownMethods"));
         Assert.Equal(notAttempted ?? [], Strings(row, "notAttemptedMethods"));
         Assert.Equal(refusedByGraph ?? [], Strings(row, "refusedByGraphMethods"));
         Assert.Equal(alreadyGone ?? [], Strings(row, "alreadyGoneMethods"));

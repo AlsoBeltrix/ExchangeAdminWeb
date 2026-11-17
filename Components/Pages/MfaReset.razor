@@ -300,6 +300,7 @@
 
         extra ??= new Dictionary<string, object?>();
         extra["removedMethods"] = outcome.MethodsThat(MfaMethodFate.Removed);
+        extra["outcomeUnknownMethods"] = outcome.MethodsThat(MfaMethodFate.OutcomeUnknown);
         extra["notAttemptedMethods"] = outcome.MethodsThat(MfaMethodFate.NotAttempted);
         extra["refusedByGraphMethods"] = outcome.MethodsThat(MfaMethodFate.RefusedByGraph);
         extra["alreadyGoneMethods"] = outcome.MethodsThat(MfaMethodFate.AlreadyGone);

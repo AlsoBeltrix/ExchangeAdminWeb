@@ -231,6 +231,9 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         /// <summary>Run as each token request arrives: where a test withdraws the permission while a service gets its token.</summary>
         public Action? OnTokenRequest { get; set; }
 
+        /// <summary>How long a token it issues lasts. A client renews one with five minutes or less left, so 60 is renewed before every request.</summary>
+        public int TokenLifetimeSeconds { get; set; } = 3600;
+
         /// <summary>Each request and each token request as it arrives, for the harness's ordered record.</summary>
         public event Action<string>? Seen;
 
@@ -251,7 +254,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
                 TokenRequests++;
                 Seen?.Invoke(TokenRequest);
                 OnTokenRequest?.Invoke();
-                return Task.FromResult(Answer(HttpStatusCode.OK, """{"access_token":"t","expires_in":3600}"""));
+                return Task.FromResult(Answer(HttpStatusCode.OK, $$"""{"access_token":"t","expires_in":{{TokenLifetimeSeconds}}}"""));
             }
 
             var sent = $"{request.Method} {Uri.UnescapeDataString(uri.PathAndQuery).Replace("/v1.0", "", StringComparison.Ordinal)}";
