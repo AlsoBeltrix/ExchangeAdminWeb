@@ -488,8 +488,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the in-session callback of `GetOnPremMailboxSizeAsync` is handed the sizes; `MailboxPermissionService`'s
   Send As holder pieces. One blind review of the round (Opus, 2026-11-17): no CRITICAL or HIGH; MEDIUM - a
   taken name is recorded and mailed like a create that was sent and refused; LOW items -
-  `.agents/review/reviewer-comparison.md`. THIRD ROUND N1-N8 sent to the agent (resumed in `h6`, fast-forwarded
-  to a7216972; scratchpad `brief-h6-r3.md`); it closes on guard proofs. N6 changes behaviour: a create is not
+  `.agents/review/reviewer-comparison.md`. THIRD ROUND N1-N8 MERGED 7e524c89, app 2.37.27 at 1b494bb5 by the
+  supervisor (2026-11-17; Migration 1.27.17, Mailbox Permissions 1.8.10). The branch had merged master 47f03663
+  into itself and passed there: 10962 xUnit (10925 + 37), 19 warnings, format, diff-check, ASCII clean,
+  AGENT-RUN; master had gained only records since and its code after the merge is identical to that tree
+  (verified by diff); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges 922ef783..d976f705` (13). It closes on guard proofs, EXCEPT N6 and N8,
+  which change behaviour and are put into the scope of the blind review that follows the third permissions
+  round's merge (same file, same write path). A taken name is a refusal before any write (`PermissionResult`
+  gained `RefusedBeforeWrite`; the row has `mutationAttempted` false and `refusedAt` BatchNameCheck; the mail
+  says Applied = Nothing); "free" and "taken" are about the name asked (`ExchangeServiceBase.IsNotFoundOf`); a
+  throw once sent keeps what the create recorded, the exclusions and the time; the hover tip, README and the
+  taken-name text no longer overstate. Scratchpad `brief-h6-r3.md` was the brief. N6 changes behaviour: a create is not
   sent when the name read shows the session dead (nothing sent, said as that). N8 gives Mailbox Permissions'
   Send As read-back the same Deny weighing (the finding below), done last because other branches edit that
   file. Dev checks to add: the not-found text of `Get-MigrationBatch -Identity` (if unrecognised, every create
@@ -750,10 +760,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   for it; wrong, the copy can be behind), and the test stand-in cannot produce a first grant; LOW items -
   `.agents/review/reviewer-comparison.md`. FOURTH ROUND SENT 2026-11-17 (the agent resumed in worktree `cr4`,
   branch `fix/conference-rooms-repairs-4`, from master a747f144; scratchpad `brief-cr4.md`; it closes on guard
-  proofs). HANDED BACK 2026-11-17 at 5b050219 (Conference Rooms 2.22.2; 10902 xUnit on a tree merged with master
-  85343efb, gates clean, agent-reported), NOT yet merged: master gained the lost-answer second round after its
-  merge, in the same test harness and calendar code, so the supervisor's trial merge (no conflicts) is being
-  gated first. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
+  proofs). HANDED BACK 2026-11-17 at 5b050219 (10902 xUnit on a tree merged with master 85343efb, agent-reported) and
+  MERGED 8d0d20c7 by the supervisor (2026-11-17; Conference Rooms 2.22.2; no shared production code, so no base
+  bump - master stays 2.37.26). Master had gained the lost-answer second round in the same test harness and
+  calendar code, so the merge was first made and gated in the `trial` worktree, SUPERVISOR-RUN: 19 warnings,
+  10925 xUnit (10862 + 63), format, diff-check, ASCII clean; master's code after the merge is identical to that
+  tree (verified by diff); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges a747f144..5b050219` (7). A FIFTH, small round sent (worktree `cr5`,
+  branch `fix/conference-rooms-repairs-5`; scratchpad `brief-cr5.md`): the not-configured refinement below, the
+  "Not written" wording for a step refused because the state already holds, the stop summary's cause, a
+  grantee whose display name holds a full stop. The fourth and fifth rounds are reviewed blind together after
+  the fifth merges; until then 4bf069c0..8d0d20c7's fourth-round commits are recorded as unreviewed. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
   (55 cases in seven other modules' test files had their ARRANGE changed, no assertion); a first grant is
   proven under the recorded shape for names and addresses holding the three words and for the CEO apply; a
   mail tip that could not be read on-premises is "not checked" and the apply Partial. SUPERVISOR'S REFINEMENT
@@ -902,7 +919,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   started in a catch that a stop entered is cut - a HIGH if not); LOW items - `.agents/review/reviewer-comparison.md`.
   Sent to the fourth agent (scratchpad `brief-dep6-review.md`), measurement and MEDIUM first. THE MERGE CONDITION
   (a review with no HIGH) IS MET for 90674905; the merge waits for the measurement, the MEDIUM, the open LOW
-  list and the branch's own merge of master.
+  list and the branch's own merge of master. The fourth agent HANDED BACK 2026-11-17 at dea4b071 (913 Pester,
+  agent-reported; stopped by its own decision): THE MEASUREMENT IS SAFE for the promotion - in about 2,200
+  stops under both editions a command started in a catch that a stop entered was cut every time and the
+  catch's last flag was never reached; corrections to the earlier record: a stop does not always skip a catch
+  (an error raised in the try's own scope while the stop is in force is caught; PowerShell 7 raises one itself
+  in about 3% of stops landing as a native program starts there, 5.1 never in 400), and a catch that calls NO
+  command runs to its end after a stop (`deploy.ps1` has one such branch, judged unreachable on a stop by
+  reading, untested); the MEDIUM repaired (a marker written by something else is one typed outcome at the
+  write, at the clear after completion and at the clear after a rollback: the pool is not started and nothing
+  says the folder is whole; a new case in the restart decision, asked first, default off); V3 and V4 repaired.
+  OPEN: about thirty LOW items (the plan record's "Open, not started" table). A FIFTH fresh agent started
+  2026-11-17 (scratchpad `brief-dep7.md`), ordered by what can start a pool wrongly: the one-step file replace,
+  then `deploy.ps1` starting its pool before everything it owes the folder is done (after a read-back on a
+  stop; a fresh install before its settings file), then the locks, then the wording items, then the merge of
+  master. The four commits since 90674905 change the start decision (towards not starting only) and are
+  unreviewed: one more narrow pass over 90674905..tip before the merge.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
@@ -941,7 +973,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.26). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.27). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

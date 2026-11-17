@@ -54,6 +54,9 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // aud-a69: the someone else the grants below name is someone - the directory holds their account. A grantee neither
         // Exchange nor the directory holds is refused as a check that could not be completed.
         _other = _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
+        // And they hold an entry on the calendar, as Exchange requires of a permission that is set by itself or removed -
+        // under what each side's commands name them by.
+        _h.HoldsACalendarEntry(Other, _other.Guid.ToString("D"));
     }
 
     /// <summary>The directory account of the someone else the grants name.</summary>
@@ -2440,6 +2443,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // account all the same, and that account is bound from the directory: with no credential to read it by, the
         // removal is refused in the binding's words - and the entry can still be named exactly, by its SID.
         const string entry = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        _h.FolderPermissionUsers.Add(entry); // the calendar holds the entry the SID names
         _h.WithholdDirectoryReadCredential(shape);
 
         var (byName, _) = await ConfirmOnPrem(page, Other, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);

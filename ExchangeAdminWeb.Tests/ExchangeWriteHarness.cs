@@ -196,31 +196,81 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Flagged { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The users the stand-in <c>Get-MailboxFolderPermission</c> answers as holding an entry on any calendar folder:
-    /// <c>Default</c> and one previous editor unless a test changes them.
+    /// The users who hold an entry on a calendar folder when the stand-ins first see it: <c>Default</c> and
+    /// <c>Anonymous</c>, which every folder has, and one previous editor, unless a test changes them. From then on each
+    /// folder is kept as Exchange keeps one (<see cref="FolderPermissionFolders"/>): <c>Get-MailboxFolderPermission</c>
+    /// answers the entries it holds; <c>Set-</c> takes a change for a user who holds one and answers any other user that
+    /// there is no existing entry; <c>Add-</c> gives a user an entry and answers one who holds one that it exists;
+    /// <c>Remove-</c> takes an entry away and answers a user who holds none that there is none. Each of those answers
+    /// comes in the one shape recorded from production (<see cref="RecordedRefusal"/>).
     /// </summary>
-    public IList FolderPermissionUsers { get; } = ArrayList.Synchronized(new ArrayList { "Default", "previous.editor@contoso.test" });
+    public IList FolderPermissionUsers { get; } = ArrayList.Synchronized(new ArrayList { "Default", "Anonymous", "previous.editor@contoso.test" });
+
+    /// <summary>
+    /// Gives <paramref name="user"/> an entry on every calendar folder the stand-ins first see, as
+    /// <see cref="FolderPermissionUsers"/> lists one - under the name, and under each identity a command names that
+    /// user by in its place: the recipient Exchange Online answers an undescribed name as
+    /// (<see cref="UndescribedRecipient"/>), and whatever else a test gives - a described recipient's GUID, the
+    /// objectGUID of the account bound for them on-premises, a SID.
+    /// </summary>
+    public void HoldsACalendarEntry(string user, params string[] alsoNamedBy)
+    {
+        FolderPermissionUsers.Add(user);
+        FolderPermissionUsers.Add(UndescribedRecipient(user));
+        foreach (var identity in alsoNamedBy)
+            FolderPermissionUsers.Add(identity);
+    }
+
+    /// <summary>
+    /// Folder identity, as the commands name it, to that calendar folder as the stand-ins keep it once a command has
+    /// named it: its <c>Users</c>, who hold an entry, in the order they were given one, and its <c>Rights</c>, user to
+    /// access rights. Read through <see cref="FolderPermissionEntries"/>.
+    /// </summary>
+    public Hashtable FolderPermissionFolders { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The entries a calendar folder holds, each with its rights, in the order they were given: the folder named
+    /// <paramref name="identity"/>, or the one folder the commands have named when none is given.
+    /// </summary>
+    public IReadOnlyList<(string User, string Rights)> FolderPermissionEntries(string? identity = null)
+    {
+        static object? Unwrapped(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+        var folder = (IDictionary)Unwrapped(identity is null ? FolderPermissionFolders.Values.Cast<object>().Single() : FolderPermissionFolders[identity])!;
+        var rights = (IDictionary)Unwrapped(folder["Rights"])!;
+        return ((IEnumerable)Unwrapped(folder["Users"])!).Cast<object>()
+            .Select(user => Unwrapped(user)!.ToString()!)
+            .Select(user => (user, Unwrapped(rights[user])?.ToString() ?? "None"))
+            .ToList();
+    }
+
+    /// <summary>
+    /// User to the name Exchange's answers quote for that user, where it is not the identity the command was given: a
+    /// group asked for by its address and answered about by its display name. A user not listed is quoted as sent.
+    /// </summary>
+    public Hashtable FolderPermissionDisplayNames { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// "<c>&lt;command&gt;|&lt;user&gt;</c>" to an error message: that folder permission command
-    /// (<c>Add-</c>/<c>Set-</c>/<c>Remove-MailboxFolderPermission</c>) is refused for that user alone, as
-    /// <see cref="Refusals"/> refuses a command for every user.
+    /// (<c>Add-</c>/<c>Set-</c>/<c>Remove-MailboxFolderPermission</c>, or <c>Get-MailboxFolderPermission -User</c>) is
+    /// refused for that user alone, as <see cref="Refusals"/> refuses a command for every user. A value that is not
+    /// text - an error record, an exception - is thrown as it is, as <see cref="Failures"/> throws one for every user.
+    /// Either way the folder is left as it was.
     /// </summary>
     public Hashtable FolderPermissionRefusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The users who hold no entry on any calendar folder. The stand-in <c>Set-MailboxFolderPermission</c> answers one of
-    /// them as Exchange does - there is no existing permission entry to set - and the stand-in
-    /// <c>Add-MailboxFolderPermission</c> gives one an entry. Empty unless a test names users: every user then holds an
-    /// entry, and a Set is taken.
+    /// Users who hold no entry on a calendar folder when the stand-ins first see it, whatever
+    /// <see cref="FolderPermissionUsers"/> says: a test's way of taking one user's entry away. The stand-in
+    /// <c>Add-MailboxFolderPermission</c> gives one an entry.
     /// </summary>
     public IList FolderPermissionsWithNoEntry { get; } = ArrayList.Synchronized(new ArrayList());
 
     /// <summary>
-    /// User to access rights: what the stand-in <c>Set-</c> and <c>Add-MailboxFolderPermission</c> left on a calendar
-    /// folder, so that <c>Get-MailboxFolderPermission -User</c> reads back what a write did. A write named in
-    /// <see cref="LostWrites"/> changes nothing here; one named in <see cref="FailsAfterApplying"/> changes it and then
-    /// fails. A user who holds an entry no write set reads back as <c>None</c>.
+    /// User to access rights: what each entry holds on a calendar folder when the stand-ins first see it. From then on
+    /// the folder keeps what the stand-in <c>Set-</c> and <c>Add-MailboxFolderPermission</c> left, so that
+    /// <c>Get-MailboxFolderPermission</c> reads back what a write did. A write named in <see cref="LostWrites"/>
+    /// changes nothing of the folder; one named in <see cref="FailsAfterApplying"/> changes it and then fails. A user
+    /// who holds an entry no write set, and none is given here, reads back as <c>None</c>.
     /// </summary>
     public Hashtable FolderPermissionRights { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
@@ -245,8 +295,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers a Deny entry for the grantee. No write changes it.
+    /// The Deny is one written on the object itself, unless the value is <see cref="InheritedDeny"/>.
     /// </summary>
     public Hashtable SendAsDenies { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The value of a <see cref="SendAsDenies"/> key whose Deny entry is one the object inherits.</summary>
+    public const string InheritedDeny = "inherited";
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers an inherited allowing entry for the grantee -
@@ -1369,6 +1423,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("FolderPermissionRefusals", FolderPermissionRefusals);
         rs.SessionStateProxy.SetVariable("FolderPermissionsWithNoEntry", FolderPermissionsWithNoEntry);
         rs.SessionStateProxy.SetVariable("FolderPermissionRights", FolderPermissionRights);
+        rs.SessionStateProxy.SetVariable("FolderPermissionDisplayNames", FolderPermissionDisplayNames);
+        rs.SessionStateProxy.SetVariable("FolderPermissionFolders", FolderPermissionFolders);
+        rs.SessionStateProxy.SetVariable("NewRecordedRefusal", new Func<string, ErrorRecord>(message => RecordedRefusal(message)));
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
         rs.SessionStateProxy.SetVariable("AutoReplies", AutoReplies);
@@ -1574,7 +1631,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $false }
             }
             if ($global:SendAsDenies["EXO|$Identity|$Trustee"]) {
-                [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Deny'; AccessRights = @('SendAs'); IsInherited = $false }
+                [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Deny'; AccessRights = @('SendAs'); IsInherited = ("$($global:SendAsDenies["EXO|$Identity|$Trustee"])" -eq 'inherited') }
             }
             if ($global:SendAsInherited["EXO|$Identity|$Trustee"]) {
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $true }
@@ -1588,51 +1645,100 @@ internal sealed class ExchangeWriteHarness : IDisposable
         }
         # A folder permission command refused for one user (FolderPermissionRefusals, '<command>|<user>'): a
         # non-terminating error carrying the id of an error Exchange answers with and a refusal's category, as Refusals
-        # is for the whole command.
+        # is for the whole command - or, for a value that is not text, that failure thrown as it is. Answers whether
+        # the command was refused: a refused command changes nothing of the folder.
         function global:Write-StandInFolderPermissionRefusal([string] $Command, $User) {
             $refusal = $global:FolderPermissionRefusals["$Command|$User"]
-            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
+            if (-not $refusal) { return $false }
+            if ($refusal -isnot [string]) { throw $refusal }
+            Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument
+            $true
+        }
+        # One calendar folder, kept as Exchange keeps one, under the identity the commands name it by
+        # (FolderPermissionFolders): the users who hold an entry on it, in the order they were given one, and the rights
+        # each holds. A folder is first seen holding what FolderPermissionUsers lists, less FolderPermissionsWithNoEntry,
+        # at the rights FolderPermissionRights gives. Names are compared as PowerShell compares text, whatever their case.
+        function global:Get-StandInFolder($Identity) {
+            $folder = $global:FolderPermissionFolders["$Identity"]
+            if ($null -eq $folder) {
+                $users = [System.Collections.ArrayList]::new()
+                foreach ($user in @($global:FolderPermissionUsers)) {
+                    if (-not ($global:FolderPermissionsWithNoEntry -contains "$user")) { [void]$users.Add("$user") }
+                }
+                $rights = @{}
+                foreach ($key in @($global:FolderPermissionRights.Keys)) { $rights["$key"] = "$($global:FolderPermissionRights[$key])" }
+                $folder = @{ Users = $users; Rights = $rights }
+                $global:FolderPermissionFolders["$Identity"] = $folder
+            }
+            $folder
+        }
+        function global:Test-StandInFolderEntry($Folder, $User) { $Folder.Users -contains "$User" }
+        function global:Remove-StandInListed($List, $User) {
+            for ($i = $List.Count - 1; $i -ge 0; $i--) { if ("$($List[$i])" -eq "$User") { $List.RemoveAt($i) } }
+        }
+        # Exchange's answer about an entry that is not there, or is there already, in the one shape recorded from
+        # production - the module's record, rethrown, nothing in it but its words naming what Exchange refused. It
+        # quotes the user by the name FolderPermissionDisplayNames gives, or as the command sent it.
+        function global:Stop-StandInFolderPermission([string] $Sentence, $User) {
+            $named = $global:FolderPermissionDisplayNames["$User"]
+            if (-not $named) { $named = "$User" }
+            throw $global:NewRecordedRefusal.Invoke("$Sentence $named.")
+        }
+        function global:Get-StandInFolderRights($Folder, $User) {
+            $rights = $Folder.Rights["$User"]
+            if ($null -eq $rights) { 'None' } else { "$rights" }
         }
         function global:Get-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User)
             Write-StandInCall 'Get-MailboxFolderPermission' $PSBoundParameters
-            # With -User, that user's one entry: the rights the last Set or Add that was applied left (None when no
-            # write set them), or Exchange's answer that the user holds no entry.
+            $folder = Get-StandInFolder $Identity
+            # With -User, that user's one entry - the rights the last Set or Add that was applied left, None when no
+            # write set them - or Exchange's answer that the user holds none. Without it, every entry the folder holds.
             if ($PSBoundParameters.ContainsKey('User')) {
-                if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId; return }
-                $rights = $global:FolderPermissionRights["$User"]
-                if ($null -eq $rights) { $rights = 'None' }
-                [pscustomobject]@{ User = "$User"; AccessRights = @("$rights") }
+                if (Write-StandInFolderPermissionRefusal 'Get-MailboxFolderPermission' $User) { return }
+                if (-not (Test-StandInFolderEntry $folder $User)) { Stop-StandInFolderPermission 'There is no existing permission entry found for user:' $User }
+                [pscustomobject]@{ User = "$User"; AccessRights = @(Get-StandInFolderRights $folder $User) }
                 return
             }
-            foreach ($user in @($global:FolderPermissionUsers)) { [pscustomobject]@{ User = "$user" } }
+            foreach ($holder in @($folder.Users)) { [pscustomobject]@{ User = "$holder"; AccessRights = @(Get-StandInFolderRights $folder $holder) } }
         }
         # A folder permission write as the stand-in applies it: the rights are kept for a read-back unless LostWrites
         # names the command, and FailsAfterApplying then fails the call whose write was applied.
-        function global:Set-StandInFolderPermission([string] $Command, $User, $AccessRights) {
-            if (-not $global:LostWrites[$Command]) { $global:FolderPermissionRights["$User"] = "$AccessRights" }
+        function global:Set-StandInFolderPermission([string] $Command, $Folder, $User, $AccessRights) {
+            if (-not $global:LostWrites[$Command]) { $Folder.Rights["$User"] = "$AccessRights" }
             if ($global:FailsAfterApplying[$Command]) { throw $global:FailsAfterApplying[$Command] }
         }
-        # A Set for a user who holds no entry on the folder (FolderPermissionsWithNoEntry) is answered as Exchange answers
-        # it - there is no entry to set - and an Add gives that user an entry.
+        # A Set changes the entry a user holds, and is answered that there is none for a user who holds none; an Add
+        # gives a user an entry, and is answered that one exists for a user who holds one; a Remove takes an entry away,
+        # and is answered that there is none for a user who holds none.
         function global:Set-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Set-MailboxFolderPermission' $PSBoundParameters
-            Write-StandInFolderPermissionRefusal 'Set-MailboxFolderPermission' $User
-            if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId; return }
-            Set-StandInFolderPermission 'Set-MailboxFolderPermission' $User $AccessRights
+            if (Write-StandInFolderPermissionRefusal 'Set-MailboxFolderPermission' $User) { return }
+            $folder = Get-StandInFolder $Identity
+            if (-not (Test-StandInFolderEntry $folder $User)) { Stop-StandInFolderPermission 'There is no existing permission entry found for user:' $User }
+            Set-StandInFolderPermission 'Set-MailboxFolderPermission' $folder $User $AccessRights
         }
         function global:Add-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Add-MailboxFolderPermission' $PSBoundParameters
-            Write-StandInFolderPermissionRefusal 'Add-MailboxFolderPermission' $User
-            if (-not $global:LostWrites['Add-MailboxFolderPermission']) { [void]$global:FolderPermissionsWithNoEntry.Remove("$User") }
-            Set-StandInFolderPermission 'Add-MailboxFolderPermission' $User $AccessRights
+            if (Write-StandInFolderPermissionRefusal 'Add-MailboxFolderPermission' $User) { return }
+            $folder = Get-StandInFolder $Identity
+            if (Test-StandInFolderEntry $folder $User) { Stop-StandInFolderPermission 'An existing permission entry was found for user:' $User }
+            if (-not $global:LostWrites['Add-MailboxFolderPermission']) { [void]$folder.Users.Add("$User") }
+            Set-StandInFolderPermission 'Add-MailboxFolderPermission' $folder $User $AccessRights
         }
         function global:Remove-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $Confirm)
             Write-StandInCall 'Remove-MailboxFolderPermission' $PSBoundParameters
-            Write-StandInFolderPermissionRefusal 'Remove-MailboxFolderPermission' $User
+            if (Write-StandInFolderPermissionRefusal 'Remove-MailboxFolderPermission' $User) { return }
+            $folder = Get-StandInFolder $Identity
+            if (-not (Test-StandInFolderEntry $folder $User)) { Stop-StandInFolderPermission 'There is no existing permission entry found for user:' $User }
+            if (-not $global:LostWrites['Remove-MailboxFolderPermission']) {
+                Remove-StandInListed $folder.Users $User
+                $folder.Rights.Remove("$User")
+            }
+            if ($global:FailsAfterApplying['Remove-MailboxFolderPermission']) { throw $global:FailsAfterApplying['Remove-MailboxFolderPermission'] }
             if ($global:Flagged['Remove-MailboxFolderPermission']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         function global:Get-MailboxAutoReplyConfiguration {
@@ -1905,7 +2011,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsDenies["AD|$Identity|$User"]) {
-                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = $false; ExtendedRights = @('Send-As') }
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = ("$($global:SendAsDenies["AD|$Identity|$User"])" -eq 'inherited'); ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }

@@ -64,6 +64,9 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
         var account = _h.Forest.AddUser("jdoe", upn: Upn, mail: Upn, proxies: [$"SMTP:{Upn}"]);
         _jdoe = SelfGrantDirectoryStandIn.Principal(Logon, account.Sid);
         _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
+        // They hold an entry on the calendar, as Exchange requires of a permission that is set by itself or removed -
+        // under the account bound for them, which is what each command names.
+        _h.HoldsACalendarEntry(Other, "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb");
     }
 
     public void Dispose() => _h.Dispose();
