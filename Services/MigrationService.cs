@@ -1245,8 +1245,14 @@ https://admin.exchange.microsoft.com/#/migration";
 
         public BatchCreateStep? FailedAt { get; set; }
 
-        /// <summary>The failed write was sent and its session then failed: whether it took is not known.</summary>
+        /// <summary>The failed write was sent and its failure shows no refusal: whether it took is not known.</summary>
         public bool OutcomeUnknown { get; set; }
+
+        /// <summary>
+        /// What left the outcome unknown, in words: no answer came back, or an error did that does not show whether the
+        /// command took effect. Null when the outcome is known.
+        /// </summary>
+        public string? UnknownBecause { get; set; }
 
         public string? Reason { get; set; }
     }
@@ -1266,6 +1272,7 @@ https://admin.exchange.microsoft.com/#/migration";
         {
             progress.FailedAt = step;
             progress.OutcomeUnknown = OutcomeUnknown(ex, own);
+            progress.UnknownBecause = progress.OutcomeUnknown ? UnknownOutcomeCause(ex, own) : null;
             progress.Reason = ResolveFailure(ex).primary;
             throw;
         }
@@ -1284,9 +1291,10 @@ https://admin.exchange.microsoft.com/#/migration";
     /// </summary>
     /// <remarks>
     /// Never a success. A batch that exists with a later write refused is partial: its message begins "Partial:", names
-    /// the batch, says it exists and what it has not done, and what to do. A write whose answer never came back is
-    /// unknown: the message says which, and the result carries it as unconfirmed, so it is filed Undetermined and never
-    /// read as "nothing happened". The writes Exchange accepted and the one left unknown are carried in
+    /// the batch, says it exists and what it has not done, and what to do. A write whose failure shows no refusal is
+    /// unknown: the message says which write, and which of the two it was - no answer came back, or an error did that
+    /// does not show whether the command took effect, quoted either way - and the result carries it as unconfirmed, so
+    /// it is filed Undetermined and never read as "nothing happened". The writes Exchange accepted and the one left unknown are carried in
     /// <see cref="PermissionResult.AppliedRights"/> and <see cref="PermissionResult.UnconfirmedRights"/>, by step name;
     /// <see cref="CreateOutcomeOf"/> reads them back.
     /// </remarks>
@@ -1312,7 +1320,9 @@ https://admin.exchange.microsoft.com/#/migration";
         var started = progress.Done.Contains(BatchCreateStep.Started);
         var batch = $"migration batch '{batchName}' was created with {mailboxes} mailbox(es)";
         var theBatch = $"Migration batch '{batchName}' was created with {mailboxes} mailbox(es)";
-        const string lostAnswer = AnswerNotReceived; // the shared wording: the answer, not the connection - a timeout is no failed connection
+        // The shared wording, as the failure's structure reads: no answer came back, or an error did that shows no outcome.
+        // The weaker claim when the step did not say which.
+        var because = progress.UnknownBecause ?? ErrorShowsNoOutcome;
         const string notAgain = "Do not create it again.";
         var notSet = autoComplete ? " Auto-complete was not set, so it will not complete by itself." : "";
 
@@ -1333,20 +1343,20 @@ https://admin.exchange.microsoft.com/#/migration";
         var message = (failedAt, progress.OutcomeUnknown) switch
         {
             (BatchCreateStep.Created, _) =>
-                $"Whether migration batch '{batchName}' was created could not be confirmed: {lostAnswer} ({reason}).{neverSent} "
+                $"Whether migration batch '{batchName}' was created could not be confirmed: {because} ({reason}).{neverSent} "
                 + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}",
             (BatchCreateStep.Started, false) =>
                 $"Partial: {batch} but NOT started: {reason}. The batch exists and has not started.{notSet} "
                 + $"Start it from Migration Status with Resume, or delete it there. {notAgain}",
             (BatchCreateStep.Started, true) =>
-                $"{theBatch}, but whether it started could not be confirmed: {lostAnswer} ({reason}). The batch exists.{notSet} "
+                $"{theBatch}, but whether it started could not be confirmed: {because} ({reason}). The batch exists.{notSet} "
                 + $"Check its status in Migration Status and start it there with Resume if it has not started. {notAgain}",
             (_, false) =>
                 $"Partial: {batch}{(started ? " and told to start" : "")}, but auto-complete was NOT set: {reason}. "
                 + $"The batch exists{(started ? "" : " and has not been started")} and will not complete by itself. "
                 + $"Complete it from Migration Status once it has synced. {notAgain}",
             _ =>
-                $"{theBatch}{(started ? " and told to start" : "")}, but whether auto-complete was set could not be confirmed: {lostAnswer} ({reason}). "
+                $"{theBatch}{(started ? " and told to start" : "")}, but whether auto-complete was set could not be confirmed: {because} ({reason}). "
                 + $"The batch exists{(started ? "" : " and has not been started")}. "
                 + $"Check it in Migration Status and complete it there once it has synced if it does not complete by itself. {notAgain}",
         };

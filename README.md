@@ -105,12 +105,13 @@ Check migration eligibility and create move batches between Exchange Online and 
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
   exists and what it has not done (not started; auto-complete not set), and what to do - start it from Migration Status
   with Resume, complete it there once it has synced, or delete it; never create it again. The write after the one that
-  failed is not sent. When a write was sent and Exchange's answer to it was not received - a timeout, a dropped
-  request, a session that failed, or an error that is not Exchange's own answer to the command - whether Exchange
-  accepted it is not known, and the result says which write that is, with the error's own words (see "What makes a
-  result `Undetermined`"). For the create itself it says to look for the batch in Migration Status first, that the
-  auto-start and auto-complete that were ticked were never sent, and - if the batch is found - to do only what was
-  ticked: it never says to start a batch nobody asked to have started. The
+  failed is not sent. When a write was sent and its failure does not show that Exchange refused it, whether Exchange
+  accepted it is not known. The result says which write that is and which of two things happened, with the error's
+  own words: "Exchange's answer to the command was not received" (a timeout, a request that failed in transit) or
+  "the command failed with an error that does not show whether it took effect" (any other error that names no
+  refusal; see "What makes a result `Undetermined`"). For the create itself it says to look for the batch in
+  Migration Status first, that the auto-start and auto-complete that were ticked were never sent, and - if the batch
+  is found - to do only what was ticked: it never says to start a batch nobody asked to have started. The
   page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
@@ -1959,40 +1960,57 @@ Null fields are omitted. `error` appears on every result but `Success`.
 |---|---|
 | `Success` | The operation succeeded. |
 | `Failed` | The operation failed or was refused. A refusal is a `Failed` row too; see the conventions below to tell one from a write that failed. |
-| `Undetermined` | Whether the change was made could not be confirmed - the command was sent and no answer to it was received from Exchange or the directory (Mailbox and Calendar Permissions, an on-premises Out of Office change, Migration actions, a stalled Blocked Senders unblock, a Conference Rooms Room Type apply), or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
+| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made (Send As, an Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
 | `Cancelled` | The operator cancelled - a change stopped before its write was sent (nothing written; a Conference Rooms bulk job's row stopped by the job's cancel included), or a read cancelled (Message Analysis, Recipient Lookup). |
 | `Ineligible` | Migration eligibility checks only (`CheckMigrationEligibility`): the check found the mailbox not eligible. |
 
 A search for `result="Failed"` therefore misses changes filed `Undetermined` that may have landed, and cancels. Search
 `result!="Success"` for everything that did not plainly succeed. `error` carries the reason on every value but `Success`.
 
-**What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an on-premises Out of Office change,
+**What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an Out of Office change,
 a Migration batch create and the Exchange Online steps of a Conference Rooms Room Type apply tell a write whose outcome
-is unknown from one that failed. A write command that fails
-once it was sent is read by what the failure is, never by the words in its error text:
+is unknown from one that failed. A write command that fails once it was sent is read by what the failure is, never by
+the words in its error text. It is `Failed` only on evidence that it was refused; every other failure is
+`Undetermined`:
 
-- **No answer came back** - the request timed out, was dropped in transit or was cancelled by something other than the
+- **No answer came back** - the request timed out, failed in transit or was cancelled by something other than the
   operator, or the session to on-premises Exchange broke. The write may have been made: `Undetermined`, "... could not
   be confirmed ...", and the operator is told to check before repeating it.
-- **Exchange answered with an error** - the error carries what Exchange puts on an answer (the server and request of
-  its response, or it came back from the far end of the on-premises session), or PowerShell refused the command before
-  sending it. Nothing was written: `Failed`, even when Exchange's sentence speaks of a connection or a session.
-- **Neither can be told** - an error that shows no answer and no failed transport (for example a bare error from the
-  Exchange Online module that carries neither), or a command PowerShell flagged as failed without any error:
-  `Undetermined`, the same as no answer. It is never read as a refusal.
+- **Exchange refused the command** - the error came from Exchange (the Exchange Online module built it from an error
+  response, or it came back over the on-premises session) and it names a refusal: its category is object not found,
+  invalid argument, permission denied or already exists, or the exception it names is a not-found, a permission
+  entry that is missing or already there, or a parameter that could not be bound. Or PowerShell could not start the
+  command at all: the session does not have it, one of its parameters could not be bound, or the endpoint's language
+  mode ran none of it. `Failed`, even when the sentence speaks of a connection or a session. This is a reading of
+  the error; except for Send As, the mailbox is not read to check it.
+- **Anything else** - an error from Exchange that names no refusal (a server-side or transient error, a throttling
+  answer, a directory or store timeout that on-premises Exchange reports, a kind the app does not recognise), an
+  error made on this server, or a command PowerShell flagged as failed without any error: `Undetermined`. An error
+  response proves only that something answered, not that the write was not made.
+
+So `Undetermined` means "check before repeating", not "probably made": a command Exchange did refuse is filed
+`Undetermined` whenever its error carries none of those marks. Exchange Online's "couldn't be found" error for a
+recipient has been seen to carry none.
 
 A failure before the command was sent - a check, the connection, a credential - is `Failed` with nothing written, and
-the operator's own cancel before the send is `Cancelled`. The connection pool never sends a write a second time because
-its answer was lost: it runs a command again only on the one error that proves the first attempt never ran. Some
-writes are also read back once Exchange or the directory accepted them (Send As, an on-premises Out of Office change,
+the operator's own cancel before the send is `Cancelled`. "Sent" means handed to PowerShell to run. An Exchange Online
+cmdlet makes its request inside that call, so a transport failure there is `Undetermined` whether it struck before
+the request left this server (a token that could not be fetched, a name that did not resolve) or after Exchange
+received it: the two cannot be told apart. On-premises, a session that could not be opened is before the send; one
+that breaks once the command was handed to it is `Undetermined`.
+
+The connection pool never sends a write a second time because its answer was lost: it runs a command again only on
+the one error that proves the first attempt never ran, and not when the same failure also shows a lost answer. Some
+writes are also read back once Exchange or the directory accepted them (Send As, an Out of Office change,
 a Conference Rooms directory write): a read-back that cannot be made leaves the result `Undetermined` as well. Send As
-in Exchange Online goes one step further: a write that failed with Exchange's answer, or with an error that shows
-neither, is read back once - the requested state showing, or a read that cannot be made, is `Undetermined`; otherwise
-it is `Failed`.
+in Exchange Online also lets the mailbox settle an error. After an error that names no refusal it is read back up to
+three times, as an accepted write is: the requested state showing confirms the change, and anything else is
+`Undetermined`. After a refusal it is read once: `Failed`, unless the mailbox shows the requested state or cannot be
+read, which is `Undetermined`. A lost answer is `Undetermined` without a read.
 
 The other Exchange Online writes do not make this distinction: a Blocked Senders unblock that fails inside its time
-bound, a cloud Out of Office change, the Migration batch and user actions and a Conference Rooms Room Finder step in
-Exchange Online report a command that failed as failed, whatever became of it.
+bound, Migration's user actions and its batch actions other than the create, and a Conference Rooms Room Finder
+step in Exchange Online report a command that failed as failed, whatever became of it.
 
 **How a refusal is recorded - the current conventions.** A refusal (the operation was stopped before its write) is
 filed `Failed`, but its shape differs by page. The shapes in use today:

@@ -564,7 +564,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   branch and gate the merged tree before handing back. Blind review plus narrow pass (two Opus passes): one HIGH (unconfirmed
   shape): "Exchange answered" is read from the response envelope, which a 5xx after a commit would also carry;
   MEDIUM: Send As judged by one immediate read-back after an undecided error; on-premises remote errors always
-  a refusal - `.agents/review/reviewer-comparison.md`. Repairs A1-A8 sent, the agent resumed (`lost`). Told to
+  a refusal - `.agents/review/reviewer-comparison.md`. Repairs A1-A8 merged d946a51e, app 2.37.20 at ab076ee8 (2026-11-16; Mailbox Permissions
+  1.8.6, Calendar Permissions 1.4.21, Migration 1.27.15; the branch had merged master 4bf069c0 and passed there:
+  10583 xUnit, 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master's code identical to that tree,
+  verified by diff; the supervisor's own full run rides with the next trial merge). A refusal now needs BOTH far-end
+  origin AND a refusal category or type; response ids alone decide nothing; Send As reads an undecided error back
+  three times and is unknown if not shown; the pool never re-sends a lost answer (two lines in
+  `ExoConnectionPool.cs`). One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; it
+  confirms the Conference Rooms stall as HIGH and ON MASTER (the Add-first permission step under the recorded
+  production shape; repair R1 in worktree `cr3`); MEDIUM and LOW items - `.agents/review/reviewer-comparison.md`.
+  Follow-ups B1-B10 sent to the lost-answer agent (worktree `lost2`, branch `fix/lost-answer-followups`); the
+  Migration name collision (G9) to the Migration agent. NOISE, told to the owner: the only Exchange Online refusal on record carries no category and no type, so
+  until a dev check shows otherwise EVERY real Exchange Online refusal of a covered write (Full Access, calendar
+  Set/Add/Remove, Migration create steps, cloud Out of Office, the Conference Rooms room-type apply) will read
+  "could not be confirmed" and be mailed UNCONFIRMED. RULE for all briefs from now: no NORMAL path may depend on a
+  refusal being recognised (the Conference Rooms Add-first permission step did; repair R1 in progress). The dev
+  check that decides it (record `FullyQualifiedErrorId`, `CategoryInfo.Category`, `CategoryInfo.Reason` and
+  `Exception.Data['RemoteException'].ClassName` for provoked refusals in Exchange Online and through
+  `Invoke-Command` on-premises) goes at the TOP of section 2. Told to
   the owner: THE dev check (provoke a refusal, expect Failed, not "could
   not be confirmed"); several writes pass `allowRetry: true` to the pool (the retry fires only on the
   pre-flight error; pinned); Blocked Senders unblock, cloud Out of Office, Migration batch/user actions and
@@ -631,7 +648,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged. Second pair of blind reviews
   (2026-11-16): the dev deploy is clean of the earlier HIGH; the PROMOTION has the same class (a re-run after a failed
   promotion restores a mix and starts prod) and still starts prod after a failed rollback; MEDIUM and LOW items -
-  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 sent, the agent resumed; a third review before any merge.
+  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 done at 92c52f8a (842 Pester, agent-reported). Third pair of
+  blind reviews (2026-11-17): the dev deploy holds; one HIGH on the promotion (Ctrl+C mid-mirror starts prod on a
+  partial mirror); and a SAFETY HAZARD IN THE BRANCH'S OWN TESTS - a Pester test makes a junction to the drive root
+  inside `TestDrive:`, which a failed cleanup under Windows PowerShell 5.1 could recurse into on this production
+  host (no incident; DO NOT run that branch's Pester suite until round 4's item Z is done). Round 4 sent (Z, Q1-Q18),
+  the agent resumed; a fourth review before any merge.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
@@ -641,7 +663,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
   domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.19). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.20). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
