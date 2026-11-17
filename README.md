@@ -45,41 +45,54 @@ Check migration eligibility and create move batches between Exchange Online and 
 - **A move does not carry Send As, so the check warns who holds it.** For a mailbox the check finds eligible it reads the
   Send As entries on the side the mailbox lives on today: on-premises for a move to Exchange Online
   (`Get-Mailbox | Get-ADPermission`, in the one on-premises session the mailbox's sizes are read in, under the module's
-  on-premises credential - one session and one of the server's two slots per mailbox; a size that could not be read
-  does not lose the Send As read, nor the reverse),
+  on-premises credential - one session and one of the server's two slots per mailbox. The sizes are applied to the
+  verdict inside that session, and the Send As read is made there only for a mailbox they leave eligible: one over the
+  limit, or whose size could not be read, shows no Send As warning and does not wait on that read. A Send As read that
+  fails does not lose the sizes),
   Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
-  row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,
-  why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox Permissions
-  afterwards
+  row). That field and that row are there only for a holder by name, or a read that could not say whether there is one,
+  so their presence signals a real holder; `sendAsHeldByName` on the record says it in a word (`yes`, `no`,
+  `not known`). The warning never changes the verdict: a read that fails or cannot be made says the holders could not
+  be read, why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox
+  Permissions afterwards
   - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
     the mailbox itself, and of each entry the mailbox inherits from a container above it - a group or service account
     granted Send As on the container that holds the mailboxes - marked `(inherited)` (the entry's own `IsInherited`;
-    the rows do not say which container). A trustee with both is listed once, unmarked. "No one holds Send As" is said
-    only when no allowing entry applies
+    the rows do not say which container). A trustee with both kinds of Send As entry is listed once, unmarked. "No one
+    holds Send As" is said only when no allowing entry applies
   - **Send As without an entry that names it (on-premises).** Full control of the mailbox's account, or every extended
     right on it, carries Send As. An entry that names no extended right and whose `AccessRights` hold the directory's
     extended-right access (`ExtendedRight`, which `GenericAll` includes) lists its trustee apart, in a second sentence:
     "Send As also comes with full control of its account, held by: ...", with `(all extended rights)` where it is not
-    full control. A trustee who also has an entry naming Send As is listed there only. When these are the only holders
-    the check says "No one is granted Send As by name" and names them, without the word Warning: on most directories
-    they are the administrators' and the system's own entries, which every account carries. Unverified against a live
-    server: if on-premises Exchange reports such an entry in another shape, it is not recognised and its trustee is not
-    listed. Exchange Online has no such route
+    full control. A trustee who holds it both ways is listed in both sentences, each listing marked by its own entries:
+    an inherited Send As entry stays `(inherited)` whatever its trustee holds through the account. When these are the
+    only holders the check says "No one is granted Send As by name" and names them, without the word Warning, and
+    records and mails them under names of their own (`sendAsThroughTheAccount`, a `Send As through the account` row):
+    on most directories they are the administrators' and the system's own entries, which every account carries.
+    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`); off,
+    the check answers of holders by name only and says so. Unverified against a live server: if on-premises Exchange
+    reports such an entry in another shape, it is not recognised and its trustee is not listed. Exchange Online has no
+    such route
   - **The read never changes a verdict or stops a check.** Every failure of it is "could not be read" for that
     mailbox, a cancellation-type error Exchange or remoting raises of its own (a request that timed out) included: no
     operator's cancel reaches this read, so such an error is the read's failure. A bulk file keeps every row
   - **A list read in part is not the list.** Exchange Online is asked for every entry (`-ResultSize Unlimited`): past
     its default the cmdlet cuts the list short with a warning and no error. If either side's read writes a warning all
     the same, what it read is listed and the check adds "The list may not be complete: ..." with the warning's own
-    words, and never says "No one holds Send As". Any warning counts: its words are the server's, and the check does
-    not try to recognise them
+    words, and never says "No one holds Send As" or "No one is granted Send As by name": of such a list it says no
+    holder was read, and that the list may not be complete. Any warning counts: its words are the server's, and the
+    check does not try to recognise them
   - **A holder may be a group.** Neither side's entries say what a trustee is, so a group is not marked as one:
     wherever a name is listed the warning says it may be a group, whose members hold Send As through it
-  - **A Deny.** A trustee a Deny entry names is not a holder, whatever allows they also have, of their own or
-    inherited: the Deny overrides them, as Mailbox Permissions' own reading has it, so they cannot send and lose nothing
-    at the move. They are not listed apart for that reason. A Deny on a group is not applied to its members, whose
-    membership the check does not read: a member with an allow of their own stays listed
+  - **A Deny, in the order Windows weighs entries.** A Deny written on the mailbox, then an allow written on it, then
+    an inherited Deny, then an inherited allow. So a trustee a Deny written on the mailbox itself names is not a
+    holder, whatever allows they have: they cannot send and lose nothing at the move, and are not listed apart for that
+    reason. An inherited Deny does not remove a trustee with an allow written on the mailbox - "deny on the container,
+    allow the exception on the mailbox" - who is listed like any other holder. Against a trustee whose allows are all
+    inherited too, which of the two wins depends on which container is nearer the mailbox, and the rows do not say: the
+    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. A Deny on a group is not
+    applied to its members, whose membership the check does not read: a member with an allow of their own stays listed
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
     on-premises when the value arrives with its properties, or a trustee that is itself a SID - against the SID Windows
@@ -98,24 +111,41 @@ Check migration eligibility and create move batches between Exchange Online and 
   "the command failed with an error that does not show whether it took effect" (any other error that names no
   refusal; see "What makes a result `Undetermined`"). For the create itself it says to look for the batch in
   Migration Status first, that the auto-start and auto-complete that were ticked were never sent, and - if the batch
-  is found - to do only what was ticked: it never says to start a batch nobody asked to have started. The
-  page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
+  found is this one - to do only what was ticked: it never says to start a batch nobody asked to have started. It
+  never says a batch found under the name is the one that was asked for, because the name does not make it so. It
+  says how to tell: the batch is this one only if it was created at the time of this attempt, which the message
+  gives to the minute in UTC, and holds the mailboxes of this attempt; one that was already there is not this one
+  and must not be started or deleted on the message's say-so. The page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
   outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
+    whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
+    the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
+    batch that is found refuses the create with nothing sent: "A migration batch named '...' already exists (status
+    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." - a plain failure, so the
+    refusal never rests on recognising Exchange's own. Exchange's "no such batch" lets the create go on, and a
+    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read that
+    could not be made does not stop the create: whatever the create comes to, a success included, ends "Whether a
+    batch named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch
+    Name says the name is checked
   - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
     Exchange: ..." and `mutationAttempted` false, and a mail saying nothing was applied. The page shows the cause in
-    its own words, as it did. A throw once a write may have been sent is filed `Undetermined`
+    its own words, as it did. A throw once a write may have been sent is not a failure anybody can vouch for: the page
+    shows it as a warning - "Whether migration batch ... was created, and how far the create got, could not be
+    confirmed", with what was asked for to check it against - and the record and the mail are an undetermined create's,
+    the batch and each ticked option not confirmed
   - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
     ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
     option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
     before it failed); requested, NOT confirmed (its answer never came back). The result's Detail has `Batch:`,
     `Auto-Start:` and `Auto-Complete:` lines in those words; the record has `batchCreated`, `autoStartOutcome` and
     `autoCompleteOutcome`; the mail has an `Options requested` row and an `Applied` row in place of `Options`, and the
-    bulk mail's count says what the mailboxes are in (a batch that exists and is not as requested, or one whose
-    creation is not confirmed). The failed write's further error lines are kept at the end of the Detail
+    bulk mail's count says what the mailboxes are in, and only what is known of it: a batch that exists and is not as
+    requested (a later write was refused); a batch that exists, whether it is as requested not confirmed (a later
+    write's answer was lost - it may be exactly as requested); or a batch whose creation is not confirmed. The failed write's further error lines are kept at the end of the Detail
 - Move-back batches pass all configured databases from `OnPremTargetDatabases` in the Migration module config to Exchange for distribution
 - Built-in move-back database defaults match the approved 2019 database list; no DAG lookup or space balancing is performed
 - **Migration Status supports multi-select, with three bulk actions that have three different targets.** One ticket covers the run and each batch is audited individually. A selection that mixes statuses is never refused: the eligible batches are acted on and every skipped batch is named with the status that disqualified it
