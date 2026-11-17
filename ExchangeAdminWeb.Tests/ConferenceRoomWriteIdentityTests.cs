@@ -812,6 +812,51 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         };
 
     [Fact]
+    public async Task AFinderRowStoppedAtCityStateCountry_SaysWhichStepsAfterItWereNotAttempted()
+    {
+        _h.Failures["Set-ADUser"] = "Insufficient access rights to perform the operation";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.StartsWith("Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(
+            $" Not attempted after it: the time zone and working hours, adding the room to room list '{List}'. Re-run this row after fixing the cause.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
+    }
+
+    [Fact]
+    public async Task AFinderRowWhoseCityStateCountryOutcomeIsNotKnown_SaysWhichStepsAfterItWereNotAttempted()
+    {
+        _h.AttributeReadBackFailure = "The server is not operational.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(
+            $" Not attempted after it: the time zone and working hours, adding the room to room list '{List}'. Check the room's City, State and Country (l, st, co) on-premises before re-running.",
+            result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFinderRowStoppedAtTheTimeZone_SaysTheRoomListWasNotAttempted()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "The time zone could not be set.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partial: metadata and City/State/Country were set, but timezone/working-hours failed: The time zone could not be set."
+            + $" Not attempted after it: adding the room to room list '{List}'. Re-run this row after fixing the cause.",
+            result.Message);
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
+    }
+
+    [Fact]
     public async Task CityStateAndCountry_OfARoomAccountInAnotherDomainOfTheForest_AreWrittenThroughAControllerOfThatDomain()
     {
         // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's

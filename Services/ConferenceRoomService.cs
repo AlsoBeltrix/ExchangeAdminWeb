@@ -774,9 +774,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Success = false;
             result.Partial = true;
             result.Undetermined = adUnknown;
+            // The row stops here: the steps after this one were not attempted, and the result names them.
+            var skipped = NotAttemptedAfter(timeZoneAndHours: !string.IsNullOrWhiteSpace(timezone), roomList);
             result.Message = adUnknown
-                ? $"Partial: Building/Capacity/Floor were set in Exchange Online. Whether City/State/Country were written on-premises is not known: {Sentence(adError)} Check the room's City, State and Country ({string.Join(", ", SyncedAttributesReadBack)}) on-premises before re-running."
-                : $"Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: {adError} Re-run this row after fixing the cause.";
+                ? $"Partial: Building/Capacity/Floor were set in Exchange Online. Whether City/State/Country were written on-premises is not known: {Sentence(adError)}{skipped} Check the room's City, State and Country ({string.Join(", ", SyncedAttributesReadBack)}) on-premises before re-running."
+                : $"Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: {Sentence(adError)}{skipped} Re-run this row after fixing the cause.";
             result.Steps.Add(new RoomOperationStep { Stage = "Set-ADUser (City/State/Country)", Success = false, Error = adError });
             return result;
         }
@@ -808,7 +810,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // Earlier steps (Set-Place, and City/State/Country) already committed.
                 result.Success = false;
                 result.Partial = true;
-                result.Message = $"Partial: metadata and City/State/Country were set, but timezone/working-hours failed: {tzResult.Message} Re-run this row after fixing the cause.";
+                result.Message = $"Partial: metadata and City/State/Country were set, but timezone/working-hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause.";
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = false, Error = tzResult.Message });
                 return result;
             }
@@ -851,6 +853,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
                 : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).";
         return result;
+    }
+
+    // What a Room Finder row that stopped at a step did not go on to attempt, as a sentence its message carries: the time
+    // zone and working hours when the row has a time zone, and the room list when it has one. Empty when the step it
+    // stopped at was its last.
+    private static string NotAttemptedAfter(bool timeZoneAndHours, RoomListTarget? roomList)
+    {
+        var skipped = new List<string>();
+        if (timeZoneAndHours)
+            skipped.Add("the time zone and working hours");
+        if (roomList is not null)
+            skipped.Add($"adding the room to room list '{roomList.Name}'");
+        return skipped.Count == 0 ? "" : $" Not attempted after it: {string.Join(", ", skipped)}.";
     }
 
     // kd-58 A9. The bulk job's row, with the job's own token - the operator's cancel request, or the host stopping - which
