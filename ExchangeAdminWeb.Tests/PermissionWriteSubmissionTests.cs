@@ -385,6 +385,59 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    // ---- a refusal that names an object, now that every command names its grantee by an identity bound for it ---------
+    // The rule holds a refusal about an object to what the command sent. No command sends the grantee as typed: Exchange
+    // Online is sent the recipient's GUID, on-premises Exchange the account's objectGUID. So a refusal that names
+    // nothing, or echoes the identity it was sent, is the plain failure it is; one that names the grantee by a name -
+    // Exchange's own for them, or the one the operator typed - names something the command did not send, and decides
+    // nothing: the change says it could not be confirmed.
+
+    private const string BoundAccount = "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb"; // the account OnPrem(...) hands as bound
+
+    public static TheoryData<string, string, string, string, bool> RefusedGrantsByWhatTheRefusalNames()
+    {
+        var data = new TheoryData<string, string, string, string, bool>();
+        foreach (var (write, command, right) in new[]
+        {
+            ("AddMailboxPermissions", "Add-MailboxPermission", "FullAccess"),           // Exchange Online: Full Access
+            ("AddMailboxPermissions", "Add-RecipientPermission", "SendAs"),             // Exchange Online: Send As, mailbox not synced
+            ("SetCalendarPermission", "Set-MailboxFolderPermission", "Calendar"),       // Exchange Online: a calendar permission
+            ("AddMailboxPermissionsOnPrem", "Add-MailboxPermission", "FullAccess"),     // on-premises: Full Access
+            ("AddMailboxPermissionsOnPrem", "Add-ADPermission", "SendAs"),              // on-premises: Send As, mailbox not synced
+            ("SetCalendarPermissionOnPrem", "Set-MailboxFolderPermission", "Calendar"), // on-premises: a calendar permission
+        })
+        {
+            data.Add(write, command, right, "nothing", false);
+            data.Add(write, command, right, "the identity it was sent", false);
+            data.Add(write, command, right, "the grantee as Exchange knows them", true);
+            data.Add(write, command, right, "the grantee as typed", true);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedGrantsByWhatTheRefusalNames))]
+    public async Task ARefusedGrant_IsThePlainFailure_WhenItNamesNothingOrWhatTheCommandSent_AndUnconfirmed_WhenItNamesTheGranteeByAName(
+        string write, string command, string right, string names, bool unconfirmed)
+    {
+        var onPrem = write.EndsWith("OnPrem", StringComparison.Ordinal);
+        var refusal = names switch
+        {
+            "nothing" => "The user isn't valid for this operation.",
+            "the identity it was sent" => $"The user '{(onPrem ? BoundAccount : ExchangeWriteHarness.UndescribedRecipient(Trustee))}' isn't valid for this operation.",
+            "the grantee as Exchange knows them" => "The user 'John Doe' isn't valid for this operation.",
+            _ => $"The user '{Trustee}' isn't valid for this operation.",
+        };
+        _h.Failures[command] = onPrem ? ExchangeWriteHarness.RefusedOnPrem(refusal) : ExchangeWriteHarness.Refused(refusal);
+
+        var result = await (onPrem ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.False(result.Success);
+        Assert.Equal(unconfirmed, result.UnconfirmedRights?.Contains(right) == true);
+        Assert.Contains("isn't valid for this operation", result.Message, StringComparison.Ordinal);
+    }
+
     // ---- no normal path depends on a refusal being recognised --------------------------------------------------------
     // The flows Exchange refuses in ordinary use - a Set with no entry to set, a removal with no entry to remove - run
     // with the refusal in the one shape recorded from production: nothing but its words says what was refused.

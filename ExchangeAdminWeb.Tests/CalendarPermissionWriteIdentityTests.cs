@@ -325,18 +325,49 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal("Reviewer", ExchangeWriteHarness.Bound(added, "AccessRights")?.ToString());
     }
 
-    [Fact]
-    public async Task AnOnPremSetRefusedForAnotherReason_IsThatFailure_NoAdd_NotUnconfirmed()
+    [Theory]
+    [InlineData("The user isn't valid for this operation.", false)]
+    [InlineData("The user 'John Doe' isn't valid for this operation.", true)]
+    [InlineData("The user '" + Trustee + "' isn't valid for this operation.", true)]
+    public async Task AnOnPremSetRefusedForAnotherReason_SendsNoAdd_AndIsThatFailure_UnlessItNamesAnObjectTheCommandDidNotSend(string refusal, bool unconfirmed)
     {
-        // About the user the command named: a refusal that quotes a name the command never sent decides nothing.
-        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem($"The user '{Trustee}' isn't valid for this operation.");
+        // The Set names the grantee by the account bound for them, so that account's GUID is what it sent. A refusal
+        // that names nothing is the Set's own answer, a plain failure. One that names the grantee as Exchange knows
+        // them - or as the operator typed them - names something the command never sent, which decides nothing: the
+        // change says it could not be confirmed. Either way no Add follows.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem(refusal);
 
         var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.False(result.Success);
         Assert.Contains("isn't valid for this operation", result.Message, StringComparison.Ordinal);
-        Assert.False(result.Unconfirmed);
+        Assert.Equal(unconfirmed, result.Unconfirmed);
+        Assert.Equal(unconfirmed, result.Message.Contains("could not be confirmed", StringComparison.Ordinal));
+        Assert.Equal(TrusteeAccount, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxFolderPermission")), "User")?.ToString());
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData(true, "John Doe")]
+    [InlineData(false, "John Doe")]
+    [InlineData(true, "Session Host")]
+    [InlineData(false, "Connection Team")]
+    public async Task ACalendarSet_AnsweredNoEntryForTheNameExchangeKnowsTheGranteeBy_AddsOne_ThoughTheCommandSentAGuid(bool onPrem, string named)
+    {
+        // The refusal in the one shape recorded from production, naming the user as Exchange does - not the GUID the
+        // Set sent, and a name that may hold a dead session's word. The sentence decides it: the Add follows, for the
+        // same bound identity.
+        _h.AddRecipient(Trustee, Guid.Parse("7c7c7c7c-1111-4222-8333-444444444444"));
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {named}.");
+
+        var result = onPrem
+            ? await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee)
+            : await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        var sent = onPrem ? TrusteeAccount : "7c7c7c7c-1111-4222-8333-444444444444";
+        Assert.Equal(sent, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxFolderPermission")), "User")?.ToString());
+        Assert.Equal(sent, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxFolderPermission")), "User")?.ToString());
     }
 
     [Theory]
