@@ -468,6 +468,15 @@ public class RiskyUsersPageTests
         var authIndex = body.IndexOf("AuthorizeAsync(authState.User, \"RiskyUsersRemediate\")", StringComparison.Ordinal);
         Assert.True(authIndex >= 0, "ExecuteActionAsync does not re-check RiskyUsersRemediate.");
         Assert.True(WriteIndex(body) > authIndex, "the remediate re-check does not precede the Graph write.");
+
+        // And it is asked again after the protected-principal check, which takes time: the last ask before the write
+        // must follow that check. RiskyUsersRecheckBeforeWriteTests runs the withdrawal; this pins the order.
+        var code = ProgressScan.CodeView(body);
+        var protectionIndex = code.IndexOf("ProtectedPrincipalServicing.ForCloudUserAsync(", StringComparison.Ordinal);
+        Assert.True(protectionIndex >= 0, "ExecuteActionAsync no longer runs the protected-principal check.");
+        var lastAsk = code.LastIndexOf("await RemediatingOperatorAsync()", WriteIndex(body), StringComparison.Ordinal);
+        Assert.True(lastAsk > protectionIndex,
+            "the remediate grant is not asked again after the protected-principal check, immediately before the Graph write.");
     }
 
     [Fact]
@@ -505,8 +514,10 @@ public class RiskyUsersPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
+        // Five: the grant, the ticket, a refused protection check, the fail-closed catch for a throwing check, and the
+        // grant again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(4, returns.Count);
+        Assert.Equal(5, returns.Count);
 
         // Each exit must have its OWN Refuse between it and the previous exit - not merely a
         // Refuse somewhere nearby, which a neighbouring gate's refusal would satisfy.

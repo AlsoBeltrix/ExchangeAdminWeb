@@ -980,7 +980,7 @@ public class EmailService
     /// Reports page. The export itself is deliberately NOT attached
     /// (docs/MessageTraceDownloadLink-Plan.md): the data stays behind the app's login gate, so an
     /// arbitrary notification recipient can never receive message content, only a pointer that
-    /// demands authentication and MessageTrace access.
+    /// demands authentication and the module's Trace Search permission.
     ///
     /// Recipients come from the caller (the operator's submitted set, D4) and are used as given.
     /// The configured admin address is NOT merged in: admins are never recipients of trace data.
@@ -1170,8 +1170,8 @@ public class EmailService
         <p>The delivery-detail export you requested is ready.</p>
         {where}
         <p>You will be asked for a ticket number when you download it; the ticket is recorded with
-           the download for audit. Downloading requires your Windows sign-in and Message Analysis
-           access - the export is not attached to this email.</p>
+           the download for audit. Downloading requires your Windows sign-in and the Trace Search
+           permission in Message Analysis - the export is not attached to this email.</p>
         <table style=""border-collapse: collapse;"" cellpadding=""6"">
             <tr><td><strong>Messages</strong></td><td>{messageCount}</td></tr>
             <tr><td><strong>Ticket</strong></td><td>{h(ticket)}</td></tr>

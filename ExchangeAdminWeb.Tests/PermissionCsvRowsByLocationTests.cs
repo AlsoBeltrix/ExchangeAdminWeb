@@ -42,6 +42,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     private readonly ExchangeWriteHarness _h = new();
     private readonly PermissionValidator _validator;
+    private readonly SelfGrantDirectoryStandIn.Entry _trustee;
     private readonly EmailService _email;
     private readonly Rig _rig = new();
 
@@ -61,8 +62,11 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
             resolver.ResolveRecipientAsync(address).Returns(
                 new ResolvedRecipient(address, "ext-" + address, "MailUser", ExistsOnPrem: true, ExchangeGuid: guid, RecipientTypeDetails: "MailUser"));
         }
-        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
-        _validator = _h.NothingProtectedValidator(resolver);
+        _trustee = _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+
+        // The mailboxes that live on-premises are directory-synced, so a Full Access row for one is written for the
+        // trustee's on-premises account, bound from the stand-in forest - never for the name in the row.
+        _validator = _h.NothingProtectedValidator(resolver, bindsInTheForest: true);
         _email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
         _email.UserNotificationsEnabled.Returns(true);
     }
@@ -210,7 +214,13 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(OnPremWriteScript(mailbox, grant), onPrem["Script"]);
         var identity = ExchangeWriteHarness.Argument(onPrem, 0)!;
         Assert.Contains(OnPremGuid.ToString("D"), identity, StringComparison.Ordinal);
-        Assert.Equal(Trustee, ExchangeWriteHarness.Argument(onPrem, 1));
+
+        // Full Access names the trustee by the on-premises account bound for the row; the calendar write names the
+        // trustee as the row does.
+        if (mailbox)
+            Assert.Equal(_trustee.Guid, Guid.Parse(ExchangeWriteHarness.Argument(onPrem, 1)!));
+        else
+            Assert.Equal(Trustee, ExchangeWriteHarness.Argument(onPrem, 1));
         if (mailbox && grant)
             Assert.Equal("False", ExchangeWriteHarness.Argument(onPrem, 2)); // the row's auto-mapping choice, passed through
 
@@ -462,7 +472,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     {
         // The stand-in refuses the write for every mailbox, on either side: the on-premises row fails where it is written.
         _rig.Location = checkedMailbox => checkedMailbox!.ExchangeGuid == OnPremGuid ? null : Task.FromResult("Unknown");
-        _h.Failures[Write(mailbox, grant)] = "Access is denied for the stand-in.";
+        _h.Failures[Write(mailbox, grant)] = ExchangeWriteHarness.Refused("Access is denied for the stand-in.");
 
         var bulk = await Run(mailbox, grant, Held, OnPremBox, CloudBox);
 
@@ -488,7 +498,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         // On-premises Exchange refuses the first row's write, and only that one: the stand-in stops refusing as the
         // second write is sent.
         var writes = 0;
-        _h.Failures[Write(mailbox, grant)] = "Access is denied for the stand-in.";
+        _h.Failures[Write(mailbox, grant)] = ExchangeWriteHarness.Refused("Access is denied for the stand-in.");
         _h.AtCall = command =>
         {
             if (command == Write(mailbox, grant) && ++writes == 2)

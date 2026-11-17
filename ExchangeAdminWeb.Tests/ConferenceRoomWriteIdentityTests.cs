@@ -119,6 +119,46 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.Equal(Identity(Checked), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-DistributionGroupMember")), "Member"));
     }
 
+    // Set-Place opts in to the pool's retry, which runs a command again only on the error that proves it never ran. An
+    // answer that never came back - a timeout, a dropped request, the module's bare word for one - is not that error:
+    // the write may have been made, and it is sent once.
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("a dropped request")]
+    [InlineData("no answer, as the module reports it")]
+    public async Task ASetPlaceWhoseAnswerNeverCameBack_IsNotSentAgain_AndIsNoSuccess(string how)
+    {
+        _h.Failures["Set-Place"] = how switch
+        {
+            "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+            "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+            _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
+        };
+
+        var result = await Finder(new Service(_h), Room());
+
+        Assert.False(result.Success);
+        Assert.Single(_h.CallsTo("Set-Place"));
+    }
+
+    [Fact]
+    public async Task ASetPlaceThatMeetsThePreFlightError_IsStillRunOnceMore_AsBefore()
+    {
+        // The one retry there is: the error that proves the first attempt ran no cmdlet.
+        var calls = 0;
+        _h.Failures["Set-Place"] = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+        _h.AtCall = command =>
+        {
+            if (command == "Set-Place" && ++calls == 2)
+                _h.Failures.Remove("Set-Place");
+        };
+
+        var result = await Finder(new Service(_h), Room());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, _h.CallsTo("Set-Place").Count);
+    }
+
     [Fact]
     public async Task CityStateAndCountry_AreWrittenToTheProvenDirectoryObject_NotAUserPrincipalNameMatch()
     {

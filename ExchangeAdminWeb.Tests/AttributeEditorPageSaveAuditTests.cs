@@ -197,6 +197,31 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
     }
 
     [Fact]
+    public async Task APermissionWithdrawnWhileTheSavePrepared_IsRefusedByTheSave_WithThePagesRefusalRecord_AndNoNotice()
+    {
+        // The page's first check passes; the permission goes while the save re-reads the account. The save asks
+        // the page's check again before it writes and refuses, in the page's words and with the page's record.
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        _h.Ad.ReadsAs = (_, stored) =>
+        {
+            _granted.Remove("ADAttributeEditor");
+            return stored;
+        };
+
+        await ConfirmSave(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.Equal("Authorization denied.", shown.Message);
+        AssertRefusal(Assert.Single(_h.AuditEvents()), "Authorization", alex.Upn, shown.Message);
+        Assert.Equal(1, _h.Service.SessionsOpened);
+        Assert.Empty(_h.Notices);
+        Assert.Equal(2, _authorization.ReceivedCalls().Count(call => Equals(call.GetArguments()[2], "ADAttributeEditor")));
+    }
+
+    [Fact]
     public async Task ASaveWithNoLookedUpUser_LeavesOneRefusalRecord_AndOpensNoDirectorySession()
     {
         // A search that cleared the panel between the preview and the confirm: there is no target
@@ -296,6 +321,8 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.Equal("Success", Text(record, "result"));
         Assert.Single(_h.Ad.Sets);
         Assert.Single(_h.Notices);
+        // The permission was asked twice: by the page before the save, and by the save before its write.
+        Assert.Equal(2, _authorization.ReceivedCalls().Count(call => Equals(call.GetArguments()[2], "ADAttributeEditor")));
     }
 
     // ---- aud-a26u: the grid offers for editing only what the editor can write -------------------------------------

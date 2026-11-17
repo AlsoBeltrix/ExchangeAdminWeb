@@ -2215,6 +2215,7 @@ public static class ProgressRegistry
             new("SetOof",
                 [
                     "Validator.ValidateTargetMailboxAsync(",
+                    "OofService.ReadLocationAsync(",
                     "OofService.GetOutOfOfficeAsync(",
                     "OofService.SetOutOfOfficeAsync(",
                     "Email.SendOofNotificationAsync(",
@@ -2225,7 +2226,7 @@ public static class ProgressRegistry
                 + "read the current state, wrote a live EXO mailbox configuration and sent two "
                 + "emails without ever lighting it - on a page whose READ path reported "
                 + "correctly. The activity now opens above the protected-principal resolve and "
-                + "completes in the finally after both emails. FOUR calls are named because no "
+                + "completes in the finally after both emails. FIVE calls are named because no "
                 + "one of them holds the window, which is review finding prog-1 applied here "
                 + "rather than rediscovered. ValidateTargetMailboxAsync is the OPENING pin and is "
                 + "not ceremony: it reaches ResolveWithExchangeFallbackAsync whenever a Group, OU "
@@ -2236,9 +2237,10 @@ public static class ProgressRegistry
                 + "CloudPasswordReset's entry stops at: it is the last remote call in the "
                 + "handler, so it is what forbids a Complete moved up to the write and leaves the "
                 + "reference shape's actual promise - the bar does not read Idle while an email "
-                + "is still in flight - asserted rather than merely commented. The EXO read and "
-                + "the write are named between them because each is a remote call an entry that "
-                + "did not name it would hold with nothing"),
+                + "is still in flight - asserted rather than merely commented. The location read, "
+                + "the settings read and the write are named between them because each is a remote "
+                + "call - for a mailbox that lives on-premises, a session of its own - that an entry "
+                + "that did not name it would hold with nothing"),
         ],
         Exempt =
         [

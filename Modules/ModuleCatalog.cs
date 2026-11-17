@@ -196,7 +196,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.4",
+            Version = "1.8.5",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -223,7 +223,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.4.19",
+            Version = "1.4.20",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -249,7 +249,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.11",
+            Version = "1.27.13",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -302,19 +302,20 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.16",
+            Version = "1.9.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
                 "MessageTrace",
-                "Open the module, analyse message headers AND search message traces - NOT YET SPLIT: until Search below is enforced this also grants trace search, so do not grant it to anyone limited to header analysis.",
+                "Open the module and analyse message headers pasted in or uploaded as a file; the analysis runs in the app and reads nothing from Exchange. Searching message traces needs Trace Search below as well.",
                 FailClosed: true,
                 DisplayName: "Header Analysis"),
             GranularPermissions = [
                 new("Search", "MessageTraceSearch",
-                    "Will grant message trace search (any user's senders, recipients, subjects, delivery status and IP addresses, and their exports) - NOT YET ENFORCED: today it gives and withholds nothing, so grant it now to the groups that should keep trace search.",
+                    "Search message traces: read any user's senders, recipients, subjects, delivery status and IP addresses across Exchange Online and the on-premises transport logs, each message's delivery trail, and every operator's detail exports. Works only for members who also hold Header Analysis above.",
                     FailClosed: true,
-                    DisplayName: "Trace Search")
+                    DisplayName: "Trace Search",
+                    RequiredByJobs: true)
             ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by message tracking", Required: false)
@@ -344,19 +345,22 @@ public sealed class ModuleCatalog
         {
             Id = "OutOfOffice",
             DisplayName = "Out of Office",
-            Description = "View or configure automatic reply (out of office) settings for Exchange Online mailboxes.",
+            Description = "View or configure automatic reply (out of office) settings for Exchange Online and on-premises mailboxes.",
             Route = "out-of-office",
             IconCss = "bi bi-clock-fill-nav-menu",
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.1.10",
+            Version = "1.2.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
                 "OutOfOffice",
-                "Open the module and read or change any mailbox's automatic reply state, schedule and reply text.",
-                FailClosed: true)
+                "Open the module and read or change any mailbox's automatic reply state, schedule and reply text, whether the mailbox lives in Exchange Online or on the on-premises Exchange servers.",
+                FailClosed: true),
+            ConfigFields = [
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential used to read and set auto-replies on on-premises mailboxes; until it is set, an on-premises mailbox is refused.", Required: false)
+            ]
         },
         new()
         {
@@ -368,7 +372,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -476,7 +480,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.11",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -667,7 +671,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -804,7 +808,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -894,7 +898,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.18",
+            Version = "1.7.19",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -943,7 +947,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             MainPermission = new(
                 "Access",
                 "EventLog",

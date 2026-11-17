@@ -55,6 +55,7 @@ public sealed class MessageTraceLiveDownloadCancelTests : IDisposable
     private Page PageOver(RecordingProgress progress, params MessageTraceResult[] messages)
     {
         var page = new Page();
+        PageAuthorizationStandIn.AllowEveryPolicy(page);
         Set(page, "MsgTrace", new MessageTraceService(
             _exchange.Pool(connects: false, beforeConnect: () => Interlocked.Increment(ref _cloudConnects)), null!,
             NullLogger<MessageTraceService>.Instance, _credentials.Configuration, _credentials.Service, _credentials.Trace));

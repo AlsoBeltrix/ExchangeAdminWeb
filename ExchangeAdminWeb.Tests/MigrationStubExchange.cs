@@ -75,7 +75,11 @@ internal sealed class MigrationStubExchange : IDisposable
 
     public AuditService Audit { get; }
 
-    /// <summary>How a step fails instead of answering, keyed "step identity" or "step": a string, or a factory.</summary>
+    /// <summary>
+    /// How a step fails instead of answering, keyed "step identity" or "step": a string or an exception, thrown - a failure
+    /// with nothing in it that says Exchange answered; or a factory, whose record is written - <see cref="Refused"/> is
+    /// Exchange's own answer.
+    /// </summary>
     public Hashtable Failures { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Get-MigrationUser -Identity answers these.</summary>
@@ -89,6 +93,15 @@ internal sealed class MigrationStubExchange : IDisposable
 
     /// <summary>Get-MigrationBatch answers these; Set-MigrationBatch -CompleteAfter writes their CompleteAfter.</summary>
     public Hashtable Batches { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>Exchange Online's Get-RecipientPermission answers these: a mailbox to the list of its Send As entries.</summary>
+    public Hashtable SendAsEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// On-premises Get-ADPermission answers these for whatever mailbox is piped to it: every permission entry of the
+    /// account, Send As or not.
+    /// </summary>
+    public ArrayList OnPremPermissionEntries { get; } = ArrayList.Synchronized(new ArrayList());
 
     /// <summary>
     /// Switches: SetBatchChangesNothing - Set-MigrationBatch reports success and writes nothing; ReadBackRefused (a factory) -
@@ -196,9 +209,12 @@ internal sealed class MigrationStubExchange : IDisposable
 
     // ---- the shapes of an error ------------------------------------------------------------------
 
-    /// <summary>A refusal: no category, an identifier that names nothing.</summary>
+    /// <summary>
+    /// A refusal, Exchange's answer to a command it processed: no category, and the error id of the server and request its
+    /// answered errors carry (<see cref="ExchangeWriteHarness.AnsweredErrorId"/>), which names no exception type.
+    /// </summary>
     public static Func<string, ErrorRecord> Refused(string message) => identity =>
-        new ErrorRecord(new InvalidOperationException(message), "StubRefused", ErrorCategory.NotSpecified, identity);
+        new ErrorRecord(new InvalidOperationException(message), ExchangeWriteHarness.AnsweredErrorId, ErrorCategory.NotSpecified, identity);
 
     /// <summary>PowerShell's own "not found": the ObjectNotFound category.</summary>
     public static ErrorRecord NotFoundByCategory(string identity) =>
@@ -448,6 +464,7 @@ internal sealed class MigrationStubExchange : IDisposable
         proxy.SetVariable("OnPremMailboxes", OnPremMailboxes);
         proxy.SetVariable("OnPremRemoteMailboxes", OnPremRemoteMailboxes);
         proxy.SetVariable("OnPremRecipients", OnPremRecipients);
+        proxy.SetVariable("OnPremPermissionEntries", OnPremPermissionEntries);
 
         var definitions = new System.Text.StringBuilder();
         definitions.AppendLine("function global:Invoke-Command { [CmdletBinding()] param($Session, [scriptblock] $ScriptBlock, [object[]] $ArgumentList) & $ScriptBlock @ArgumentList }");
@@ -497,6 +514,10 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($OnPremMailboxes.ContainsKey($Identity)) { return [pscustomobject]@{ RecipientType = 'UserMailbox'; RecipientTypeDetails = 'UserMailbox' } }
             if ($OnPremRemoteMailboxes.ContainsKey($Identity)) { return [pscustomobject]@{ RecipientType = 'MailUser'; RecipientTypeDetails = 'RemoteUserMailbox' } }
             {{Lookup}}
+            """),
+        // Every permission entry of the mailbox piped in (OnPremPermissionEntries), as Get-Mailbox | Get-ADPermission reads them.
+        ("Get-ADPermission", "[Parameter(ValueFromPipeline = $true)] $InputObject", """
+            foreach ($row in @($OnPremPermissionEntries)) { $row }
             """),
     ];
 
@@ -661,6 +682,7 @@ internal sealed class MigrationStubExchange : IDisposable
         state.Variables.Add(new SessionStateVariableEntry("Mailboxes", Mailboxes, null));
         state.Variables.Add(new SessionStateVariableEntry("Recipients", Recipients, null));
         state.Variables.Add(new SessionStateVariableEntry("Batches", Batches, null));
+        state.Variables.Add(new SessionStateVariableEntry("SendAsEntries", SendAsEntries, null));
         state.Variables.Add(new SessionStateVariableEntry("Behaviour", Behaviour, null));
         state.Variables.Add(new SessionStateVariableEntry("Calls", Calls, null));
         state.Variables.Add(new SessionStateVariableEntry("NotFound", NotFound, null));
@@ -729,6 +751,11 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($Behaviour['CompleteClearsSchedule']) { $Batches[$Identity].PSObject.Properties.Remove('CompleteAfter') }
             if ($Behaviour['CompletionStatus']) { $Batches[$Identity].Status = [string]$Behaviour['CompletionStatus'] }
             """),
+        ("Start-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
+        // Exchange Online's Send As entries of a mailbox: the rows held for it in SendAsEntries, none when it holds none.
+        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee", """
+            if ($SendAsEntries.ContainsKey($Identity)) { foreach ($row in @($SendAsEntries[$Identity])) { $row } }
+            """),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
         ("New-MigrationBatch", "[string] $Name, [object] $CSVData, [object] $SourceEndpoint, [object] $TargetEndpoint, [object] $TargetDeliveryDomain, [object] $TargetDatabases, [object] $NotificationEmails, [object] $AutoStart, [object] $AutoComplete", ""),
@@ -768,14 +795,14 @@ internal sealed class MigrationStubExchange : IDisposable
     private static string Stub(string name, string parameters, string answer, string? label = null) => $$"""
         [CmdletBinding()]
         param({{parameters}})
-        $switches = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Identity', 'BatchId', 'ResultSize', 'IncludeReport', 'ErrorAction', 'Confirm', 'Name', 'CSVData', 'TargetDeliveryDomain', 'AutoStart', 'AutoComplete', 'SenderAddress', 'Reason', 'Filter', 'LDAPFilter', 'Properties', 'SourceEndpoint', 'TargetEndpoint', 'TargetDatabases', 'NotificationEmails', 'Server' } | ForEach-Object { " -$_" }) -join ''
+        $switches = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Identity', 'BatchId', 'ResultSize', 'IncludeReport', 'ErrorAction', 'Confirm', 'Name', 'CSVData', 'TargetDeliveryDomain', 'AutoStart', 'AutoComplete', 'SenderAddress', 'Reason', 'Filter', 'LDAPFilter', 'Properties', 'SourceEndpoint', 'TargetEndpoint', 'TargetDatabases', 'NotificationEmails', 'Server', 'AccessRights', 'Trustee', 'InputObject' } | ForEach-Object { " -$_" }) -join ''
         $step = '{{label ?? name}}' + $switches
         $null = $Calls.Add(("$step $Identity").Trim())
         if ($null -ne $Behaviour -and $null -ne $Behaviour["Cancel $step"]) { $Behaviour["Cancel $step"].Cancel() }
         $failure = $Failures["$step $Identity"]
         if ($null -eq $failure) { $failure = $Failures[$step] }
         if ($null -ne $failure) {
-            if ($failure -is [string]) { throw $failure; return }
+            if ($failure -is [string] -or $failure -is [System.Exception]) { throw $failure; return }
             $PSCmdlet.WriteError($failure.Invoke([string]$Identity)); return
         }
         {{answer}}

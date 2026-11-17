@@ -55,6 +55,7 @@ public sealed class MessageTraceDetailDownloadCancelTests : IDisposable
         progress.Begin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ActivitySize>()).Returns(activity);
 
         var page = new Page();
+        PageAuthorizationStandIn.AllowEveryPolicy(page);
         Set(page, "MsgTrace", new MessageTraceService(null!, null!, NullLogger<MessageTraceService>.Instance, config, null!, trace));
         Set(page, "Audit", new AuditService(log, trace));
         Set(page, "Progress", progress);

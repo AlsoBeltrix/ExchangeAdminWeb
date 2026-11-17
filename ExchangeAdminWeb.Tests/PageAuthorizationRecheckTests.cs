@@ -3,11 +3,14 @@ using System.Text.RegularExpressions;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// Source-level guard for the Constitution rule "every mutating operation must
-/// re-check authorization immediately before the write". Razor event handlers
-/// are not unit-testable without a component host, so these tests parse the
-/// page sources (same approach as ModuleCatalogTests.RoutesHaveMatchingPagesAndPolicies)
-/// and fail if a known mutating handler loses its pre-write re-check.
+/// Source-level guards for the Constitution rule "every mutating operation must
+/// re-check authorization immediately before the write". They parse the page
+/// sources (same approach as ModuleCatalogTests.RoutesHaveMatchingPagesAndPolicies)
+/// and fail if a known mutating handler loses its pre-write re-check or moves it:
+/// they pin where the check stands, which is a fact about the source. What the
+/// check does when a permission is withdrawn is executed, by driving the compiled
+/// handlers with their services stood in - the RecheckBeforeWriteTests classes,
+/// AttributeEditorPageSaveAuditTests and EventLogUndoRefusalTests.
 /// </summary>
 public class PageAuthorizationRecheckTests
 {
@@ -26,8 +29,16 @@ public class PageAuthorizationRecheckTests
     public void AdminEventLog_ExecuteUndo_RechecksBothPoliciesBeforeWrite()
     {
         var body = GetMethodBody("AdminEventLog.razor", "ExecuteUndo");
-        Assert.Contains("AuthorizeAsync(authState.User, \"EventLog\")", body);
-        Assert.Contains("AuthorizeAsync(authState.User, \"UndoAuditedActions\")", body);
+        Assert.Contains("AuthorizeAsync(undoState.User, \"EventLog\")", body);
+        Assert.Contains("AuthorizeAsync(undoState.User, \"UndoAuditedActions\")", body);
+
+        // The same check is asked before the module is called and handed to the module, which asks it
+        // again as the last thing awaited before it writes (EventLogUndoRefusalTests runs both).
+        var code = ProgressScan.CodeView(body);
+        var firstAsk = code.IndexOf("await UndoRefusalAsync()", StringComparison.Ordinal);
+        var handedOn = code.IndexOf("handler.ExecuteUndoAsync(", StringComparison.Ordinal);
+        Assert.True(firstAsk >= 0 && handedOn > firstAsk, "ExecuteUndo no longer asks its re-check before it calls the module");
+        Assert.Matches(new Regex(@"handler\.ExecuteUndoAsync\([^;]*\bUndoRefusalAsync\)\s*;", RegexOptions.Singleline), code);
     }
 
     [Fact]
@@ -46,6 +57,43 @@ public class PageAuthorizationRecheckTests
 
         Assert.Contains("AttrEditorService.SaveAllowlistAndAudit(", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AttrEditorService.SaveAllowlist(", body, StringComparison.Ordinal);
+    }
+
+    // ---- The re-check is the last thing awaited before the write ----------------------------
+    //
+    // A tripwire for the order only: the handler asks the operator's permission again after its
+    // protected-principal check, and awaits nothing else between that ask and the write call. Moving
+    // the ask back above the protection check fails here. What a withdrawn permission then does is
+    // executed in each module's own tests (BlockedSendersRecheckBeforeWriteTests and its siblings).
+
+    [Theory]
+    [InlineData("BlockedSenders.razor", "ConfirmUnblock",
+        "await UnblockingOperatorAsync()", "ProtectionGate.EvaluateAsync(", "BlockedSenderSvc.UnblockSenderAsync(")]
+    [InlineData("MfaReset.razor", "ExecuteReset",
+        "await ResettingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "MfaService.ResetAllMethodsAsync(")]
+    [InlineData("RiskyUsers.razor", "ExecuteActionAsync",
+        "await RemediatingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "RiskyUsersService.ApplyActionAsync(")]
+    [InlineData("IntuneDevices.razor", "ExecuteActionAsync",
+        "await ActingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "PerformActionAsync(action")]
+    public void WriteHandler_AsksThePermissionAgainAfterTheProtectionCheck_AndAwaitsNothingElseBeforeTheWrite(
+        string page, string handler, string recheck, string protectionCheck, string write)
+    {
+        var code = ProgressScan.CodeView(GetMethodBody(page, handler));
+
+        var protectionAt = code.IndexOf(protectionCheck, StringComparison.Ordinal);
+        Assert.True(protectionAt >= 0, $"{page} {handler}: the protected-principal check ({protectionCheck}) was not found");
+        var writeAt = code.IndexOf(write, StringComparison.Ordinal);
+        Assert.True(writeAt > protectionAt, $"{page} {handler}: the write ({write}) was not found after the protected-principal check");
+
+        var recheckAt = code.LastIndexOf(recheck, writeAt, StringComparison.Ordinal);
+        Assert.True(recheckAt > protectionAt,
+            $"{page} {handler}: the permission is not asked again ({recheck}) between the protected-principal check and the write, "
+            + "so an operator who lost it while that check ran still writes");
+
+        // The write's own await is the only one left between the ask and the write call.
+        var between = code[(recheckAt + recheck.Length)..writeAt];
+        Assert.True(Regex.Matches(between, @"\bawait\b").Count == 1 && between.TrimEnd().EndsWith("await", StringComparison.Ordinal),
+            $"{page} {handler}: something else is awaited between the permission re-check and the write");
     }
 
     // ---- Protected-principal target gate ---------------------------------------------------
@@ -74,7 +122,7 @@ public class PageAuthorizationRecheckTests
         // The operator must be passed explicitly. The authorised-servicer decision depends on who
         // is acting, and reading that from ambient state would attribute a bypass to whoever
         // happened to be on the thread - so the call must carry the principal, not find it.
-        Assert.Contains("ProtectionGate.EvaluateAsync(address, authState.User)", body);
+        Assert.Contains("ProtectionGate.EvaluateAsync(address, unblockingOperator)", body);
 
         var write = body.IndexOf("BlockedSenderSvc.UnblockSenderAsync(", StringComparison.Ordinal);
         Assert.True(write >= 0, "UnblockSenderAsync call not found");
