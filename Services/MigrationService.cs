@@ -305,6 +305,10 @@ public class MigrationService : ExchangeServiceBase
         }
     }
 
+    // The holders as the warning lists them, each with its mark.
+    private static IReadOnlyList<string> Listed(IReadOnlyList<MailboxPermissionService.SendAsHolder> holders) =>
+        holders.Select(holder => holder.Shown).ToList();
+
     private Task<MigrationSendAsHolders> ReadCloudSendAsHoldersAsync(string emailAddress) =>
         RunPooledQueryAsync((ps, tracker) =>
         {
@@ -314,7 +318,7 @@ public class MigrationService : ExchangeServiceBase
                   .AddParameter("Identity", emailAddress)
                   .AddParameter("AccessRights", "SendAs")
                   .AddParameter("ErrorAction", "Stop");
-                return MigrationSendAsHolders.Read(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker)));
+                return MigrationSendAsHolders.Read(SendAsInExchangeOnline, Listed(MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker))));
             }
             catch (Exception ex) when (!IsCancellation(ex))
             {
@@ -344,7 +348,7 @@ public class MigrationService : ExchangeServiceBase
                 ConnectOnPrem(ps, creds.Value.username, creds.Value.password, creds.Value.domain);
                 var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
                 AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
-                return MigrationSendAsHolders.Read(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps)));
+                return MigrationSendAsHolders.Read(SendAsOnPremises, Listed(MailboxPermissionService.OnPremSendAsHolders(Invoke(ps))));
             }
             catch (Exception ex) when (!IsCancellation(ex))
             {

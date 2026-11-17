@@ -596,34 +596,53 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// Who holds Send As on a mailbox, from every Send As entry one side reports for it: the trustee of each allowing
-    /// entry written on the mailbox itself, each named once, in the order reported.
+    /// entry, each named once, in the order reported.
     /// </summary>
     /// <remarks>
-    /// Left out, each by what the row itself says: a Deny; an entry the object inherits (<c>IsInherited</c>), which is
-    /// its container's and not a grant on this mailbox; and the mailbox's own entry
-    /// (<see cref="SendAsTrustee.IsTheMailboxItself"/>). Every other trustee is a holder, Windows' own groups among
-    /// them. A row that names no trustee is counted as one the side could not name, never dropped: a holder nobody can
-    /// read is still a holder.
+    /// An allowing entry lets its trustee send as the mailbox whether it is written on the mailbox or inherited from a
+    /// container above it (<c>IsInherited</c>), so both are holders, the inherited one marked. Left out, each by what
+    /// the row itself says: a Deny, and the mailbox's own entry (<see cref="SendAsTrustee.IsTheMailboxItself"/>). Every
+    /// other trustee is a holder, Windows' own groups among them. A row that names no trustee is counted as one the
+    /// side could not name, never dropped: a holder nobody can read is still a holder.
     /// </remarks>
     /// <param name="trusteeOf">The trustee of one row, as that side's rows give it.</param>
     /// <param name="selfName">The name the mailbox's own entry goes by where a row gives no SID; null when it is not known.</param>
-    internal static IReadOnlyList<string> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs,
+    internal static IReadOnlyList<SendAsHolder> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs,
         Func<PSObject, SendAsTrustee> trusteeOf, string? selfName)
     {
-        var holders = new List<string>();
+        var holders = new List<SendAsHolder>();
         foreach (var row in rows.Where(namesSendAs))
         {
-            if (KindOf(row, isDeny) != SendAsEntryKind.OwnAllow)
+            var kind = KindOf(row, isDeny);
+            if (kind == SendAsEntryKind.Deny)
                 continue;
 
             var trustee = trusteeOf(row);
             if (trustee.IsTheMailboxItself(selfName))
                 continue;
 
-            if (!holders.Contains(trustee.Shown, StringComparer.OrdinalIgnoreCase))
-                holders.Add(trustee.Shown);
+            // One holder per trustee, in the order first reported. An entry of the trustee's own on the mailbox
+            // outranks an inherited one: the holder is marked inherited only while every entry of theirs is.
+            var inherited = kind == SendAsEntryKind.InheritedAllow;
+            var at = holders.FindIndex(holder => string.Equals(holder.Name, trustee.Shown, StringComparison.OrdinalIgnoreCase));
+            if (at < 0)
+                holders.Add(new SendAsHolder(trustee.Shown, inherited));
+            else if (!inherited)
+                holders[at] = holders[at] with { Inherited = false };
         }
         return holders;
+    }
+
+    /// <summary>One principal who can send as a mailbox today on one side, as the entries that side reports say.</summary>
+    /// <param name="Name">The trustee as listed (<see cref="SendAsTrustee.Shown"/>).</param>
+    /// <param name="Inherited">
+    /// Every entry that lets them send is one the mailbox inherits from a container above it; none is written on the
+    /// mailbox itself. The rows do not say which container.
+    /// </param>
+    internal sealed record SendAsHolder(string Name, bool Inherited)
+    {
+        /// <summary>The holder as the warning lists them, an inherited one marked.</summary>
+        public string Shown => Inherited ? $"{Name} (inherited)" : Name;
     }
 
     /// <summary>How a Send As entry is listed when the side that reported it gave its trustee no name.</summary>
@@ -683,10 +702,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// The holders Exchange Online's <c>Get-RecipientPermission -AccessRights SendAs</c> reports for a mailbox; a row's
     /// trustee is its <c>Trustee</c>, with its <c>TrusteeSidString</c> when the row carries one.
     /// </summary>
-    internal static IReadOnlyList<string> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows) => ExchangeOnlineSendAsHolders(rows, SelfAccountName);
+    internal static IReadOnlyList<SendAsHolder> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows) => ExchangeOnlineSendAsHolders(rows, SelfAccountName);
 
     /// <summary>As <see cref="ExchangeOnlineSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
-    internal static IReadOnlyList<string> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
+    internal static IReadOnlyList<SendAsHolder> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
         SendAsHolders(rows, IsDeny, _ => true,
             row => SendAsTrustee.Of(Text(row.Properties["Trustee"]?.Value), Text(row.Properties["TrusteeSidString"]?.Value)), selfName);
 
@@ -1329,10 +1348,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// The holders on-premises Exchange's <c>Get-ADPermission</c> reports for a mailbox's account: of the rows
     /// <see cref="OnPremReading"/> counts, by the same two tests.
     /// </summary>
-    internal static IReadOnlyList<string> OnPremSendAsHolders(IEnumerable<PSObject> rows) => OnPremSendAsHolders(rows, SelfAccountName);
+    internal static IReadOnlyList<SendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows) => OnPremSendAsHolders(rows, SelfAccountName);
 
     /// <summary>As <see cref="OnPremSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
-    internal static IReadOnlyList<string> OnPremSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
+    internal static IReadOnlyList<SendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
         SendAsHolders(rows, OnPremDenies, OnPremSendAsOnTheAccount, OnPremTrustee, selfName);
 
     /// <summary>

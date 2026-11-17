@@ -58,6 +58,17 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     private static PSObject OnPremEntry(string user, string right = "Send-As", bool inherited = false, bool deny = false, string applies = "All") =>
         Row(("User", user), ("ExtendedRights", new[] { right }), ("IsInherited", inherited), ("Deny", deny), ("InheritanceType", applies));
 
+    // The holders a side's rows come to, as the warning lists them.
+    private static string[] OnPremHolders(IEnumerable<PSObject> rows) => [.. MailboxPermissionService.OnPremSendAsHolders(rows).Select(holder => holder.Shown)];
+
+    private static string[] OnPremHolders(IEnumerable<PSObject> rows, string? selfName) =>
+        [.. MailboxPermissionService.OnPremSendAsHolders(rows, selfName).Select(holder => holder.Shown)];
+
+    private static string[] CloudHolders(IEnumerable<PSObject> rows) => [.. MailboxPermissionService.ExchangeOnlineSendAsHolders(rows).Select(holder => holder.Shown)];
+
+    private static string[] CloudHolders(IEnumerable<PSObject> rows, string? selfName) =>
+        [.. MailboxPermissionService.ExchangeOnlineSendAsHolders(rows, selfName).Select(holder => holder.Shown)];
+
     // ---- the move back on-premises: Exchange Online's entries ------------------------------------
 
     [Fact]
@@ -79,11 +90,42 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         Assert.Empty(result.IneligibilityReasons);
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
-        Assert.Equal(["carol@contoso.test", "dave@contoso.test"], sendAs.Holders);
+        Assert.Equal(["carol@contoso.test", "dave@contoso.test", "erin@contoso.test (inherited)"], sendAs.Holders);
         Assert.True(sendAs.NeedsAttention);
-        Assert.Equal("Send As on this mailbox is held in Exchange Online by: carol@contoso.test; dave@contoso.test. "
+        Assert.Equal("Send As on this mailbox is held in Exchange Online by: carol@contoso.test; dave@contoso.test; erin@contoso.test (inherited). "
             + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
         Assert.Contains($"Get-RecipientPermission {Address}", _exchange.CallList());
+    }
+
+    // A group or a service account granted Send As on the container that holds the mailboxes: every mailbox shows the
+    // entry as inherited, its trustee can send today, and loses it at the move. It is a holder, never "no one".
+    [Fact]
+    public async Task AHolderWhoseOnlyEntryIsInherited_IsListedAndMarked_NeverSaidAsNoOne()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry(Self), OnPremEntry("CONTOSO\\helpdesk", inherited: true) };
+
+        var result = await ToCloud();
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Equal(["CONTOSO\\helpdesk (inherited)"], sendAs.Holders);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal("Send As on this mailbox is held on-premises by: CONTOSO\\helpdesk (inherited). "
+            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // An entry of the trustee's own on the mailbox outranks an inherited one, in whichever order they are reported.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHolderWithAnEntryOfItsOwnAndAnInheritedOne_IsListedOnce_Unmarked(bool inheritedFirst)
+    {
+        PSObject[] rows = inheritedFirst
+            ? [OnPremEntry("CONTOSO\\carol", inherited: true), OnPremEntry("CONTOSO\\carol")]
+            : [OnPremEntry("CONTOSO\\carol"), OnPremEntry("CONTOSO\\carol", inherited: true)];
+
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders(rows));
+        Assert.Equal(["carol@contoso.test"], CloudHolders([CloudEntry("carol@contoso.test", inherited: inheritedFirst), CloudEntry("carol@contoso.test", inherited: !inheritedFirst)]));
     }
 
     [Fact]
@@ -169,8 +211,8 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
-        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "BUILTIN\\Administrators", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
-        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; BUILTIN\\Administrators; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "CONTOSO\\erin (inherited)", "BUILTIN\\Administrators", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
+        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; CONTOSO\\erin (inherited); BUILTIN\\Administrators; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
         Assert.Contains($"OnPrem Get-Mailbox {Address}", _exchange.CallList());
         Assert.Contains($"OnPrem Get-ADPermission {Address}", _exchange.CallList()); // the stand-in logs the mailbox the pipeline was asked for
     }
@@ -223,8 +265,8 @@ public sealed class MigrationSendAsWarningTests : IDisposable
             ("IsInherited", false), ("Deny", false), ("InheritanceType", RemoteInheritance.All)));
         var unresolved = OnPremEntry("S-1-5-10");
 
-        Assert.Empty(MailboxPermissionService.ExchangeOnlineSendAsHolders([cloud], selfName: null));
-        Assert.Empty(MailboxPermissionService.OnPremSendAsHolders([onPrem, unresolved], selfName: null));
+        Assert.Empty(CloudHolders([cloud], selfName: null));
+        Assert.Empty(OnPremHolders([onPrem, unresolved], selfName: null));
     }
 
     // Where a row gives a name and no SID, the name is compared with the one the SID goes by, obtained at run time -
@@ -234,9 +276,9 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     {
         PSObject[] rows = [OnPremEntry(SelfElsewhere), OnPremEntry("NT AUTHORITY\\SELF"), OnPremEntry("CONTOSO\\carol")];
 
-        Assert.Equal(["NT AUTHORITY\\SELF", "CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders(rows, SelfElsewhere));
-        Assert.Equal([SelfElsewhere, "CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders(rows, "nt authority\\self"));
-        Assert.Equal([SelfElsewhere, "NT AUTHORITY\\SELF", "CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders(rows, selfName: null));
+        Assert.Equal(["NT AUTHORITY\\SELF", "CONTOSO\\carol"], OnPremHolders(rows, SelfElsewhere));
+        Assert.Equal([SelfElsewhere, "CONTOSO\\carol"], OnPremHolders(rows, "nt authority\\self"));
+        Assert.Equal([SelfElsewhere, "NT AUTHORITY\\SELF", "CONTOSO\\carol"], OnPremHolders(rows, selfName: null));
     }
 
     // The name is this host's own translation of the SID: it yields one, and an entry carrying it is the mailbox's own.
@@ -247,7 +289,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(self));
         Assert.Equal("S-1-5-10", MailboxPermissionService.SelfSid);
 
-        Assert.Equal(["CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders([OnPremEntry(self), OnPremEntry("CONTOSO\\carol")]));
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([OnPremEntry(self), OnPremEntry("CONTOSO\\carol")]));
     }
 
     // A grant to one of Windows' own groups is a grant: its members can send as the mailbox, and lose it at the move.
@@ -259,14 +301,14 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     [InlineData("S-1-5-11")]
     public void AGrantToOneOfWindowsOwnGroups_IsAHolder(string trustee)
     {
-        Assert.Equal([trustee], MailboxPermissionService.OnPremSendAsHolders([OnPremEntry(trustee)], SelfElsewhere));
-        Assert.Equal([trustee], MailboxPermissionService.ExchangeOnlineSendAsHolders([CloudEntry(trustee)], SelfElsewhere));
+        Assert.Equal([trustee], OnPremHolders([OnPremEntry(trustee)], SelfElsewhere));
+        Assert.Equal([trustee], CloudHolders([CloudEntry(trustee)], SelfElsewhere));
     }
 
     [Fact]
     public void AnEntryThatNamesNoHolder_IsStillListed()
     {
-        var holders = MailboxPermissionService.ExchangeOnlineSendAsHolders(
+        var holders = CloudHolders(
             [CloudEntry(""), CloudEntry("carol@contoso.test")]);
 
         Assert.Equal([MailboxPermissionService.UnnamedSendAsHolder, "carol@contoso.test"], holders);
@@ -312,7 +354,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.NotEqual("CONTOSO\\carol", user.BaseObject.ToString());
         Assert.IsType<int>(Assert.IsType<PSObject>(childOnly.Properties["InheritanceType"].Value).BaseObject);
 
-        Assert.Equal(["CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders([carol, childOnly, childrenOnly]));
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([carol, childOnly, childrenOnly]));
         // The module's own reading is the same reading: an entry for the objects below the account grants nothing on it.
         Assert.True(MailboxPermissionService.OnPremReading([carol]).Allows);
         Assert.False(MailboxPermissionService.OnPremReading([childOnly]).Allows);
@@ -342,7 +384,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         var remoted = Remoted(Row(("Trustee", "carol@contoso.test"), ("AccessControlType", RemoteAccess.Deny), ("IsInherited", false)));
         var row = asNumber ? Row(("Trustee", "carol@contoso.test"), ("AccessControlType", 1), ("IsInherited", false)) : remoted;
 
-        Assert.Empty(MailboxPermissionService.ExchangeOnlineSendAsHolders([row]));
+        Assert.Empty(CloudHolders([row]));
     }
 
     // ---- the page: shown, recorded, mailed -------------------------------------------------------

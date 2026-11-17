@@ -50,8 +50,11 @@ Check migration eligibility and create move batches between Exchange Online and 
   row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,
   why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox Permissions
   afterwards
-  - **Who is listed.** The trustee of each allowing entry written on the mailbox itself. Not listed: a Deny, and an
-    entry the mailbox inherits (the entry's own `IsInherited`)
+  - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
+    the mailbox itself, and of each entry the mailbox inherits from a container above it - a group or service account
+    granted Send As on the container that holds the mailboxes - marked `(inherited)` (the entry's own `IsInherited`;
+    the rows do not say which container). A trustee with both is listed once, unmarked. "No one holds Send As" is said
+    only when no allowing entry applies. Not listed: a Deny
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
     on-premises when the value arrives with its properties, or a trustee that is itself a SID - against the SID Windows
