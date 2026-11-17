@@ -1215,14 +1215,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // The plan, before the first write. A room that is not synced has its tag written here, with the type's
             // mail tip when it has one; for a type with none, a mail tip is cleared only where the room holds one, or
             // did not say - a room read as holding none has nothing to clear, and no clearing is planned for it.
-            var tagWrite = mailTip != null ? "the room type tag and the mail tip"
-                : holdsMailTip == false ? "the room type tag"
-                : "the room type tag and the clearing of the mail tip";
+            var tagWrite = mailTip != null ? "the room type tag and the mail tip" : "the room type tag";
+            var clearsMailTip = !synced && mailTip is null && holdsMailTip != false;
             if (removesExisting)
                 sent.Plan(ExistingPermissionsRemoval);
             sent.Plan(BookingPolicy);
             if (!synced)
                 sent.Plan(tagWrite);
+            if (clearsMailTip)
+                sent.Plan(MailTipClearing);
             sent.Plan(CalendarPermissions);
             if (!string.IsNullOrWhiteSpace(timezone))
             {
@@ -1362,41 +1363,73 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // synchronized from on-premises. A refusal does not stop the apply: it is a failed step that names what was
             // not set. Sent with -ErrorAction Stop, so a refusal is thrown and the write's answer takes the throw for the
             // step's error: an error suppressed by SilentlyContinue leaves no record to take, and the step would read as
-            // done. A write sent and not answered stops the apply. The mail tip goes in the same write whether the
-            // type has one or not: a type with none clears the tip a previous type left. Nothing is sent here for a
-            // synced room: Exchange Online refuses its tag and its mail tip alike, the directory being their master, so
-            // both are written on-premises once these steps have run - the mail tip through on-premises Exchange
-            // (Step 9), the tag on the room's AD account (Step 10).
+            // done. A write sent and not answered stops the apply. A type that has a mail tip sets it in the write that
+            // sets the tag. A type that has none sends the tag alone: a mail tip there is to clear is cleared by a
+            // command of its own, after the tag - two commands, because one command is taken or refused whole, and a
+            // refusal of the clearing must fail the clearing and neither un-write nor fail the tag. Nothing is sent here
+            // for a synced room: Exchange Online refuses its tag and its mail tip alike, the directory being their
+            // master, so both are written on-premises once these steps have run - the mail tip through on-premises
+            // Exchange (Step 9), the tag on the room's AD account (Step 10).
             if (!synced)
             {
                 sent.Begin(tagWrite);
                 _operationTrace?.Step("SetMailbox", backend: "EXO", command: "Set-Mailbox", target: room.Identity);
-                ps.AddCommand("Set-Mailbox")
+                var tagCommand = ps.AddCommand("Set-Mailbox")
                   .AddParameter("Identity", room.Identity)
-                  .AddParameter("CustomAttribute9", customAttr9)
-                  .AddParameter("MailTip", mailTip)
-                  .AddParameter("ErrorAction", "Stop");
+                  .AddParameter("CustomAttribute9", customAttr9);
+                if (mailTip != null)
+                    tagCommand.AddParameter("MailTip", mailTip);
+                tagCommand.AddParameter("ErrorAction", "Stop");
                 var tagAnswer = SendWrite(ps, tracker);
 
+                var tagStage = mailTip != null ? TagAndMailTipStage : TagStage;
                 result.Steps.Add(tagAnswer.Answer == WriteAnswer.Taken
-                    ? new RoomOperationStep { Stage = TagAndMailTipStage, Success = true }
+                    ? new RoomOperationStep { Stage = tagStage, Success = true }
                     : new RoomOperationStep
                     {
-                        Stage = TagAndMailTipStage,
+                        Stage = tagStage,
                         Success = false,
                         Error = (tagAnswer.Answer == WriteAnswer.Unanswered
                             ? mailTip != null
                                 ? "Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: "
-                                : "Whether the room type tag (CustomAttribute9) was set, and a previous mail tip cleared, is not known: "
+                                : "Whether the room type tag (CustomAttribute9) was set is not known: "
                             : mailTip != null
                                 ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
-                                : "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ") + tagAnswer.Said
+                                : "The room type tag (CustomAttribute9) was not set: ") + tagAnswer.Said
                     });
                 sent.Settle(tagWrite, tagAnswer.Answer);
                 if (tagAnswer.Answer == WriteAnswer.Unanswered)
                 {
                     stopped = (tagWrite, tagAnswer.Error!, true);
                     return;
+                }
+
+                if (clearsMailTip)
+                {
+                    sent.Begin(MailTipClearing);
+                    _operationTrace?.Step("ClearMailTip", backend: "EXO", command: "Set-Mailbox", target: room.Identity);
+                    ps.AddCommand("Set-Mailbox")
+                      .AddParameter("Identity", room.Identity)
+                      .AddParameter("MailTip", null)
+                      .AddParameter("ErrorAction", "Stop");
+                    var clearing = SendWrite(ps, tracker);
+
+                    result.Steps.Add(clearing.Answer == WriteAnswer.Taken
+                        ? new RoomOperationStep { Stage = MailTipStage, Success = true }
+                        : new RoomOperationStep
+                        {
+                            Stage = MailTipStage,
+                            Success = false,
+                            Error = (clearing.Answer == WriteAnswer.Unanswered
+                                ? "Whether the room's mail tip was cleared is not known: "
+                                : "The room's mail tip was not cleared: ") + clearing.Said
+                        });
+                    sent.Settle(MailTipClearing, clearing.Answer);
+                    if (clearing.Answer == WriteAnswer.Unanswered)
+                    {
+                        stopped = (MailTipClearing, clearing.Error!, true);
+                        return;
+                    }
                 }
             }
 
@@ -1636,6 +1669,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>The step the room type tag and mail tip of a room that is not synced, sent to Exchange Online together, are shown as.</summary>
     internal const string TagAndMailTipStage = "Set-Mailbox (CustomAttribute9/MailTip)";
 
+    /// <summary>The step the room type tag of a room that is not synced, sent to Exchange Online by itself for a type with no mail tip, is shown as.</summary>
+    internal const string TagStage = "Set-Mailbox (CustomAttribute9)";
+
+    /// <summary>The step the clearing of the mail tip of a room that is not synced, sent to Exchange Online by itself after the tag, is shown as.</summary>
+    internal const string MailTipStage = "Set-Mailbox (MailTip)";
+
     /// <summary>The step a synced room's mail tip, written through on-premises Exchange with <paramref name="cmdlet"/>, is shown as.</summary>
     internal static string MailTipOnPremStage(string cmdlet) => $"Mail tip on-premises ({cmdlet})";
 
@@ -1646,6 +1685,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // success uses to say what was written and what was not.
     private const string ExistingPermissionsRemoval = "the removal of the existing calendar permissions";
     private const string BookingPolicy = "the booking policy";
+    private const string MailTipClearing = "the clearing of the mail tip";
     private const string CalendarPermissions = "the calendar permissions";
     private const string TimeZoneWrite = "the time zone";
     private const string WorkingHoursWrite = "the working hours";

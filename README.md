@@ -683,9 +683,11 @@ Room mailbox metadata configuration and booking policy management.
 - **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
   Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
   from what Exchange reported when the room was bound:
-  - *A room that is not synchronized from on-premises:* the tag, and the type's mail tip, go to Exchange Online with
-    `Set-Mailbox`; a type with no mail tip clears, in that same write, the one a previous type left. Nothing is asked
-    on-premises and no AD credential is needed.
+  - *A room that is not synchronized from on-premises:* the tag goes to Exchange Online with `Set-Mailbox`, together
+    with the type's mail tip when the type has one. A type with no mail tip sends the tag alone; a mail tip the room
+    holds is then cleared by a `Set-Mailbox` of its own, so a clearing Exchange Online refuses fails that step only
+    ("The room's mail tip was not cleared: ...") and the tag stays written. A room read as holding no mail tip is sent
+    no clearing. Nothing is asked on-premises and no AD credential is needed.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
     was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it

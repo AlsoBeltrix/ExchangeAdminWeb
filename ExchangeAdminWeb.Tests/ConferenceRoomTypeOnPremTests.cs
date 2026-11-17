@@ -305,9 +305,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     // ---- a write Exchange Online refuses is a failed step, never a step counted as done ----
 
     [Theory]
-    [InlineData(RoomType.Video, "The room type tag (CustomAttribute9) and the mail tip were not set: ")]
-    [InlineData(RoomType.Standard, "The room type tag (CustomAttribute9) was not set, and no previous mail tip was cleared: ")]
-    public async Task ATagWriteExchangeOnlineRefuses_OnARoomThatIsNotSynced_IsAFailedStep_NamingWhatWasNotSet(RoomType type, string notSet)
+    [InlineData(RoomType.Video, ConferenceRoomService.TagAndMailTipStage, "The room type tag (CustomAttribute9) and the mail tip were not set: ")]
+    [InlineData(RoomType.Standard, ConferenceRoomService.TagStage, "The room type tag (CustomAttribute9) was not set: ")]
+    public async Task ATagWriteExchangeOnlineRefuses_OnARoomThatIsNotSynced_IsAFailedStep_NamingWhatWasNotSet(RoomType type, string stage, string notSet)
     {
         _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
 
@@ -315,11 +315,10 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Single(_h.CallsTo("Set-Mailbox"));
-        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
+        var step = Assert.Single(result.Steps, s => s.Stage == stage);
         Assert.False(step.Success);
-        Assert.StartsWith(notSet, step.Error, StringComparison.Ordinal);
-        Assert.Contains("The mailbox is locked for changes.", step.Error, StringComparison.Ordinal);
-        Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(notSet + "The mailbox is locked for changes.", step.Error);
+        Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {stage}.", result.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -540,7 +539,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     [Theory]
     [InlineData(null, "the room type tag")]
-    [InlineData("This is a video conference room.", "the room type tag and the clearing of the mail tip")]
+    [InlineData("This is a video conference room.", "the room type tag, the clearing of the mail tip")]
     public async Task WhatIsListedAsNotWritten_NamesTheClearingOfAMailTip_OnlyForARoomThatHoldsOneToClear(string? held, string planned)
     {
         // The apply stops at its first write, so everything after it is listed as not written: the plan itself. A room
@@ -794,18 +793,67 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     private Hashtable RoomMailbox => (Hashtable)_h.Mailboxes[Checked.ToString("D")]!;
 
     [Fact]
-    public async Task ATypeWithNoMailTip_OnARoomThatIsNotSynced_ClearsTheMailTip_InTheWriteThatSetsTheTag()
+    public async Task ATypeWithNoMailTip_OnARoomThatIsNotSynced_SendsTheTagAlone_ThenClearsTheMailTipInACommandOfItsOwn()
     {
         RoomMailbox["MailTip"] = "This is a video conference room.";
 
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
+        var writes = _h.CallsTo("Set-Mailbox");
+        Assert.Equal(2, writes.Count);
+        // The tag, alone.
+        Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(writes[0], "CustomAttribute9"));
+        Assert.False(writes[0].ContainsKey("MailTip"), "the tag's write carried a mail tip");
+        // Then the clearing, alone, on the same mailbox.
+        Assert.False(writes[1].ContainsKey("CustomAttribute9"), "the clearing carried the tag");
+        Assert.True(writes[1].ContainsKey("MailTip"), "the mail tip was not sent");
+        Assert.Null(ExchangeWriteHarness.Bound(writes[1], "MailTip"));
+        Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Bound(writes[1], "Identity"));
+        Assert.Null(RoomMailbox["MailTip"]);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Success);
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnARoomThatHoldsNone_SendsTheTagAlone_AndNoClearing()
+    {
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
         Assert.Equal("Configured as Standard.", result.Message);
         var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
         Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(write, "CustomAttribute9"));
-        Assert.True(write.ContainsKey("MailTip"), "the mail tip was not sent");
-        Assert.Null(ExchangeWriteHarness.Bound(write, "MailTip"));
+        Assert.False(write.ContainsKey("MailTip"), "a mail tip was sent for a room that holds none");
+        Assert.DoesNotContain(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+    }
+
+    [Fact]
+    public async Task AClearingExchangeOnlineRefuses_FailsTheClearingAlone_AndTheTagStaysWritten()
+    {
+        RoomMailbox["MailTip"] = "This is a video conference room.";
+        // Exchange Online takes the tag's write and refuses the clearing that follows it.
+        _h.AtCall = command =>
+        {
+            if (command == "Set-Mailbox" && _h.CallsTo("Set-Mailbox").Count == 2)
+                throw new InvalidOperationException("The mail tip could not be cleared.");
+        };
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            $"Partially configured as Standard. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours.",
+            result.Message);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+        var clearing = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(clearing.Success);
+        Assert.StartsWith("The room's mail tip was not cleared: ", clearing.Error, StringComparison.Ordinal);
+        Assert.Contains("The mail tip could not be cleared.", clearing.Error, StringComparison.Ordinal);
+        Assert.Equal("This is a video conference room.", RoomMailbox["MailTip"]);
     }
 
     [Fact]
