@@ -467,11 +467,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Dev checks to add to section 2: the Migration on-premises account may run `Get-Mailbox | Get-ADPermission`;
   the rows carry `User`, `ExtendedRights`, `Deny`, `IsInherited`, `InheritanceType`; Exchange Online
   `Get-RecipientPermission -AccessRights SendAs` works for the app; Resume starts a batch sitting at Created.
+- Hybrid slice 5 (Out of Office) merged e23c9d06, app 2.37.12 at 97a7821b by the supervisor (2026-11-16; Out of
+  Office 1.2.0; 10013 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor).
+  Range a785b652..e35a0ec8; worktree `h5` kept for review repairs. The module reads where the mailbox lives
+  first; an on-premises mailbox's auto-reply is read and written on-premises with the module's OWN credential
+  (new config field `DelineaSecretId` on Out of Office), bound to the validated GUID and read back; an unknown
+  outcome is Undetermined; missing setup refuses in four distinct sentences; a write that throws now records
+  its row and mails the administrators (the Constitution mismatch called D6 - closed by this slice, pending
+  review). `AddOnPremWrite` moved to the Exchange base. Blind review plus narrow pass: dispatched, NOT YET BACK
+  - unreviewed until recorded. OWNER DECISION ASKED 2026-11-16, not answered: no separate on-premises
+  permission was added (the one Out of Office permission covers both sides, per ruling 2026-11-12 (1) and as
+  Migration and Message Trace do); Mailbox and Calendar Permissions have a power-user gate. Owner setup for
+  dev: an on-premises Exchange secret ID in Out of Office Module Config. Dev checks to add to section 2:
+  on-premises Exchange accepts the mailbox GUID for both auto-reply cmdlets; the no-language endpoint accepts
+  the one-pipeline Set with a DateTime; how on-premises Exchange reports schedule times back (no zone would
+  make every scheduled change "could not be confirmed"); `AutoReplyState` arrives as text; Exchange does not
+  rewrite the message beyond wrapping it in HTML.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
-  `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
+  `h6` `fix/hybrid-6-migration` - slice 6's review repairs F1-F14 (the agent resumed on its branch, fast-forwarded to db91238f);
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
   `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
@@ -488,7 +504,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.11). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.12). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
