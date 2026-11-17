@@ -750,10 +750,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   for it; wrong, the copy can be behind), and the test stand-in cannot produce a first grant; LOW items -
   `.agents/review/reviewer-comparison.md`. FOURTH ROUND SENT 2026-11-17 (the agent resumed in worktree `cr4`,
   branch `fix/conference-rooms-repairs-4`, from master a747f144; scratchpad `brief-cr4.md`; it closes on guard
-  proofs). HANDED BACK 2026-11-17 at 5b050219 (Conference Rooms 2.22.2; 10902 xUnit on a tree merged with master
-  85343efb, gates clean, agent-reported), NOT yet merged: master gained the lost-answer second round after its
-  merge, in the same test harness and calendar code, so the supervisor's trial merge (no conflicts) is being
-  gated first. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
+  proofs). HANDED BACK 2026-11-17 at 5b050219 (10902 xUnit on a tree merged with master 85343efb, agent-reported) and
+  MERGED 8d0d20c7 by the supervisor (2026-11-17; Conference Rooms 2.22.2; no shared production code, so no base
+  bump - master stays 2.37.26). Master had gained the lost-answer second round in the same test harness and
+  calendar code, so the merge was first made and gated in the `trial` worktree, SUPERVISOR-RUN: 19 warnings,
+  10925 xUnit (10862 + 63), format, diff-check, ASCII clean; master's code after the merge is identical to that
+  tree (verified by diff); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges a747f144..5b050219` (7). A FIFTH, small round sent (worktree `cr5`,
+  branch `fix/conference-rooms-repairs-5`; scratchpad `brief-cr5.md`): the not-configured refinement below, the
+  "Not written" wording for a step refused because the state already holds, the stop summary's cause, a
+  grantee whose display name holds a full stop. The fourth and fifth rounds are reviewed blind together after
+  the fifth merges; until then 4bf069c0..8d0d20c7's fourth-round commits are recorded as unreviewed. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
   (55 cases in seven other modules' test files had their ARRANGE changed, no assertion); a first grant is
   proven under the recorded shape for names and addresses holding the three words and for the CEO apply; a
   mail tip that could not be read on-premises is "not checked" and the apply Partial. SUPERVISOR'S REFINEMENT
