@@ -197,6 +197,15 @@ public static class SecondSignOutText
         _ => "",
     };
 
+    /// <summary>
+    /// What is said of a synced cloud account that was matched by its name only, wherever a run would otherwise
+    /// say to wait for the sync: nothing shows that THIS on-premises account is what it is synced from, so the
+    /// sync may never disable it - and what to do if it does not.
+    /// </summary>
+    public const string SyncNotKnownForNameOnly =
+        "The cloud account was matched by name only, so whether the next directory sync disables it is NOT known: if it is still enabled "
+        + "after the next sync, it is not synced from this account - disable it in Entra ID and sign it out there.";
+
     /// <summary>What is owed when several cloud accounts carry this account's SID and none was touched.</summary>
     public const string OwedByHand =
         "Several cloud accounts carry this account's on-premises SID and none was touched, so their sign-in sessions were NOT revoked. "
@@ -1203,7 +1212,7 @@ public class EmergencyDisableService
             // next sync, so skip the doomed write and record it as not-applicable rather than failed.
             if (ShouldSkipEntraDisable(isSynced))
             {
-                var skipReason = SyncedCloudDisableSkipped(disabledOnPremises);
+                var skipReason = SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName);
                 _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
                 disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
             }
@@ -1229,7 +1238,10 @@ public class EmergencyDisableService
             {
                 _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName,
                     details: new Dictionary<string, object?> { ["owed"] = secondSignOut.ToString(), ["revoke"] = revokeOutcome.ToString() });
-                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)));
+                // For a synced account matched by name only, "after the sync" is said with what is not known of it.
+                steps.Add(new DisableStepResult("SecondSignOut", "OWED",
+                    SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)
+                    + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")));
             }
         }
 
@@ -1281,7 +1293,9 @@ public class EmergencyDisableService
         // owed too; the disable's own row already says it in its extra.
         if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
             TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
-                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced));
+                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced)
+                + (lookup.Kind == CloudLookupKind.MatchedByName ? $" {lookup.Detail}" : "")
+                + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : ""));
 
         // 9. Send security team notification. One notice: for a run that leaves a sign-out owed, or whose
         // own sign-out is unconfirmed, it is not sent as a plain SUCCESS or FAILED - its subject, header and
@@ -2604,7 +2618,9 @@ public class EmergencyDisableService
 
         // A cloud account matched by its name is signed out as the disable signs it out, and every sentence
         // about it says how it was matched.
-        var matchedByName = lookup.Kind == CloudLookupKind.MatchedByName ? lookup.Detail : null;
+        var matchedByName = lookup.Kind != CloudLookupKind.MatchedByName ? null
+            : cloud.IsSynced ? $"{lookup.Detail} {SecondSignOutText.SyncNotKnownForNameOnly}"
+            : lookup.Detail;
         SignOutPlan Send(SignOutPlanKind kind, SecondSignOutOutcome outcome, string willDo, string revoked) =>
             SignOutPlan.Send(kind, cloud, outcome, willDo, SecondSignOutText.StateFor(kind, upn), revoked, matchedByName);
 
@@ -3012,7 +3028,8 @@ public class EmergencyDisableService
             if (steps.Any(step => step is { Step: "CloudAccount", Status: "NOT TOUCHED" }))
                 stepDetails["What to do"] = CloudLookupText.WhatToDo(cloud);
             else if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
-                stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
+                stepDetails["What to do"] = steps.LastOrDefault(step => step.Step == "SecondSignOut")?.Detail
+                    ?? SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
 
             var errorDetail = success ? null
                 : incompleteInTheCloud ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
@@ -3260,9 +3277,16 @@ public class EmergencyDisableService
     /// so the row says what the directory was left in - disabled, and the sync will carry it, or NOT disabled,
     /// and no sync will. Pure.
     /// </summary>
-    internal static string SyncedCloudDisableSkipped(bool disabledOnPremises) => disabledOnPremises
-        ? "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. Disabled via AD, propagates to Entra on next directory sync."
-        : "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. The on-premises disable was NOT made, so the account is NOT disabled and no directory sync will disable it in Entra.";
+    /// <param name="matchedByNameOnly">
+    /// Whether the synced cloud account is tied to this account by its name only: then nothing shows that this
+    /// account is what it is synced from, and the row does not promise that the sync will carry the disable.
+    /// </param>
+    internal static string SyncedCloudDisableSkipped(bool disabledOnPremises, bool matchedByNameOnly = false) =>
+        !disabledOnPremises
+            ? "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. The on-premises disable was NOT made, so the account is NOT disabled and no directory sync will disable it in Entra."
+            : matchedByNameOnly
+                ? $"Skipped: the cloud account is synced, and Entra ID refuses a direct disable of a synced account. {SecondSignOutText.SyncNotKnownForNameOnly}"
+                : "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. Disabled via AD, propagates to Entra on next directory sync.";
 
     /// <summary>
     /// One unambiguous line for the security team: was the account disabled, and was it locked down. Pure.

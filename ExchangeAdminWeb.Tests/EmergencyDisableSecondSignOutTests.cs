@@ -327,6 +327,49 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("MATCHED BY NAME", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
         Assert.Equal("MatchedByName", Text(Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable"), "cloudAccount"));
         Assert.All(Mails(), mail => Assert.StartsWith("MATCHED BY NAME - ", mail.Details["CloudAccount"], StringComparison.Ordinal));
+
+        // Nothing shows that THIS account is what the cloud object is synced from, so no surface promises that the
+        // sync will disable it: each says it is not known, and what to do if the sync does not.
+        const string notKnown =
+            "The cloud account was matched by name only, so whether the next directory sync disables it is NOT known: if it is still "
+            + "enabled after the next sync, it is not synced from this account - disable it in Entra ID and sign it out there.";
+        Assert.Equal(
+            $"Skipped: the cloud account is synced, and Entra ID refuses a direct disable of a synced account. {notKnown}",
+            Assert.Single(result.Steps, step => step.Step == "DisableEntra").Detail);
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("propagates to Entra on next directory sync", StringComparison.Ordinal));
+        Assert.Equal($"{SecondSignOutText.Owed} {notKnown}", Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Detail);
+        Assert.All(Mails(), mail => Assert.Equal($"{SecondSignOutText.Owed} {notKnown}", mail.Details["What to do"]));
+
+        // The owed row says how the cloud account was matched, which it did not.
+        var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal(
+            $"Second sign-out owed for {Account.UserPrincipalName}. {SecondSignOutText.Owed} {MatchedAndIncluded} {notKnown}",
+            Text(owedRow, "error"));
+
+        // And Sign out again, in the window, says it too.
+        var signOut = await SignOutAsShown(Account);
+
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
+        Assert.EndsWith($"{MatchedAndIncluded} {notKnown}", signOut.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThePage_SaysHowTheCloudAccountWasMatched_OnAFailedRunToo_AndWhatIsNotKnownOfASyncedOne(bool synced)
+    {
+        // Matched by name, and the password reset is refused: the run failed, and its red banner still says the match.
+        _synced = synced;
+        _cloudSid = null;
+        _directoryRefusesThePasswordReset = true;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var banner = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.False(banner.success);
+        Assert.Contains(MatchedAndIncluded, banner.message, StringComparison.Ordinal);
+        Assert.Equal(synced, banner.message.EndsWith(SecondSignOutText.SyncNotKnownForNameOnly, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1515,7 +1558,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // The owed row, the mail and the page's headline agree, and none of them speaks of a sync that will not come.
         var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
-        Assert.Equal($"Second sign-out owed for {Account.UserPrincipalName}. {owed}", Text(owedRow, "error"));
+        Assert.Equal($"Second sign-out owed for {Account.UserPrincipalName}. {owed} {MatchedAndIncluded}", Text(owedRow, "error"));
         Assert.Equal("Owed", Text(Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable"), "secondSignOut"));
         Assert.All(Mails(), mail =>
         {
