@@ -394,7 +394,8 @@
             {
                 result = new MfaResetResult { Success = false, Message = refusal };
                 Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
-                    errorDetail: refusal == permissionRefused ? "Authorization denied" : refusal);
+                    errorDetail: refusal == permissionRefused ? "Authorization denied" : refusal,
+                    extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
                 notifyAdmins = false;
             }
 

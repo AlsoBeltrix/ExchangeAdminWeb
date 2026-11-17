@@ -34,11 +34,15 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
     // ---- the page's own second ask, before the reset is called -------------------------------------
 
-    [Fact]
-    public async Task PermissionWithdrawnWhileTheProtectionCheckRan_RemovesNothing_AndRecordsTheRefusal()
+    // Withdrawn either way: the permission taken away, or the circuit revoked - which only an ask that reads the
+    // operator afresh can see.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheProtectionCheckRan_RemovesNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
     {
         var page = PageWithMethodsListed();
-        _h.DuringTheProtectionCheck = () => _h.Permitted = false;
+        _h.DuringTheProtectionCheck = () => _h.Withdraw(byRevokingTheCircuit);
 
         await Call(page, "ExecuteReset");
 
@@ -163,6 +167,9 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal(recorded, Text(row, "error"));
         Assert.False(row.TryGetProperty("removedCount", out _));
+        // The refusal's own fields, as the ticket refusal on this page carries them: where, and that nothing was tried.
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
 
         var shown = Shown(page);
         Assert.False(shown.Success);

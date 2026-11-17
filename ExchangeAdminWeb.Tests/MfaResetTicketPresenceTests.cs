@@ -110,7 +110,8 @@ public sealed class MfaResetTicketPresenceTests : IDisposable
         await Reset(page);
 
         Assert.Single(_authorization.ReceivedCalls());
-        Assert.DoesNotContain(AuditRows(), row => row.TryGetProperty("refusedAt", out _));
+        // Refused at the authorization check, not at the ticket.
+        Assert.Equal("Authorization", Assert.Single(AuditRows()).GetProperty("refusedAt").GetString());
         var shown = Shown(page);
         Assert.False(shown.Success);
         Assert.Equal("Authorization denied.", shown.Message);
