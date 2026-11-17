@@ -499,7 +499,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Blind review: narrow pass back - no CRITICAL or HIGH; MEDIUM (older): an MFA reset that THROWS after some
   deletes loses the removed count; LOW: a sent-and-failed delete listed "Not removed"; same-type methods
   indistinguishable; a second ask that throws on three pages is filed and mailed as a failed action. General
-  pass NOT YET BACK - unreviewed until recorded. STILL OPEN for this rule (the mismatch called D1): Mailbox
+  pass back: five MEDIUM - the undo's and the forward save's re-check do not re-ask the editor's own grant,
+  enablement, level or servicer grant; Intune's Entra removal uses a stale principal; awaited work still sits
+  inside four services after the last ask; the spec and guide wrongly claim only three modules differ (Cloud
+  Password Reset and Group Management also do) - `.agents/review/reviewer-comparison.md`. Repairs K1-K15 sent to
+  the agent, resumed (`d1a`), with a survey of every mutating module as the second batch's work list. STILL OPEN for this rule (the mismatch called D1): Mailbox
   Permissions and Calendar Permissions (after `r3`), Emergency Disable (after `h7`), Out of Office (its review
   repair O7 adds the ask before the write); and a connection, credential or token fetch still sits after the
   last ask in Blocked Senders, Risky Users, Intune Devices and each MFA delete. Dev check to add to section 2:

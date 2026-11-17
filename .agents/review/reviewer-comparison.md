@@ -404,3 +404,31 @@ triaged by the supervisor from the reviewers' quoted code:
 
 Sent back to the slice's agent (O1-O11), resumed on the same branch. Overlap: the lone "<", the Failed filing
 of a differing read-back and the write-that-throws row by both. Not part of the like-for-like tally.
+
+## Re-check-before-the-write merge 6862b375 (first batch) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..5e42be17, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both found no production path in
+the six places that writes without the new check, no always-allow delegate outside tests, no answer inverted,
+ignored or cached; a null, throwing or cancelled delegate refuses; the AD save's halves close the session and
+release the throttle on every exit; refusals recorded and shown as refusals with nothing sent. Findings,
+triaged by the supervisor from the reviewers' quoted code:
+
+- MEDIUM (general): the Event Log undo's re-check asks only the Event Log's own permissions - the AD Attribute
+  Editor's permission, enablement and the attribute's level are decided once before minutes of waits; the
+  forward save's level and servicer grants likewise; Intune's Entra removal checks a principal captured before
+  the Intune write's awaits; "immediately before" is not met inside the services of Blocked Senders (a pool
+  borrow of up to two minutes and a connect after the last ask), Risky Users, Intune and each MFA delete (vault
+  and token fetches after the ask); the spec and guide now claim only three modules differ, which is false
+  (Cloud Password Reset and Group Management also do; more unverified).
+- MEDIUM (narrow) / LOW (general), older: an MFA reset that throws after some deletes loses the removed count.
+- LOW: "Not removed" mixes never-attempted, refused, already-gone and unknown; same-type methods
+  indistinguishable; a second ask that throws on three pages is filed and mailed as a failed action; the undo
+  refusal writes a row under the editor's category; MFA authorization refusal rows lack `refusedAt` /
+  `mutationAttempted`; the delegate has no time bound while a throttle slot is held; a transient store read
+  denies mid-reset indistinguishably; README's "in one operation"; no test proves the operator is read afresh,
+  and the tripwire reads page text only.
+
+Sent back to the batch's agent (K1-K15), resumed on the same branch, with a read-only survey of every mutating
+module's last ask as the second batch's work list. Overlap: the MFA throw mid-loop, the "Not removed" grouping
+and the throwing second ask by both. Not part of the like-for-like tally.
