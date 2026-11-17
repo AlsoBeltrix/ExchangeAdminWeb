@@ -857,6 +857,24 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     }
 
     [Fact]
+    public async Task ADefaultDomainReadThatFailsForAnotherReasonThanNotFound_RefusesTheRow_AndTheForestsCatalogIsNotAsked()
+    {
+        // The default domain's controller does not answer: that says nothing about where the object lives, so the row is
+        // refused there, with nothing written, and the read is not carried on through the forest's catalog.
+        _h.Failures["Get-ADUser"] = "The server is not operational.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Nothing was written.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("global catalog", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_h.CallsTo("Get-ADForest"));
+        Assert.Empty(_h.Writes);
+    }
+
+    [Fact]
     public async Task CityStateAndCountry_OfARoomAccountInAnotherDomainOfTheForest_AreWrittenThroughAControllerOfThatDomain()
     {
         // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's

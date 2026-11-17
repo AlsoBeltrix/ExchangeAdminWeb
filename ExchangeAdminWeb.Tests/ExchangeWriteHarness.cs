@@ -1957,6 +1957,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # object read (-Identity without -Properties). aud-a2q, after a Set-Place: ObjectReadFailureAfterSetPlace fails
         # the object read and ObjectDnAfterSetPlace changes the DN a read answers; SetAdUserFailsAfterApplying throws once
         # the -Replace is applied.
+        # The AD module's own answer that a domain holds no such object, as Get-ADUser -Identity throws it: its
+        # ADIdentityNotFoundException under the ObjectNotFound category - what tells a confirmed absence from a read that
+        # failed.
+        function global:New-StandInAdNotFound([string] $Identity) {
+            [System.Management.Automation.ErrorRecord]::new(
+                [System.Management.Automation.ItemNotFoundException]::new("Cannot find an object with identity: '$Identity'"),
+                'ActiveDirectoryCmdlet:Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException,Microsoft.ActiveDirectory.Management.Commands.GetADUser',
+                [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Identity)
+        }
         function global:Get-ADUser {
             [CmdletBinding()] param($Identity, $Filter, $Credential, $Properties, $Server)
             Write-StandInCall 'Get-ADUser' $PSBoundParameters
@@ -1964,7 +1973,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($unusable) { Write-Error $unusable; return }
             if ($PSBoundParameters.ContainsKey('Identity')) {
                 $entry = $global:DirectoryObjects["$Identity"]
-                if ($null -eq $entry -or -not (Test-StandInObjectReached $PSBoundParameters $entry)) { throw "Cannot find an object with identity: '$Identity'" }
+                if ($null -eq $entry -or -not (Test-StandInObjectReached $PSBoundParameters $entry)) { $PSCmdlet.ThrowTerminatingError((New-StandInAdNotFound "$Identity")) }
                 $afterSetPlace = Test-StandInAfterSetPlace
                 if (-not $PSBoundParameters.ContainsKey('Properties') -and $global:ObjectReadFailureAfterSetPlace -and $afterSetPlace) { throw "$($global:ObjectReadFailureAfterSetPlace)" }
                 $readBack = $PSBoundParameters.ContainsKey('Properties') -and @($global:Calls | Where-Object { $_['__Command'] -eq 'Set-ADUser' }).Count -gt 0

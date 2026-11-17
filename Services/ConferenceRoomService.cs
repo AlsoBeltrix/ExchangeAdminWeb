@@ -3728,7 +3728,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // The validated room's AD object, found in whichever domain of the forest it lives in: no domain is the room's by
     // assumption (Architectural Invariant 7). It is read by its objectGUID with no server first - the module's default
     // domain, which answers for an object of its own, and for no other: a read with no server never leaves that domain,
-    // and by itself would refuse a room account in another domain as not found. When that read fails, the object is
+    // and by itself would refuse a room account in another domain as not found. When that read answers that there is no
+    // such object - and only then - the object is
     // read by the same objectGUID through the forest's global catalog, which holds every domain's objects and is
     // discovered from the forest itself, never named or configured; an objectGUID names one object forest-wide, so the
     // catalog can answer with that object or with none. Its distinguished name there names the domain it lives in,
@@ -3744,8 +3745,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             return ConfirmDirectoryObject(ps, objectGuid, roomEmail, credential, out distinguishedName);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsNotFound(ex, objectGuid))
         {
+            // Only the directory's own answer that the default domain holds no such object sends the read on to the
+            // forest's catalog (IsNotFound, the piece the app's other directory reads tell a confirmed absence by). Any
+            // other failure of this read - a controller that did not answer, a credential it refused - is the read's
+            // failure and is thrown to the caller as it is: it says nothing about where the object lives.
             // The read's command stays queued when it throws, and its record in the stream: neither is the next read's.
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
