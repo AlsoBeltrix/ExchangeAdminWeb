@@ -382,6 +382,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
         set => OnPremMailTipKnobs["NeedsDomainController"] = value;
     }
 
+    /// <summary>An on-premises read made after a recipient's mail tip was written answers it without its mail tip property.</summary>
+    public bool OnPremReadBackOmitsMailTip
+    {
+        get => OnPremMailTipKnobs["ReadBackOmitsMailTip"] is true;
+        set => OnPremMailTipKnobs["ReadBackOmitsMailTip"] = value;
+    }
+
     /// <summary>
     /// An on-premises read that names no domain controller answers a recipient's mail tip as it was before the write:
     /// it is answered by a controller the write has not reached. A read that names one is answered by that one.
@@ -1425,6 +1432,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 $global:OnPremMailTipKnobs['ReadBacksBehind'] = $behind - 1
                 $answer['MailTip'] = $global:OnPremMailTipKnobs["Before|$Identity"]
             }
+            # ReadBackOmitsMailTip: a read after the write answers the recipient without its mail tip property.
+            if ($written -and $global:OnPremMailTipKnobs['ReadBackOmitsMailTip']) { $answer.Remove('MailTip') }
             # UnpinnedReadsLag: a read that names no domain controller is answered by one the write has not reached.
             if ($written -and $global:OnPremMailTipKnobs['UnpinnedReadsLag'] -and -not $Pinned) { $answer['MailTip'] = $global:OnPremMailTipKnobs["Before|$Identity"] }
             if ($onPrem -and $global:OnPremMailTipKnobs['AnswersAs']) { $answer['Guid'] = [guid]"$($global:OnPremMailTipKnobs['AnswersAs'])" }

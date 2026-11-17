@@ -2188,7 +2188,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     }
 
     // The recipient's mail tip on-premises, read by the cmdlet that fits what the recipient is, by the objectGUID it was
-    // bound by: exactly that recipient must answer. A throw is the caller's to settle.
+    // bound by: exactly that recipient must answer, and its answer must carry the mail tip. An answer with no mail tip
+    // property is not "no mail tip": what the room holds was not reported, so it cannot confirm a clear - or anything.
+    // A throw is the caller's to settle.
     private static string? ReadOnPremMailTip(PowerShell ps, object? session, OnPremRecipient recipient)
     {
         AddOnPremRecipientRead(ps, session, recipient.ReadCmdlet, recipient.ObjectGuid, recipient.DomainController);
@@ -2207,7 +2209,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var answered = rows.Count == 1 ? ReadListGuid(rows[0]) : null;
         if (!string.Equals(answered, recipient.ObjectGuid, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"{rows.Count} recipient(s) answered {recipient.ReadCmdlet} for {recipient.ObjectGuid}, GUID {answered ?? "none"}");
-        return MailTipText(rows[0].Properties["MailTip"]?.Value?.ToString());
+        if (rows[0].Properties["MailTip"] is not { } mailTip)
+            throw new InvalidOperationException($"{recipient.ReadCmdlet} answered without the recipient's mail tip, so what the room holds was not read");
+        return MailTipText(mailTip.Value?.ToString());
     }
 
     /// <summary>

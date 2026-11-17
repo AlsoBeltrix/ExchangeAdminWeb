@@ -459,6 +459,26 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Equal(MailboxPermissionService.ReadBackAttempts - 1, service.Pauses.Count);
     }
 
+    [Theory]
+    [InlineData(RoomType.Standard, VideoTip, "cleared")]
+    [InlineData(RoomType.Video, null, "written")]
+    public async Task AReadBackThatDoesNotReportTheMailTip_ConfirmsNothing_NotEvenAClear(RoomType type, string? held, string asked)
+    {
+        _onPremRoom["MailTip"] = held;
+        _h.OnPremReadBackOmitsMailTip = true;
+
+        var result = await Apply(new Service(_h), Synced(), type);
+
+        // No mail tip property is not "no mail tip": what the room holds was not read.
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        Assert.Equal(RoomTypeOnPremState.Unknown, result.OnPremMailTip!.State);
+        Assert.Contains(
+            $"Whether the mail tip was {asked} on-premises is not known: Set-RemoteMailbox was accepted, but the mail tip could not be read back from on-premises Exchange: "
+            + "Get-RemoteMailbox answered without the recipient's mail tip, so what the room holds was not read. Check the room's mail tip on-premises before re-running.",
+            result.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TheReadBack_IsAnsweredByTheControllerTheWriteWentThrough_NotByOneTheWriteHasNotReached()
     {
