@@ -199,31 +199,54 @@ lives first, and reads or writes on that side.
   Online does not hold. On Set / Clear it is asked by the GUID of the mailbox the protection check validated, never by
   the address typed. A location that cannot be read - either side failing to answer - refuses, with nothing read or
   written; it is never taken for a cloud mailbox. A mailbox neither side holds is refused the same way.
-- **A cloud mailbox** is read and written in Exchange Online, and opens no on-premises session.
+- **A cloud mailbox** is read and written in Exchange Online, and opens no on-premises session. Its write is not read
+  back.
 - **A mailbox that lives on-premises** is read with `Get-MailboxAutoReplyConfiguration` and written with
   `Set-MailboxAutoReplyConfiguration` on on-premises Exchange, bound to that same GUID, in a session of the module's
-  own credential. The write is read back in the same session and is a success only when the read-back shows what was
-  sent: the state, each message sent (compared as text, without the HTML Exchange wraps it in) and, for a schedule,
-  both times to the minute. A read-back that shows something else is a failed change ("... is not confirmed ...").
-  A session that breaks once the write was sent, a read-back that cannot be made, and a schedule read back with no
-  time zone leave the outcome unknown: the page says so and tells the operator to check the mailbox before trying
-  again.
+  own credential. The write is read back in the same session and is a success only when the read-back shows
+  everything that was sent: the state, each message sent and, for a schedule, both times to the minute.
+- **In place with a difference.** A write Exchange accepted whose read-back shows something else is neither a success
+  nor a change that was not made. The result begins "Partial:" and says what is in place: the state, each setting
+  that is not as asked (both values for a time) and each that is. A time read back with no time zone, with nothing
+  else differing, leaves the outcome unknown instead.
+- **A write that did not succeed says what is known of it,** on either side: refused before the command was sent
+  (no connection, no session, no credential) - "... was not changed: ... Nothing was written."; refused by Exchange -
+  a failed change; or sent with its answer lost, or accepted and not readable back - "Whether the auto-reply ... was
+  changed could not be confirmed", and the operator is told to check the mailbox before trying again.
+- **Messages are HTML,** as Exchange takes them: plain text is fine and tags format it. What is required, compared
+  and shown on Check Status is the text a recipient reads - the stored document's body with its markup out and its
+  entities then decoded. A `<` that opens no tag ("Back <3pm") is text; anything in `<...>` that starts with a letter
+  is markup and is not seen by a recipient, an address in angle brackets included. A message with no visible text
+  (only markup, entities or white space) is refused before anything is read or written. Formatting is not compared.
+- **The external reply.** The External box is optional: left blank, no external message is sent and the one the
+  mailbox holds stays as it is. Who gets an external message is the mailbox's external audience (None, Known, All),
+  which the page reads and never changes. The result of a change that turns the auto-reply on says which of these
+  applies - plainly when the audience is None and the external message will reach nobody - and Check Status shows
+  the audience.
 - **Until the module is set up for on-premises**, a mailbox Exchange Online does not hold is refused in words that say
   what is missing: `OnPremExchange:ServerUri` not set, no `DelineaSecretId` in the Out of Office Module Config, the
   module's configuration unreadable, or the vault returning no credential for the ID - each in its own words. Nothing
   is written, and no other module's credential is used.
 - **Permission:** the one `OutOfOffice` permission covers both sides; there is no separate on-premises permission.
   The ticket check, the protected-principal check and the authorization re-check run where they did, before the
-  location is read.
+  location is read; and authorization is checked a second time immediately before the write, after the location and
+  the state before have been read. A denial there, or a check that could not be made, refuses with nothing written.
 - **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
   `OnPrem_OutOfOffice_Disable` (a cloud one as `OutOfOffice_Set` or `OutOfOffice_Disable`), with `previousState`,
   `newState` and `writtenIdentity`, the GUID written. An unknown outcome is filed `Undetermined`. A change that was
-  never sent carries `mutationAttempted` `false` and no `writtenIdentity`. A refusal at the location read is an
-  `OutOfOffice_Denied` row with `refusedAt` `MailboxLocation` and `mutationAttempted` `false`.
-- **Mail:** the administrators are mailed for every change that reaches the write, a failed one and one whose write
-  throws included; the action starts `OnPrem_` for an on-premises mailbox and ends `_UNCONFIRMED` for an unknown
-  outcome. The mailbox owner is mailed only for a change that succeeded.
-- **Check Status** reads the same way, by the address typed, and marks a mailbox read on-premises "On-premises".
+  never sent carries `mutationAttempted` `false` and no `writtenIdentity`. A change in place with a difference is
+  filed `Failed` with `outcome` `Partial`, an error beginning `Partial:`, `stateInPlace`, `stepsDone` (the settings in
+  place as asked) and `stepsDiffering`. Refusals are `OutOfOffice_Denied` rows with `mutationAttempted` `false` and
+  `refusedAt`: `MailboxLocation` for a location that could not be read, `MailboxIdentity` when the check validated no
+  mailbox to write to (no mail is sent for it), `Authorization` for the check before the write.
+- **Mail:** the administrators are mailed for every change that reaches the write; the action starts `OnPrem_` for an
+  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome or `_PARTIAL` for a change in place with a
+  difference. The mailbox owner is mailed for a change that succeeded and, for a change in place with a difference,
+  when the auto-reply is in the state asked for - then with what is in place, a schedule with the window in place.
+  The owner's notice goes to the primary address of the mailbox that was checked and written, never to the address
+  typed; with no address for it, no notice is sent.
+- **Check Status** reads the same way, by the address typed, and marks a mailbox read on-premises "On-premises". A
+  state Exchange did not report is shown as not known, never as Disabled.
 - **Requires:** the Exchange Online connection; for on-premises mailboxes, `OnPremExchange:ServerUri` and the module's
   own on-premises Exchange credential (`DelineaSecretId`: an account that may read and set auto-replies there).
 - Section access key: `OutOfOffice`

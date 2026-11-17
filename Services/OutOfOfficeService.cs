@@ -42,7 +42,43 @@ public sealed record OutOfOfficeLocation
 /// What became of one auto-reply write: its result, and whether the change was sent to Exchange - false when it was
 /// refused before anything was sent, true once the command went out, null when the path cannot say.
 /// </summary>
-public sealed record OutOfOfficeWrite(PermissionResult Result, bool? Sent);
+public sealed record OutOfOfficeWrite(PermissionResult Result, bool? Sent)
+{
+    /// <summary>
+    /// What is in place, when Exchange accepted the write and a read-back shows it is not what was asked; null for every
+    /// other outcome. Such a write is not a success and not a change that was not made.
+    /// </summary>
+    internal AutoReplyInPlace? InPlace { get; init; }
+
+    /// <summary>
+    /// The change the mailbox owner's notice describes when the result is not a success and the owner is affected all
+    /// the same: the auto-reply is in the state asked for, with something else of it differing. Null otherwise - a
+    /// result that is not a success then tells the owner nothing.
+    /// </summary>
+    public OutOfOfficeRequest? OwnerNotice { get; init; }
+}
+
+/// <summary>
+/// What a read-back found in place after a write Exchange accepted: the state in place, and the settings the write sent
+/// that are in place as asked and the ones that are not, each by its parameter name.
+/// </summary>
+internal sealed record AutoReplyInPlace(string State, IReadOnlyList<string> AsAsked, IReadOnlyList<string> NotAsAsked);
+
+/// <summary>What a read-back says of one setting a write sent.</summary>
+internal enum ReadBackVerdict
+{
+    /// <summary>In place as asked.</summary>
+    AsAsked,
+
+    /// <summary>In place, and not what was asked.</summary>
+    Differs,
+
+    /// <summary>What is in place cannot be compared with what was asked: a time with no zone, or one this app cannot read.</summary>
+    NotComparable,
+}
+
+/// <summary>One setting a write sent, as the read-back shows it: its parameter name, the words for it, and the verdict.</summary>
+internal sealed record ReadBackFinding(string Setting, string Words, ReadBackVerdict Verdict);
 
 /// <summary>
 /// What one auto-reply write sends beside the mailbox: the state, each message that has text and, for a schedule, its
@@ -272,12 +308,21 @@ public class OutOfOfficeService : ExchangeServiceBase
         }, allowRetry: true);
     }
 
-    // What Exchange reported, read the same way from either side.
+    /// <summary>What a read is refused with when Exchange's answer carries no auto-reply state.</summary>
+    internal static string StateNotReported(string shown) =>
+        $"Exchange reported no auto-reply state for {shown}, so its auto-reply is not known.";
+
+    // What Exchange reported, read the same way from either side. A state Exchange did not report is not a state:
+    // the read throws, so a status check says it could not tell and a read-back confirms nothing by it.
     private static void ReadConfiguration(PSObject config, OutOfOfficeResult result)
     {
-        result.State = config.Properties["AutoReplyState"]?.Value?.ToString() ?? "Disabled";
+        var state = config.Properties["AutoReplyState"]?.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(state))
+            throw new InvalidOperationException(StateNotReported(result.EmailAddress));
+        result.State = state;
         result.InternalMessage = config.Properties["InternalMessage"]?.Value?.ToString();
         result.ExternalMessage = config.Properties["ExternalMessage"]?.Value?.ToString();
+        result.ExternalAudience = config.Properties["ExternalAudience"]?.Value?.ToString();
         // Through the one reader, not `as DateTime?`: any other type would come back as null and the tab
         // would show a Scheduled auto-reply with no window. One it cannot read is named.
         result.StartTime = ReportedTime.Read(config.Properties["StartTime"]?.Value);
@@ -373,6 +418,9 @@ public class OutOfOfficeService : ExchangeServiceBase
         if (location?.Side is not { } side)
             return NotSent(location?.Refusal ?? LocationNotRead(emailAddress, NothingWritten));
 
+        if (MessageRefusal(request) is { } messageRefusal)
+            return NotSent(messageRefusal);
+
         // aud-a7e. The schedule is wall-clock time in the zone it was entered in, and Exchange is handed
         // the instant that names, as a DateTime of Kind Utc. It used to be handed the unzoned value,
         // which left the moment to however the Exchange session reads one (assumed, never verified
@@ -399,9 +447,17 @@ public class OutOfOfficeService : ExchangeServiceBase
 
         var change = new AutoReplyChange(state, internalMessage, externalMessage, startUtc, endUtc);
         return side == OutOfOfficeSide.OnPremises
-            ? await SetOnPremAsync(emailAddress, mailbox, change)
-            : new OutOfOfficeWrite(await SetCloudAsync(emailAddress, mailbox, change), Sent: null);
+            ? await SetOnPremAsync(request, mailbox, change)
+            : await SetCloudAsync(emailAddress, mailbox, change);
     }
+
+    /// <summary>
+    /// What the page makes of a write that threw instead of answering. Each side turns the throws it can place into a
+    /// result of its own - not sent, or outcome unknown - so one that still leaves is not known to have come before the
+    /// command was sent: its outcome is unknown, never "nothing was written" and never a plain failure.
+    /// </summary>
+    internal static OutOfOfficeWrite Threw(string shown, Exception ex) =>
+        new(NotConfirmed($"Whether the auto-reply of {shown} was changed could not be confirmed: {Cause(ex)}. {CheckBeforeRetry}"), Sent: null);
 
     private static OutOfOfficeWrite NotSent(string refusal) => new(PermissionResult.Fail(refusal), Sent: false);
 
@@ -409,18 +465,50 @@ public class OutOfOfficeService : ExchangeServiceBase
         ? $"Auto-reply disabled for {shown}{where}."
         : $"Auto-reply set to {state} for {shown}{where}.";
 
-    // Single-write (Set-MailboxAutoReplyConfiguration): safe to retry on a dead session.
-    private Task<PermissionResult> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change) =>
-        RunAsync((ps, tracker) =>
+    // The Exchange Online write. Single-write (Set-MailboxAutoReplyConfiguration): safe to retry on a dead session.
+    // What is known of a write that did not succeed is said: a throw before the command was sent - the pool refusing
+    // or failing the borrow - wrote nothing; Exchange's own refusal is a failed change; and a command whose answer was
+    // lost once it was sent, by the shared rule for a lost answer, leaves the outcome unknown.
+    private async Task<OutOfOfficeWrite> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change)
+    {
+        var submission = new PermissionWriteSubmission();
+        var answerLost = false;
+        PermissionResult result;
+        try
         {
-            ps.AddCommand("Set-MailboxAutoReplyConfiguration")
-              .AddParameter("Identity", mailbox.Identity);
-            foreach (var (name, value) in change.Parameters())
-                ps.AddParameter(name, value);
-            ps.AddParameter("ErrorAction", "Stop");
+            result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
+            {
+                answerLost = false; // each attempt reads its own failure
+                ps.AddCommand("Set-MailboxAutoReplyConfiguration")
+                  .AddParameter("Identity", mailbox.Identity);
+                foreach (var (name, value) in change.Parameters())
+                    ps.AddParameter(name, value);
+                ps.AddParameter("ErrorAction", "Stop");
 
-            Invoke(ps, tracker);
-        }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true);
+                submission.Submitting();
+                try
+                {
+                    Invoke(ps, tracker);
+                }
+                catch (Exception ex) when (OutcomeUnknown(ex, tracker))
+                {
+                    answerLost = true;
+                    throw;
+                }
+            }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true));
+        }
+        catch (PermissionWriteNotSubmittedException ex)
+        {
+            _logger.LogError(ex, "The auto-reply write for {Target} was not sent", shown);
+            return NotSent($"The auto-reply of {shown} was not changed: {Cause(ex.InnerException ?? ex)}. {NothingWritten}");
+        }
+
+        if (result.Success || !answerLost)
+            return new OutOfOfficeWrite(result, Sent: submission.Submitted);
+
+        return new OutOfOfficeWrite(NotConfirmed(
+            $"Whether the auto-reply of {shown} was changed could not be confirmed: {result.Message.Trim().TrimEnd('.')}. {CheckBeforeRetry}"), Sent: true);
+    }
 
     /// <summary>
     /// The on-premises write as one pipeline for the no-language endpoint: <c>-Identity</c> and then each parameter the
@@ -437,9 +525,10 @@ public class OutOfOfficeService : ExchangeServiceBase
     // read back in the same session. Success only when the read-back shows what was sent. Never throws: a failure
     // before the command is sent wrote nothing; from the send on, a failure that is not Exchange's own answer leaves
     // the outcome unknown.
-    private async Task<OutOfOfficeWrite> SetOnPremAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change)
+    private async Task<OutOfOfficeWrite> SetOnPremAsync(OutOfOfficeRequest request, ValidatedMailbox mailbox, AutoReplyChange change)
     {
-        var sent = false;
+        var shown = request.Mailbox;
+        var submission = new PermissionWriteSubmission();
         try
         {
             var creds = await OnPremCredentialsAsync("on-prem auto-reply change");
@@ -461,7 +550,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                         [mailbox.Identity, .. parameters.Select(parameter => parameter.Value)]);
 
                     var command = new ConnectionErrorTracker();
-                    sent = true;
+                    submission.Submitting();
                     try
                     {
                         Invoke(ps, command);
@@ -487,7 +576,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                             $"On-premises Exchange accepted the auto-reply change for {shown}, but it could not be read back to confirm it: {Cause(ex)}. {CheckBeforeRetry}"), Sent: true);
                     }
 
-                    return new OutOfOfficeWrite(ReadBackResult(shown, change, readBack), Sent: true);
+                    return ReadBackOutcome(request, change, readBack);
                 }
                 finally
                 {
@@ -495,7 +584,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                 }
             }), _onPremThrottle);
         }
-        catch (Exception ex) when (!sent)
+        catch (Exception ex) when (!submission.Submitted)
         {
             _logger.LogError(ex, "The on-premises auto-reply write for {Target} was not sent", shown);
             return NotSent($"{shown} is an on-premises mailbox, and its auto-reply was not changed: {Cause(ex)}. {NothingWritten}");
@@ -514,76 +603,249 @@ public class OutOfOfficeService : ExchangeServiceBase
     private static PermissionResult NotConfirmed(string message) =>
         new() { Success = false, Message = message, UnconfirmedRights = [AutoReplyRight] };
 
-    // What the read-back makes of an accepted write: success when it shows what was sent, a failed change when it
-    // shows something else, and an unknown outcome when what it shows cannot be compared.
-    private static PermissionResult ReadBackResult(string shown, AutoReplyChange change, OutOfOfficeResult readBack)
-    {
-        var (difference, unknown) = ReadBackDifference(change, readBack);
-        if (difference is null)
-            return new PermissionResult { Success = true, Message = Written(shown, change.State, " (on-premises)") };
+    /// <summary>What the administrator mail's action ends with for a change that is in place with a difference, as a partial change's does.</summary>
+    internal const string PartialSuffix = "_PARTIAL";
 
-        return unknown
-            ? NotConfirmed($"On-premises Exchange accepted the auto-reply change for {shown}, but it could not be confirmed: reading it back {difference}. {CheckBeforeRetry}")
-            : PermissionResult.Fail($"The auto-reply change for {shown} (on-premises) is not confirmed: on-premises Exchange accepted it, but reading it back {difference}. {CheckBeforeRetry}");
+    // What the read-back makes of a write Exchange accepted. Every setting the write sent is compared, not only the
+    // first that differs. All in place as asked: success. Something in place that is not what was asked: the change
+    // was written and is in place with a difference - never a success, and never a change that was not made; the
+    // result says what is in place. Nothing differing but a time that cannot be compared: the outcome is unknown.
+    private static OutOfOfficeWrite ReadBackOutcome(OutOfOfficeRequest request, AutoReplyChange change, OutOfOfficeResult readBack)
+    {
+        var shown = request.Mailbox;
+        var findings = CompareReadBack(change, readBack);
+        var differing = findings.Where(finding => finding.Verdict == ReadBackVerdict.Differs).ToList();
+        var notComparable = findings.Where(finding => finding.Verdict == ReadBackVerdict.NotComparable).ToList();
+        if (differing.Count == 0 && notComparable.Count == 0)
+            return new OutOfOfficeWrite(new PermissionResult { Success = true, Message = Written(shown, change.State, " (on-premises)") }, Sent: true);
+
+        var asAsked = findings.Where(finding => finding.Verdict == ReadBackVerdict.AsAsked).ToList();
+        var inPlace = $"The auto-reply in place is {readBack.State}."
+            + (differing.Count > 0 ? $" Not as asked: {Listed(differing)}." : "")
+            + (notComparable.Count > 0 ? $" Could not be compared: {Listed(notComparable)}." : "")
+            + (asAsked.Count > 0 ? $" As asked: {Listed(asAsked)}." : "");
+
+        if (differing.Count == 0)
+        {
+            return new OutOfOfficeWrite(NotConfirmed(
+                $"On-premises Exchange accepted the auto-reply change for {shown}, but it could not be confirmed. {inPlace} {CheckBeforeRetry}"), Sent: true);
+        }
+
+        // The mailbox owner is affected when the auto-reply is in the state asked for: it is replying, or has stopped,
+        // as the administrator asked. The notice then describes what is in place. With another state in place there is
+        // nothing a notice of this change could truthfully say.
+        var ownerNotice = asAsked.Any(finding => finding.Setting == "AutoReplyState") ? InPlaceNotice(request, readBack) : null;
+        var owner = ownerNotice is null
+            ? "No notice is sent to the mailbox owner: the state in place is not the one asked for."
+            : "The mailbox owner is sent the notice for what is in place.";
+
+        return new OutOfOfficeWrite(new PermissionResult
+        {
+            Success = false,
+            AppliedRights = [AutoReplyRight],
+            Message = $"Partial: on-premises Exchange accepted the auto-reply change for {shown}, but what is in place is not what was asked. {inPlace} {CheckBeforeRetry} {owner}",
+        }, Sent: true)
+        {
+            InPlace = new AutoReplyInPlace(readBack.State, asAsked.Select(finding => finding.Setting).ToList(),
+                differing.Concat(notComparable).Select(finding => finding.Setting).ToList()),
+            OwnerNotice = ownerNotice,
+        };
+    }
+
+    private static string Listed(IEnumerable<ReadBackFinding> findings) => string.Join("; ", findings.Select(finding => finding.Words));
+
+    // The owner's notice for a change in place with a difference: the state asked for, which is the state in place,
+    // and for a schedule the window read back when both of its times name an instant - never the window asked for,
+    // which is not what is in place. A window that cannot be stated is left out.
+    private static OutOfOfficeRequest InPlaceNotice(OutOfOfficeRequest request, OutOfOfficeResult readBack)
+    {
+        if (request.State != "Scheduled")
+            return request;
+
+        return Instant(readBack.StartTime) is { } start && Instant(readBack.EndTime) is { } end
+            ? request with { StartTime = start, EndTime = end, ScheduleZone = TimeZoneInfo.Utc }
+            : request with { StartTime = null, EndTime = null, ScheduleZone = null };
+    }
+
+    private static DateTime? Instant(ReportedTime? reported) =>
+        reported?.Time is { Kind: DateTimeKind.Utc } time ? DateTime.SpecifyKind(time, DateTimeKind.Unspecified) : null;
+
+    /// <summary>
+    /// The extras of a change that is in place with a difference, in the shape a partial outcome is recorded in: the
+    /// outcome, the state in place, and the settings in place as asked and the ones that are not. Nothing for any other
+    /// outcome.
+    /// </summary>
+    internal static void RecordInPlace(Dictionary<string, object?> extra, AutoReplyInPlace? inPlace)
+    {
+        if (inPlace is null)
+            return;
+
+        extra["outcome"] = "Partial";
+        extra["stateInPlace"] = inPlace.State;
+        extra["stepsDone"] = inPlace.AsAsked.ToArray();
+        extra["stepsDiffering"] = inPlace.NotAsAsked.ToArray();
     }
 
     /// <summary>
-    /// How what was read back differs from what was sent, worded to follow "reading it back", or null when it shows the
-    /// change: the state, each message sent and, for a schedule, both instants. <c>Unknown</c> when the difference is
-    /// that a time cannot be compared - reported with no time zone, or in a form this app cannot read - not that it is
-    /// another time.
+    /// What a read-back shows of each setting the write sent, in the order sent: the state, each message sent and, for a
+    /// schedule, both instants - each in place as asked, in place and different, or not comparable (a time reported with
+    /// no time zone, or in a form this app cannot read, is neither the time sent nor another one).
     /// </summary>
-    internal static (string? Difference, bool Unknown) ReadBackDifference(AutoReplyChange change, OutOfOfficeResult readBack)
+    internal static IReadOnlyList<ReadBackFinding> CompareReadBack(AutoReplyChange change, OutOfOfficeResult readBack)
     {
-        if (!string.Equals(readBack.State, change.State, StringComparison.OrdinalIgnoreCase))
-            return ($"shows the state {readBack.State}, not {change.State}", false);
-
+        var findings = new List<ReadBackFinding>();
         foreach (var (name, value) in change.Parameters())
         {
-            switch (name)
+            findings.Add(name switch
             {
-                case "InternalMessage" when ComparableText(readBack.InternalMessage) != ComparableText((string)value):
-                    return ("shows a different internal message", false);
-                case "ExternalMessage" when ComparableText(readBack.ExternalMessage) != ComparableText((string)value):
-                    return ("shows a different external message", false);
-                case "StartTime" when TimeDifference("start", (DateTime)value, readBack.StartTime) is { } start:
-                    return start;
-                case "EndTime" when TimeDifference("end", (DateTime)value, readBack.EndTime) is { } end:
-                    return end;
-            }
+                "AutoReplyState" => string.Equals(readBack.State, change.State, StringComparison.OrdinalIgnoreCase)
+                    ? new ReadBackFinding(name, "the state", ReadBackVerdict.AsAsked)
+                    : new ReadBackFinding(name, $"the state ({readBack.State} in place, {change.State} asked)", ReadBackVerdict.Differs),
+                "InternalMessage" => MessageFinding(name, "the internal message", (string)value, readBack.InternalMessage),
+                "ExternalMessage" => MessageFinding(name, "the external message", (string)value, readBack.ExternalMessage),
+                "StartTime" => TimeFinding(name, "the start time", (DateTime)value, readBack.StartTime),
+                _ => TimeFinding(name, "the end time", (DateTime)value, readBack.EndTime),
+            });
         }
 
-        return (null, false);
+        return findings;
+    }
+
+    // A message is the text a recipient reads: what was sent and what is stored are each reduced to it and compared.
+    private static ReadBackFinding MessageFinding(string setting, string words, string sent, string? stored)
+    {
+        var inPlace = VisibleText(stored);
+        if (inPlace == VisibleText(sent))
+            return new ReadBackFinding(setting, words, ReadBackVerdict.AsAsked);
+
+        return new ReadBackFinding(setting, inPlace.Length == 0 ? $"{words} (none is in place)" : $"{words} (another text is in place)",
+            ReadBackVerdict.Differs);
     }
 
     // A schedule is entered to the minute and may be kept to the second, so a time within a minute of the one sent is
     // that time; a time read in the wrong zone is out by a quarter of an hour at the least.
-    private static (string Difference, bool Unknown)? TimeDifference(string which, DateTime sentUtc, ReportedTime? reported)
+    private static ReadBackFinding TimeFinding(string setting, string words, DateTime sentUtc, ReportedTime? reported)
     {
-        var sent = OutOfOfficeRequest.ClockText(sentUtc);
+        var asked = OutOfOfficeRequest.ClockText(sentUtc);
         if (reported is null)
-            return ($"shows no {which} time, not the {sent} UTC that was sent", false);
+            return new ReadBackFinding(setting, $"{words} (none in place, {asked} UTC asked)", ReadBackVerdict.Differs);
         if (reported.Time is not { } time)
-            return ($"shows the {which} time {reported.Show(_ => "")}, so it could not be compared with the {sent} UTC that was sent", true);
+            return new ReadBackFinding(setting, $"{words} (in place {reported.Show(_ => "")}; {asked} UTC asked)", ReadBackVerdict.NotComparable);
         if (time.Kind != DateTimeKind.Utc)
-            return ($"shows the {which} time {OutOfOfficeRequest.ClockText(time)} with no time zone, so it could not be compared with the {sent} UTC that was sent", true);
-        if ((time - sentUtc).Duration() >= TimeSpan.FromMinutes(1))
-            return ($"shows the {which} time {OutOfOfficeRequest.ClockText(time)} UTC, not the {sent} UTC that was sent", false);
-        return null;
+        {
+            return new ReadBackFinding(setting, $"{words} ({OutOfOfficeRequest.ClockText(time)} with no time zone in place; {asked} UTC asked)",
+                ReadBackVerdict.NotComparable);
+        }
+
+        return (time - sentUtc).Duration() >= TimeSpan.FromMinutes(1)
+            ? new ReadBackFinding(setting, $"{words} ({OutOfOfficeRequest.ClockText(time)} UTC in place, {asked} UTC asked)", ReadBackVerdict.Differs)
+            : new ReadBackFinding(setting, words, ReadBackVerdict.AsAsked);
+    }
+    /// <summary>
+    /// The text of an auto-reply message as a recipient reads it. Exchange takes a message as HTML and keeps it as an
+    /// HTML document, so both what was sent and what is stored are reduced the same way: the document's body, without
+    /// what is never shown (comments, the head, styles, scripts), its markup taken out, and only then its entities
+    /// decoded - so an entity that spells a bracket stays text. Runs of white space become one space, or, for the Check
+    /// Status tab, lines are kept (<paramref name="keepLineBreaks"/>).
+    /// </summary>
+    /// <remarks>
+    /// Markup is what HTML reads as markup: an angle bracket followed by a letter (or a slash and a letter) up to the
+    /// next closing bracket, with no opening bracket in between. A bracket followed by anything else - "&lt;3pm",
+    /// "x &lt; y" - is text and is never paired with a later closing bracket. Formatting is not text: bold and plain
+    /// read the same here.
+    /// </remarks>
+    public static string VisibleText(string? html, bool keepLineBreaks = false)
+    {
+        if (string.IsNullOrEmpty(html))
+            return "";
+
+        var text = NeverShown.Replace(BodyContent(html), " ");
+        text = Markup.Replace(text, tag => !BreakingTags.Contains(tag.Groups[1].Value) ? "" : keepLineBreaks ? "\n" : " ");
+        text = WebUtility.HtmlDecode(text);
+
+        if (!keepLineBreaks)
+            return Regex.Replace(text, @"\s+", " ").Trim();
+
+        text = Regex.Replace(text.Replace("\r\n", "\n").Replace('\r', '\n'), @"[^\S\n]+", " ");
+        return Regex.Replace(Regex.Replace(text, @" ?\n ?", "\n"), @"\n{3,}", "\n\n").Trim();
     }
 
     /// <summary>
-    /// An auto-reply message with its markup taken out. Exchange keeps a message as HTML, so the Check Status tab shows
-    /// it through this, and a read-back is compared through it.
+    /// Why a request's messages may not be sent, or null when they may. Turning the auto-reply on needs an internal
+    /// message a recipient can read, and an external message that was typed must be one too: Exchange takes a message as
+    /// HTML, so one that is only markup, entities or white space would reply with nothing visible. The page asks before
+    /// anything is read, and the write asks again.
     /// </summary>
-    public static string StripHtml(string? html)
+    internal static string? MessageRefusal(OutOfOfficeRequest request)
     {
-        if (string.IsNullOrEmpty(html)) return "";
-        return Regex.Replace(html, "<[^>]+>", "").Trim();
+        if (request.State == "Disabled")
+            return null;
+
+        if (VisibleText(request.InternalMessage).Length == 0)
+        {
+            return string.IsNullOrWhiteSpace(request.InternalMessage)
+                ? $"An internal message is required to turn the auto-reply on. {NothingWritten}"
+                : NoVisibleText("internal");
+        }
+
+        return !string.IsNullOrWhiteSpace(request.ExternalMessage) && VisibleText(request.ExternalMessage).Length == 0
+            ? NoVisibleText("external")
+            : null;
     }
 
-    // A message as it is compared: entities decoded, markup out, and no white space - Exchange wraps the text in a
-    // document and may lay it out differently, which is not a different message.
-    private static string ComparableText(string? message) =>
-        Regex.Replace(StripHtml(WebUtility.HtmlDecode(message ?? "")), @"\s+", "");
+    /// <summary>
+    /// What a change that turned the auto-reply on says of the external reply, or null for a Disable. A blank External
+    /// box sends no external message, so the one the mailbox holds stays; and who gets an external message is the
+    /// mailbox's external audience, which this module reads - here from the read made before the write - and never
+    /// changes.
+    /// </summary>
+    internal static string? ExternalNote(OutOfOfficeRequest request, OutOfOfficeResult? before)
+    {
+        if (request.State == "Disabled")
+            return null;
+
+        if (string.IsNullOrWhiteSpace(request.ExternalMessage))
+            return "No external message was sent: the mailbox's existing external message and external audience stay as they are.";
+
+        var audience = before is { Error: null } ? before.ExternalAudience?.Trim() : null;
+        return audience?.ToLowerInvariant() switch
+        {
+            "none" => "External senders will get no reply: the mailbox's external audience is None, and this page does not change it.",
+            "known" => "The external message goes only to senders in the owner's contacts: the mailbox's external audience is Known, and this page does not change it.",
+            "all" => "The external message goes to all external senders: the mailbox's external audience is All.",
+            null or "" => "Whether external senders get the external message follows the mailbox's external audience, which was not read and is not changed here.",
+            _ => $"Whether external senders get the external message follows the mailbox's external audience, which is {audience} and is not changed here.",
+        };
+    }
+
+    private static string NoVisibleText(string which) =>
+        $"The {which} message has no visible text: Exchange takes a message as HTML, and this one is only markup, entities or white space, so the reply would be blank. {NothingWritten}";
+
+    // What lies between the document's body tags, or all of it when it has none - a message as typed has none.
+    private static string BodyContent(string html)
+    {
+        var open = BodyOpen.Match(html);
+        if (!open.Success)
+            return html;
+
+        var start = open.Index + open.Length;
+        var close = BodyClose.Match(html);
+        return close.Success && close.Index >= start ? html[start..close.Index] : html[start..];
+    }
+
+    private static readonly Regex BodyOpen = new(@"<body\b[^<>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex BodyClose = new(@"</body\s*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.RightToLeft);
+
+    private static readonly Regex NeverShown = new(@"<!--.*?-->|<(head|style|script|title)\b[^<>]*>.*?</\1\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Markup = new(@"</?([A-Za-z][A-Za-z0-9]*)\b[^<>]*>|<[!?][^<>]*>", RegexOptions.CultureInvariant);
+
+    // The tags that end a line or a block: where one stood, the words on either side are apart.
+    private static readonly HashSet<string> BreakingTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "br", "p", "div", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6",
+        "hr", "blockquote", "pre", "section", "article", "header", "footer", "html", "body",
+    };
 }

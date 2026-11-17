@@ -259,6 +259,12 @@ public class OutOfOfficeResult
 
     /// <summary>The settings were read from on-premises Exchange, where the mailbox lives; false for a cloud mailbox.</summary>
     public bool OnPrem { get; set; }
+
+    /// <summary>
+    /// Which external senders get the external message, as Exchange reports the mailbox's setting (None, Known or All);
+    /// null when it reported none. This module reads it and never changes it.
+    /// </summary>
+    public string? ExternalAudience { get; set; }
 }
 
 /// <summary>
