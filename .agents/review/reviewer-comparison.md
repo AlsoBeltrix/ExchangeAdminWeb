@@ -918,3 +918,9 @@ write only under TestDrive. Findings, triaged by the supervisor from the quoted 
 Findings sent to the fourth agent on the branch (scratchpad `brief-dep6-review.md`). The condition for merge -
 a review with no HIGH - is met for 90674905; the merge waits for the measurement, the MEDIUM and the open LOW
 list. Not part of the like-for-like tally.
+## Conference Rooms repairs, fourth round, merge 8d0d20c7 - not yet reviewed
+
+Merged 2026-11-17 on the agent's guard proofs and the supervisor's own gates on the merged tree. A fifth,
+small round follows; the fourth and fifth are to be reviewed blind together once the fifth merges. Until that
+review's result is added here, the fourth round's commits (a747f144..5b050219, first-parent, no merges) are
+recorded as unreviewed.
