@@ -1361,8 +1361,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var calFolderPath = $"{room.Identity}:\\{calFolderName}";
             result.Steps.Add(new RoomOperationStep { Stage = "Get calendar folder", Success = true });
 
-            // Step 2: Resolve arbiter group
+            // Step 2: Resolve arbiter group. Its display name, when this read returned one, is kept: Exchange Online
+            // may quote the group by it, where the permission's commands name it by its address. No other grantee is
+            // read here, so no other name is held.
             string arbiterEmail = arbiterGroup;
+            string[] arbiterEchoedAs = [];
             try
             {
                 ps.AddCommand("Get-Recipient")
@@ -1370,7 +1373,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("ErrorAction", "SilentlyContinue");
                 var arbResult = InvokeOptional(ps, tracker).FirstOrDefault();
                 if (arbResult != null)
+                {
                     arbiterEmail = arbResult.Properties["PrimarySmtpAddress"]?.Value?.ToString() ?? arbiterGroup;
+                    if (arbResult.Properties["DisplayName"]?.Value?.ToString() is { Length: > 1 } displayName)
+                        arbiterEchoedAs = [displayName];
+                }
             }
             catch { /* use raw value */ }
 
@@ -1600,7 +1607,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             sent.Begin(CalendarPermissions);
             _operationTrace?.Step("SetCalendarPermissions", backend: "EXO", command: "Set-MailboxFolderPermission", target: calFolderPath);
             var (permissionsSet, permissionsTotal, unansweredPermission, permissionsAlready) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
-                arbiterEmail, result);
+                arbiterEmail, arbiterEchoedAs, result);
 
             // Step 7: ExecConfCoordinators for all non-CEO rooms
             if (roomType != RoomType.CEO)
@@ -2865,18 +2872,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private readonly record struct PermissionRun(int Set, int Total, (string User, string Error)? Unanswered, List<string> AlreadyInPlace);
 
     // The type's calendar permissions, each set in turn, stopping at a permission whose outcome is not known: the
-    // session is not asked for the ones after it.
+    // session is not asked for the ones after it. The arbiter group's permission is handed the names Exchange Online
+    // may quote that group by - the one grantee the apply has read.
     private PermissionRun SetCalendarPermissionsForType(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, RoomType type, string site,
-        string arbiterEmail, RoomOperationResult result)
+        string arbiterEmail, IReadOnlyCollection<string> arbiterEchoedAs, RoomOperationResult result)
     {
         var permissions = CalendarPermissionsForType(type, site, arbiterEmail).ToList();
         var set = 0;
         var alreadyInPlace = new List<string>();
         foreach (var (user, accessRights) in permissions)
         {
-            var permission = SetCalendarPermission(ps, tracker, calFolderPath, user, accessRights, result);
+            var permission = SetCalendarPermission(ps, tracker, calFolderPath, user, accessRights, result,
+                string.Equals(user, arbiterEmail, StringComparison.OrdinalIgnoreCase) ? arbiterEchoedAs : null);
             if (permission.AlreadyInPlace is { } inPlace)
                 alreadyInPlace.Add(inPlace);
             else if (permission.Answer == WriteAnswer.Taken)
@@ -2893,11 +2902,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // the folder is an Add sent - the one refusal an Add follows, recognised by the piece Calendar Permissions
     // recognises it by (CalendarPermissionService.AnsweredNoPermissionEntry). Any other refusal of the Set is the
     // permission's answer, and no Add follows it: an Add would meet the same refusal, or hide it. A Set, or an Add, that
-    // was sent and not answered leaves the permission not known, and nothing follows it.
+    // was sent and not answered leaves the permission not known, and nothing follows it. Where the apply holds a name
+    // Exchange Online may quote the user by other than the one sent (echoedAs), the recogniser is handed it, so that
+    // the answer is told whatever that name holds.
     private static PermissionAnswer SetCalendarPermission(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, string user, string accessRights,
-        RoomOperationResult result)
+        RoomOperationResult result, IReadOnlyCollection<string>? echoedAs = null)
     {
         var stage = $"Permission: {user} -> {accessRights}";
         ps.AddCommand("Set-MailboxFolderPermission")
@@ -2905,7 +2916,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
           .AddParameter("AccessRights", accessRights)
           .AddParameter("User", user)
           .AddParameter("ErrorAction", "Stop");
-        var set = SendWrite(ps, tracker, CalendarPermissionService.AnsweredNoPermissionEntry);
+        Func<Exception, ConnectionErrorTracker, bool> answeredNoEntry = echoedAs is { Count: > 0 }
+            ? (failure, sentOn) => CalendarPermissionService.AnsweredNoPermissionEntry(failure, sentOn, echoedAs)
+            : CalendarPermissionService.AnsweredNoPermissionEntry;
+        var set = SendWrite(ps, tracker, answeredNoEntry);
         if (set.Answer == WriteAnswer.Taken)
         {
             result.Steps.Add(new RoomOperationStep { Stage = stage, Success = true });
@@ -2919,7 +2933,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // and the apply stops there.
         PermissionAnswer NotAnswered(string command, string asked, SentWrite sent, string after = "")
         {
-            var (inPlace, read) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights);
+            var (inPlace, read) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights, echoedAs);
             result.Steps.Add(inPlace
                 ? new RoomOperationStep
                 {
@@ -2959,7 +2973,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // entry its own first try made. The read decides: with the rights asked for in place, the permission is in
         // place - by Exchange Online's answer and the read, not as written by this apply - and its step says so. With
         // anything else read back, the refusal stands as it is.
-        if (add.Answer == WriteAnswer.Refused && ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights).InPlace)
+        if (add.Answer == WriteAnswer.Refused && ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights, echoedAs).InPlace)
         {
             result.Steps.Add(new RoomOperationStep
             {
@@ -2990,7 +3004,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // whose entries the folder holds. Reading the permission back failed only when the folder cannot be listed either,
     // or the read for the user was not answered at all.
     private static (bool InPlace, string Said) ReadPermissionBack(
-        PowerShell ps, ConnectionErrorTracker apply, string calFolderPath, string user, string accessRights)
+        PowerShell ps, ConnectionErrorTracker apply, string calFolderPath, string user, string accessRights, IReadOnlyCollection<string>? echoedAs = null)
     {
         const string NoEntry = "Read back afterwards, the user holds no entry on the folder.";
         ps.AddCommand("Get-MailboxFolderPermission")
@@ -3005,7 +3019,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 return (true, "");
             return (false, held.Count == 0 ? NoEntry : $"Read back afterwards, the user holds {string.Join(", ", held)} on the folder, not {accessRights}.");
         }
-        catch (Exception ex) when (CalendarPermissionService.AnsweredNoPermissionEntry(ex, own))
+        catch (Exception ex) when (CalendarPermissionService.AnsweredNoPermissionEntry(ex, own, echoedAs ?? []))
         {
             return (false, NoEntry);
         }

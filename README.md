@@ -1043,7 +1043,10 @@ Room mailbox metadata configuration and booking policy management.
     no Add is sent and nothing more is written: the step says "Whether the permission was set is not known: ..." with
     what reading the permission back showed, the apply stops there and is filed `Undetermined`, and the grant has to
     be made in Exchange itself. One case is known to read so today: a grantee whose display name holds a full stop
-    and a space followed by a word a dead session is told by ("Dr. Session Host"). Exchange Online's exact error for
+    and a space followed by a word a dead session is told by ("Dr. Session Host") - for every group but the arbiter
+    group. The apply reads the arbiter group from Exchange Online, holds its display name from that read and hands it
+    to the recogniser, which leaves it out exactly; the other groups are sent by their configured address with no
+    lookup, so no display name is held for them. Exchange Online's exact error for
     a Set on a user with no entry has not been recorded from production: it is a check to make on dev. Any other
     refusal of the Set is the permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows
     it; an Add that is refused keeps both commands' words. A Set or an Add that was sent and whose outcome is not known

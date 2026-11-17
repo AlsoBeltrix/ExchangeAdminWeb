@@ -1093,6 +1093,29 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(GrantedByAdd, PermissionSteps(result)[^1].Error);
     }
 
+    [Fact]
+    public async Task AFirstGrantToTheArbiterGroup_WhoseDisplayNameHoldsAFullStopAndADeadSessionsWord_IsAdded_ByTheNameTheApplyReadForIt()
+    {
+        // The arbiter group is the one grantee the apply reads from Exchange Online: it holds the group's display name
+        // from that read and hands it to the recogniser. Exchange Online quotes the group by that name - which the
+        // command, naming the group by its address, did not send - in its answer that the group holds no entry.
+        const string DisplayName = "Dr. Session Host";
+        _h.AddMailbox(Arbiter, Guid.Parse("0a0a0a0a-1111-4222-8333-999999999999"), recipientTypeDetails: "MailUniversalSecurityGroup");
+        ((Hashtable)_h.Mailboxes[Arbiter]!)["DisplayName"] = DisplayName;
+        _h.FolderPermissionDisplayNames[Arbiter] = DisplayName;
+        TheStandardGroupsHoldEntries(without: Arbiter);
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        var step = Assert.Single(PermissionSteps(result), s => s.Stage == $"Permission: {Arbiter} -> Editor");
+        Assert.True(step.Success);
+        Assert.Equal(GrantedByAdd, step.Error);
+        Assert.Equal(new[] { $"Add {Arbiter}" }, FolderWrites().Where(write => write.StartsWith("Add ", StringComparison.Ordinal)));
+        Assert.Equal("Editor", Folder[Arbiter]);
+    }
+
     // ---- read back, "the user holds no entry" is told from "the folder could not be read" by reading the folder ----
 
     [Theory]
@@ -1123,8 +1146,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     public async Task ANoEntryAnswerThatIsNotRecognised_IsFollowedByNoAdd_AndTheStepSaysTheFolderWasRead_AndWhoseEntriesItHolds(string named, string? worded)
     {
         // Exchange Online answers that the user holds no entry in words the recognition does not take - its own sentence
-        // about a name that is cut short at "Dr.", or another sentence altogether - to the Set and to the read of the
-        // user's entry alike.
+        // about a display name that is cut short at "Dr.", or another sentence altogether - to the Set and to the read of
+        // the user's entry alike. The coordinators' group is sent by its configured address and never read, so the apply
+        // holds no display name to hand over for it, as it does for the arbiter group.
         TheStandardGroupsHoldEntries(without: Coordinators);
         _h.FolderPermissionDisplayNames[Coordinators] = named;
         if (worded is not null)

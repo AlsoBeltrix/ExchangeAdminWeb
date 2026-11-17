@@ -509,6 +509,26 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    // A caller that holds another name Exchange may quote the user by - the display name of a group it named by its
+    // address - hands it over, and it is left out exactly, as what the command sent is. Not handed over, the name is cut
+    // at its punctuation, and what follows reads as the failure's own words.
+    [Theory]
+    [InlineData("Dr. Session Host")]
+    [InlineData("Team One, Connection Desk")]
+    public void ANoEntryAnswer_QuotingANameTheCommandDidNotSend_IsRecognised_WhenTheCallerHandsThatNameOver(string echoed)
+    {
+        var failure = ExchangeWriteHarness.Thrown(RecordedNoEntry(echoed));
+        var tracker = new ExchangeServiceBase.ConnectionErrorTracker();
+
+        Assert.True(CalendarPermissionService.AnsweredNoPermissionEntry(failure, tracker, [echoed]));
+        // No name handed over is the answer as it was read before.
+        Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(failure, tracker));
+        Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(failure, tracker, []));
+        // And a name handed over never sends an Add past a session that failed: its words after the name are still read.
+        var besideASessionThatFailed = ExchangeWriteHarness.Thrown(RecordedNoEntry($"{echoed}. The session was closed by the remote host"));
+        Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(besideASessionThatFailed, tracker, [echoed]));
+    }
+
     [Theory]
     [InlineData(SessionLost, true)]
     [InlineData(PreFlight, false)]
