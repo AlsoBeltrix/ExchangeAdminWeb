@@ -809,6 +809,69 @@ public class LostAnswerRuleTests
         Assert.True(ExchangeServiceBase.OutcomeUnknown(sent, write));
     }
 
+    // ---- the app never re-sends a write whose outcome it calls unknown -------------------------------------------------
+
+    /// <summary>A pooled call that opts in to the retry, as the single-write callers do: an earlier command, then the write.</summary>
+    private sealed class Pooled(ExchangeWriteHarness h)
+        : ExchangeServiceBase(h.Pool, null!, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "")
+    {
+        public int Attempts { get; private set; }
+
+        public bool WriteUnknown { get; private set; }
+
+        /// <summary>The earlier command is best-effort, on the attempt's tracker; the write is on that tracker, or on one of its own.</summary>
+        public Task<ExchangeAdminWeb.Models.PermissionResult> EarlierThenWrite(string earlier, string write, bool ownTracker) => RunAsync((ps, tracker) =>
+        {
+            Attempts++;
+            ps.AddScript(earlier);
+            InvokeBestEffort(ps, tracker, out _);
+
+            var sent = ownTracker ? new Tracker() : tracker;
+            ps.AddScript(write);
+            try
+            {
+                Invoke(ps, sent);
+            }
+            catch (Exception ex)
+            {
+                WriteUnknown = OutcomeUnknown(ex, sent);
+                tracker.HasConnectionError |= sent.HasConnectionError;
+                tracker.HasRetriablePrecheckError |= sent.HasRetriablePrecheckError;
+                throw;
+            }
+        }, allowRetry: true);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWriteThatFailsUndecided_AfterAnEarlierCommandOfItsAttemptMetThePreFlightError_IsUnknown_AndIsNotSentAgain(bool ownTracker)
+    {
+        using var h = new ExchangeWriteHarness();
+        var service = new Pooled(h);
+
+        var result = await service.EarlierThenWrite($"Write-Error -Message '{PreFlight}'", "throw 'The operation could not be completed.'", ownTracker);
+
+        Assert.False(result.Success);
+        Assert.True(service.WriteUnknown);
+        Assert.Equal(1, service.Attempts);
+    }
+
+    [Fact]
+    public async Task AnAttemptThatMetThePreFlightErrorAndNothingElse_IsStillRunAgain()
+    {
+        using var h = new ExchangeWriteHarness();
+        var service = new Pooled(h);
+
+        // Both commands meet the pre-flight error: nothing was sent, and the reconnect heals it - the second attempt
+        // fails the same way here, and there is no third.
+        var result = await service.EarlierThenWrite($"Write-Error -Message '{PreFlight}'", $"throw '{PreFlight}'", ownTracker: false);
+
+        Assert.False(result.Success);
+        Assert.False(service.WriteUnknown);
+        Assert.Equal(2, service.Attempts);
+    }
+
     // ---- the pre-flight error is read from the failure in hand, never from what an earlier command left on the tracker ----
 
     [Theory]
@@ -896,8 +959,16 @@ public class LostAnswerRuleTests
     [InlineData("The entry for 'someone.else@contoso.test' already exists.", "ResourceExists", "Exception", true)]
     // A parameter the far end could not bind never reached the cmdlet's work, whatever it names.
     [InlineData("Cannot bind parameter 'AccessRights'. Cannot convert value \"Reviewerr\".", "NotSpecified", "ParameterBindingException", false)]
+    // Typographic quotes are quotes: the name inside them is read as the plain ones' is.
+    // ({LS} {RS} {LD} {RD} stand for the left and right single and double typographic quotes: this file is pure ASCII.)
+    [InlineData("The operation couldn{RS}t be performed because object {LS}room1@contoso.test{RS} couldn{RS}t be found.", "ObjectNotFound", "Exception", false)]
+    [InlineData("The value {LD}msExchDelegateListLink{RD} isn{RS}t valid.", "InvalidArgument", "Exception", true)]
+    // The object named otherwise than the command named it - a display name for the address it sent - decides nothing.
+    [InlineData("The operation couldn't be performed because object 'Room One' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", true)]
     public void ARefusalForAnObject_IsARefusalOnlyWhenTheObjectIsOneTheCommandSent(string text, string category, string reason, bool unknown)
     {
+        text = text.Replace("{LS}", ((char)0x2018).ToString(), StringComparison.Ordinal).Replace("{RS}", ((char)0x2019).ToString(), StringComparison.Ordinal)
+            .Replace("{LD}", ((char)0x201C).ToString(), StringComparison.Ordinal).Replace("{RD}", ((char)0x201D).ToString(), StringComparison.Ordinal);
         var tracker = new Tracker();
         var failure = Base.FailureOf(NamedWrite, ps => ps.AddCommand("Add-Thing")
             .AddParameter("Identity", "room1@contoso.test")
@@ -935,6 +1006,48 @@ public class LostAnswerRuleTests
 
         Assert.Equal(Reading.Answered, Run("jdoe@contoso.test").Reading);
         Assert.Equal(Reading.Undecided, Run("delegate-link").Reading);
+    }
+
+    [Fact]
+    public void WhatACommandSent_IsReadInsideTheListsAndTablesOfItsArguments_AndNeverOutOfASecret()
+    {
+        // As above: a remote record naming whatever the runspace was told to name.
+        const string remote = """
+            function Invoke-Command {
+                [CmdletBinding()] param($Session, $ScriptBlock, [object[]] $ArgumentList)
+                $refused = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new("The operation couldn't be performed because object '$global:Named' couldn't be found on 'EX01'."),
+                    'ManagementObjectNotFoundException', 'ObjectNotFound', $null)
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $refused, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+            }
+            """;
+        static Tracker Run(string named)
+        {
+            var secret = new System.Security.SecureString();
+            foreach (var letter in "hunter2")
+                secret.AppendChar(letter);
+            var tracker = new Tracker();
+            Base.FailureOf($"{remote}\n$global:Named = '{named}'", ps => ps.AddCommand("Invoke-Command")
+                .AddParameter("ScriptBlock", ScriptBlock.Create("param($a) $a"))
+                .AddParameter("ArgumentList", new object[]
+                {
+                    new object[] { "room1@contoso.test", new[] { "nested.list@contoso.test" } },
+                    new System.Collections.Hashtable { ["Trustee"] = "jdoe@contoso.test", ["More"] = new System.Collections.Hashtable { ["Deep"] = "deep.value@contoso.test" } },
+                    new PSCredential("svc-account", secret),
+                }), tracker);
+            return tracker;
+        }
+
+        // In a list inside the list, as a table's value and its key, and in a table inside a table.
+        Assert.Equal(Reading.Answered, Run("nested.list@contoso.test").Reading);
+        Assert.Equal(Reading.Answered, Run("jdoe@contoso.test").Reading);
+        Assert.Equal(Reading.Answered, Run("Trustee").Reading);
+        Assert.Equal(Reading.Answered, Run("deep.value@contoso.test").Reading);
+        // A credential is skipped whole: neither its account nor its type's name is a value the command sent.
+        Assert.Equal(Reading.Undecided, Run("svc-account").Reading);
+        Assert.Equal(Reading.Undecided, Run("System.Management.Automation.PSCredential").Reading);
+        Assert.DoesNotContain(Run("svc-account").Sent, value => value.Contains("hunter2", StringComparison.Ordinal) || value.Contains("svc-account", StringComparison.Ordinal));
     }
 
     // ---- the language-mode refusal is read by its id, which is PowerShell's own ---------------------------------------

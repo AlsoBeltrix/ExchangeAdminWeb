@@ -63,6 +63,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
                 new ResolvedRecipient(address, "ext-" + address, "MailUser", ExistsOnPrem: true, ExchangeGuid: guid, RecipientTypeDetails: "MailUser"));
         }
         _trustee = _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        // The trustee holds an entry on each calendar, as Exchange requires of a permission that is set by itself or removed.
+        _h.FolderPermissionUsers.Add(Trustee);
 
         // The mailboxes that live on-premises are directory-synced, so a Full Access row for one is written for the
         // trustee's on-premises account, bound from the stand-in forest - never for the name in the row.

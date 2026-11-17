@@ -54,6 +54,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // aud-a69: the someone else the grants below name is someone - the directory holds their account. A grantee neither
         // Exchange nor the directory holds is refused as a check that could not be completed.
         _other = _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
+        // And they hold an entry on the calendar, as Exchange requires of a permission that is set by itself or removed.
+        _h.FolderPermissionUsers.Add(Other);
     }
 
     /// <summary>The directory account of the someone else the grants name.</summary>

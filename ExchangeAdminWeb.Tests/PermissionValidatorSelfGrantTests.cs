@@ -69,6 +69,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _jdoe = _h.Forest.AddUser("jdoe", upn: Upn, mail: Upn, nickname: Nickname,
             proxies: [$"SMTP:{Upn}", $"smtp:{OnPremAlias}"]);
         _other = _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
+        // They hold an entry on the calendar, as Exchange requires of a permission that is removed.
+        _h.FolderPermissionUsers.Add(Other);
     }
 
     public void Dispose() => _h.Dispose();

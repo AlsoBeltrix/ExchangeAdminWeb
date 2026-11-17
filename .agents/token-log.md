@@ -570,3 +570,9 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 third permissions round, repairs V1-V8: the same Fable agent, 535,446 tokens, 507 tool calls; handed back at dc48b400 on an old master; sent back to merge current master and restore the calendar's Default and Anonymous on-premises.
 - 2026-11-17 session re-check DC retry: a fresh Fable agent from the stalled agent's draft, 549,608 tokens, 269 tool calls; merged b312c95e, app 2.37.25; one blind review dispatched.
 - 2026-11-17 DC retry review: one Opus pass. No CRITICAL or HIGH; two MEDIUM (unconfirmed), eight LOW; repair round sent (worktree `dc2`).
+- 2026-11-17 deploy backup round 4, third agent: 676,273 tokens, 345 tool calls; handed back at 90674905 with the HIGH and both MEDIUM repaired and seventeen LOW items open; fifth review pair dispatched; a fourth fresh agent started.
+- 2026-11-17 deploy backup fifth review pair: narrow pass 328,746 tokens, 34 tool calls; general pass. Both: no CRITICAL, no HIGH; one MEDIUM, one assumption to measure, LOW items; sent to the fourth agent.
+- 2026-11-17 lost-answer follow-ups, second round (C1-C7): the same Fable agent, 909,904 tokens, 201 tool calls; merged 7a87af60, app 2.37.26; closes on guard proofs. Conference Rooms fourth round: the same agent, 618,681 tokens, 318 tool calls; handed back at 5b050219; trial merge being gated.
+- 2026-11-17 Conference Rooms fourth round merged 8d0d20c7 after a supervisor-run trial merge (10925 xUnit); fifth round sent (worktree `cr5`).
+- 2026-11-17 deploy backup, fourth agent: 632,749 tokens, 267 tool calls; handed back at dea4b071 (the stop measurement safe; the MEDIUM, V3 and V4 repaired; about thirty LOW items open); a fifth fresh agent started.
+- 2026-11-17 Migration third round (N1-N8): the same Fable agent, 586,812 tokens, 284 tool calls; merged 7e524c89, app 2.37.27; closes on guard proofs except N6 and N8, which go into the permissions round's review.

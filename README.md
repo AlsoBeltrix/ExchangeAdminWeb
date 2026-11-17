@@ -53,7 +53,8 @@ Check migration eligibility and create move batches between Exchange Online and 
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
   row). That field and that row are there only for a holder by name, or a read that could not say whether there is one,
   so their presence signals a real holder; `sendAsHeldByName` on the record says it in a word (`yes`, `no`,
-  `not known`). The warning never changes the verdict: a read that fails or cannot be made says the holders could not
+  `not known`). `yes` needs a holder by name listed without a doubt: when every one of them is listed as one a Deny
+  may override (below), nobody is known to hold it and the word is `not known`. The warning never changes the verdict: a read that fails or cannot be made says the holders could not
   be read, why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox
   Permissions afterwards
   - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
@@ -70,8 +71,12 @@ Check migration eligibility and create move batches between Exchange Online and 
     only holders the check says "No one is granted Send As by name" and names them, without the word Warning, and
     records and mails them under names of their own (`sendAsThroughTheAccount`, a `Send As through the account` row):
     on most directories they are the administrators' and the system's own entries, which every account carries.
-    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`); off,
-    the check answers of holders by name only and says so. Unverified against a live server: if on-premises Exchange
+    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`). On,
+    the page note says the check names, apart from the holders by name, "who holds full control or all extended
+    rights of its account". Off, the note leaves that out and the check answers of holders by name only, and says so
+    whatever it found: "Send As on this mailbox is granted by name ... to: ... Only holders granted it by name are
+    listed.", or "No one is granted Send As by name on this mailbox ..." - never "No one holds Send As", which
+    nobody looked for. Unverified against a live server: if on-premises Exchange
     reports such an entry in another shape, it is not recognised and its trustee is not listed. Exchange Online has no
     such route
   - **The read never changes a verdict or stops a check.** Every failure of it is "could not be read" for that
@@ -91,7 +96,12 @@ Check migration eligibility and create move batches between Exchange Online and 
     reason. An inherited Deny does not remove a trustee with an allow written on the mailbox - "deny on the container,
     allow the exception on the mailbox" - who is listed like any other holder. Against a trustee whose allows are all
     inherited too, which of the two wins depends on which container is nearer the mailbox, and the rows do not say: the
-    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. A Deny on a group is not
+    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. An entry whose row
+    carries no `IsInherited` value is taken for neither kind, so that no holder is dropped and no doubt is hidden: such
+    a Deny removes nobody and its trustee is listed marked `(a Deny whose inheritance was not reported may override
+    it)`; such an allow does not clear the doubt an inherited Deny leaves and is listed marked `(inheritance not
+    reported; an inherited Deny may override it)`. Unverified against a live server whether either side ever leaves
+    the value out. A Deny on a group is not
     applied to its members, whose membership the check does not read: a member with an allow of their own stays listed
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
@@ -117,26 +127,52 @@ Check migration eligibility and create move batches between Exchange Online and 
   gives to the minute in UTC, and holds the mailboxes of this attempt; one that was already there is not this one
   and must not be started or deleted on the message's say-so. The page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
-  `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
-  outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. The plain failure is a create
+  that was sent and that Exchange answered with a refusal: the result is Exchange's own words, and it says what
+  Exchange answered, not that no batch exists - the module can send a request again by itself, so a refusal such as
+  "already exists" can follow a create its own first try made. A create stopped before anything was sent - a name
+  a batch already goes by, a name read that found the session dead - is not that failure: it is recorded as a refusal
+  before any write (the name check, below). The hover tips on the two options say the same in one line each
   - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
     whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
     the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
-    batch that is found refuses the create with nothing sent: "A migration batch named '...' already exists (status
-    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." - a plain failure, so the
-    refusal never rests on recognising Exchange's own. Exchange's "no such batch" lets the create go on, and a
-    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read that
-    could not be made does not stop the create: whatever the create comes to, a success included, ends "Whether a
-    batch named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch
-    Name says the name is checked
+    batch that is found refuses the create with nothing sent, saying what is known and not whose the batch is: "A
+    migration batch named '...' was already there before this attempt (status ...), and nothing was sent to
+    Exchange. If an earlier attempt of yours under this name could not be confirmed, that batch may be the one it
+    made: check it in Migration Status by its creation time and its mailboxes. Otherwise choose another batch
+    name." The refusal never rests
+    on recognising Exchange's own, because the create is never sent. It is recorded, mailed and shown as the module
+    does every refusal before a write: the `MigrationBatch` record is filed `Failed` with `mutationAttempted` false
+    and `refusedAt` `BatchNameCheck`, the mail has an `Options requested` row and `Applied: Nothing: nothing was sent
+    to Exchange`, single and bulk, and the banner is the refusal in red - never the record and mail of a create that
+    Exchange was sent and refused. Taken is a returned batch that carries the name asked (its `Identity` or `Name`,
+    ignoring case); batches returned of which none carries it - a wildcard, an identity Exchange resolved to
+    something else - leave the name not checked. Exchange's "no such batch" lets the create go on, but only when it
+    is about the name asked: the error names that name, or names nothing. A not-found that names something else says
+    nothing of the name, which is then not checked. A create that went on after a "no such batch" and whose own
+    outcome is then unknown says no batch of that name existed when it was checked. A read whose
+    failure shows that its session failed or that its answer never came back - a timeout, a request dropped in
+    transit, the module's own word that the session is not connected, an error the shared reading marks as the
+    session's - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
+    to check the batch name, so nothing was sent: ... Try again.", recorded, mailed and shown as the taken name is
+    (`refusedAt` `BatchNameCheck`). Only a read that came back with an error that is neither of these nor Exchange's
+    "no such batch" lets the create go on: whatever that create comes to, a success included, says "Whether a batch
+    named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch Name
+    says a create is refused when Exchange shows that a batch already goes by the name
   - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
     Exchange: ..." and `mutationAttempted` false, and a mail saying nothing was applied. The page shows the cause in
     its own words, as it did. A throw once a write may have been sent is not a failure anybody can vouch for: the page
-    shows it as a warning - "Whether migration batch ... was created, and how far the create got, could not be
-    confirmed", with what was asked for to check it against - and the record and the mail are an undetermined create's,
-    the batch and each ticked option not confirmed
+    shows it as a warning, and the record and the mail are an undetermined create's - but it keeps what the create
+    recorded before the throw. The writes Exchange had accepted stay done and only the rest is unconfirmed: with none
+    accepted, "Whether migration batch ... was created, and how far the create got, could not be confirmed", with the
+    same minute, mailbox count and name-check sentence as any other unknown create and what was asked for to check it
+    against; with the batch accepted, "Migration batch ... was created with N mailbox(es), but how far the create got
+    after that could not be confirmed ... The batch exists", `batchCreated` `created` and `stepsDone` `Created`. The
+    mailboxes the protection check left out are recorded and mailed as on any create, and the count is of the
+    mailboxes that were sent. When every write had been accepted the result is the success it was, saying that the
+    call then failed
   - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
     ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
     option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
@@ -431,8 +467,14 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
-  Send As entries on-premises). A Deny entry for the grantee overrides a grant, so a grant with one is not
-  confirmed and the message names it. A read that does not yet show the write is repeated, up to three reads about two
+  Send As entries on-premises). The grantee's entries are weighed in the order Windows weighs an object's - a Deny
+  written on the object, an allow written on it, an inherited Deny, an inherited allow - by the one weighing Mailbox
+  Migrations' listing of a mailbox's Send As holders reads too. So a Deny written on the mailbox or account itself
+  overrides a grant: a grant with one is not confirmed, the message names it, and it is not read again. A grant
+  whose own entry stands beside an inherited Deny is confirmed - "deny on the container, allow the exception on the
+  mailbox". Where every allowing entry shown is inherited beside an inherited Deny, or a Deny's row does not say
+  whether it is inherited, the grant is not confirmed and the message says the doubt ("an inherited Deny may
+  override it", "a Deny whose inheritance was not reported may override it"). A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
   the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
@@ -964,7 +1006,12 @@ Room mailbox metadata configuration and booking policy management.
     before re-running.", filed `Undetermined`: a write that may have been made is never told as not written. Only a
     write on-premises Exchange refused, with the read-back showing what the room held before it, is "The mail tip was
     NOT written on-premises: ...". A refusal for missing rights says so, naming the cmdlet:
-    "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
+    "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...". A role that has the cmdlet
+    without its `DomainController` parameter is told as that, for the read (`Get-RemoteMailbox`) and the write alike,
+    with what to do: "The role the module's account holds on on-premises Exchange does not allow naming a domain
+    controller on <cmdlet> (its DomainController parameter): ... Give the account a management role in which <cmdlet>
+    has the DomainController parameter, then re-apply." The app does not ask again without the controller: a read that
+    names none can be answered by a controller the write has not reached.
   - *What refuses the whole apply, and what does not (synced room).* The apply is refused, with its reason and "Nothing
     was written.", when the room's sync state was not read, the AD credential is not set or cannot be read, the room has
     no validated AD object, or that object does not answer by its objectGUID through a writable controller of its
@@ -972,13 +1019,17 @@ Room mailbox metadata configuration and booking policy management.
     proven before any of them is sent. The mail tip refuses nothing. It needs on-premises Exchange -
     `OnPremExchange:ServerUri` set to an http or https address, a session that opens with the module's credential, and
     exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. When any of that is
-    wanting, the mail tip is the part that is not done: the Exchange Online steps and the tag are written as for any
-    synced room, and the result is Partial with a failed step "Mail tip on-premises": "The mail tip could not be read or
-    written on-premises: <reason> <what was to be done>" - the type's mail tip was to be set, the mail tip Exchange
-    Online shows was to be replaced or cleared, or it could not be determined. What was to be done is told from the
-    copy of the mail tip Exchange Online shows, which decides nothing that is written; where that copy leaves nothing to
-    do - none to clear, one that would be left, the type's own already there - the apply is complete and says "The
-    room's mail tip could not be read on-premises: <reason> Exchange Online shows ...".
+    wanting, the room's mail tip there could not be read, so the mail tip is **not checked**: nothing of it is read or
+    written, and whether one was to be set, replaced or cleared is not known. The Exchange Online steps and the tag
+    are written as for any synced room, and the result is Partial - never a success and never "nothing to clear",
+    whatever Exchange Online shows - with a failed step "Mail tip on-premises": "The mail tip was not checked - it
+    could not be read on-premises: <cause> Exchange Online currently shows '<text>'; it can be behind. Re-apply once
+    on-premises Exchange answers for the room." The sentence is the same whatever the cause, and names it: the server
+    not configured, the session not opened, the recipient not found, ambiguous or not readable. The copy of the mail
+    tip Exchange Online shows ("shows none" when it holds none, "did not report the room's mail tip either" when it
+    did not say) is quoted as information only: it is a synced copy, can be behind what the room holds on-premises,
+    and decides nothing. When the apply stops at an Exchange Online step instead, the result says "The mail tip was
+    not attempted, because the Exchange Online changes did not complete, and was not read on-premises: <cause>".
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
@@ -993,15 +1044,31 @@ Room mailbox metadata configuration and booking policy management.
     error from Exchange Online that names one, which the one refusal recorded from production does not - and the
     pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
     "Outcome not known" too.
-  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it: an entry
-    that exists - Default and Anonymous always do - is set, and nothing about that rests on how a refusal is read. Only
-    when Exchange Online answers the Set that the user holds no entry on the folder is `Add-MailboxFolderPermission`
-    sent, and the step then says "Granted by Add-MailboxFolderPermission: ...". Any other refusal of the Set is the
-    permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows it; an Add that is refused
-    keeps both commands' words. A Set or an Add that was sent and not answered is read back
-    (`Get-MailboxFolderPermission -User`): in place at the rights asked for, the step says the answer was not received
-    and that the read shows the permission, and the apply carries on to its end; otherwise the permission is not known,
-    the step says what the read showed, and the apply stops there.
+  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
+    that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
+    one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry
+    on the folder, and that answer is recognised narrowly, by the piece Calendar Permissions recognises it by -
+    Exchange's own sentence ("There is no existing permission entry found for user: ...") or its error type
+    (`UserNotFoundInPermissionEntryException`), and never beside a failure that says its session failed. The step
+    then says "Granted by Add-MailboxFolderPermission: ...". If Exchange Online ever words that answer differently,
+    no Add is sent and nothing more is written: the step says "Whether the permission was set is not known: ..." with
+    what reading the permission back showed, the apply stops there and is filed `Undetermined`, and the grant has to
+    be made in Exchange itself. One case is known to read so today: a grantee whose display name holds a full stop
+    and a space followed by a word a dead session is told by ("Dr. Session Host"). Exchange Online's exact error for
+    a Set on a user with no entry has not been recorded from production: it is a check to make on dev. Any other
+    refusal of the Set is the permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows
+    it; an Add that is refused keeps both commands' words. A Set or an Add that was sent and whose outcome is not known
+    is read back (`Get-MailboxFolderPermission -User`). Its step says which of the two it was, in the app's two
+    sentences for an unknown outcome, with the failure's words in brackets: "Exchange's answer to the command was not
+    received (...)" when no answer came back, "the command failed with an error that does not show whether it took
+    effect (...)" when an error did - never "not received" for an error that came back. In place at the rights asked
+    for, the step adds that the read shows the permission, and the apply carries on to its end; otherwise the
+    permission is not known, the step says what the read showed - the rights the user holds, or that the user holds no
+    entry - and the apply stops there. The step of a room type tag, or of a mail tip's clearing, whose outcome is not
+    known says the cause the same way. When that read fails for the user in words the app does not recognise, the folder itself is listed -
+    a read that does not fail for an entry that is not there - and the step says that the folder was read, what
+    Exchange Online answered for the user and whose entries the folder holds; only when the folder cannot be listed
+    either, or the read for the user was not answered at all, does it say that reading the permission back failed.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
@@ -1011,15 +1078,21 @@ Room mailbox metadata configuration and booking policy management.
   - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row with an outcome that is not
     known, on either side, is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
-    counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too.
+    counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
+    mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
   - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. The mail tip values
+    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. An apply that could not
+    read the room's mail tip on-premises has a mail tip row with `sideState` = `NotRead`, `mutationAttempted` false,
+    `mailTipChange` = `NotKnown` and its reason in `error`, and no mail tip values: none was read there, and the copy
+    Exchange Online shows is never recorded as the room's old value. The apply's own row carries the result's message,
+    which says the same. The mail tip values
     (`old_mailTip`, `new_mailTip`) are the change as the apply planned it - a tip set on a room that held none records
     `new_mailTip` too - on whichever row the mail tip is written on, whatever became of it; `mailTipChange` beside them
-    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown`. On the apply's own row
+    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown` (sent with its outcome not known,
+    or not read on-premises). On the apply's own row
     `writtenDirectoryObject` is the tag's alone, so it is absent beside a tag withheld, not written or only confirmed
     in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
@@ -2083,7 +2156,9 @@ evidence that it was refused; every other failure is `Undetermined`:
   invalid argument, permission denied or already exists, or the exception it names is a not-found, a permission
   entry that is missing or already there, or a parameter that could not be bound. A refusal for an object counts only
   when the object it names - its target, or a name it quotes - is one the command itself sent, or it names none: one
-  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. Or
+  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. So is
+  a refusal that names the command's own object otherwise than the command did - a display name or an alias for the
+  address it sent: the app does not guess that two names are one object, and says "could not be confirmed". Or
   PowerShell could not start the command at all: the session does not have it, one of its parameters could not be
   bound, or the endpoint's language mode ran none of it (read by that error's id, `ScriptsNotAllowed`, not by its
   words). `Failed`, even when the sentence speaks of a connection or a session. This is a reading of the error;
@@ -2114,10 +2189,18 @@ that breaks once the command was handed to it is `Undetermined`.
 
 The connection pool never sends a write a second time because its answer was lost: it runs a command again only on
 the one error that proves the first attempt never ran, and - for any call that may write - not when the same failure
-also shows a lost answer. A call the app makes as a read alone is run again on that error whatever else the failure
-shows: a read is safe to repeat. (The Exchange Online module has a retry of its own, inside the cmdlet: it sends a
-request again on a 401, 503 or 504 response and on some transient server errors, so a refusal such as "already
-exists" can follow a change its first attempt made.) Some writes are also read back once Exchange or the directory
+also shows a lost answer, and not once another command of the same attempt that may write has failed some other way:
+the app never sends again a write whose outcome it calls unknown. A call the app makes as a read alone is run again
+on that error whatever else the failure shows: a read is safe to repeat.
+
+The Exchange Online module has a retry of its own, inside the cmdlet: it sends a request again on a 401, 503 or 504
+response and on some transient server errors. So an answer that says the state asked for already holds - "already
+exists" on an add, "no existing permission entry" on a removal - can follow a change the module's own first send
+made. Such an answer tells what Exchange holds now, not that this attempt changed nothing, and the app's message says
+only that: a calendar removal answered "no existing permission entry" is `Failed` in Exchange's words, followed by
+"Exchange reports no permission entry for <user> on this calendar now." Send As is read back instead.
+
+Some writes are also read back once Exchange or the directory
 accepted them (Send As, an on-premises Out of Office change, a Conference Rooms directory write): a read-back that
 cannot be made leaves the result `Undetermined` as well. Send As in Exchange Online also lets the mailbox settle an
 error. After any error - a refusal, or one that names none - it is read back up to three times, as an accepted write
