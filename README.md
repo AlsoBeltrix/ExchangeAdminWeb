@@ -691,8 +691,8 @@ Room mailbox metadata configuration and booking policy management.
   - *The mail tip a room already holds.* One rule on both sides, decided from the tip read where it is written -
     Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
     sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
-    with '<new>'." A type with no mail tip (Standard, Exception, CEO) clears the room's only when it is one a room type
-    sets: its text - without Exchange's html wrapper, white space collapsed - is exactly the tip some type gives, at
+    with '<new>'." A type with no mail tip (Standard, Exception, CEO - and one whose mail tip setting is stored empty) clears the
+    room's only when it is one a room type sets: its text - without Exchange's html wrapper, white space collapsed - is exactly the tip some type gives, at
     some site, under the module's settings as they stand: "The room's mail tip '<old>', one a room type sets, was
     cleared." Any other - written by hand, or set by a type under a setting since changed - stays: "The room's mail tip
     '<old>' was left in place: it is not one a room type sets." A room whose mail tip Exchange did not report has none

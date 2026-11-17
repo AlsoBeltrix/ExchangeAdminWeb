@@ -4346,7 +4346,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     private string? GetMailTipForType(RoomType type, string site)
     {
-        return type switch
+        var tip = type switch
         {
             RoomType.Standard => null,
             RoomType.Video => VideoRoomMailTip,
@@ -4357,6 +4357,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             RoomType.Executive => ExecMailTip,
             _ => null
         };
+        // A tip with no text - a setting stored blank - is no mail tip: the type is then one that has none, in what
+        // is sent and in what is decided alike, and never an empty tip written over the room's own.
+        return MailTipText(tip) is null ? null : tip;
     }
 
     // The sites GetMailTipForType tells apart: no site, and the one site whose Restricted rooms have a tip of their own.

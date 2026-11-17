@@ -892,6 +892,25 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     }
 
     [Fact]
+    public async Task ATypeWhoseMailTipIsStoredBlank_IsATypeWithNoMailTip_AndWritesNoEmptyTipOverTheRooms()
+    {
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        settings["ExecMailTip"] = "";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Equal("", _h.ModuleConfig.GetValue("ConferenceRooms", "ExecMailTip"));
+        RoomMailbox["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Executive);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Executive. The room's mail tip '{HandWritten}' was left in place: it is not one a room type sets.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.False(write.ContainsKey("MailTip"), "an empty mail tip was written over the room's own");
+        Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+    }
+
+    [Fact]
     public async Task ATypeWithAMailTip_SetOverADifferentOne_NamesTheReplacement()
     {
         RoomMailbox["MailTip"] = HandWritten;
