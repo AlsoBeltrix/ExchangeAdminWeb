@@ -957,7 +957,17 @@ public class MigrationService : ExchangeServiceBase
     /// would silently make every caller that forgot it unable to service - or invite an ambient
     /// lookup, which attributes a bypass to whoever is on the thread. Null refuses.
     /// </param>
-    public async Task<PermissionResult> CreateMigrationBatchAsync(MigrationDirection direction, List<string> eligibleEmails, string batchName, bool autoStart, bool autoComplete, ClaimsPrincipal? actingUser)
+    public Task<PermissionResult> CreateMigrationBatchAsync(MigrationDirection direction, List<string> eligibleEmails, string batchName, bool autoStart, bool autoComplete, ClaimsPrincipal? actingUser)
+    {
+        // A throw before New-MigrationBatch is sent - the target databases, the protection check, a connection the pool
+        // could not hand out - leaves as a PermissionWriteNotSubmittedException, as every other Migration write's does:
+        // nothing was written, and the page records it as that (CreateThrowRecord).
+        var submission = new PermissionWriteSubmission();
+        return submission.TrackAsync(() => CreateMigrationBatchAsync(direction, eligibleEmails, batchName, autoStart, autoComplete, actingUser, submission));
+    }
+
+    private async Task<PermissionResult> CreateMigrationBatchAsync(MigrationDirection direction, List<string> eligibleEmails, string batchName, bool autoStart, bool autoComplete,
+        ClaimsPrincipal? actingUser, PermissionWriteSubmission submission)
     {
         string[]? targetDatabases = null;
         if (direction == MigrationDirection.ToOnPrem)
@@ -1022,6 +1032,7 @@ public class MigrationService : ExchangeServiceBase
                   .AddParameter("ErrorAction", "Stop");
             }
 
+            submission.Submitting(); // the first write command is invoked next
             CreateStep(ps, tracker, BatchCreateStep.Created, progress);
 
             // Auto-start if requested
@@ -1359,6 +1370,29 @@ https://admin.exchange.microsoft.com/#/migration";
 
         return extra;
     }
+
+    /// <summary>
+    /// What the record and the mail say of a create whose call threw, where a batch or mailbox action's throw is recorded
+    /// by the page's AuditedIfItThrows: nothing was written, when the service says nothing was sent
+    /// (<see cref="PermissionWriteNotSubmittedException"/>); otherwise whether the batch was created is not known. The
+    /// cause in its own words, looked for inside the not-sent wrapper.
+    /// </summary>
+    internal static (string Error, bool NeverSent) CreateThrowRecord(Exception ex)
+    {
+        var neverSent = ex is PermissionWriteNotSubmittedException;
+        var cause = ResolveFailure(ex is PermissionWriteNotSubmittedException { InnerException: { } wrapped } ? wrapped : ex).primary.Trim().TrimEnd('.');
+        return (neverSent
+            ? $"Nothing was written: the create failed before anything was sent to Exchange: {cause}."
+            : $"Whether the batch was created could not be confirmed: {cause}.", neverSent);
+    }
+
+    /// <summary>
+    /// What the record of a create whose call threw carries beside its result: that no mutation was attempted, when
+    /// nothing was sent; otherwise that it is undetermined, filed as that (<see cref="CreateAuditExtra"/>'s move).
+    /// </summary>
+    internal static Dictionary<string, object?> CreateThrowExtra(bool neverSent) => neverSent
+        ? new() { ["mutationAttempted"] = false }
+        : new() { ["result"] = "Undetermined", ["outcome"] = nameof(BatchCreateOutcome.Undetermined), ["batchCreated"] = "NOT confirmed created" };
 
     /// <summary>
     /// The administrators' mail's action for a create: marked partial or unconfirmed when it is, as Mailbox Permissions

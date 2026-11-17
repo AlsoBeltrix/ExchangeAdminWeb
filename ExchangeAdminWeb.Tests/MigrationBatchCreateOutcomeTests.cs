@@ -322,6 +322,66 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal("CreateMigrationBatch_ToCloud", Assert.Single(email.Mails).Action);
     }
 
+    // ---- a create that throws before anything is sent --------------------------------------------
+
+    // The pool cannot sign in: the create's call throws before any write. The banner is the cause's own words, as it
+    // was; the attempt is recorded and mailed, as a batch or mailbox action's throw is.
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ACreateThatThrowsBeforeAnythingIsSent_IsRecordedAndMailed_AsNothingWritten(string handler)
+    {
+        const string cause = "the Exchange Online sign-in could not be completed";
+        var (page, email, progress) = Page(handler, autoStart: true, connects: false);
+
+        await Call(page, handler);
+
+        var result = Result(page, handler);
+        Assert.False(result.Success);
+        Assert.Equal(cause, result.Message);
+        Assert.Empty(_exchange.CallList());
+
+        const string error = $"Nothing was written: the create failed before anything was sent to Exchange: {cause}.";
+        var row = BatchRow();
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(BatchName, row.GetProperty("batchName").GetString());
+        Assert.Equal(error, row.GetProperty("error").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud", false, Ticket, error), (mail.Action, mail.Success, mail.Ticket, mail.Error));
+        Assert.Equal(
+            [$"Batch={BatchName}", handler == "CreateSingleMigrationBatch" ? $"Mailbox={First}" : "Mailboxes=1 users",
+                "Options requested=AutoStart:True AutoComplete:False", "Applied=Nothing: nothing was sent to Exchange"],
+            mail.Rows);
+
+        Assert.Equal((false, cause), Assert.Single(progress.Handles).Outcome);
+    }
+
+    // A throw once a write may have been sent is not "nothing was written": whether the batch was created is not known.
+    [Fact]
+    public void AThrowOnceAWriteMayHaveBeenSent_IsRecordedAsUndetermined_AndOneBeforeIt_AsNothingWritten()
+    {
+        var sent = MigrationService.CreateThrowRecord(new InvalidOperationException("the pipeline was torn down."));
+        Assert.Equal(("Whether the batch was created could not be confirmed: the pipeline was torn down.", false), sent);
+        var filed = MigrationService.CreateThrowExtra(neverSent: false);
+        Assert.Equal(("Undetermined", "Undetermined", "NOT confirmed created"), (filed["result"], filed["outcome"], filed["batchCreated"]));
+
+        var notSent = MigrationService.CreateThrowRecord(new PermissionWriteNotSubmittedException(new InvalidOperationException("no connection could be had.")));
+        Assert.Equal(("Nothing was written: the create failed before anything was sent to Exchange: no connection could be had.", true), notSent);
+        Assert.Equal(false, MigrationService.CreateThrowExtra(neverSent: true)["mutationAttempted"]);
+    }
+
+    // The service says which it is: a throw before New-MigrationBatch is sent leaves as "not submitted".
+    [Fact]
+    public async Task TheService_SaysAThrowBeforeAnyWrite_WasNeverSent()
+    {
+        var service = _exchange.Service(connects: false);
+
+        await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() =>
+            service.CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First], BatchName, autoStart: true, autoComplete: false, Operator));
+    }
+
     private JsonElement BatchRow() =>
         Assert.Single(_exchange.AuditEvents(), e => e.GetProperty("category").GetString() == "MigrationBatch");
 
@@ -329,11 +389,11 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.IsType<PermissionResult>(Field(handler == "CreateSingleMigrationBatch" ? "singleCreateResult" : "createResult").GetValue(page));
 
     // The page with one eligible mailbox checked, on the tab the handler belongs to, its options set.
-    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false)
+    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false, bool connects = true)
     {
         var email = _exchange.Email();
         var progress = new RecordingProgress();
-        var page = _exchange.Page(_exchange.Service());
+        var page = _exchange.Page(_exchange.Service(connects));
         Set(page, "Email", email);
         Set(page, "Progress", progress);
         var eligible = new MigrationEligibilityResult { EmailAddress = First, Status = MigrationStatus.Eligible };

@@ -100,6 +100,11 @@ Check migration eligibility and create move batches between Exchange Online and 
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
   outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
+    target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
+    `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
+    Exchange: ..." and `mutationAttempted` false, and a mail saying nothing was applied. The page shows the cause in
+    its own words, as it did. A throw once a write may have been sent is filed `Undetermined`
   - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
     ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
     option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
