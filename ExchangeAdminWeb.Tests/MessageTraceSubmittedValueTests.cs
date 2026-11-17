@@ -179,6 +179,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
     private Page PageOver(params MessageTraceResult[] messages)
     {
         var page = new Page();
+        PageAuthorizationStandIn.AllowEveryPolicy(page);
         Set(page, "MsgTrace", new MessageTraceService(_exchange.Pool(connects: false, beforeConnect: HoldTheConnectionAttempt), null!,
             NullLogger<MessageTraceService>.Instance, _credentials.Configuration, _credentials.Service, _credentials.Trace));
         Set(page, "HeaderAnalysis", new HeaderAnalysisService(NullLogger<HeaderAnalysisService>.Instance));

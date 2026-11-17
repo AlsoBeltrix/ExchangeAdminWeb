@@ -180,7 +180,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         // Permissions' TryRightOnPrem makes one, in the command's own words. The set falls back to an add - on Exchange's
         // answer that the user holds no entry, in a command of its own (sweep item 23) - which fails too.
         _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: jdoe.";
-        _h.Failures[command] = "the remote command failed";
+        _h.Failures[command] = ExchangeWriteHarness.RefusedOnPrem("the remote command failed");
 
         var result = await OnPrem(write);
 
@@ -223,8 +223,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.")]
     public async Task ACloudMailboxRight_ExchangeRefuses_OrThatMeetsThePreFlightError_IsFailed_AsBefore(string failure)
     {
-        // Exchange answering is a known outcome; the pre-flight error proves no cmdlet ran. Neither is unconfirmed.
-        _h.Failures["Add-RecipientPermission"] = failure;
+        // Exchange's refusal is a known outcome; the pre-flight error proves no cmdlet ran. Neither is unconfirmed.
+        _h.Failures["Add-RecipientPermission"] = failure == PreFlight ? failure : ExchangeWriteHarness.Refused(failure);
 
         var result = await Cloud("AddMailboxPermissions", _h.Pool);
 
@@ -287,7 +287,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     public async Task ACloudCalendarSet_ThatExchangeRefusesOtherwise_IsFailed_AndNoAddIsSent()
     {
         // Any refusal but "no entry" is the write's own answer: an Add would meet it too.
-        _h.Failures["Set-MailboxFolderPermission"] = "The user isn't valid for this folder.";
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("The user isn't valid for this folder.");
 
         var result = await Cloud("SetCalendarPermission", _h.Pool);
 
@@ -304,7 +304,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     public async Task ACloudCalendarAdd_ExchangeRefusesAfterTheSetsNoEntry_IsSaidAsTheAddsRefusal()
     {
         _h.Failures["Set-MailboxFolderPermission"] = NoEntry;
-        _h.Failures["Add-MailboxFolderPermission"] = "The user isn't valid for this folder.";
+        _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("The user isn't valid for this folder.");
 
         var result = await Cloud("SetCalendarPermission", _h.Pool);
 
@@ -352,18 +352,37 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.True(CalendarPermissionService.NamesNoPermissionEntry(new RuntimeException("wrapped", null, byDetails)));
     }
 
-    [Fact]
-    public async Task ACloudCalendarSet_WhoseSessionDrops_IsNeverFollowedByAnAdd_WhateverItsWords()
+    [Theory]
+    [InlineData("by its words")] // the text names no entry, and a dead session beside it
+    [InlineData("by its type")]  // the text names no entry, and the failure is a request that failed in transit
+    public async Task ACloudCalendarSet_WhoseSessionDrops_IsNeverFollowedByAnAdd_WhateverItsWords(string dropped)
     {
-        // The session's failure is read first: one the attempt reads as its session's stops the write even when its words
-        // also name no entry - whether the Set took is unknown, and an Add would be sent on a session that failed.
-        _h.Failures["Set-MailboxFolderPermission"] = $"{NoEntry} {SessionLost}";
+        // The session's failure is read first: one whose words say its session was lost, or whose type shows no answer
+        // came back, stops the write even when its words also name no entry - whether the Set took is unknown, and an Add
+        // would be sent on a session that failed.
+        _h.Failures["Set-MailboxFolderPermission"] = dropped == "by its words"
+            ? $"{NoEntry} {SessionLost}"
+            : (object)new HttpRequestException($"{NoEntry} The request could not be sent.");
 
         var result = await Cloud("SetCalendarPermission", _h.Pool);
 
         Assert.False(result.Success);
         Assert.True(result.Unconfirmed, result.Message);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Fact]
+    public async Task ACloudCalendarSet_RefusedForNoEntry_ByTheCmdletsOwnAnswer_AddsOne_ThoughItsWordsNameASession()
+    {
+        // Structure first: the error names a refusal by the cmdlet, so its words - which name no entry, and speak of a
+        // session too - do not hold the Add back.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused($"{NoEntry} No session holds the folder open.");
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
     [Theory]
@@ -408,8 +427,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     public async Task ACloudCalendarWrite_ExchangeRefuses_IsFailed_AsBefore(string write)
     {
         _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: jdoe.";
-        _h.Failures["Add-MailboxFolderPermission"] = "the permission could not be added";
-        _h.Failures["Remove-MailboxFolderPermission"] = "There is no existing permission entry found for user: jdoe.";
+        _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("the permission could not be added");
+        _h.Failures["Remove-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("There is no existing permission entry found for user: jdoe.");
 
         var result = await Cloud(write, _h.Pool);
 
@@ -476,6 +495,283 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var row = Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == (mailbox ? "BulkAdd_FullAccess" : "BulkSetCalendar"));
         Assert.Equal("Undetermined", row.GetProperty("result").GetString());
         Assert.Contains("could not be confirmed", row.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    // ---- an answer that never came back names no connection or session; a refusal may name one ---------------------------
+
+    /// <summary>
+    /// How an answer is lost in REST mode: the HTTP client's own timeout, a request dropped in transit - by their types -
+    /// and what the Exchange Online module says of a request that got no answer, which shows neither an answer nor a
+    /// failed transport. None has the words a dead session is read by.
+    /// </summary>
+    public static TheoryData<string> AnswersNeverReceived =>
+        ["a timeout", "a dropped request", "no answer, as the module reports it", "a timeout in the pre-flight error's words"];
+
+    private static object LostAnswer(string how) => how switch
+    {
+        "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+        "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+        // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+        "a timeout in the pre-flight error's words" => new TaskCanceledException(PreFlight),
+        _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
+    };
+
+    /// <summary>Exchange's refusal of a request it processed, in words a dead session is read by.</summary>
+    private const string RefusalNamingAConnection = "The connection to the server could not be completed, and the session has ended.";
+
+    [Theory]
+    [MemberData(nameof(AnswersNeverReceived))]
+    public async Task ACloudCalendarSet_WhoseAnswerNeverCameBack_IsUnconfirmed_AndNoAddIsSent(string how)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = LostAnswer(how);
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { CalendarPermissionService.CalendarRight }, result.UnconfirmedRights!);
+        Assert.StartsWith($"Whether {Trustee} was granted Reviewer on the calendar of ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(" could not be confirmed: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Check the permissions before trying again.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [MemberData(nameof(AnswersNeverReceived))]
+    public async Task ACloudCalendarRemoval_WhoseAnswerNeverCameBack_IsUnconfirmed_AndThePoolDoesNotSendItAgain(string how)
+    {
+        // The removal opts in to the pool's retry: a lost answer is no reason for one.
+        _h.Failures["Remove-MailboxFolderPermission"] = LostAnswer(how);
+
+        var result = await Cloud("RemoveCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { CalendarPermissionService.CalendarRight }, result.UnconfirmedRights!);
+        Assert.Contains(" was removed could not be confirmed: ", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData("SetCalendarPermission", "Set-MailboxFolderPermission")]
+    [InlineData("RemoveCalendarPermission", "Remove-MailboxFolderPermission")]
+    public async Task ACloudCalendarWrite_ExchangeRefusesInWordsThatNameAConnection_IsFailed_NotUnconfirmed(string write, string command)
+    {
+        _h.Failures[command] = ExchangeWriteHarness.Refused(RefusalNamingAConnection);
+
+        var result = await Cloud(write, _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains("The connection to the server could not be completed, and the session has ended", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be confirmed", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo(command));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    /// <summary>A cloud grant of Full Access alone: one write command, Add-MailboxPermission.</summary>
+    private Task<PermissionResult> GrantFullAccess() =>
+        MailboxService(_h.Pool).AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, fullAccess: true, sendAs: false, autoMapping: false);
+
+    // PowerShell flagged the call as failed and left no error record: nothing says Exchange refused it, so the removal
+    // is not confirmed - an unknown outcome, never a failed one.
+    [Fact]
+    public async Task ACloudCalendarRemoval_FlaggedWithNoErrorRecord_IsUnconfirmed_NotARefusal()
+    {
+        _h.Flagged["Remove-MailboxFolderPermission"] = true;
+
+        var result = await Cloud("RemoveCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { CalendarPermissionService.CalendarRight }, result.UnconfirmedRights!);
+        Assert.Contains(" was removed could not be confirmed: The command flagged an error but surfaced none", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [MemberData(nameof(AnswersNeverReceived))]
+    public async Task ACloudMailboxRight_WhoseAnswerNeverCameBack_IsUnconfirmed(string how)
+    {
+        _h.Failures["Add-MailboxPermission"] = LostAnswer(how);
+
+        var result = await GrantFullAccess();
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { "FullAccess" }, result.UnconfirmedRights!);
+        Assert.StartsWith($"Whether FullAccess was granted on {Typed} could not be confirmed: ", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-MailboxPermission"));
+    }
+
+    [Fact]
+    public async Task ACloudMailboxRight_ExchangeRefusesInWordsThatNameAConnection_IsAFailedRight_NotUnconfirmed()
+    {
+        _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.Refused(RefusalNamingAConnection);
+
+        var result = await GrantFullAccess();
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.StartsWith($"Failed on {Typed}: FullAccess: The connection to the server could not be completed, and the session has ended", result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("AddMailboxPermissionsOnPrem", "Add-MailboxPermission")]
+    [InlineData("SetCalendarPermissionOnPrem", "Set-MailboxFolderPermission")]
+    [InlineData("RemoveCalendarPermissionOnPrem", "Remove-MailboxFolderPermission")]
+    public async Task AnOnPremWrite_OnPremisesExchangeRefusesInWordsThatNameASession_IsFailed_NotUnconfirmed(string write, string command)
+    {
+        _h.Failures[command] = ExchangeWriteHarness.RefusedOnPrem(RefusalNamingAConnection);
+
+        var result = await OnPrem(write);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains("The connection to the server could not be completed, and the session has ended", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo(command));
+    }
+
+    [Theory]
+    [InlineData("AddMailboxPermissionsOnPrem", "Add-MailboxPermission", "FullAccess")]
+    [InlineData("SetCalendarPermissionOnPrem", "Set-MailboxFolderPermission", CalendarPermissionService.CalendarRight)]
+    [InlineData("RemoveCalendarPermissionOnPrem", "Remove-MailboxFolderPermission", CalendarPermissionService.CalendarRight)]
+    public async Task AnOnPremWrite_ThatTimesOutOnceSent_IsUnconfirmed(string write, string command, string right)
+    {
+        _h.Failures[command] = new TimeoutException("The operation has timed out.");
+
+        var result = await OnPrem(write);
+
+        Assert.False(result.Success);
+        Assert.Contains(right, result.UnconfirmedRights!);
+        Assert.Contains("could not be confirmed: The operation has timed out. Check the permissions before trying again.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo(command));
+    }
+
+    // ---- an error the far end answered with that names no refusal by the cmdlet is not a refusal --------------------------
+
+    /// <summary>
+    /// An error response that carries the service's ids and names nothing the cmdlet refused: a failure at the service's
+    /// edge, which can follow a write the back end committed, and a throttling answer. The first speaks of a connection.
+    /// </summary>
+    private static System.Management.Automation.ErrorRecord ServiceErrorNamingNoRefusal(string what) => what == "a throttling answer"
+        ? ExchangeWriteHarness.ServiceError("Too many requests. The request was throttled, try again in 30 seconds.", ErrorCategory.ResourceUnavailable)
+        : ExchangeWriteHarness.ServiceError("The server encountered an internal error: the connection to the back end could not be completed.");
+
+    [Theory]
+    [InlineData("a server-side error")]
+    [InlineData("a throttling answer")]
+    public async Task ACloudCalendarSet_TheServiceAnsweredWithAnErrorThatNamesNoRefusal_IsUnconfirmed_AndNoAddIsSent(string what)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = ServiceErrorNamingNoRefusal(what);
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { CalendarPermissionService.CalendarRight }, result.UnconfirmedRights!);
+        Assert.Contains(" could not be confirmed: ", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData("a server-side error")]
+    [InlineData("a throttling answer")]
+    public async Task ACloudMailboxRight_TheServiceAnsweredWithAnErrorThatNamesNoRefusal_IsUnconfirmed(string what)
+    {
+        _h.Failures["Add-MailboxPermission"] = ServiceErrorNamingNoRefusal(what);
+
+        var result = await GrantFullAccess();
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { "FullAccess" }, result.UnconfirmedRights!);
+        Assert.StartsWith($"Whether FullAccess was granted on {Typed} could not be confirmed: ", result.Message, StringComparison.Ordinal);
+    }
+
+    // On-premises Exchange reporting a lost answer of its own - its directory was unavailable, its call to it timed
+    // out - comes back over the session as any remote error does. It names no refusal: whether the write took is unknown.
+    [Theory]
+    [InlineData("AddMailboxPermissionsOnPrem", "Add-MailboxPermission", "FullAccess", ErrorCategory.ResourceUnavailable)]
+    [InlineData("SetCalendarPermissionOnPrem", "Set-MailboxFolderPermission", CalendarPermissionService.CalendarRight, ErrorCategory.OperationTimeout)]
+    [InlineData("RemoveCalendarPermissionOnPrem", "Remove-MailboxFolderPermission", CalendarPermissionService.CalendarRight, ErrorCategory.NotSpecified)]
+    public async Task AnOnPremWrite_OnPremisesExchangeReportsATransientFailureOfItsOwn_IsUnconfirmed(string write, string command, string right, ErrorCategory category)
+    {
+        _h.Failures[command] = ExchangeWriteHarness.ServiceError("Active Directory operation failed on DC01. The server is not operational.", category);
+
+        var result = await OnPrem(write);
+
+        Assert.False(result.Success);
+        Assert.Contains(right, result.UnconfirmedRights!);
+        Assert.Contains("could not be confirmed: Active Directory operation failed on DC01. The server is not operational. Check the permissions before trying again.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo(command));
+    }
+
+    // The stand-in remote session hands a refusal back as remoting does, so the on-premises refusals above reach the
+    // services the way production's do: a record of the far end on Invoke-Command's error stream, and no throw - the
+    // write's Invoke-Command sets no -ErrorAction. A read's sets Stop, which throws the same record.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheStandInRemoteSession_HandsARefusalBackAsRemotingDoes_ARecordOfTheFarEnd_ThrownOnlyUnderStop(bool stop)
+    {
+        using var ps = PowerShell.Create();
+        _h.DefineOnPremSession(ps);
+        _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.", ErrorCategory.PermissionDenied);
+        ps.AddCommand("Invoke-Command")
+          .AddParameter("Session", "stand-in-session")
+          .AddParameter("ScriptBlock", ScriptBlock.Create("param($Identity, $User) Add-MailboxPermission -Identity $Identity -User $User -ErrorAction Stop"))
+          .AddParameter("ArgumentList", new object[] { Typed, Trustee });
+        if (stop)
+            ps.AddParameter("ErrorAction", "Stop");
+
+        var record = stop
+            ? Assert.Throws<ActionPreferenceStopException>(() => ps.Invoke()).ErrorRecord
+            : Written(ps);
+
+        var remote = Assert.IsType<System.Management.Automation.Runspaces.RemotingErrorRecord>(record);
+        Assert.IsType<RemoteException>(remote.Exception);
+        Assert.Equal("Access is denied for the stand-in.", remote.Exception.Message);
+        Assert.Equal(ErrorCategory.PermissionDenied, remote.CategoryInfo.Category);
+        Assert.StartsWith(ExchangeWriteHarness.AnsweredErrorId, remote.FullyQualifiedErrorId, StringComparison.Ordinal);
+
+        static System.Management.Automation.ErrorRecord Written(PowerShell ps)
+        {
+            ps.Invoke();
+            return Assert.Single(ps.Streams.Error);
+        }
+    }
+
+    // Before the send, a failure of the same kinds - a connect that times out, a request dropped while signing in - is
+    // still "not sent": nothing was written, and it is never an unknown outcome.
+    [Theory]
+    [InlineData("AddMailboxPermissions", "a timeout")]
+    [InlineData("RemoveMailboxPermissions", "a dropped request")]
+    [InlineData("SetCalendarPermission", "a timeout")]
+    [InlineData("RemoveCalendarPermission", "a dropped request")]
+    public async Task ACloudWriteWhoseConnectTimesOutOrIsDropped_WasNeverSent_AndIsNeverUnconfirmed(string write, string how)
+    {
+        var failure = (Exception)LostAnswer(how);
+        using var pool = PoolThatCannotConnect(failure);
+
+        var notSent = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => Cloud(write, pool));
+
+        Assert.Same(failure, notSent.InnerException);
+        Assert.Empty(_h.Calls);
+        var stage = PermissionChangeFailure.StageOf(PermissionChangeFailure.TheWrite, notSent);
+        Assert.Equal(PermissionChangeFailure.TheConnection, stage);
+        Assert.Equal(AuditResult.Failed, PermissionChangeFailure.AuditResultOf(stage));
+        Assert.StartsWith("Nothing was written: ", PermissionChangeFailure.Banner(stage, notSent), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(OnPremWrites))]
+    public async Task AnOnPremWriteWhoseConnectTimesOut_WasNeverSent_AndIsNeverUnconfirmed(string write)
+    {
+        var failure = new TimeoutException("The operation has timed out.");
+
+        var notSent = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => OnPrem(write, failure));
+
+        Assert.Same(failure, notSent.InnerException);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal(PermissionChangeFailure.TheConnection, PermissionChangeFailure.StageOf(PermissionChangeFailure.TheWrite, notSent));
     }
 
     // ---- the bulk loops ------------------------------------------------------------------------------------------------
@@ -757,7 +1053,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         // in, ending the run. The guard lets neither out: each row is the row its write returned.
         const string refusal = "Access is denied for the stand-in.";
         if (!written)
-            _h.Failures[mailbox ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
+            _h.Failures[mailbox ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused(refusal);
         var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
         _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);

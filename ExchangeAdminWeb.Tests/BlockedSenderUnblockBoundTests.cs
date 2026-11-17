@@ -400,6 +400,62 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         Assert.Empty(progress.Active);
     }
 
+    // ---- an answer that never came back, inside the bound -------------------------------------------------------
+
+    // The unblock opts in to the pool's retry, which runs a command again only on the error that proves it never ran.
+    // An answer that never came back - the HTTP client's own timeout, a request dropped in transit, the module's bare
+    // word for one - is not that error: the sender may have been unblocked, and the command is sent once.
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("a dropped request")]
+    [InlineData("no answer, as the module reports it")]
+    [InlineData("a timeout in the pre-flight error's words")]
+    public async Task AnUnblockWhoseAnswerNeverCameBack_IsNotSentAgainByThePool(string how)
+    {
+        _exchange.Failures["Remove-BlockedSenderAddress"] = how switch
+        {
+            "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+            // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+            "a timeout in the pre-flight error's words" => new TaskCanceledException("You must call Connect-ExchangeOnline before calling any other cmdlet."),
+            "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+            _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
+        };
+        var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
+
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Single(_exchange.CallList(), call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnUnblockExchangeRefuses_InWordsThatNameAConnection_IsAFailure_InExchangesWords_AndIsSentOnce()
+    {
+        const string refusal = "The connection to the server could not be completed, and the session has ended";
+        _exchange.Failures["Remove-BlockedSenderAddress"] = MigrationStubExchange.Refused(refusal);
+        var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
+
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Message);
+        Assert.Single(_exchange.CallList(), call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnUnblockThatMeetsThePreFlightError_IsStillRunOnceMore_AsBefore()
+    {
+        // The one retry there is, on the error that proves no cmdlet ran. The stub answers every call with it.
+        _exchange.Failures["Remove-BlockedSenderAddress"] = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+        var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
+
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+
+        // Both attempts met the error: the first, and the one retry - never a third.
+        Assert.False(result.Success);
+        Assert.Equal(2, _exchange.CallList().Count(call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal)));
+    }
+
     /// <summary>The page with its confirm row open for <see cref="Sender"/>, its services set by hand.</summary>
     /// <param name="duringTheChecks">kd-76. Run inside the page's permission re-check, before the write: where a test cancels.</param>
     private Page UnblockPage(BlockedSenderService service, out ActivityProgressService progress,

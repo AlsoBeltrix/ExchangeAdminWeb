@@ -1,6 +1,11 @@
 # Message Analysis: separate the trace-search grant from header analysis
 
-Status: **APPROVED by the owner 2026-09-22 and IN PROGRESS.** All seven open questions are
+Status: **APPROVED by the owner 2026-09-22 and IN PROGRESS: implementation of every slice is
+complete on branch `feat/message-trace-permission-split-finish` (2026-11-16) and awaits merge and
+review.** Slice 1 is on master; slices 2 to 4 are on that branch only. What was built, where it
+differs from the text below and why, is in "Implementation traceability" near the end; where that
+section and the older text disagree about code that exists, that section is the current one. All
+seven open questions are
 settled - see the Open questions section, where each records its ruling and where that ruling
 lives. Revision 3, **codex consensus reached**, after three codex review rounds:
 `unsound` with four findings, `unsound` with two, then `sound_with_changes` with one. All seven
@@ -951,8 +956,10 @@ Needs a dev deploy. Nothing in this repo reaches the rendered page.
       account): the module still appears in the sidebar, the page still opens, the Header Analysis
       tab works end to end for both a pasted header block and an uploaded `.eml`, and the analysis
       output renders.
-- [ ] 5. As that same operator: the Trace Search tab is visibly disabled, clicking it does
-      nothing, and the page states which permission is missing.
+- [ ] 5. As that same operator: the Trace Search tab is not shown, nor are the Fill Trace Form and
+      Run Trace Now buttons after an analysis, and the page says nothing about a missing
+      permission (owner ruling 2026-09-22, HIDE; this item read "visibly disabled" until
+      2026-11-16, which was the design the ruling overruled).
 - [ ] 6. As that same operator: navigating directly to `/message-analysis/reports` lands on
       access-denied, not on the export list.
 - [ ] 7. As that same operator: navigating directly to `/message-trace` opens the same page in the
@@ -1087,6 +1094,120 @@ owner's own words". No decision in `.agents/decisions.md` bears on the split; th
 ruling on operator-facing permission descriptions
 (`ModuleCatalogTests.Catalog_EveryPermissionCarriesAnOperatorFacingDescription`) governs the two
 descriptions this plan rewrites.
+
+## Implementation traceability
+
+Written 2026-11-16 by the implementing agent, against branch
+`feat/message-trace-permission-split-finish`, cut from master `3e0f11c9`. **Nothing here is merged,
+and nothing here has been reviewed.** Where this section and the text above disagree about code that
+exists, this section describes what was built.
+
+### Where each slice is
+
+| slice | state | commit | what proves it |
+| --- | --- | --- | --- |
+| 1 - declare `MessageTraceSearch` | on master since 2026-09-22 (`9d97e4b`; transitional Access tab wording `db092e87`, finding `mtps-1`; `DisplayName` headings added later) | - | `ModuleCatalogTests`: `Catalog_MessageTrace_HasFailClosedSearchGranular`, `Catalog_MessageTrace_PolicyAliasesAreConfigurable`, `Catalog_GetConfigurablePolicyAliases_MatchesExpected`, `Catalog_PolicyAliases_AreUnaffectedByOrdering` |
+| 2 - the job carries the Trace Search decision | branch | `da2c0488` | `JobSnapshotAtQueueTests`, `JobAuthorizationSnapshotTests` (three new) |
+| 3 - both pages enforce, and the final Access tab wording | branch | `7ed1119d`, tests split one per boundary in the following commit | `MessageTraceSearchPermissionTests` (new), `Catalog_MessageTrace_DescriptionsSayWhatEachGrantGives_NowThePagesEnforceTheSplit` (the rewritten `mtps-1` tripwire) |
+| 4 - the queued job enforces, and a refused export is listed Denied | branch | `9fb956ea` | `MessageTraceDetailJobProcessorTests` (the runner tests, now over both permissions), `MessageTraceExportListingTests` (three new), `Catalog_TraceSearch_IsTheOnePermissionAModulesJobsNeedBesideItsMainPermission` |
+| version and this record | branch | the commit that carries this section | Message Analysis `1.8.16` to `1.9.0` |
+
+### What differs from the text above, and why
+
+Master moved between the plan (2026-09-18) and the implementation (2026-11-16). Each difference
+keeps the plan's intent; none widens what an operator can do.
+
+1. **The job's check lives in the runner, not in the processor.** Between the two dates master
+   gained one authorization check for every queued job (`Services/Jobs/JobAuthorization.cs`, asked
+   by `BulkJobService` before every row and once more as the job ends), a `RefuseRow` hook and a
+   completion hook that is told of a refusal. `MessageTraceDetailJobProcessor` already wrote no
+   file and sent no mail for a refused job - but the check was against the module's own permission.
+   The processor-local `StillAuthorized(job)` of slice 4 would now be a second copy of that check,
+   which `SharedPieceTripwireTests.NoProcessor_ReadsAJobsAuthorizationSnapshotItself` refuses. So
+   slice 4 generalises the one check instead: a granular permission can declare that its module's
+   jobs need it (`ModulePermission.RequiredByJobs`), `MessageTraceSearch` does, and
+   `JobAuthorization.Check` then holds the job to it as well.
+2. **The job is held to BOTH permissions, not to `MessageTraceSearch` alone.** The text above sets
+   the processor's section to `MessageTraceSearch`. Master already refused a job whose submitter's
+   group had lost the module's own permission; replacing that with the Trace Search check would
+   have dropped it. The live policy needs both, and now so does the job.
+3. **The snapshot carries the Trace Search decision beside the main one** (`Granular`, written by
+   `JobAuthorizationSnapshot.WithGranular`), rather than being captured for `MessageTraceSearch`
+   instead. A snapshot with no granular decision is saved and read exactly as before, so no other
+   module's job changes. A detail export queued before this carries no Trace Search decision and
+   is refused, which is checklist item 12.
+4. **The marker is master's `RefusedMarker`** (`export refused`), which is the plan's
+   `DeniedMarker` under the name it landed with. `MessageTraceExportState.Denied` is new, as
+   specified, and is checked before `SaveFailed`. It covers every refusal the runner makes,
+   including a job refused because Message Analysis was disabled, since one marker records both.
+   Until this branch a refused job was listed `Not produced`; that listing was recorded as an
+   assumption awaiting the owner, not a ruling (`.agents/decisions.md` 2026-11-10), and this plan's
+   approved text says `Denied`.
+5. **The completion hook reads the payload before it refuses**, to count the messages for its audit
+   row; the text above says the refusal is the first statement. No file is built or written and no
+   mail is sent either way; left as master had it.
+6. **The six handler gates are proven by running the handlers**, not by the four-assertion source
+   scan in "Tests". The repo can now drive a page's compiled handlers by reflection
+   (`SubmittedValueHarness`), so each gate is executed with the application's own policies over
+   real section-access stores, for an operator holding the module's permission only, for one whose
+   Trace Search was removed after the page opened, and with section access unreadable. The
+   test-local quote-aware scanner the plan called temporary was therefore never added. What is
+   drawn (the tab, the two hand-off buttons, the panel condition) is still asserted from the
+   page's source, because nothing here renders a page.
+7. **Each trace handler asks through one page method** (`MaySearchAsync`) rather than repeating the
+   `AuthorizeAsync` call and its deny block five times. A refusal ends the handler's activity by
+   leaving its scope, as the Blocked Senders refusals do: `ProgressRegistryTests` refuses a
+   `Complete` placed above the call an activity covers.
+8. **Downloadable Reports' Refresh is gated too.** The enforcement table lists the page attribute,
+   the opening check and Download. Refresh re-reads the list of every operator's exports, so it
+   asks for Trace Search as well; a refusal clears the list.
+9. **Queuing a detail export became asynchronous**, as the table said it would, so it now ignores a
+   second click while one is in flight and reads its ticket before the permission check.
+10. **No dated comment above the version in the catalog.** The repository no longer keeps history
+    comments in `Modules/ModuleCatalog.cs`.
+11. **The base app version is no longer untouched by this work.** Section 7 holds for slices 1 and
+    3. Slices 2 and 4 change shared code (`JobAuthorization`, `JobAuthorizationSnapshot`,
+    `ModulePermission`) and slice 3 one sentence of the export-ready mail in `EmailService`, so the
+    base version is bumped by whoever merges; this branch leaves `ExchangeAdminWeb.csproj` alone.
+12. **Manual checklist item 5 was corrected** to the 2026-09-22 HIDE ruling; it still described the
+    disabled tab that ruling overruled.
+
+### Guard proofs run on the branch
+
+Each is a mutation of production code made and undone with the editor, the named tests run against
+it, and the working tree confirmed identical afterwards. Every test below failed on its mutation
+and passes without it.
+
+- Slice 2: the Trace Search decision left off the queued job; the granular decision copied from
+  the main one instead of being decided against its own groups; the empty granular property
+  written into every job's saved snapshot.
+- Slice 3, one mutation per boundary: the check removed from the search; its answer ignored in the
+  delivery detail; the summary export's check moved below the hand-over to the browser; the detail
+  download's refusal made a conditional return; the check removed from the export submit, from
+  the reports download and from the reports list; the reports page's attribute and opening check
+  put back on the module's permission; the trace tab's and the hand-off's guards removed; each of
+  the three drawing conditions removed; the main page's attribute promoted to
+  `MessageTraceSearch`; the Access tab wording put back to the transitional text. In a second
+  batch: `canTrace` read from the module's permission; the Trace Search check added to header
+  analysis; the refusal's audit row removed; the export submit's second-click guard removed; the
+  reports list left on the page after a refusal.
+- Slice 4: a job with no Trace Search decision allowed to run; `RequiredByJobs` taken off
+  `MessageTraceSearch`; the `Denied` branch removed from the listing (a refused job's file, where
+  one existed, was then served); the `Denied` label removed.
+
+### What only a dev deployment can show
+
+Manual checklist items 1 to 13 above. In particular: that the group stored against
+`MessageTraceSearch` is a SID (item 1); that an operator who holds Trace Search sees the tab appear
+once the page has finished opening; and the wording of the status bar when a search is refused
+after the page opened ("This did not finish.", beside the page's own "Authorization denied ..."
+message).
+
+## Implementation review log
+
+No review of this range has run. The range to review is `3e0f11c9..` the tip of
+`feat/message-trace-permission-split-finish`. It makes no write to Active Directory, Exchange,
+Graph or the vault. Results are added here by whoever dispatches the review.
 
 ## Revision 1 - codex review
 

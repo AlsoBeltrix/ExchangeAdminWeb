@@ -100,7 +100,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Command name to error message: that stand-in records its call, then throws the message - or, given an
-    /// exception, throws it as it is, so it becomes the <c>InnerException</c> of what PowerShell throws (aud-a2n).
+    /// exception, throws it as it is, so it becomes the <c>InnerException</c> of what PowerShell throws; or,
+    /// given an error record (<see cref="Refused"/>, <see cref="ServiceError"/>), throws that record, as the Exchange
+    /// Online module's proxy rethrows the one it wrote. A message alone is a failure that shows neither a refusal nor a
+    /// lost answer: its outcome reads unknown.
     /// </summary>
     /// <remarks>
     /// Only for a command the code calls with <c>-ErrorAction Stop</c> (or none). Called with
@@ -118,12 +121,90 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The error id of an error Exchange answered with, as the Exchange Online module builds it from an error response:
+    /// the server, request id and time stamp of that response (the form on record from production). It says where
+    /// the error came from - not that it is a refusal: an error at the service's edge carries the same. A refusal also
+    /// names what the cmdlet refused, in its category (<see cref="Refused"/>).
+    /// </summary>
+    public const string AnsweredErrorId = "[Server=STANDIN,RequestId=00000000-0000-0000-0000-000000000001,TimeStamp=stand-in]";
+
+    /// <summary>
+    /// A failure for <see cref="Failures"/> that is a refusal by the cmdlet itself, <paramref name="message"/> its words:
+    /// the error record the Exchange Online module builds from an error response - a plain exception under
+    /// <see cref="AnsweredErrorId"/> - carrying the category the cmdlet refused under, and thrown as the module's proxy
+    /// rethrows it. The category is the evidence: the same record with no category that names a refusal (use
+    /// <see cref="ErrorCategory.NotSpecified"/>) is an error of the service that does not say what became of the command,
+    /// as a bare string in <see cref="Failures"/> is.
+    /// </summary>
+    /// <param name="category">
+    /// What the cmdlet refused under: an argument that is not valid by default; <see cref="ErrorCategory.PermissionDenied"/>,
+    /// <see cref="ErrorCategory.ObjectNotFound"/> and <see cref="ErrorCategory.ResourceExists"/> are refusals too.
+    /// </param>
+    public static ErrorRecord Refused(string message, ErrorCategory category = ErrorCategory.InvalidArgument) =>
+        new(new Exception(message), AnsweredErrorId, category, null);
+
+    /// <summary>
+    /// <see cref="Refused"/>, named for a command run in the on-premises session. The same refusal: the stand-in remote
+    /// session hands an error Exchange answered the remote command with back as remoting does - a
+    /// <see cref="RemotingErrorRecord"/> over a <see cref="RemoteException"/>, with the remote record's id and category, on
+    /// the error stream of the stand-in <c>Invoke-Command</c>. Non-terminating, as in production, where a write's
+    /// <c>Invoke-Command</c> sets no <c>-ErrorAction</c>; a read's sets Stop, and throws it.
+    /// </summary>
+    public static ErrorRecord RefusedOnPrem(string message, ErrorCategory category = ErrorCategory.InvalidArgument) => Refused(message, category);
+
+    /// <summary>
+    /// A failure for <see cref="Failures"/> that the far end answered with and that names no refusal by the cmdlet: the
+    /// same record under <see cref="AnsweredErrorId"/>, in a category that is no refusal's - none by default, as a failure
+    /// at the service's edge or a throttling answer carries; <see cref="ErrorCategory.ResourceUnavailable"/> or
+    /// <see cref="ErrorCategory.OperationTimeout"/> for a transient failure of the cmdlet's own, such as an unavailable
+    /// directory. It does not say what became of the command. On-premises it comes back as <see cref="RefusedOnPrem"/>'s
+    /// does.
+    /// </summary>
+    public static ErrorRecord ServiceError(string message, ErrorCategory category = ErrorCategory.NotSpecified) =>
+        new(new Exception(message), AnsweredErrorId, category, null);
+
+    /// <summary>
+    /// One of those records for a test that throws it from C# - out of <see cref="AtCall"/>, say - where a record cannot
+    /// be thrown: the exception PowerShell throws a record under, carrying it, its message the record's own.
+    /// </summary>
+    public static RuntimeException Thrown(ErrorRecord record) => new(record.Exception.Message, null, record);
+
+    /// <summary>
     /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
     /// and suppresses an error of a cmdlet it runs in its own body, so the call is flagged as having errors whatever the
     /// caller's <c>-ErrorAction</c>, with nothing thrown and no record left. In its own body because that is where
     /// PowerShell sets the flag: the same suppressed error one function further down does not (measured on this SDK).
     /// </summary>
     public Hashtable Flagged { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The users the stand-in <c>Get-MailboxFolderPermission</c> answers as holding an entry on any calendar folder:
+    /// <c>Default</c> and one previous editor unless a test changes them.
+    /// </summary>
+    public IList FolderPermissionUsers { get; } = ArrayList.Synchronized(new ArrayList { "Default", "previous.editor@contoso.test" });
+
+    /// <summary>
+    /// "<c>&lt;command&gt;|&lt;user&gt;</c>" to an error message: that folder permission command
+    /// (<c>Add-</c>/<c>Set-</c>/<c>Remove-MailboxFolderPermission</c>) is refused for that user alone, as
+    /// <see cref="Refusals"/> refuses a command for every user.
+    /// </summary>
+    public Hashtable FolderPermissionRefusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The users who hold no entry on any calendar folder. The stand-in <c>Set-MailboxFolderPermission</c> answers one of
+    /// them as Exchange does - there is no existing permission entry to set - and the stand-in
+    /// <c>Add-MailboxFolderPermission</c> gives one an entry. Empty unless a test names users: every user then holds an
+    /// entry, and a Set is taken.
+    /// </summary>
+    public IList FolderPermissionsWithNoEntry { get; } = ArrayList.Synchronized(new ArrayList());
+
+    /// <summary>
+    /// User to access rights: what the stand-in <c>Set-</c> and <c>Add-MailboxFolderPermission</c> left on a calendar
+    /// folder, so that <c>Get-MailboxFolderPermission -User</c> reads back what a write did. A write named in
+    /// <see cref="LostWrites"/> changes nothing here; one named in <see cref="FailsAfterApplying"/> changes it and then
+    /// fails. A user who holds an entry no write set reads back as <c>None</c>.
+    /// </summary>
+    public Hashtable FolderPermissionRights { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
@@ -205,8 +286,144 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// </summary>
     public Hashtable OnPremMailboxes { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>The identities the on-premises stand-in <c>Get-RemoteMailbox</c> answers for. One not listed is not found.</summary>
+    /// <summary>
+    /// The identities the on-premises stand-in <c>Get-RemoteMailbox</c> answers for: an entry of the recipient's
+    /// properties (<see cref="AddRemoteMailbox"/>), which <c>Set-RemoteMailbox</c> changes so a read-back sees what a
+    /// write did; any other value answers the identity alone. One not listed is not found.
+    /// </summary>
     public Hashtable RemoteMailboxes { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The on-premises Exchange server a test service is configured with (<see cref="ConfigWithOnPremExchange"/>): a
+    /// name no resolver answers. Such a service's session is the harness's (<see cref="DefineOnPremSession"/>).
+    /// </summary>
+    public const string OnPremServerUri = "http://onprem.invalid/PowerShell";
+
+    /// <summary>
+    /// <see cref="Config"/> with <c>OnPremExchange:ServerUri</c> set - to <paramref name="serverUri"/> as given, blank
+    /// and malformed included. <see cref="Config"/> itself sets none, so a service built on it has no on-premises
+    /// Exchange server to ask; one built on this must replace <c>ConnectOnPrem</c> with <see cref="DefineOnPremSession"/>.
+    /// </summary>
+    public IConfiguration ConfigWithOnPremExchange(string? serverUri = OnPremServerUri) =>
+        new ConfigurationBuilder().AddConfiguration(Config)
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["OnPremExchange:ServerUri"] = serverUri }).Build();
+
+    /// <summary>
+    /// Registers a cloud mailbox as on-premises Exchange holds it - a remote mailbox - under the objectGUID of its
+    /// account, with its mail tip there. Returns the entry: what <c>Get-RemoteMailbox</c> answers, and
+    /// <c>Set-RemoteMailbox -MailTip</c> changes.
+    /// </summary>
+    public Hashtable AddRemoteMailbox(string objectGuid, string? mailTip = null)
+    {
+        var entry = new Hashtable
+        {
+            ["Guid"] = Guid.Parse(objectGuid),
+            ["MailTip"] = mailTip,
+            ["RecipientTypeDetails"] = "RemoteRoomMailbox",
+            ["Identity"] = "OBJ:" + objectGuid,
+        };
+        RemoteMailboxes[objectGuid] = entry;
+        return entry;
+    }
+
+    /// <summary>
+    /// Registers a room whose mailbox lives on-premises under the objectGUID of its account, with its mail tip there:
+    /// what the on-premises <c>Get-Mailbox</c> answers for that identity, and the on-premises <c>Set-Mailbox -MailTip</c>
+    /// changes. <c>Get-RemoteMailbox</c> does not find it.
+    /// </summary>
+    public Hashtable AddOnPremRoomMailbox(string objectGuid, string? mailTip = null)
+    {
+        var entry = new Hashtable
+        {
+            ["Guid"] = Guid.Parse(objectGuid),
+            ["MailTip"] = mailTip,
+            ["RecipientTypeDetails"] = "RoomMailbox",
+            ["Identity"] = "OBJ:" + objectGuid,
+            ["CalendarFolder"] = "Calendar",
+        };
+        OnPremMailboxes[objectGuid] = entry;
+        return entry;
+    }
+
+    /// <summary>
+    /// What the on-premises mail tip stand-ins keep and are told: for each identity written, that it was and its tip
+    /// before the write; and the read-back knobs below.
+    /// </summary>
+    public Hashtable OnPremMailTipKnobs { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Once a mail tip has been written on-premises for a recipient, reading that recipient there fails with this - a
+    /// read-back that cannot be made; a read before the write is unaffected. Null, the default, fails nothing.
+    /// </summary>
+    public string? MailTipReadBackFailure
+    {
+        get => (string?)OnPremMailTipKnobs["ReadBackFailure"];
+        set => OnPremMailTipKnobs["ReadBackFailure"] = value;
+    }
+
+    /// <summary>
+    /// That many on-premises reads of a recipient after its mail tip was written answer the tip as it was before the
+    /// write: a read-back answered before the write shows. None unless a test says so.
+    /// </summary>
+    public int MailTipReadBacksBehind
+    {
+        get => OnPremMailTipKnobs["ReadBacksBehind"] is int behind ? behind : 0;
+        set => OnPremMailTipKnobs["ReadBacksBehind"] = value;
+    }
+
+    /// <summary>
+    /// The on-premises stand-in reads of a recipient answer with this as its <c>Guid</c>: another recipient answering
+    /// for the identity asked. Null, the default, answers as the recipient asked for.
+    /// </summary>
+    public string? OnPremRecipientAnswersAs
+    {
+        get => (string?)OnPremMailTipKnobs["AnswersAs"];
+        set => OnPremMailTipKnobs["AnswersAs"] = value;
+    }
+
+    /// <summary>
+    /// The on-premises stand-ins keep a mail tip they are sent as Exchange keeps one: wrapped in <c>html</c> and
+    /// <c>body</c> tags, on lines of their own. Unset, the default, they keep the text as sent.
+    /// </summary>
+    public bool OnPremKeepsMailTipAsHtml
+    {
+        get => OnPremMailTipKnobs["KeepsHtml"] is true;
+        set => OnPremMailTipKnobs["KeepsHtml"] = value;
+    }
+
+    /// <summary>The on-premises stand-in reads of a recipient answer twice: two recipients for one identity.</summary>
+    public bool OnPremRecipientAnswersTwice
+    {
+        get => OnPremMailTipKnobs["AnswersTwice"] is true;
+        set => OnPremMailTipKnobs["AnswersTwice"] = value;
+    }
+
+    /// <summary>
+    /// When set, on-premises Exchange finds a remote mailbox only when it is asked through this domain controller
+    /// (<c>-DomainController</c>): a recipient in a domain the session's own recipient scope does not search.
+    /// </summary>
+    public string? OnPremRecipientNeedsDomainController
+    {
+        get => (string?)OnPremMailTipKnobs["NeedsDomainController"];
+        set => OnPremMailTipKnobs["NeedsDomainController"] = value;
+    }
+
+    /// <summary>An on-premises read made after a recipient's mail tip was written answers it without its mail tip property.</summary>
+    public bool OnPremReadBackOmitsMailTip
+    {
+        get => OnPremMailTipKnobs["ReadBackOmitsMailTip"] is true;
+        set => OnPremMailTipKnobs["ReadBackOmitsMailTip"] = value;
+    }
+
+    /// <summary>
+    /// An on-premises read that names no domain controller answers a recipient's mail tip as it was before the write:
+    /// it is answered by a controller the write has not reached. A read that names one is answered by that one.
+    /// </summary>
+    public bool OnPremUnpinnedReadsLag
+    {
+        get => OnPremMailTipKnobs["UnpinnedReadsLag"] is true;
+        set => OnPremMailTipKnobs["UnpinnedReadsLag"] = value;
+    }
 
     /// <summary>Registers a mailbox that lives on-premises under its GUID and its primary address (<see cref="OnPremMailboxes"/>).</summary>
     public void AddOnPremMailbox(string primary, Guid exchangeGuid, string calendarFolder = "Calendar")
@@ -555,6 +772,26 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// <c>Failures['Get-ADDomainController']</c> fails the discovery itself.
     /// </summary>
     public Hashtable DomainControllers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// What the stand-in <c>Get-ADDomainController -Discover -ForceDiscover</c> names for a domain, by the domain's DNS
+    /// name: another host, or null for a fresh discovery that answers with no host. A domain not listed answers a forced
+    /// discovery as it answers any other - the same controller again. A host named here is a <c>-Server</c> that reaches
+    /// its domain.
+    /// </summary>
+    public Hashtable RediscoveredDomainControllers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The <c>-Server</c> values whose stand-in <c>Get-ADRootDSE</c> carries the read-only domain controller capability
+    /// in <c>supportedCapabilities</c>: a controller that answers every read and takes no write.
+    /// </summary>
+    public IList ReadOnlyDomainControllers { get; } = ArrayList.Synchronized(new ArrayList());
+
+    /// <summary>
+    /// The stand-in <c>Get-ADDomainController -Discover</c> answers <c>HostName</c> as a plain string. Unset, the default,
+    /// it answers as the real cmdlet's discovery does: a collection holding the name. Read when a directory runspace opens.
+    /// </summary>
+    public bool DomainControllerHostNameAsString { get; set; }
 
     /// <summary>
     /// A read-back sent to a domain's DNS name - any <c>-Server</c> that is not one controller - is answered by a controller
@@ -1107,8 +1344,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("DirectoryObjects", DirectoryObjects);
         rs.SessionStateProxy.SetVariable("Failures", Failures);
         rs.SessionStateProxy.SetVariable("Refusals", Refusals);
+        rs.SessionStateProxy.SetVariable("AnsweredErrorId", AnsweredErrorId);
         rs.SessionStateProxy.SetVariable("Flagged", Flagged);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
+        rs.SessionStateProxy.SetVariable("FolderPermissionUsers", FolderPermissionUsers);
+        rs.SessionStateProxy.SetVariable("FolderPermissionRefusals", FolderPermissionRefusals);
+        rs.SessionStateProxy.SetVariable("FolderPermissionsWithNoEntry", FolderPermissionsWithNoEntry);
+        rs.SessionStateProxy.SetVariable("FolderPermissionRights", FolderPermissionRights);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
         rs.SessionStateProxy.SetVariable("AutoReplies", AutoReplies);
@@ -1121,6 +1363,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
         rs.SessionStateProxy.SetVariable("OnPremMailboxes", OnPremMailboxes);
         rs.SessionStateProxy.SetVariable("RemoteMailboxes", RemoteMailboxes);
+        rs.SessionStateProxy.SetVariable("OnPremMailTipKnobs", OnPremMailTipKnobs);
         rs.SessionStateProxy.SetVariable("OnPremTransportFailures", OnPremTransportFailures);
         rs.SessionStateProxy.SetVariable("FailuresAfterSetPlace", FailuresAfterSetPlace);
         rs.SessionStateProxy.SetVariable("ListMembers", ListMembers);
@@ -1159,6 +1402,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("AttributeReadBackAnswersAs", AttributeReadBackAnswersAs);
         rs.SessionStateProxy.SetVariable("DirectoryServerFailures", DirectoryServerFailures);
         rs.SessionStateProxy.SetVariable("DomainControllers", DomainControllers);
+        rs.SessionStateProxy.SetVariable("RediscoveredDomainControllers", RediscoveredDomainControllers);
+        rs.SessionStateProxy.SetVariable("ReadOnlyDomainControllers", ReadOnlyDomainControllers);
+        rs.SessionStateProxy.SetVariable("DomainControllerHostNameAsString", DomainControllerHostNameAsString);
         rs.SessionStateProxy.SetVariable("DomainNameReadsLag", DomainNameReadsLag);
         rs.SessionStateProxy.SetVariable("BeforeLastWrite", new Hashtable(StringComparer.OrdinalIgnoreCase));
         rs.SessionStateProxy.SetVariable("SetAdUserFailsAfterApplying", SetAdUserFailsAfterApplying);
@@ -1192,7 +1438,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
             # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
             $refusal = $global:Refusals[$Command]
-            if ($refusal) { Write-Error "$refusal" }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }
@@ -1205,11 +1451,60 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." }
             $entry
         }
+        # One recipient as a read answers it. In the on-premises session, for a recipient whose mail tip was written
+        # there (Set-StandInMailTip): OnPremMailTipKnobs' ReadBackFailure fails the read, and ReadBacksBehind answers
+        # that many reads with the tip as it was before the write. AnswersAs answers another recipient's Guid, and
+        # AnswersTwice answers twice, for any on-premises read.
+        function global:Write-StandInRecipient([string] $Identity, $Entry, [bool] $Pinned = $false) {
+            $onPrem = [bool]$global:OnPremSide
+            $written = $onPrem -and [bool]$global:OnPremMailTipKnobs["Written|$Identity"]
+            if ($written -and $global:OnPremMailTipKnobs['ReadBackFailure']) { Write-Error "$($global:OnPremMailTipKnobs['ReadBackFailure'])"; return }
+            $answer = $Entry.Clone()
+            $behind = $global:OnPremMailTipKnobs['ReadBacksBehind']
+            if ($written -and $behind -gt 0) {
+                $global:OnPremMailTipKnobs['ReadBacksBehind'] = $behind - 1
+                $answer['MailTip'] = $global:OnPremMailTipKnobs["Before|$Identity"]
+            }
+            # ReadBackOmitsMailTip: a read after the write answers the recipient without its mail tip property.
+            if ($written -and $global:OnPremMailTipKnobs['ReadBackOmitsMailTip']) { $answer.Remove('MailTip') }
+            # UnpinnedReadsLag: a read that names no domain controller is answered by one the write has not reached.
+            if ($written -and $global:OnPremMailTipKnobs['UnpinnedReadsLag'] -and -not $Pinned) { $answer['MailTip'] = $global:OnPremMailTipKnobs["Before|$Identity"] }
+            if ($onPrem -and $global:OnPremMailTipKnobs['AnswersAs']) { $answer['Guid'] = [guid]"$($global:OnPremMailTipKnobs['AnswersAs'])" }
+            New-Object psobject -Property $answer
+            if ($onPrem -and $global:OnPremMailTipKnobs['AnswersTwice']) { New-Object psobject -Property $answer }
+        }
+        # A mail tip write on a recipient's entry, so a read sees what it did: the tip as sent - none for a clear - unless
+        # LostWrites names the command, a write accepted that changed nothing; FailsAfterApplying then throws its message,
+        # a write that was applied and whose call still failed.
+        function global:Set-StandInMailTip([string] $Command, [string] $Identity, $Entry, $Bound) {
+            if (-not $Bound.ContainsKey('MailTip')) { return }
+            $global:OnPremMailTipKnobs["Before|$Identity"] = $Entry['MailTip']
+            $global:OnPremMailTipKnobs["Written|$Identity"] = $true
+            if (-not $global:LostWrites[$Command]) {
+                $tip = $Bound['MailTip']
+                # As Exchange keeps a mail tip, when a test says so: the text inside html and body tags.
+                if ($null -ne $tip -and $global:OnPremSide -and $global:OnPremMailTipKnobs['KeepsHtml']) { $tip = "<html>`n<body>`n$tip`n</body>`n</html>" }
+                $Entry['MailTip'] = $tip
+            }
+            if ($global:FailsAfterApplying[$Command]) { throw $global:FailsAfterApplying[$Command] }
+        }
+        # -DomainController is a parameter of on-premises Exchange alone: Exchange Online's cmdlets have none.
+        function global:Test-StandInDomainController($Bound) {
+            if ($Bound.ContainsKey('DomainController') -and -not $global:OnPremSide) { Write-Error "A parameter cannot be found that matches parameter name 'DomainController'."; return $false }
+            $true
+        }
+        # Whether on-premises Exchange finds a recipient where it was asked: NeedsDomainController names the one
+        # controller through which it does - a recipient in a domain the session's own scope does not search.
+        function global:Test-StandInRecipientScope($Bound) {
+            $needs = $global:OnPremMailTipKnobs['NeedsDomainController']
+            (-not $needs) -or ("$($Bound['DomainController'])" -eq "$needs")
+        }
         function global:Get-Mailbox {
-            [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $DomainController)
             Write-StandInCall 'Get-Mailbox' $PSBoundParameters
+            if (-not (Test-StandInDomainController $PSBoundParameters)) { return }
             $entry = Find-StandInMailbox $Identity
-            if ($null -ne $entry) { New-Object psobject -Property $entry }
+            if ($null -ne $entry) { Write-StandInRecipient "$Identity" $entry $PSBoundParameters.ContainsKey('DomainController') }
         }
         function global:Get-Recipient {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
@@ -1273,23 +1568,53 @@ internal sealed class ExchangeWriteHarness : IDisposable
             $entry = Find-StandInMailbox $Identity
             if ($null -ne $entry) { [pscustomobject]@{ FolderPath = '\' + $entry.CalendarFolder; FolderType = 'Calendar'; Name = $entry.CalendarFolder } }
         }
-        function global:Get-MailboxFolderPermission {
-            [CmdletBinding()] param($Identity)
-            Write-StandInCall 'Get-MailboxFolderPermission' $PSBoundParameters
-            [pscustomobject]@{ User = 'Default' }
-            [pscustomobject]@{ User = 'previous.editor@contoso.test' }
+        # A folder permission command refused for one user (FolderPermissionRefusals, '<command>|<user>'): a
+        # non-terminating error carrying the id of an error Exchange answers with and a refusal's category, as Refusals
+        # is for the whole command.
+        function global:Write-StandInFolderPermissionRefusal([string] $Command, $User) {
+            $refusal = $global:FolderPermissionRefusals["$Command|$User"]
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
         }
+        function global:Get-MailboxFolderPermission {
+            [CmdletBinding()] param($Identity, $User)
+            Write-StandInCall 'Get-MailboxFolderPermission' $PSBoundParameters
+            # With -User, that user's one entry: the rights the last Set or Add that was applied left (None when no
+            # write set them), or Exchange's answer that the user holds no entry.
+            if ($PSBoundParameters.ContainsKey('User')) {
+                if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId; return }
+                $rights = $global:FolderPermissionRights["$User"]
+                if ($null -eq $rights) { $rights = 'None' }
+                [pscustomobject]@{ User = "$User"; AccessRights = @("$rights") }
+                return
+            }
+            foreach ($user in @($global:FolderPermissionUsers)) { [pscustomobject]@{ User = "$user" } }
+        }
+        # A folder permission write as the stand-in applies it: the rights are kept for a read-back unless LostWrites
+        # names the command, and FailsAfterApplying then fails the call whose write was applied.
+        function global:Set-StandInFolderPermission([string] $Command, $User, $AccessRights) {
+            if (-not $global:LostWrites[$Command]) { $global:FolderPermissionRights["$User"] = "$AccessRights" }
+            if ($global:FailsAfterApplying[$Command]) { throw $global:FailsAfterApplying[$Command] }
+        }
+        # A Set for a user who holds no entry on the folder (FolderPermissionsWithNoEntry) is answered as Exchange answers
+        # it - there is no entry to set - and an Add gives that user an entry.
         function global:Set-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Set-MailboxFolderPermission' $PSBoundParameters
+            Write-StandInFolderPermissionRefusal 'Set-MailboxFolderPermission' $User
+            if ($global:FolderPermissionsWithNoEntry -contains "$User") { Write-Error "There is no existing permission entry found for user: $User." -ErrorId $global:AnsweredErrorId; return }
+            Set-StandInFolderPermission 'Set-MailboxFolderPermission' $User $AccessRights
         }
         function global:Add-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights)
             Write-StandInCall 'Add-MailboxFolderPermission' $PSBoundParameters
+            Write-StandInFolderPermissionRefusal 'Add-MailboxFolderPermission' $User
+            if (-not $global:LostWrites['Add-MailboxFolderPermission']) { [void]$global:FolderPermissionsWithNoEntry.Remove("$User") }
+            Set-StandInFolderPermission 'Add-MailboxFolderPermission' $User $AccessRights
         }
         function global:Remove-MailboxFolderPermission {
             [CmdletBinding()] param($Identity, $User, $Confirm)
             Write-StandInCall 'Remove-MailboxFolderPermission' $PSBoundParameters
+            Write-StandInFolderPermissionRefusal 'Remove-MailboxFolderPermission' $User
             if ($global:Flagged['Remove-MailboxFolderPermission']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
         }
         function global:Get-MailboxAutoReplyConfiguration {
@@ -1298,7 +1623,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -ne (Find-StandInMailbox $Identity)) {
                 $held = $global:AutoReplies[(Get-StandInAutoReplyKey $Identity)]
                 if ($null -ne $held) { New-Object psobject -Property $held }
-                else { [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null } }
+                else { [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null; ExternalAudience = 'All' } }
             }
         }
         # A read after the write shows what it sent, each message inside the HTML document Exchange keeps it as, and
@@ -1308,10 +1633,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
             Write-StandInCall 'Set-MailboxAutoReplyConfiguration' $PSBoundParameters
             if ($null -eq (Find-StandInMailbox $Identity)) { return }
             if ($global:LostWrites['Set-MailboxAutoReplyConfiguration']) { return }
-            $held = @{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null }
+            $held = @{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null; ExternalAudience = 'All' }
             $key = Get-StandInAutoReplyKey $Identity
             $before = $global:AutoReplies[$key]
-            if ($null -ne $before) { foreach ($key in @($before.Keys)) { $held[$key] = $before[$key] } }
+            if ($null -ne $before) { foreach ($setting in @($before.Keys)) { $held[$setting] = $before[$setting] } }
             $held['AutoReplyState'] = "$AutoReplyState"
             foreach ($message in 'InternalMessage', 'ExternalMessage') {
                 if ($PSBoundParameters.ContainsKey($message)) { $held[$message] = "<html>`n<body>`n$($PSBoundParameters[$message])`n</body>`n</html>" }
@@ -1358,10 +1683,16 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 $BookingWindowInDays, $ProcessExternalMeetingMessages, $BookInPolicy, $ResourceDelegates)
             Write-StandInCall 'Set-CalendarProcessing' $PSBoundParameters
         }
+        # A mail tip it is sent is written on the mailbox's entry (Set-StandInMailTip): the Exchange Online mailbox, or -
+        # in the on-premises session - the mailbox that lives on-premises, which alone it finds there.
         function global:Set-Mailbox {
-            [CmdletBinding()] param($Identity, $CustomAttribute9, $MailTip)
+            [CmdletBinding()] param($Identity, $CustomAttribute9, $MailTip, $DomainController)
             Write-StandInCall 'Set-Mailbox' $PSBoundParameters
+            if (-not (Test-StandInDomainController $PSBoundParameters)) { return }
             if ($global:Flagged['Set-Mailbox']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
+            $entry = if ($global:OnPremSide) { $global:OnPremMailboxes["$Identity"] } else { $global:Mailboxes["$Identity"] }
+            if ($global:OnPremSide -and $entry -isnot [hashtable]) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            if ($entry -is [hashtable]) { Set-StandInMailTip 'Set-Mailbox' "$Identity" $entry $PSBoundParameters }
         }
         # A list's IsDirSynced (ListSyncState, aud-a2f) and PrimarySmtpAddress (ListAddresses, aud-a2k): False
         # and DefaultListAddress unless a test says otherwise; a null in either leaves the property out.
@@ -1481,7 +1812,21 @@ internal sealed class ExchangeWriteHarness : IDisposable
                     'ScriptsNotAllowed', [System.Management.Automation.ErrorCategory]::ParserError, $null))
                 return
             }
-            & $ScriptBlock @ArgumentList
+            # An error Exchange answered the remote command with comes back as remoting hands it back: a record of the far
+            # end - a RemotingErrorRecord over a RemoteException, with the remote record's id, category and reason - on
+            # this command's error stream. Non-terminating, so a write, whose Invoke-Command sets no -ErrorAction, does not
+            # throw here; a read's sets Stop, which throws it. Any other failure of the script leaves as it did.
+            try { & $ScriptBlock @ArgumentList }
+            catch {
+                if (-not "$($_.FullyQualifiedErrorId)".StartsWith($global:AnsweredErrorId)) { throw }
+                $answer = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new($_.Exception.Message),
+                    $_.FullyQualifiedErrorId, $_.CategoryInfo.Category, $_.TargetObject)
+                $answer.CategoryInfo.Reason = $_.CategoryInfo.Reason
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $answer, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+                return
+            }
             # aud-a70 (14). The session breaking once the command was sent: it ran, and its answer never came back.
             foreach ($key in @($global:OnPremTransportFailures.Keys)) {
                 if ($ScriptBlock.ToString().Contains("$key")) {
@@ -1494,10 +1839,20 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Remove-PSSession { param($Session) }
         # A cloud mailbox as on-premises Exchange holds it. Not found is a non-terminating error, as on the real cmdlet.
         function global:Get-RemoteMailbox {
-            [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $DomainController)
             Write-StandInCall 'Get-RemoteMailbox' $PSBoundParameters
-            if (-not $global:RemoteMailboxes.ContainsKey("$Identity")) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
-            [pscustomobject]@{ Identity = "$Identity" }
+            if (-not $global:RemoteMailboxes.ContainsKey("$Identity") -or -not (Test-StandInRecipientScope $PSBoundParameters)) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            $entry = $global:RemoteMailboxes["$Identity"]
+            if ($entry -is [hashtable]) { Write-StandInRecipient "$Identity" $entry $PSBoundParameters.ContainsKey('DomainController') } else { [pscustomobject]@{ Identity = "$Identity" } }
+        }
+        # The mail tip of a cloud mailbox, written on its on-premises remote mailbox. One on-premises Exchange does not
+        # hold as a remote mailbox is not found, as on the real cmdlet.
+        function global:Set-RemoteMailbox {
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $MailTip, $DomainController)
+            Write-StandInCall 'Set-RemoteMailbox' $PSBoundParameters
+            $entry = $global:RemoteMailboxes["$Identity"]
+            if ($entry -isnot [hashtable] -or -not (Test-StandInRecipientScope $PSBoundParameters)) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            Set-StandInMailTip 'Set-RemoteMailbox' "$Identity" $entry $PSBoundParameters
         }
         function global:Add-ADPermission {
             [CmdletBinding()] param([Parameter(ValueFromPipelineByPropertyName)] $Identity, $User, $ExtendedRights, $Confirm)
@@ -1514,12 +1869,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
             }
         }
         # The account an on-premises write is bound to, by its objectGUID: a remote mailbox's user object, which the
-        # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet.
+        # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet - Exchange's
+        # own answer, in the not-found category: a write piped from it was refused, not left unknown.
         function global:Get-User {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-User' $PSBoundParameters
             $entry = $global:OnPremAccounts["$Identity"]
-            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId -Category ObjectNotFound; return }
             New-Object psobject -Property $entry
         }
         # As on-premises Exchange answers: the right is written 'Send As' and read back 'Send-As'.
@@ -1611,6 +1967,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # object read (-Identity without -Properties). aud-a2q, after a Set-Place: ObjectReadFailureAfterSetPlace fails
         # the object read and ObjectDnAfterSetPlace changes the DN a read answers; SetAdUserFailsAfterApplying throws once
         # the -Replace is applied.
+        # The AD module's own answer that a domain holds no such object, as Get-ADUser -Identity throws it: its
+        # ADIdentityNotFoundException under the ObjectNotFound category - what tells a confirmed absence from a read that
+        # failed.
+        function global:New-StandInAdNotFound([string] $Identity) {
+            [System.Management.Automation.ErrorRecord]::new(
+                [System.Management.Automation.ItemNotFoundException]::new("Cannot find an object with identity: '$Identity'"),
+                'ActiveDirectoryCmdlet:Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException,Microsoft.ActiveDirectory.Management.Commands.GetADUser',
+                [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Identity)
+        }
         function global:Get-ADUser {
             [CmdletBinding()] param($Identity, $Filter, $Credential, $Properties, $Server)
             Write-StandInCall 'Get-ADUser' $PSBoundParameters
@@ -1618,7 +1983,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($unusable) { Write-Error $unusable; return }
             if ($PSBoundParameters.ContainsKey('Identity')) {
                 $entry = $global:DirectoryObjects["$Identity"]
-                if ($null -eq $entry -or -not (Test-StandInObjectReached $PSBoundParameters $entry)) { throw "Cannot find an object with identity: '$Identity'" }
+                if ($null -eq $entry -or -not (Test-StandInObjectReached $PSBoundParameters $entry)) { $PSCmdlet.ThrowTerminatingError((New-StandInAdNotFound "$Identity")) }
                 $afterSetPlace = Test-StandInAfterSetPlace
                 if (-not $PSBoundParameters.ContainsKey('Properties') -and $global:ObjectReadFailureAfterSetPlace -and $afterSetPlace) { throw "$($global:ObjectReadFailureAfterSetPlace)" }
                 $readBack = $PSBoundParameters.ContainsKey('Properties') -and @($global:Calls | Where-Object { $_['__Command'] -eq 'Set-ADUser' }).Count -gt 0
@@ -1674,6 +2039,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 # One controller of the domain, as the locator names it, reaches that domain.
                 $controller = Get-StandInDomainController (Get-StandInDomainName "$domain")
                 if ($controller -and $server -eq $controller) { return "$domain" }
+                # And so does the one a forced discovery names for it.
+                $again = $global:RediscoveredDomainControllers[(Get-StandInDomainName "$domain")]
+                if ($again -and $server -eq "$again") { return "$domain" }
             }
             return $null
         }
@@ -1695,13 +2063,34 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # The DC locator: one writable controller of the domain asked for, running the AD web services. It takes no
         # credential and no -Server, as the real cmdlet's -Discover form takes none. A domain the forest does not have is
         # not found (Write-Error then return, so it stays an error under any -ErrorAction); a domain listed with no host
-        # answers an object with no HostName; Failures['Get-ADDomainController'] fails the discovery.
+        # answers an object with no HostName; Failures['Get-ADDomainController'] fails the discovery. -ForceDiscover
+        # answers RediscoveredDomainControllers' host for the domain when a test lists one, else the same controller
+        # again. HostName is a collection holding the name, as the real discovery answers it, unless
+        # DomainControllerHostNameAsString; a discovery with no host answers an empty one.
         function global:Get-ADDomainController {
-            [CmdletBinding()] param([switch] $Discover, [switch] $Writable, $Service, $DomainName)
+            [CmdletBinding()] param([switch] $Discover, [switch] $ForceDiscover, [switch] $Writable, $Service, $DomainName)
             Write-StandInCall 'Get-ADDomainController' $PSBoundParameters
             $known = @($global:DirectoryDomains | Where-Object { (Get-StandInDomainName "$_") -eq "$DomainName" }).Count -gt 0
             if (-not $known) { Write-Error "Unable to find a domain controller for the domain '$DomainName'."; return }
-            [pscustomobject]@{ HostName = (Get-StandInDomainController "$DomainName"); Domain = "$DomainName" }
+            $name = if ($ForceDiscover -and $global:RediscoveredDomainControllers.ContainsKey("$DomainName")) { $global:RediscoveredDomainControllers["$DomainName"] } else { Get-StandInDomainController "$DomainName" }
+            if (-not $global:DomainControllerHostNameAsString) {
+                $names = [System.Collections.ArrayList]::new()
+                if ($name) { [void]$names.Add("$name") }
+                $name = $names
+            }
+            [pscustomobject]@{ HostName = $name; Domain = "$DomainName" }
+        }
+        # The RootDSE of the controller a call is sent to: its own name, and its capabilities - with the read-only
+        # domain controller capability for a -Server in ReadOnlyDomainControllers. A -Server that cannot be used
+        # (Get-StandInServerFailure) fails it, as it fails Get-ADUser; Failures['Get-ADRootDSE'] fails the read itself.
+        function global:Get-ADRootDSE {
+            [CmdletBinding()] param($Server, $Credential)
+            Write-StandInCall 'Get-ADRootDSE' $PSBoundParameters
+            $unusable = Get-StandInServerFailure $PSBoundParameters
+            if ($unusable) { Write-Error $unusable; return }
+            $capabilities = @('1.2.840.113556.1.4.800', '1.2.840.113556.1.4.1670')
+            if ($PSBoundParameters.ContainsKey('Server') -and @($global:ReadOnlyDomainControllers | Where-Object { "$_" -ieq "$Server" }).Count -gt 0) { $capabilities += '1.2.840.113556.1.4.1920' }
+            [pscustomobject]@{ dnsHostName = "$Server"; supportedCapabilities = [string[]]$capabilities }
         }
         function global:Test-StandInReaches($Reach, [string] $DomainDn) {
             if ($Reach -eq 'forest') { return $true }

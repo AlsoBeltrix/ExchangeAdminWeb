@@ -863,7 +863,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // The write returns Exchange's refusal, and then the activity's completion throws: the banner and the catch's row
         // keep the refusal in its own words, and neither says the change was written.
         const string refusal = "Access is denied for the stand-in.";
-        _h.Failures[page == MailboxPage ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
+        _h.Failures[page == MailboxPage ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused(refusal);
         var progress = Substitute.For<IActivityProgress>();
         var activity = Substitute.For<IActivityHandle>();
         progress.Begin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ActivitySize>()).Returns(activity);
@@ -1436,7 +1436,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // the write is a failed result - its own row Failed through the write's own record, as on Mailbox Permissions. Sweep
         // item 23: the add follows Exchange's answer that the user holds no entry, in a command of its own.
         _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: other.";
-        _h.Failures["Add-MailboxFolderPermission"] = "the folder permission could not be added";
+        _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem("the folder permission could not be added");
 
         var (result, warnings) = await ConfirmOnPrem(CalendarPage, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit);
 
@@ -1505,7 +1505,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // refusing one is the write's result, not a throw - its own row Failed, through the write's own record, and nothing
         // reaches the catch. So no throw after an on-premises Mailbox Permissions command was sent reaches the catch. aud-a70
         // (14): a session that breaks once sent is the right's result too, unconfirmed (AnOnPremWriteWhoseSessionBreaksOnceSent_...).
-        _h.Failures["Add-MailboxPermission"] = "the grant was refused";
+        _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.RefusedOnPrem("the grant was refused");
 
         var (result, warnings) = await ConfirmOnPrem(MailboxPage, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit);
 

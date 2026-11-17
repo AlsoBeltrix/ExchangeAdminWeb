@@ -475,8 +475,10 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     public async Task AnOnPremisesRowThatExchangeRefuses_IsAFailedRow_TheRunIsNotReportedClean_AndTheNextRowStillRuns(bool mailbox, bool grant)
     {
         // The stand-in refuses the write for every mailbox, on either side: the on-premises row fails where it is written.
+        // One refusal, handed over in each side's own shape: the stand-in remote session makes it a remoting record on
+        // the error stream, as on-premises Exchange's comes back; Exchange Online's is the module's record, thrown.
         _rig.Location = checkedMailbox => checkedMailbox!.ExchangeGuid == OnPremGuid ? null : Task.FromResult("Unknown");
-        _h.Failures[Write(mailbox, grant)] = "Access is denied for the stand-in.";
+        _h.Failures[Write(mailbox, grant)] = ExchangeWriteHarness.Refused("Access is denied for the stand-in.");
 
         var bulk = await Run(mailbox, grant, Held, OnPremBox, CloudBox);
 
@@ -502,7 +504,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         // On-premises Exchange refuses the first row's write, and only that one: the stand-in stops refusing as the
         // second write is sent.
         var writes = 0;
-        _h.Failures[Write(mailbox, grant)] = "Access is denied for the stand-in.";
+        _h.Failures[Write(mailbox, grant)] = ExchangeWriteHarness.Refused("Access is denied for the stand-in.");
         _h.AtCall = command =>
         {
             if (command == Write(mailbox, grant) && ++writes == 2)

@@ -596,11 +596,11 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         Assert.False(GetField<bool>(page, "isSetting"));
     }
 
-    /// <summary>The service with a write that throws, as the pool does when it cannot hand out a connection.</summary>
+    /// <summary>The service with a write that throws out of it: a throw the service itself did not turn into a result.</summary>
     private sealed class WriteThrows(ExoConnectionPool pool, OutOfOfficeLocation location)
         : OutOfOfficeService(pool, null!, NullLogger<OutOfOfficeService>.Instance, new ConfigurationBuilder().Build(), null!, null!)
     {
-        public const string Thrown = "Exchange service is busy. Please try again shortly.";
+        public const string Thrown = "The write was interrupted.";
 
         // The side is given, not read: on-premises without a session, since nothing here may open one.
         public override Task<OutOfOfficeLocation> ReadLocationAsync(string target, ValidatedMailbox? mailbox) => Task.FromResult(location);
@@ -609,36 +609,41 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
             Task.FromException<OutOfOfficeWrite>(new InvalidOperationException(Thrown));
     }
 
-    // A write that throws is a failed change like one Exchange refused: recorded with what the change was, and mailed to
-    // the administrators, on either side. The handler's last catch records a throw and mails no one, so the throw must be
-    // taken at the write. The mailbox owner is told nothing, as for any change that did not succeed.
+    // The service turns the throws it can place into results - not sent, or outcome unknown. A write that still throws
+    // is not known to have come before the command was sent, so its outcome is unknown: recorded Undetermined with what
+    // the change was and the identity it was bound to, and mailed to the administrators as unconfirmed, on either side -
+    // never "nothing was written", and never left to the handler's last catch, which mails no one. The mailbox owner is
+    // told nothing.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AWriteThatThrows_IsRecordedAsFailed_AndTheAdministratorsAreMailed(bool onPrem)
+    public async Task AWriteThatThrows_IsRecordedAsAnUnknownOutcome_AndTheAdministratorsAreMailed(bool onPrem)
     {
         var (page, email) = BuildPage("none");
         SetProperty(page, "OofService", new WriteThrows(_pool!, onPrem ? OutOfOfficeLocation.OnPremises : OutOfOfficeLocation.ExchangeOnline));
         var side = onPrem ? "OnPrem_" : "";
+        var said = $"Whether the auto-reply of {Mailbox} was changed could not be confirmed: The write was interrupted. Check its auto-reply before trying again.";
 
         await SetOof(page);
 
         Assert.Empty(_setCalls);
         var row = SingleRow(AuditRows(), side + "OutOfOffice_Set");
-        Assert.Equal("Failed", row.GetProperty("result").GetString());
-        Assert.Equal(WriteThrows.Thrown, row.GetProperty("error").GetString());
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal(said, row.GetProperty("error").GetString());
         Assert.Equal(Ticket, row.GetProperty("ticket").GetString());
+        Assert.Equal(AliceGuid.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
 
         var notice = AdminNotification(email);
-        Assert.Equal(side + "SetOutOfOffice_Scheduled", notice[2]);
+        Assert.Equal(side + "SetOutOfOffice_Scheduled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
         Assert.Equal(false, notice[3]);
         Assert.Equal(Ticket, notice[4]);
-        Assert.Equal(WriteThrows.Thrown, notice[6]);
+        Assert.Equal(said, notice[6]);
         Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendOofNotificationAsync));
 
         var shown = GetField<PermissionResult>(page, "setResult");
         Assert.False(shown.Success);
-        Assert.Equal(WriteThrows.Thrown, shown.Message);
+        Assert.Equal(said, shown.Message);
         Assert.False(GetField<bool>(page, "isSetting"), "A write that throws must not leave the form disabled.");
     }
 

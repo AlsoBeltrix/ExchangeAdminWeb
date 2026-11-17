@@ -91,6 +91,9 @@ try
     // kd-58 A9: the persisted cancel flag, for a processor to tell the operator's cancel from the host stopping.
     builder.Services.AddSingleton<ExchangeAdminWeb.Services.Jobs.IBulkJobCancelRequests>(sp =>
         sp.GetRequiredService<ExchangeAdminWeb.Services.Jobs.BulkJobRepository>());
+    // A job's recorded rows, for a processor's completion notice: the job may end in a process that ran none of them.
+    builder.Services.AddSingleton<ExchangeAdminWeb.Services.Jobs.IBulkJobRows>(sp =>
+        sp.GetRequiredService<ExchangeAdminWeb.Services.Jobs.BulkJobRepository>());
 
     // Anonymous usage telemetry (docs/UsageTelemetry-Plan.md, AC1). A THIRD operational SQLite
     // database in the same deploy-excluded config/ directory, separate from both the shared

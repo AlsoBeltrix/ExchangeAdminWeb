@@ -195,7 +195,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         });
 
         var processor = new ConferenceRoomBulkProcessor(rooms, binder, trace, audit, email,
-            NullLogger<ConferenceRoomBulkProcessor>.Instance, CancelRequests);
+            NullLogger<ConferenceRoomBulkProcessor>.Instance, CancelRequests, JobRows);
 
         return new Fixture
         {
@@ -245,6 +245,25 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
     /// <summary>kd-58 A9. The job store's cancel flag, as the processor reads it: no cancel requested unless a test says so.</summary>
     private IBulkJobCancelRequests CancelRequests { get; } = Substitute.For<IBulkJobCancelRequests>();
+
+    /// <summary>The job store's rows, as the processor reads them for its completion notice: the rows a test recorded.</summary>
+    private StoredRows JobRows { get; } = new();
+
+    private sealed class StoredRows : IBulkJobRows
+    {
+        public List<BulkJobRow> Recorded { get; } = [];
+
+        /// <summary>When set, the store fails the read with this.</summary>
+        public Exception? Fails { get; set; }
+
+        public int Reads { get; private set; }
+
+        public IReadOnlyList<BulkJobRow> GetRows(string jobId)
+        {
+            Reads++;
+            return Fails is { } failure ? throw failure : Recorded.Where(row => row.JobId == jobId).ToList();
+        }
+    }
 
     // kd-58 A9. A Room Finder row hands the job's token to the room service - its steps before Set-Place take it.
     [Fact]
@@ -385,6 +404,50 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
                 && (string?)e[ConferenceRoomService.SideAuditKey] == ConferenceRoomService.OnPremisesSide
                 && (string?)e[ConferenceRoomService.AttemptedDirectoryObjectAuditKey] == Sent
                 && !e.ContainsKey(ValidatedMailbox.DirectoryAuditKey)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATypeRowThatReplacedAMailTip_FilesWhatTheRoomHeld_AsTheOldValue_OnTheRowOfTheSideItIsWrittenOn(bool onPremises)
+    {
+        const string Held = "Closed for renovation until March";
+        const string Set = "This is a video conference room.";
+        const string Written = "5a5a5a5a-0000-4000-8000-000000000001";
+        var f = CreateFixture();
+        f.Rooms.Result = email => new RoomOperationResult
+        {
+            Email = email,
+            Success = true,
+            Message = "Configured as Video.",
+            MailTip = new RoomMailTipChange(RoomMailTipAction.Replace, Held, Set, onPremises),
+            MailTipOutcome = RoomMailTipOutcome.Made,
+            OnPremMailTip = onPremises ? new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written) : null,
+            OnPremRoomType = onPremises ? new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written) : null,
+        };
+
+        var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
+
+        Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
+        // One row carries the mail tip's old and new values: the row's own for a room that is not synced, the
+        // on-premises mail tip's for a synced one. Every other row of the apply carries neither.
+        var rows = onPremises ? 3 : 1;
+        f.Audit.Received(rows).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(), extra: Arg.Any<Dictionary<string, object?>?>());
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(),
+            oldValues: Arg.Is<Dictionary<string, object?>?>(o => o != null && (string?)o[ConferenceRoomService.MailTipAuditKey] == Held),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && (string?)n[ConferenceRoomService.MailTipAuditKey] == Set && (string?)n["roomType"] == "Standard"),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && (string?)e[ConferenceRoomService.MailTipChangeAuditKey] == "Made"
+                && (onPremises
+                    ? (string?)e[ConferenceRoomService.SideWriteAuditKey] == ConferenceRoomService.MailTipSideWrite
+                    : !e.ContainsKey(ConferenceRoomService.SideAuditKey))));
+        f.Audit.Received(rows - 1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(),
+            oldValues: Arg.Is<Dictionary<string, object?>?>(o => o == null),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && !n.ContainsKey(ConferenceRoomService.MailTipAuditKey)),
+            extra: Arg.Any<Dictionary<string, object?>?>());
     }
 
     [Fact]
@@ -708,6 +771,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.True(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 0, unknown)));
         Assert.False(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 1, partial)));
 
+        // The runner records each row's outcome; the notice counts from what was recorded.
+        JobRows.Recorded.AddRange([Row(job, 0, unknown), Row(job, 1, partial)]);
         job.Status = BulkJobStatus.Completed;
         (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
         await f.Processor.OnJobCompletedAsync(job, null);
@@ -719,6 +784,72 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
     private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
         new() { JobId = job.Id, RowIndex = index, Target = outcome.Target, Status = outcome.Status, Message = outcome.Message };
+
+    /// <summary>A partial row as the job store holds it once recorded.</summary>
+    private static BulkJobRow Recorded(BulkJob job, int index, string target, string message) =>
+        new() { JobId = job.Id, RowIndex = index, Target = target, Status = BulkJobRowStatus.Partial, Message = message, RecordedAtUtc = DateTime.UtcNow };
+
+    [Fact]
+    public async Task TheCompletionNoticeOfAJobInterruptedByARestart_CountsItsUnknownRowsFromTheStore()
+    {
+        // The job ran two rows - one with its outcome not known, one partial - in a process that then stopped. The next
+        // start marks it Interrupted and sends its completion notice from a processor that ran none of its rows.
+        var before = CreateFixture();
+        var factory = new SqliteConnectionFactory(Path.Combine(_tempDir, $"jobs-{Guid.NewGuid():N}.db"));
+        new JobStoreMigrator(factory).Migrate();
+        var store = new BulkJobRepository(factory);
+        var job = WithTicket(TypeJob(Group, "room1@x", "room2@x", "room3@x"), "INC1", Guid.NewGuid().ToString("N"));
+        store.Insert(job);
+        Assert.True(store.TryStart(job.Id, 3, DateTime.UtcNow));
+        store.RecordRow(Recorded(job, 0, "room1@x", ConferenceRoomBulkProcessor.OutcomeUnknownRow + " Not known."), DateTime.UtcNow);
+        store.RecordRow(Recorded(job, 1, "room2@x", "Part written."), DateTime.UtcNow);
+
+        var sent = new TaskCompletionSource<(IReadOnlyDictionary<string, string> Details, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        before.Email.When(email => email.SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>()))
+            .Do(call => sent.TrySetResult((call.ArgAt<IReadOnlyDictionary<string, string>>(5), call.ArgAt<string?>(6))));
+        var afterRestart = new ConferenceRoomBulkProcessor(before.Rooms, null!, null!, before.Audit, before.Email,
+            NullLogger<ConferenceRoomBulkProcessor>.Instance, store, store);
+        var provider = new ServiceCollection().AddScoped(_ => afterRestart).BuildServiceProvider();
+        var runner = new BulkJobService(provider.GetRequiredService<IServiceScopeFactory>(), store,
+            new BulkJobProcessorRegistry([new(ConferenceRoomBulkProcessor.ModuleName, typeof(ConferenceRoomBulkProcessor))]),
+            before.Authorization, new ConfigurationBuilder().Build(), NullLogger<BulkJobService>.Instance);
+
+        runner.InitializeAsync();
+        var notice = await sent.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+        Assert.Equal(BulkJobStatus.Interrupted, store.Get(job.Id)!.Status);
+        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed of 3 (Interrupted).";
+        Assert.Equal(Summary, notice.Details["Result"]);
+        Assert.Equal(Summary, notice.Error);
+        Assert.Empty(before.Rooms.TypeCalls);
+    }
+
+    [Fact]
+    public async Task ACompletionNoticeWhoseRowsCannotBeRead_SaysTheUnknownCountCouldNotBeRead_AndIsStillSent()
+    {
+        var f = CreateFixture();
+        JobRows.Fails = new InvalidOperationException("The jobs database is locked.");
+        var job = TypeJob(Group, "room1@x", "room2@x");
+        job.Status = BulkJobStatus.Completed;
+        (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        const string Summary = "0 succeeded, 2 partial (how many with outcome unknown could not be read), 0 failed of 2 (Completed).";
+        await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", false, "INC1",
+            Arg.Is<IReadOnlyDictionary<string, string>>(d => d["Result"] == Summary), Summary);
+    }
+
+    [Fact]
+    public void TheAppRegistersTheJobStoreAsTheRowsSeam()
+    {
+        // No test builds the app's container, so without this a missing registration would show first as a bulk job the
+        // runner could not build a processor for.
+        var program = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Program.cs"));
+
+        Assert.Matches(@"AddSingleton<ExchangeAdminWeb\.Services\.Jobs\.IBulkJobRows>\(sp =>\s*sp\.GetRequiredService<ExchangeAdminWeb\.Services\.Jobs\.BulkJobRepository>\(\)\)", program);
+    }
 
     [Fact]
     public async Task PartialResult_MapsToPartialRowStatus()

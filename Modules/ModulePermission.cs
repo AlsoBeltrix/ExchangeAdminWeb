@@ -25,9 +25,16 @@ namespace ExchangeAdminWeb.Modules;
 /// screen either way: it is what appears in the logs and in the fail-closed denial message, so an
 /// administrator needs to be able to match one to the other.
 /// </param>
+/// <param name="RequiredByJobs">
+/// True on a granular permission whose work the module's background jobs do. A queued job of the
+/// module is then re-checked against this permission as well as the main one, before every row and
+/// as it ends, and runs only if its submitter held both when the job was queued
+/// (<c>JobAuthorization</c>). Means nothing on a main permission, which every job is checked against.
+/// </param>
 public sealed record ModulePermission(
     string Name,
     string PolicyAlias,
     string Description,
     bool FailClosed = false,
-    string? DisplayName = null);
+    string? DisplayName = null,
+    bool RequiredByJobs = false);
