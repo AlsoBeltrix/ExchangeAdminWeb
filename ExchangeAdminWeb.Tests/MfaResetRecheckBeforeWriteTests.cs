@@ -116,6 +116,36 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
     }
 
+    // The circuit is marked revoked before its principal is replaced. In that window the operator it holds is still
+    // the one who signed in and would pass the policy; the mark alone refuses, before any policy is asked.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedWhileTheResetGotItsToken_RemovesNothing_ThoughItsOperatorWouldStillPass()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.OnTokenRequest = _h.MarkTheCircuitRevoked;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods], _h.Graph.Requests);
+        Assert.True(_h.CurrentOperator.Identity?.IsAuthenticated);
+        Assert.True(_h.Permitted);
+        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
+        AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
+    }
+
+    // Marked revoked between two deletes: the delete already sent stands, and no other follows.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedBetweenDeletes_StopsTheReset()
+    {
+        var page = PageWithMethodsListed();
+        WhenGraphIsSent(DeleteThePhone, _h.MarkTheCircuitRevoked);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone], _h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

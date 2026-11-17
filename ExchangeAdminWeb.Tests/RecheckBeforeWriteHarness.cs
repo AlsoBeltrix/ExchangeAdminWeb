@@ -90,6 +90,13 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// <summary>The circuit's revocation mark, as each page is handed it.</summary>
     public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
 
+    /// <summary>
+    /// The revalidation has marked the circuit revoked and has not yet replaced its principal - it writes its audit
+    /// line in between. The operator the circuit holds is still the one who signed in, and still passes every policy.
+    /// </summary>
+    public void MarkTheCircuitRevoked() =>
+        Revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+
     /// <summary>Whether the protection rules protect the user the write names.</summary>
     public bool UserIsProtected { get; set; }
 

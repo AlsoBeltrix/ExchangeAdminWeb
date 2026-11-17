@@ -142,6 +142,59 @@ public sealed class AuthorizationRecheckTests
         Assert.Equal(false, second.Extra()["mutationAttempted"]);
     }
 
+    // ---- a circuit marked revoked ----------------------------------------------------------------------------
+
+    // The revalidation marks a circuit revoked before it replaces the principal the circuit holds. An ask made in
+    // between finds an operator who is signed in and holds every policy; the mark refuses it, and no policy is asked.
+    [Fact]
+    public async Task AnAskOnACircuitMarkedRevoked_Refuses_ThoughThePrincipalItStillHoldsPassesEveryPolicy()
+    {
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        var asked = new List<string>();
+        var permission = WriteAuthorityStandIn.Permission(
+            policy =>
+            {
+                asked.Add(policy);
+                return true;
+            },
+            revocation: revocation);
+        var authority = permission.ForTarget(TargetProtection.NotProtected);
+        Assert.Null(await authority.AskAsync());
+        asked.Clear();
+
+        revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+        var ofTheOperator = await permission.AskOperatorAsync();
+        var ofTheWrite = await authority.AskAsync();
+
+        Assert.False(ofTheOperator.Granted);
+        Assert.Equal(WriteAuthorityStandIn.Denied, ofTheOperator.Refusal.Message);
+        Assert.NotNull(ofTheWrite);
+        Assert.Equal(WriteAuthorityStandIn.Denied, ofTheWrite.Message);
+        Assert.Equal(WriteRefusal.AuthorizationStep, ofTheWrite.RefusedAt);
+        Assert.False(ofTheWrite.CouldNotBeMade);
+        Assert.Empty(asked);
+    }
+
+    // A revocation that lands while the ask is being decided: every policy was held when it was asked, and the answer
+    // is still a refusal.
+    [Fact]
+    public async Task ARevocationThatLandsWhileTheAskIsDecided_Refuses()
+    {
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        var authority = WriteAuthorityStandIn.Permission(
+            _ =>
+            {
+                revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.GrantRemoved);
+                return true;
+            },
+            revocation: revocation).ForTarget(TargetProtection.NotProtected);
+
+        var refusal = await authority.AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal(WriteAuthorityStandIn.Denied, refusal.Message);
+    }
+
     // ---- a protected target: who may service it is decided again at every ask ---------------------------------
 
     [Fact]

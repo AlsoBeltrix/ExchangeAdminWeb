@@ -135,6 +135,24 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         AssertThePermissionRefusal(page, progress);
     }
 
+    // The circuit is marked revoked before its principal is replaced. In that window the operator it holds is still
+    // the one who signed in and would pass the policy; the mark alone refuses, before any policy is asked.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedWhileTheServiceWaitedForItsConnection_SendsNoUnblock_ThoughItsOperatorWouldStillPass()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress, whileConnecting: _ =>
+            _revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged));
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "an unblock was sent on a circuit marked revoked");
+        Assert.True(_operator.Identity?.IsAuthenticated);
+        Assert.True(_mayUnblock);
+        Assert.Equal([UnblockPolicy, "protection", UnblockPolicy, "connect"], _asked);
+        AssertThePermissionRefusal(page, progress);
+    }
+
     // The pool finds the connection it lent dead before the command ran, discards it and runs the call once more on a
     // fresh one. The permission is asked again there: gone meanwhile, the second attempt sends nothing.
     [Theory]

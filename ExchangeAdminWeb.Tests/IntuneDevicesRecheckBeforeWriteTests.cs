@@ -220,6 +220,31 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The circuit is marked revoked before its principal is replaced. In that window the operator it holds is still
+    // the one who signed in and would pass the policy; the mark alone refuses, before any policy is asked.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedWhileTheServiceGotItsToken_SendsNothing_ThoughItsOperatorWouldStillPass()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = _h.MarkTheCircuitRevoked;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.True(_h.CurrentOperator.Identity?.IsAuthenticated);
+        Assert.True(_h.Permitted);
+        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization denied. Retire requires the Intune Devices Privileged permission.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // The order is the rule: the token is in hand before the last ask, and only the request follows it.
     [Fact]
     public async Task GrantHeldThroughout_IsAskedLastWithTheTokenInHand_AndTheRetireIsSent()
