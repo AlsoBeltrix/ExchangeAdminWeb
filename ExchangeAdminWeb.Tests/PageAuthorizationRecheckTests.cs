@@ -35,10 +35,15 @@ public class PageAuthorizationRecheckTests
         // The same check is asked before the module is called and handed to the module, which asks it
         // again as the last thing awaited before it writes (EventLogUndoRefusalTests runs both).
         var code = ProgressScan.CodeView(body);
-        var firstAsk = code.IndexOf("await UndoRefusalAsync()", StringComparison.Ordinal);
+        var firstAsk = code.IndexOf("await UndoAuthorityAsync()", StringComparison.Ordinal);
         var handedOn = code.IndexOf("handler.ExecuteUndoAsync(", StringComparison.Ordinal);
         Assert.True(firstAsk >= 0 && handedOn > firstAsk, "ExecuteUndo no longer asks its re-check before it calls the module");
-        Assert.Matches(new Regex(@"handler\.ExecuteUndoAsync\([^;]*\bUndoRefusalAsync\)\s*;", RegexOptions.Singleline), code);
+        Assert.Matches(new Regex(@"handler\.ExecuteUndoAsync\([^;]*\bUndoAuthorityAsync\)\s*;", RegexOptions.Singleline), code);
+
+        // Its answer is used, not discarded: a refusal ends the handler before the module is called, and the answer
+        // names the operator - read afresh - whose permissions the module is given a way to ask.
+        Assert.Matches(new Regex(@"var allowed = await UndoAuthorityAsync\(\);\s*if \(!allowed\.Granted\)\s*\{[^}]*\breturn;", RegexOptions.Singleline), code);
+        Assert.Contains("AuthorizationService.AuthorizeAsync(undoState.User, policy)", code);
     }
 
     [Fact]

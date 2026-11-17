@@ -183,9 +183,11 @@ internal sealed class AttributeEditorHarness : IDisposable
 
     /// <summary>
     /// The event log's authorization re-check of an operator who may still undo when the reversal's save asks: the
-    /// answer every undo test gives that is not about the re-check.
+    /// answer every undo test gives that is not about the re-check. The operator it answers with is
+    /// <see cref="Operator"/>, holding every policy asked of them.
     /// </summary>
-    public static Func<Task<string?>> StillAuthorizedToUndo { get; } = () => Task.FromResult<string?>(null);
+    public static Func<Task<UndoAuthority>> StillAuthorizedToUndo { get; } =
+        () => Task.FromResult(new UndoAuthority(Operator(), _ => Task.FromResult(true)));
 
     /// <summary>The principal a lookup of <paramref name="user"/> would have resolved.</summary>
     public static ResolvedDirectoryPrincipal PrincipalFor(LocalAd.User user) =>
@@ -260,6 +262,13 @@ internal sealed class AttributeEditorHarness : IDisposable
         return new ModuleEnablementService(
             new ModuleCatalog(), Env, ModuleConfig, enablementRepository, Config, NullLogger<ModuleEnablementService>.Instance);
     }
+
+    /// <summary>
+    /// Throws the module's kill switch, or sets it back, as another instance on the shared database does: the undo
+    /// services already created read it from the same store.
+    /// </summary>
+    public void SwitchTheModule(bool on) =>
+        TestConfigStore.CreateModuleEnablement(_root).SaveAll(new Dictionary<string, bool> { ["ADAttributeEditor"] = on });
 
     /// <summary>Every audit record written so far, oldest first.</summary>
     public IReadOnlyList<JsonElement> AuditEvents() => Events(trace: false);

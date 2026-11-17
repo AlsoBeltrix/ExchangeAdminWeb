@@ -32,11 +32,17 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
     public void Dispose() => _h.Dispose();
 
-    /// <summary>The undo's caller's re-check: it notes what the directory had been asked so far, and answers from the switch.</summary>
-    private Task<string?> Recheck()
+    /// <summary>
+    /// The undo's caller's re-check, as the event log answers it: it notes what the directory had been asked so far,
+    /// and answers with the operator as they are now and a way to ask what they hold - the one level permission of
+    /// their level - or with the refusal.
+    /// </summary>
+    private Task<UndoAuthority> UndoRecheck()
     {
         _asks.Add((_h.Ad.Calls, _h.Ad.SchemaReads.Count));
-        return Task.FromResult(_permitted ? null : Denied);
+        return Task.FromResult(_permitted
+            ? new UndoAuthority(_operatorNow, policy => Task.FromResult(policy == $"ADAttributeEditorLevel{_levelNow}"))
+            : UndoAuthority.Refused(Denied));
     }
 
     /// <summary>
@@ -328,24 +334,102 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
     // ---- the undo, which reaches the same save ---------------------------------------------------
 
-    private Task<UndoResult> UndoTheTitle(LocalAd.User user, Func<Task<string?>>? reauthorize) =>
+    private Task<UndoResult> UndoTheTitle(LocalAd.User user, Func<Task<UndoAuthority>>? reauthorize,
+        System.Security.Claims.ClaimsPrincipal? actingUser = null) =>
         _h.CreateUndoService().ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(user, "title", from: "Analyst", to: "Lead Analyst"),
-            Actor, Ip, Ticket, AttributeEditorHarness.Operator(), reauthorize);
+            Actor, Ip, Ticket, actingUser ?? AttributeEditorHarness.Operator(), reauthorize);
+
+    /// <summary>
+    /// Something changes while the undo's save prepares. The pin is read by the save alone, so the change lands after
+    /// the undo's own lookup, enablement check and protection check.
+    /// </summary>
+    private void WhileTheUndosSavePrepares(Action change)
+    {
+        var pin = _h.Ad.RootDseHost;
+        _h.Ad.RootDseHost = server =>
+        {
+            change();
+            return pin(server);
+        };
+    }
+
+    /// <summary>The undo's own refused record, for a refusal at its save's re-check: nothing reached the directory.</summary>
+    private JsonElement AssertTheUndoWasRefusedAtItsRecheck(LocalAd.User user, UndoResult result, string shown)
+    {
+        Assert.Empty(_h.Ad.Sets);
+        Assert.False(result.Success);
+        Assert.Equal(shown, result.Error);
+        Assert.Equal("Lead Analyst", user.Attributes["title"]);
+
+        var undo = _h.AuditEvents().Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal("Authorization", Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(shown, Text(undo, "error"));
+        Assert.Empty(_h.Notices);
+        return undo;
+    }
+
+    // Everything the undo was allowed on is asked again before its write. The level the operator held when the undo
+    // began let the reversal through; the level they hold when the write is due does not.
+    [Fact]
+    public async Task AnUndoWhoseLevelIsWithdrawnWhileItPrepared_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        WhileTheUndosSavePrepares(() => _levelNow = 0);
+
+        var result = await UndoTheTitle(alex, UndoRecheck);
+
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Access denied: you do not have permission to edit title.");
+        Assert.Single(_asks);
+    }
+
+    // The module's kill switch, thrown while the undo prepared: the reversal is the module's write, and is not sent.
+    [Fact]
+    public async Task AnUndoWhoseModuleIsSwitchedOffWhileItPrepared_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        WhileTheUndosSavePrepares(() => _h.SwitchTheModule(on: false));
+
+        var result = await UndoTheTitle(alex, UndoRecheck);
+
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "ADAttributeEditor module is not enabled.");
+    }
+
+    // A protected account's reversal needs the servicer grant, of the operator as they are when the write is due.
+    [Fact]
+    public async Task AnUndoWhoseServicerGrantIsNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+        _h.GrantServicer();
+        WhileTheUndosSavePrepares(() => _operatorNow = AttributeEditorHarness.Operator());
+
+        var result = await UndoTheTitle(alex, UndoRecheck, actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
+
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Target is a protected principal and cannot be modified.");
+    }
+
+    // An answer that names no operator is not an answer.
+    [Fact]
+    public async Task AnUndoWhoseRecheckNamesNoOperator_IsRefusedAsARecheckThatCouldNotBeMade()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        _operatorNow = null;
+
+        var result = await UndoTheTitle(alex, UndoRecheck);
+
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, AuthorizationRecheck.UnreadableNothingWritten);
+    }
 
     [Fact]
     public async Task AnUndoWhosePermissionIsWithdrawnWhileItPrepared_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
-        // The pin is read by the save alone, so the permission goes after the undo's own lookup and protection check.
-        var pin = _h.Ad.RootDseHost;
-        _h.Ad.RootDseHost = server =>
-        {
-            _permitted = false;
-            return pin(server);
-        };
+        WhileTheUndosSavePrepares(() => _permitted = false);
 
-        var result = await UndoTheTitle(alex, Recheck);
+        var result = await UndoTheTitle(alex, UndoRecheck);
 
         Assert.Empty(_h.Ad.Sets);
         Assert.False(result.Success);
@@ -380,7 +464,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
 
-        var result = await UndoTheTitle(alex, Recheck);
+        var result = await UndoTheTitle(alex, UndoRecheck);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
