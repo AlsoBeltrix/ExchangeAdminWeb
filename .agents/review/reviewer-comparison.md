@@ -831,3 +831,9 @@ new tests stay inside TestDrive. Findings, triaged by the supervisor from the qu
 
 NOT merged. Findings sent to the agent already working on the branch (scratchpad `brief-dep5-review.md`):
 the HIGH first. A fifth review before any merge. Not part of the like-for-like tally.
+## Re-check before write, repairs, merge 0fcaafe1 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in
+869662cf..dd0d0790 dispatched 2026-11-17, because the round moves the last authorization ask into five
+services and adds a hook to the shared Exchange run. Until its result is added here the range is recorded
+as unreviewed.

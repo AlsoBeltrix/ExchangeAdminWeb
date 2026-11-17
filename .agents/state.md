@@ -551,11 +551,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   pass back: five MEDIUM - the undo's and the forward save's re-check do not re-ask the editor's own grant,
   enablement, level or servicer grant; Intune's Entra removal uses a stale principal; awaited work still sits
   inside four services after the last ask; the spec and guide wrongly claim only three modules differ (Cloud
-  Password Reset and Group Management also do) - `.agents/review/reviewer-comparison.md`. Repairs K1-K15 sent to
-  the agent, resumed (`d1a`), with a survey of every mutating module as the second batch's work list. STILL OPEN for this rule (the mismatch called D1): Mailbox
+  Password Reset and Group Management also do) - `.agents/review/reviewer-comparison.md`. Repairs K1-K15 MERGED
+  0fcaafe1, app 2.37.24 at 952584a5 by the supervisor (2026-11-17; Blocked Senders 1.5.9, MFA Reset 1.6.12, Risky
+  Users 1.6.11, Intune Devices 1.6.11, AD Attribute Editor 1.7.20, Event Log 1.5.9). The branch had merged master
+  b1643970 into itself and passed there: 10797 xUnit (10703 + 94), 19 warnings, format, diff-check, ASCII clean,
+  AGENT-RUN; master had gained only records since and its code after the merge is identical to that tree
+  (verified by diff); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges 869662cf..dd0d0790` (20). In the five modules and the Event Log undo the
+  operator's authority is now asked afresh INSIDE the service as the last thing before each send (Graph: token
+  in hand, then the ask, then the request; Exchange: with the pooled connection held, on every attempt, through
+  a new optional `beforeFirstCommand` on `ExchangeServiceBase.RunAsync`; AD: after the re-read, level and
+  servicer rules applied again to the prepared change set); the shared `AuthorizationRecheck` is bounded at 30 s
+  and reads the operator afresh; an MFA reset that stops part-way (a re-check refusal, a throw, a refused
+  delete) says per method what was removed, what is unknown, what was never attempted, what Graph refused, with
+  methods named by type and id only. K13 NOT DONE (telling "store unreadable" from "denied" needs a distinct
+  failure reason in the shared `GroupAuthorizationHandler` - queued with the second batch). One blind review of
+  the round dispatched 2026-11-17 (new shared behaviour on write paths). THE SURVEY of every mutating handler
+  (the second batch's work list) is `.agents/review/recheck-survey-2026-11-17.md`: outside these six, no
+  Exchange, AD, Graph, DHCP or WinRM write meets the rule; only queue writes and plain store writes do. Agent's
+  points queued as follow-ups: an MFA reset with an outcome-unknown method is filed Failed, not Undetermined;
+  MFA `OrderForRemoval` names phone kinds the parser never yields, so phones are not ordered; survey asides
+  (Conference Rooms `CancelJob` cancels by bare job id; a Licensing Updates authorization denial writes no
+  audit row; BitLocker reveal and report downloads run on the page-load check alone). STILL OPEN for this rule (the mismatch called D1): every module the survey lists as not meeting it,
+  among them Mailbox
   Permissions and Calendar Permissions (after `r3`), Emergency Disable (after `h7`), Out of Office (its review
-  repair O7 adds the ask before the write); and a connection, credential or token fetch still sits after the
-  last ask in Blocked Senders, Risky Users, Intune Devices and each MFA delete. Dev check to add to section 2:
+  repair O7 adds the ask before the write). Dev check to add to section 2:
   a real attribute save and a real undo end to end (the session is opened on one pool thread and written from
   another).
 - Third permissions round merged ec08796f, app 2.37.14 at de533ae1 by the supervisor (2026-11-16; Mailbox
@@ -744,7 +764,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `onPremisesSecurityIdentifier` (a 403 refuses every disable); the attribute is populated for synced users;
   revoke and cloud disable by object id; the lockdown move then Sign out again; the new mail states;
   `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
-  `d1a` `fix/recheck-before-write-a` - merged (above); the worktree is kept for its review repairs;
+  `d1a` `fix/recheck-before-write-a` - merged with its repairs (above); worktree and branch removed;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
   deploy restores a MIX and starts the pool over it) and one MEDIUM (fresh-install rollback), both regressions, plus LOW items -
@@ -815,7 +835,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
   to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.23). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.24). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
