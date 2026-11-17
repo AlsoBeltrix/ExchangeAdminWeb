@@ -812,6 +812,69 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         };
 
     [Fact]
+    public async Task AFinderRowStoppedAtCityStateCountry_SaysWhichStepsAfterItWereNotAttempted()
+    {
+        _h.Failures["Set-ADUser"] = "Insufficient access rights to perform the operation";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.StartsWith("Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(
+            $" Not attempted after it: the time zone and working hours, adding the room to room list '{List}'. Re-run this row after fixing the cause.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
+    }
+
+    [Fact]
+    public async Task AFinderRowWhoseCityStateCountryOutcomeIsNotKnown_SaysWhichStepsAfterItWereNotAttempted()
+    {
+        _h.AttributeReadBackFailure = "The server is not operational.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(
+            $" Not attempted after it: the time zone and working hours, adding the room to room list '{List}'. Check the room's City, State and Country (l, st, co) on-premises before re-running.",
+            result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFinderRowStoppedAtTheTimeZone_SaysTheRoomListWasNotAttempted()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "The time zone could not be set.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partial: metadata and City/State/Country were set, but timezone/working-hours failed: The time zone could not be set."
+            + $" Not attempted after it: adding the room to room list '{List}'. Re-run this row after fixing the cause.",
+            result.Message);
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
+    }
+
+    [Fact]
+    public async Task ADefaultDomainReadThatFailsForAnotherReasonThanNotFound_RefusesTheRow_AndTheForestsCatalogIsNotAsked()
+    {
+        // The default domain's controller does not answer: that says nothing about where the object lives, so the row is
+        // refused there, with nothing written, and the read is not carried on through the forest's catalog.
+        _h.Failures["Get-ADUser"] = "The server is not operational.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Nothing was written.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("global catalog", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_h.CallsTo("Get-ADForest"));
+        Assert.Empty(_h.Writes);
+    }
+
+    [Fact]
     public async Task CityStateAndCountry_OfARoomAccountInAnotherDomainOfTheForest_AreWrittenThroughAControllerOfThatDomain()
     {
         // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's
@@ -1240,11 +1303,10 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     }
 
     [Fact]
-    public async Task ASyncedList_IsReadAndRefusedTheCloudAddByItsGuid_ThenAddedOnPrem()
+    public async Task ASyncedList_IsReadByItsGuid_ThenAddedOnPrem_WithNoCloudAdd()
     {
-        // A synced list makes three Exchange calls on it: the preflight's membership read, the add's, and the
-        // cloud add Exchange refuses as on-prem-mastered. Each names the Guid. (The refusal is thrown before
-        // the stand-in looks at the identity, so here only the pins show a call made by name.)
+        // A synced list makes two Exchange calls on it: the preflight's membership read and the add's. Each names
+        // the Guid. The cloud add, which Exchange refuses for a synced group, is not sent.
         _h.ListGuids[List] = ListGuid;
         _h.ListNamesakes[List] = NamesakeGuid;
         _h.ListSyncState[List] = true;
@@ -1254,7 +1316,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         var calls = ListCalls();
-        Assert.Equal(["Get-DistributionGroupMember", "Get-DistributionGroupMember", "Add-DistributionGroupMember"],
+        Assert.Equal(["Get-DistributionGroupMember", "Get-DistributionGroupMember"],
             calls.Select(c => (string)c["__Command"]!));
         Assert.All(calls, c => Assert.Equal(ListGuid, ExchangeWriteHarness.Bound(c, "Identity")));
         Assert.Single(_h.CallsTo("Set-ADGroup"));

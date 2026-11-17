@@ -618,7 +618,8 @@ bulk counts come from stored rows. Findings, triaged by the supervisor from the 
   unverified Exchange/AD shapes for the dev check.
 
 Sent back to the agent (R1-R13), resumed in a new worktree (`cr3`); the notice labels wait for the shared mail
-shape another branch adds. Not part of the like-for-like tally.
+shape another branch adds. Not part of the like-for-like tally. Repairs merged bef471c5 (2026-11-17); one blind
+review of the repair commits dispatched, because the round fixes a HIGH - its result gets its own section.
 
 ## Lost-answer repair-round merge d946a51e - same-family only (no agy run)
 
@@ -676,3 +677,36 @@ with only old-style state; 5.1 and ASCII clean. Findings, triaged by the supervi
   and ordering items; a warning about unrecorded older backups on every run.
 
 Sent back to the agent as round 4 (Z, Q1-Q18; P0 still held for the owner). Not part of the like-for-like tally.
+
+## Conference Rooms repairs, third round, merge bef471c5 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's own commits in 4bf069c0..e6268208,
+2026-11-17, one pass (the round fixed a HIGH): no CRITICAL. Checked and found sound: the shared members made
+internal change nothing for Calendar Permissions; the `AddOnPremRead` overload passes values only as arguments;
+"synced" for a list is Exchange Online's own flag and an unread flag is refused; the mail tip outcome and the
+audit's `mailTipChange` agree with what was sent and read back; the global-catalog fallback runs only on a
+definite not-found; the page note is within its limit. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (confirmed in the code; the common case is closed, an edge is not): a FIRST grant (a group with no entry
+  yet - a new room, every group after a removal, the CEO group on every CEO apply) proceeds from the Set to the
+  Add only when Exchange's own sentence ("no existing permission entry") is recognised, and the recogniser
+  refuses its own reading when the failure's text carries the words "session", "connection" or "runspace" -
+  which the sentence does when the GRANTEE's name carries them ("Training Session Bookers"). Then the Set is
+  read as unanswered, the read-back meets the same sentence, and the apply stops Undetermined on every run.
+  The same exposure is in Calendar Permissions (older code). The name case is already repaired on the
+  lost-answer follow-up branch (the words are read outside the user the sentence names); what remains is that
+  the Add rests on Exchange's English sentence, which README must say (it says failures are never read by
+  their words) and a test must pin under the recorded refusal shape.
+- MEDIUM: with on-premises Exchange unusable, "nothing to clear" is decided from Exchange Online's copy of the
+  tip, which can be behind a write the module made minutes earlier, and the apply is a green success with no
+  audit detail (the supervisor's brief asked for this; it was wrong). MEDIUM (tests): the stand-in folder
+  cannot produce a first grant (the Set succeeds for any user, the Remove takes nothing away), so the CEO test
+  asserts that no Add is sent - a sequence production cannot produce.
+- LOW: refusal-path tests pass only with a refusal category the recorded shape lacks; `-DomainController` is
+  accepted by on-premises Exchange only by assumption (dev check) and a role without the parameter is told as
+  "may not run Get-RemoteMailbox"; "the answer was not received" is said for an error that did come back; the
+  audit rows are inconsistent when on-premises Exchange is unusable; a hand-written tip that fits a built-in
+  template is cleared (documented; left).
+
+A fourth round goes to the agent once the lost-answer follow-ups are merged (same function). Not part of the
+like-for-like tally.
