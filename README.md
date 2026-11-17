@@ -929,7 +929,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     own audit action is `EmergencyDisable_SignOutNow`, an owed row follows it, and its notice states
     `SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED`;
   - enabled on-premises and in the cloud, or a cloud-only account that is enabled: refused - the control signs out
-    an account that has been disabled and is no general sign-out;
+    an account that has been disabled and is no general sign-out. The module disables on-premises accounts and
+    cannot disable an account that exists only in the cloud: that refusal, and the refused disable of such an
+    account, say to disable it in Entra ID;
   - the cloud state cannot be read, or the cloud still shows the account enabled and the directory cannot be read:
     nothing is sent.
   Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke

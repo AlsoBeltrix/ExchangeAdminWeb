@@ -1248,14 +1248,38 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var result = await Service().SignOutAgainAsync(cloudOnly, Ticket, Operator, "10.0.0.1", actingUser: null);
 
+        // Not "disable it first": this module cannot disable it. It says what is true and where it can be disabled.
         Assert.Equal(SecondSignOutOutcome.AccountNotDisabled, result.Outcome);
         Assert.Equal(
-            $"{Account.UserPrincipalName} is not disabled: its cloud account is enabled. Nothing was sent. Sign out again signs out an account that has been disabled; disable it first.",
+            $"{Account.UserPrincipalName} is not disabled: its cloud account is enabled, and it has no on-premises account. Nothing was sent. "
+            + "Emergency Disable cannot disable an account that exists only in the cloud: disable it in Entra ID, then use Sign out again to revoke its sessions.",
             result.Message);
+        Assert.DoesNotContain("disable it first", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("sync", result.Message, StringComparison.Ordinal);
         Assert.Equal(["GET user"], _graphCalls);
         Assert.Empty(_directoryCalls);
         Assert.Equal("AccountNotDisabled", Text(Assert.Single(AuditRows(_h.Root)), "outcome"));
+    }
+
+    [Fact]
+    public async Task TheDisableOfAnAccountThatExistsOnlyInTheCloud_IsRefused_AndSaysWhereItCanBeDisabled()
+    {
+        _synced = false;
+        _cloudSid = null;
+        var cloudOnly = Account with { DistinguishedName = null, ObjectGuid = null, ObjectSid = null, EntraObjectId = CloudId };
+
+        var result = await Service().DisableAsync(cloudOnly, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal(
+            "Failed to read AD pre-state: This account has no on-premises directory object. Emergency Disable cannot disable an account that "
+            + "exists only in the cloud: disable it in Entra ID.",
+            result.Error);
+        Assert.Empty(_directoryCalls);
+        Assert.Empty(_graphRequests);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal("ReadADPreState", Text(row, "refusedAt"));
     }
 
     [Theory]

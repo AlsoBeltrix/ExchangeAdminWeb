@@ -247,9 +247,14 @@ public static class SecondSignOutText
     public static string NotDisabled(string upn) =>
         $"{upn} is not disabled: it is enabled on-premises and in the cloud. Nothing was sent. {Control} signs out an account that has been disabled; disable it first.";
 
-    /// <summary>The same for an account with no on-premises half: no sync is spoken of, since none concerns it.</summary>
+    /// <summary>
+    /// The same for an account with no on-premises half. No sync is spoken of, since none concerns it - and it
+    /// is not told to "disable it first" here, because this module disables on-premises accounts and cannot
+    /// disable this one: it says where the account can be disabled.
+    /// </summary>
     public static string NotDisabledCloudOnly(string upn) =>
-        $"{upn} is not disabled: its cloud account is enabled. Nothing was sent. {Control} signs out an account that has been disabled; disable it first.";
+        $"{upn} is not disabled: its cloud account is enabled, and it has no on-premises account. Nothing was sent. "
+        + $"Emergency Disable cannot disable an account that exists only in the cloud: disable it in Entra ID, then use {Control} to revoke its sessions.";
 }
 
 /// <summary>What became of one revoke of sign-in sessions.</summary>
@@ -1109,7 +1114,7 @@ public class EmergencyDisableService
 
     /// <summary>What a read is told for an account that has no on-premises object to read.</summary>
     internal const string NoOnPremisesObject =
-        "This account has no on-premises directory object: Emergency Disable disables accounts that exist on-premises.";
+        "This account has no on-premises directory object. Emergency Disable cannot disable an account that exists only in the cloud: disable it in Entra ID.";
 
     /// <summary>
     /// Reads the validated on-premises account's state - enabled or not, and the distinguished name it has now.
