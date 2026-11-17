@@ -14,9 +14,13 @@ namespace ExchangeAdminWeb.Services;
 /// </summary>
 /// <remarks>
 /// Every ask is bounded and fail closed: one that is missing, throws or does not answer within <see cref="Bound"/>
-/// refuses, and none is ever read as "still authorized". An ask is started on the thread pool, so the bound also
-/// covers one that stalls before it first yields; an ask only reads - the authentication state, the authorization
-/// service, the section-access store - so one abandoned at the bound ends on its own and changes nothing.
+/// refuses, and none is ever read as "still authorized". An ask decides from the operator's token and from reads of
+/// the stores, all of which answer synchronously, so it is started on the thread pool: run inline, one that blocks
+/// would hand back no task for the bound to apply to. An ask only reads - the authentication state, the authorization
+/// service, the section-access store - and its answer is taken by the caller that waited for it, so one abandoned at
+/// the bound ends on its own, late, and changes nothing. None of what it reads belongs to the circuit's dispatcher:
+/// the authentication state is a task the provider holds and hands back as it is, and the authorization handler is a
+/// singleton over singleton stores.
 /// </remarks>
 public static class AuthorizationRecheck
 {

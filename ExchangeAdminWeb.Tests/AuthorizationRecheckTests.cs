@@ -258,4 +258,69 @@ public sealed class AuthorizationRecheckTests
         // What the stalled check ends with afterwards is not read as an answer, and its fault is observed.
         never.SetException(new InvalidOperationException("answered too late"));
     }
+
+    // ---- a stall before the ask first yields ------------------------------------------------------------------
+
+    // How long a blocked read is held when the test does not let it go: far beyond the bound it is to be refused at.
+    private static readonly TimeSpan Stall = TimeSpan.FromSeconds(20);
+
+    // A shipped ask never yields: it decides from the operator's token and from reads of the stores, and every one of
+    // those answers synchronously. One that blocks there hands back no task until it is let go - so only an ask that
+    // was started off its caller can be bounded at all.
+    [Fact]
+    public async Task ACheckThatBlocksBeforeItFirstYields_IsRefusedAtItsBound_AndItsLateAnswerIsNotRead()
+    {
+        using var letGo = new ManualResetEventSlim();
+        Task<string?> Blocking()
+        {
+            letGo.Wait(Stall);
+            return Task.FromResult<string?>(null);
+        }
+
+        var asking = AuthorizationRecheck.RefusalAsync(Blocking, _logger, "a test write", Short);
+        var settled = await Task.WhenAny(asking, Task.Delay(Watchdog, TestContext.Current.CancellationToken));
+        var refusal = settled == asking ? await asking : "the wait did not end";
+        letGo.Set();
+
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refusal);
+        Assert.True(Warned());
+    }
+
+    // The same of an authority, where what blocks is the read of the servicer entry. It is refused at the bound as a
+    // check that could not be made. Let go afterwards, the abandoned ask ends "serviced" - and nothing takes that for
+    // an answer: the authority carries no note of a grant.
+    [Fact]
+    public async Task AnAuthorityWhoseAskBlocksOnAStoreRead_IsRefusedAtItsBound_AndWhatTheAbandonedAskEndsWithChangesNothing()
+    {
+        using var h = new AttributeEditorHarness();
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        using var letGo = new ManualResetEventSlim();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.SectionStore.BeforeRead = () =>
+        {
+            blocked.TrySetResult();
+            letGo.Wait(Stall);
+        };
+        var authority = ServicerPermission().WithBound(Short).ForTarget(Protected(h));
+
+        var asking = authority.AskAsync();
+        var settled = await Task.WhenAny(asking, Task.Delay(Watchdog, TestContext.Current.CancellationToken));
+        var refusal = settled == asking ? await asking : null;
+
+        Assert.NotNull(refusal);
+        Assert.True(refusal.CouldNotBeMade);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refusal.Message);
+        Assert.Null(authority.ServicedNote);
+
+        // The abandoned ask is held at the read. Let go, it reads the entry, finds the operator may service the
+        // target, and ends.
+        await blocked.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        letGo.Set();
+        await Task.Delay(Short * 2, TestContext.Current.CancellationToken);
+        Assert.Null(authority.ServicedNote);
+
+        // An ask made afterwards is its own: it reads the entry as it stands and carries the note.
+        Assert.Null(await authority.AskAsync());
+        Assert.NotNull(authority.ServicedNote);
+    }
 }

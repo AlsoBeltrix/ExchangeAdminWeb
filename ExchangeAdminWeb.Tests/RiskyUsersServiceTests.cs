@@ -337,6 +337,38 @@ public class RiskyUsersServiceTests
         Assert.Equal(expected, result.Message);
     }
 
+    // A re-check that blocks before it yields - a store read that does not return - is refused at its bound like any
+    // that could not be made. Nothing is sent then, and nothing when the blocked ask is let go and ends "allowed"
+    // behind the refusal: its answer is nobody's to act on.
+    [Fact]
+    public async Task ApplyActionAsync_ARecheckThatBlocks_SendsNothing_NotEvenWhenItAnswersLate()
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
+        using var letGo = new ManualResetEventSlim();
+        var answeredLate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var authority = WriteAuthorityStandIn
+            .Permission(_ =>
+            {
+                letGo.Wait(TimeSpan.FromSeconds(20));
+                answeredLate.TrySetResult();
+                return true;
+            })
+            .WithBound(TimeSpan.FromMilliseconds(200))
+            .ForTarget(TargetProtection.NotProtected);
+
+        var result = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss, authority);
+
+        Assert.False(result.Success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.RecheckRefusal?.Message);
+        Assert.Empty(handler.GraphRequests);
+
+        letGo.Set();
+        await answeredLate.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);
+        Assert.Empty(handler.GraphRequests);
+    }
+
     [Fact]
     public async Task ApplyActionAsync_ARequestThatWasSent_CarriesNoRecheckRefusal()
     {
