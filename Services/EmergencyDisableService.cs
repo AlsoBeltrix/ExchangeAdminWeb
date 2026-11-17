@@ -202,10 +202,6 @@ public static class SecondSignOutText
     /// <summary>The same for an account with no on-premises half: no sync is spoken of, since none concerns it.</summary>
     public static string NotDisabledCloudOnly(string upn) =>
         $"{upn} is not disabled: its cloud account is enabled. Nothing was sent. {Control} signs out an account that has been disabled; disable it first.";
-
-    /// <summary>A cloud account that is gone: said as that, since there is nothing to sign out and nothing left owed.</summary>
-    public static string NoCloudAccount(string upn) =>
-        $"Entra ID holds no account for {upn}: there are no cloud sessions to revoke, and no sign-out is owed for it. Nothing was sent.";
 }
 
 /// <summary>What became of one revoke of sign-in sessions.</summary>
@@ -298,6 +294,18 @@ public static class CloudLookupText
 
     public const string NotTheBoundObject =
         "The cloud account found for this account is not the one its lookup bound it to, so it was NOT touched.";
+
+    /// <summary>What follows from there being no cloud account: nothing to write, and nothing owed.</summary>
+    public const string NothingInTheCloud =
+        "there is no cloud account to disable, there are no cloud sessions to revoke, and no sign-out is owed";
+
+    /// <summary>
+    /// Entra ID answered, definitely, that it holds no cloud account for this one. Said with how it was looked
+    /// for: an answer about a name says nothing of a cloud account under another name.
+    /// </summary>
+    public static string NoCloudAccount(string upn, bool byObjectId) => byObjectId
+        ? $"Entra ID does not hold the cloud account the lookup bound {upn} to: {NothingInTheCloud}."
+        : $"Entra ID holds no account under the name {upn}: {NothingInTheCloud}. It was looked for by that name only, so a cloud account under another name would not be found this way.";
 
     /// <summary>What to do about a cloud account a run did not touch: only a person can say whose it is.</summary>
     public const string WhatToDoNotTouched =
@@ -617,10 +625,11 @@ public class EmergencyDisableService
         // The cloud side of this account: the object every cloud step of this run writes to, by its object
         // id - or that there is none of this account's to write. It decides what is written in the cloud. It
         // does not decide whether the on-premises steps run: an account whose cloud side is another account's
-        // object, or matched only by name, is still disabled on-premises. Only a cloud state that could not be
-        // read at all stops the run here, before anything is written.
+        // object, or matched only by name, or which has no cloud account at all, is still disabled
+        // on-premises. Only a cloud state that could not be read at all stops the run here, before anything
+        // is written.
         var lookup = await FindCloudAccountAsync(target, graphClient);
-        if (lookup.Kind is CloudLookupKind.Unreadable or CloudLookupKind.None)
+        if (lookup.Kind == CloudLookupKind.Unreadable)
         {
             var msg = $"Failed to read Entra pre-state: {lookup.Detail}";
             _operationTrace.Step("ReadEntraPreState", "Failed", backend: "MicrosoftGraph",
@@ -1036,11 +1045,12 @@ public class EmergencyDisableService
     /// </remarks>
     private async Task<CloudLookup> FindCloudAccountAsync(ResolvedDirectoryPrincipal target, GraphTokenClient graphClient)
     {
-        var address = !string.IsNullOrWhiteSpace(target.EntraObjectId) ? target.EntraObjectId : target.UserPrincipalName;
+        var byObjectId = !string.IsNullOrWhiteSpace(target.EntraObjectId);
+        var address = byObjectId ? target.EntraObjectId! : target.UserPrincipalName;
 
         var read = await ReadCloudObjectAsync(graphClient, address, target.UserPrincipalName);
         if (read.Status == CloudReadStatus.NotFound)
-            return new CloudLookup(CloudLookupKind.None, null, read.Problem);
+            return new CloudLookup(CloudLookupKind.None, null, CloudLookupText.NoCloudAccount(target.UserPrincipalName, byObjectId));
         if (read.Object is not { } found)
             return new CloudLookup(CloudLookupKind.Unreadable, null, read.Problem);
 
@@ -1843,7 +1853,7 @@ public class EmergencyDisableService
 
         var lookup = await FindCloudAccountAsync(target, graphClient);
         if (lookup.Kind == CloudLookupKind.None)
-            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState", SecondSignOutText.NoCloudAccount(upn));
+            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState", $"{lookup.Detail} Nothing was sent.");
         if (lookup.Kind == CloudLookupKind.NotTouched)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotBound, "ReadEntraState",
                 $"{lookup.Detail} {CloudLookupText.WhatToDoNotTouched} Nothing was sent.");
@@ -2042,7 +2052,7 @@ public class EmergencyDisableService
     internal static string RowClassFor(string status) => status switch
     {
         "OK" => "table-success",
-        "SKIPPED" or "NOT REQUESTED" => "table-secondary",
+        "SKIPPED" or "NOT REQUESTED" or "NONE" => "table-secondary",
         "OWED" or "UNDETERMINED" or "MATCHED BY NAME" or "NOT TOUCHED" => "table-warning",
         _ => "table-danger"
     };

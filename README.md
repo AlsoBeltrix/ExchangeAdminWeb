@@ -872,8 +872,12 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   - it carries another on-premises account's SID: nothing is written to it. The on-premises steps are done and the
     run is INCOMPLETE - a warning on the page, a row filed Failed with `cloudAccount: NotTouched`, a notice stating
     `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying whose it is and what to do;
-  - it cannot be read, Entra ID holds none, or Entra ID does not report whether it is synced (never read as
-    "cloud-only"): the disable is refused before any write
+  - Entra ID answers that it holds none (a definite answer, not a failed read): the on-premises steps run and
+    nothing is written in the cloud. The run is a success and says so - disabled on-premises, no cloud account, no
+    cloud sessions to revoke, no sign-out owed (`CloudAccount` row NONE) - and that it looked by name, so a cloud
+    account under another name would not be found this way;
+  - it cannot be read, or Entra ID does not report whether it is synced (never read as "cloud-only"): the disable
+    is refused before any write
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
   its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends

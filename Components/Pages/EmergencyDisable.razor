@@ -570,10 +570,12 @@
 
             // Said whether or not the run succeeded: the account is disabled, and what is owed for it - after
             // the sync, or now when this run's own sign-out was not made.
-            // A cloud account matched by its name and not by its sync anchor is said with the result, whichever it is.
-            var matched = disableResult.Cloud == CloudLookupKind.MatchedByName ? $" {disableResult.CloudDetail}" : "";
+            // A cloud account matched by its name and not by its sync anchor is said with the result, whichever it
+            // is - and so is there being no cloud account at all, which leaves a disable that is on-premises only.
+            var noCloudAccount = disableResult.Cloud == CloudLookupKind.None;
+            var ofTheCloud = disableResult.Cloud == CloudLookupKind.MatchedByName || noCloudAccount ? $" {disableResult.CloudDetail}" : "";
             if (owed)
-                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)}{matched} {DisableNoticeSentence}";
+                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)}{ofTheCloud} {DisableNoticeSentence}";
 
             if (disableResult.IncompleteInTheCloud)
             {
@@ -587,7 +589,7 @@
             else if (!owed)
             {
                 // Green only for a disable with nothing left to do; an owed second sign-out is the notice above.
-                operationResult = (true, $"Account {principal.DisplayName} has been disabled.{matched} {DisableNoticeSentence}");
+                operationResult = (true, $"Account {principal.DisplayName} has been disabled{(noCloudAccount ? " on-premises" : "")}.{ofTheCloud} {DisableNoticeSentence}");
             }
         }
         catch (Exception ex)

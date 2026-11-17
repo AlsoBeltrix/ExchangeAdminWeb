@@ -517,6 +517,84 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains($"PATCH /v1.0/users/{CloudId}", _graphPaths);
     }
 
+    private const string NoCloudAccountByName =
+        "Entra ID holds no account under the name alex.doe@example.test: there is no cloud account to disable, there are no cloud "
+        + "sessions to revoke, and no sign-out is owed. It was looked for by that name only, so a cloud account under another name "
+        + "would not be found this way.";
+
+    [Fact]
+    public async Task AnAccountEntraHoldsNoCloudAccountFor_IsDisabledOnPremises_AndTheRunSaysThereIsNoneAndNothingIsOwed()
+    {
+        // Entra ID answers, definitely, that it holds no account under the name: a 404, which is an answer.
+        _cloudExists = false;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        // The on-premises steps ran, and nothing was written in the cloud.
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Equal(["GET user"], _graphCalls);
+
+        // A success, on-premises only, that says so: no cloud account, no sessions to revoke, nothing owed - and how it
+        // was looked for.
+        Assert.True(result.Success);
+        Assert.Null(result.Error);
+        Assert.Equal(CloudLookupKind.None, result.Cloud);
+        Assert.Equal(NoCloudAccountByName, result.CloudDetail);
+        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.Equal(RevokeOutcome.NotAttempted, result.Revoke);
+        Assert.Equal(new DisableStepResult("CloudAccount", "NONE", NoCloudAccountByName), Assert.Single(result.Steps, step => step.Step == "CloudAccount"));
+        Assert.Equal("table-secondary", EmergencyDisableService.RowClassFor("NONE"));
+        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions").Status);
+        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+        Assert.DoesNotContain(result.Steps, step => step.Step == "SecondSignOut");
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("None", Text(row, "cloudAccount"));
+        Assert.Equal("NotAttempted", Text(row, "revoke"));
+        Assert.Equal("NotNeeded", Text(row, "secondSignOut"));
+
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        Assert.All(mails, mail =>
+        {
+            Assert.True(mail.Success);
+            Assert.Null(mail.State);
+            Assert.Equal($"NONE - {NoCloudAccountByName}", mail.Details["CloudAccount"]);
+            Assert.DoesNotContain("What to do", mail.Details.Keys);
+        });
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoCloudAccount_WhoseOnPremisesDisableFails_IsAFailure()
+    {
+        _cloudExists = false;
+        _directoryRefusesTheDisable = true;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal("One or more steps failed. Review step details and escalate for manual follow-up.", result.Error);
+        Assert.Equal("Failed", Text(Assert.Single(AuditRows(_h.Root)), "result"));
+    }
+
+    [Fact]
+    public void ThePage_AfterTheDisableOfAnAccountWithNoCloudAccount_SaysDisabledOnPremises_AndThatThereIsNoCloudAccount()
+    {
+        _cloudExists = false;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Equal(
+            (true, $"Account {Account.DisplayName} has been disabled on-premises. {NoCloudAccountByName} Security team notified of the disable."),
+            Field<(bool success, string message)?>(page, "operationResult")!.Value);
+        Assert.Null(Field<string>(page, "secondSignOutNotice"));
+        Assert.Null(Field<string>(page, "cloudNotice"));
+    }
+
     [Fact]
     public async Task ACloudAccountThatNoLongerExists_IsSaidAsThat_NotAsUnreadableAndStillOwed()
     {
@@ -525,18 +603,27 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
         Assert.Equal(SecondSignOutOutcome.CloudAccountNotFound, signOut.Outcome);
-        Assert.Equal(
-            $"Entra ID holds no account for {Account.UserPrincipalName}: there are no cloud sessions to revoke, and no sign-out is owed for it. Nothing was sent.",
-            signOut.Message);
+        Assert.Equal($"{NoCloudAccountByName} Nothing was sent.", signOut.Message);
         Assert.Equal(["GET user"], _graphCalls);
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
         Assert.Equal("CloudAccountNotFound", Text(row, "outcome"));
+    }
 
-        var disable = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+    [Fact]
+    public async Task TheCloudAccountTheLookupBoundTheAccountTo_ThatEntraNoLongerHolds_IsSaidAsThat()
+    {
+        _cloudExists = false;
+        var boundByTheResolver = Account with { EntraObjectId = CloudId };
 
-        Assert.Equal($"Failed to read Entra pre-state: Entra ID holds no account under {Account.UserPrincipalName}.", disable.Error);
-        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        var signOut = await Service().SignOutAgainAsync(boundByTheResolver, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotFound, signOut.Outcome);
+        Assert.Equal(
+            "Entra ID does not hold the cloud account the lookup bound alex.doe@example.test to: there is no cloud account to disable, "
+            + "there are no cloud sessions to revoke, and no sign-out is owed. Nothing was sent.",
+            signOut.Message);
+        Assert.Equal($"GET /v1.0/users/{CloudId}", Assert.Single(_graphPaths));
     }
 
     [Theory]
