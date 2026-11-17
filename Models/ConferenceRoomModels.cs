@@ -44,12 +44,16 @@ public enum RoomMailTipAction
     /// <summary>The type has no mail tip, and the one the room holds does not match a room type's: it is left in place.</summary>
     Leave,
 
-    /// <summary>The type has no mail tip, and the room's own was not reported: nothing is cleared.</summary>
+    /// <summary>
+    /// The type has no mail tip, and the room's own was not reported by Exchange Online: nothing is cleared. A synced
+    /// room whose mail tip on-premises Exchange did not return is <see cref="NotChecked"/>.
+    /// </summary>
     NotRead,
 
     /// <summary>
     /// The room's mail tip could not be read on the side it is written on - on-premises Exchange could not be asked for
-    /// a synced room's: nothing is sent, and whether a mail tip was to be set, replaced or cleared is not known.
+    /// a synced room's, or answered for the room without a mail tip value where the type has no mail tip to set over
+    /// whatever is there: nothing is sent, and whether a mail tip was to be set, replaced or cleared is not known.
     /// </summary>
     NotChecked,
 }
@@ -310,8 +314,8 @@ public class RoomOperationResult
     // The mail tip of a Room Type apply on a room synchronized from on-premises: what became of it on the room's
     // on-premises Exchange recipient, where it is written - Exchange Online refuses it for a synced room. Null for a room
     // that is not synced, for an apply refused before any write, and for an apply that read the room's mail tip there
-    // and had none to write or clear. Not read when on-premises Exchange could not be asked for the room. The audit
-    // gives it a row of its own, beside the tag's.
+    // and had none to write or clear. Not read when on-premises Exchange could not be asked for the room, or answered
+    // for it without a mail tip value. The audit gives it a row of its own, beside the tag's.
     public RoomTypeOnPremOutcome? OnPremMailTip { get; set; }
 
     // What a Room Type apply decided to do with the room's mail tip, and the text the room held, on whichever side the
@@ -366,7 +370,8 @@ public enum RoomTypeOnPremState
 
     /// <summary>
     /// Not read: the value could not be read on-premises, so nothing was sent and whether a change was due there is not
-    /// known. The mail tip's, when on-premises Exchange could not be asked for the room.
+    /// known. The mail tip's, when on-premises Exchange could not be asked for the room or answered for it without a
+    /// mail tip value.
     /// </summary>
     NotRead,
 }

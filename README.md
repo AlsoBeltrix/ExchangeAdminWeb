@@ -983,7 +983,10 @@ Room mailbox metadata configuration and booking policy management.
     whatever Exchange Online shows - with a failed step "Mail tip on-premises": "The mail tip was not checked - it
     could not be read on-premises: <cause> Exchange Online currently shows '<text>'; it can be behind. Re-apply once
     on-premises Exchange answers for the room." The sentence is the same whatever the cause, and names it: the server
-    not configured, the session not opened, the recipient not found, ambiguous or not readable. The copy of the mail
+    not configured, the session not opened, the recipient not found, ambiguous or not readable - or, for a type with no
+    mail tip of its own, on-premises Exchange returning the room without a mail tip value ("on-premises Exchange
+    returned the room without a mail tip value."); a type that has a mail tip sets it over whatever is there and reads
+    it back, so it needs no value to have been returned. The copy of the mail
     tip Exchange Online shows ("shows none" when it holds none, "did not report the room's mail tip either" when it
     did not say) is quoted as information only: it is a synced copy, can be behind what the room holds on-premises,
     and decides nothing. When the apply stops at an Exchange Online step instead, the result says "The mail tip was
@@ -1044,9 +1047,9 @@ Room mailbox metadata configuration and booking policy management.
   - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
-    sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. An apply that could not
-    read the room's mail tip on-premises has a mail tip row with `sideState` = `NotRead`, `mutationAttempted` false,
+    sent. An apply with no mail tip to write or clear on-premises has no mail tip row. An apply that could not
+    read the room's mail tip on-premises - on-premises Exchange could not be used for the room, or returned it without
+    a mail tip value - has a mail tip row with `sideState` = `NotRead`, `mutationAttempted` false,
     `mailTipChange` = `NotKnown` and its reason in `error`, and no mail tip values: none was read there, and the copy
     Exchange Online shows is never recorded as the room's old value. The apply's own row carries the result's message,
     which says the same. The mail tip values
