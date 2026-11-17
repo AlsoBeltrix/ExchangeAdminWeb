@@ -73,6 +73,9 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         /// <summary>The connect, counted from one, from which every connect fails; none fails unless a test says so.</summary>
         public int? ConnectFailsFrom;
 
+        /// <summary>What every connect throws instead of opening a session; nothing unless a test says so.</summary>
+        public Exception? ConnectFailure;
+
         internal override Task<ModuleCredentialLookup> LookupOnPremCredentialAsync(string purpose, CancellationToken cancellationToken)
         {
             CredentialLookups++;
@@ -83,6 +86,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         {
             if (++Connects >= ConnectFailsFrom)
                 throw new InvalidOperationException("Failed to connect to on-prem Exchange at the stand-in after 3 attempts");
+            if (ConnectFailure is not null)
+                throw ConnectFailure;
             h.DefineOnPremSession(ps);
         }
     }
@@ -398,7 +403,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     [Fact]
     public async Task AnOnPremWriteExchangeRefuses_IsAFailedChange_AndIsNotReadBack()
     {
-        _h.Failures["Set-MailboxAutoReplyConfiguration"] = "The auto-reply could not be saved.";
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.RefusedOnPrem("The auto-reply could not be saved.");
 
         var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
 
@@ -420,6 +425,77 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.True(write.Result.Unconfirmed);
         Assert.True(write.Sent);
         Assert.StartsWith($"Whether the auto-reply of {Typed} (on-premises) was changed could not be confirmed:", write.Result.Message, StringComparison.Ordinal);
+    }
+
+    // The same two readings by the failure's structure, whatever its words: on-premises Exchange's own refusal that
+    // speaks of a session is a failed change, and a timeout that speaks of none is an unknown outcome.
+    [Fact]
+    public async Task AnOnPremWriteExchangeRefuses_InWordsThatNameASession_IsAFailedChange_NotAnUnknownOutcome()
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.RefusedOnPrem("The connection to the server could not be completed, and the session has ended.");
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed, write.Result.Message);
+        Assert.True(write.Sent);
+        Assert.Equal($"Failed to change the auto-reply of {Typed} (on-premises): The connection to the server could not be completed, and the session has ended.", write.Result.Message);
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+    }
+
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("a dropped request")]
+    [InlineData("an error that shows no answer")]
+    public async Task AnOnPremWriteWhoseAnswerNeverCameBack_WithNoWordOfASession_IsAnUnknownOutcome(string how)
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = how switch
+        {
+            "a timeout" => new TimeoutException("The operation has timed out."),
+            "a dropped request" => new IOException("Unable to read data from the transport."),
+            _ => "The operation could not be completed.",
+        };
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed, write.Result.Message);
+        Assert.True(write.Sent);
+        Assert.StartsWith($"Whether the auto-reply of {Typed} (on-premises) was changed could not be confirmed: ", write.Result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Check its auto-reply before trying again.", write.Result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+    }
+
+    // Before the send, the same kind of failure wrote nothing: it is never an unknown outcome.
+    [Fact]
+    public async Task AnOnPremWriteWhoseConnectTimesOut_WroteNothing_AndIsNeverAnUnknownOutcome()
+    {
+        var service = new Service(_h) { ConnectFailure = new TimeoutException("The operation has timed out.") };
+
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed, write.Result.Message);
+        Assert.False(write.Sent);
+        Assert.Equal($"{Typed} is an on-premises mailbox, and its auto-reply was not changed: The operation has timed out. Nothing was written.", write.Result.Message);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    // The cloud write opts in to the pool's retry: an answer that never came back is no reason for one.
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("a dropped request")]
+    public async Task ACloudWriteWhoseAnswerNeverCameBack_IsNotSentAgain(string how)
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = how == "a timeout"
+            ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.")
+            : new HttpRequestException("An error occurred while sending the request.");
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+
+        Assert.False(write.Result.Success);
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
     }
 
     [Fact]

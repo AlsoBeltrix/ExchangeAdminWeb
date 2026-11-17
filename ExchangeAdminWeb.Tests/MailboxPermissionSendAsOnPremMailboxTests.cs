@@ -399,7 +399,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var write = Write(grant, cloud: false);
         switch (how)
         {
-            case "refused": _h.Failures[write] = "Access is denied for the stand-in."; break;
+            case "refused": _h.Failures[write] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in."); break;
             case "not shown": _h.LostWrites[write] = true; break;
             case "session broke": _h.OnPremTransportFailures[write] = "Processing data from the stand-in server failed."; break;
             // Stale for the write's own read-backs only, then failing: the grant is accepted and cannot be read back.
@@ -975,7 +975,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
         _h.SendAsEntries.Clear();
         _h.Calls.Clear();
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
         var (neither, failed) = await Notified(grant: true);
         Assert.False(failed.Success);
         Assert.Empty(Sent(neither));
@@ -1308,7 +1308,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [Fact]
     public async Task AnExchangeOnlineHalfNeverAttempted_IsRecordedFailed_SayingNothingWasAttempted_AndNamingNoObjectWritten()
     {
-        _h.Failures["Add-ADPermission"] = "Access is denied for the stand-in.";
+        _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
         var result = await Change(new Service(_h), grant: true, Synced(), Bound());
 
         var rows = Record(result, Synced());
@@ -1524,7 +1524,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     {
         if (!grant)
             _h.SendAsEntries[OnPremEntry] = true;
-        _h.Failures[Write(grant, cloud: false)] = "Access is denied for the stand-in.";
+        _h.Failures[Write(grant, cloud: false)] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
         var email = Mail();
 
         var result = await Change(new Service(_h), grant, Synced(), Bound(grantee: OnPremOnlyGrantee));
@@ -2256,7 +2256,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
             _h.SendAsEntries[exoEntry] = true;
             _h.SendAsEntries[onPremEntry] = true;
         }
-        _h.Failures[Write(isAdd, cloud: true)] = "Access is denied for the stand-in.";
+        _h.Failures[Write(isAdd, cloud: true)] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
         var email = Mail();
 
         var bulk = await RunCsv(new Service(_h), validator, email, isAdd,
