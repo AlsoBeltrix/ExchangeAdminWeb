@@ -917,9 +917,15 @@ Room mailbox metadata configuration and booking policy management.
     under "Not written". The apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed,
     and ends "Check the room in Exchange Online before re-running." A refusal Exchange Online answered, and the
     pre-flight error that proves no cmdlet ran, stay "Not written".
-  - *A calendar permission* is sent as `Add-MailboxFolderPermission`, then `Set-MailboxFolderPermission`, and each
-    command's answer is read. A permission the Add granted is in place whatever the Set then answers (its step says
-    what the Set answered); one that already existed refuses the Add and is decided by the Set.
+  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it: an entry
+    that exists - Default and Anonymous always do - is set, and nothing about that rests on how a refusal is read. Only
+    when Exchange Online answers the Set that the user holds no entry on the folder is `Add-MailboxFolderPermission`
+    sent, and the step then says "Granted by Add-MailboxFolderPermission: ...". Any other refusal of the Set is the
+    permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows it; an Add that is refused
+    keeps both commands' words. A Set or an Add that was sent and not answered is read back
+    (`Get-MailboxFolderPermission -User`): in place at the rights asked for, the step says the answer was not received
+    and that the read shows the permission, and the apply carries on to its end; otherwise the permission is not known,
+    the step says what the read showed, and the apply stops there.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
