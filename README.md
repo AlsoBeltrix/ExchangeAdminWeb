@@ -64,6 +64,8 @@ Check migration eligibility and create move batches between Exchange Online and 
     they are the administrators' and the system's own entries, which every account carries. Unverified against a live
     server: if on-premises Exchange reports such an entry in another shape, it is not recognised and its trustee is not
     listed. Exchange Online has no such route
+  - **A holder may be a group.** Neither side's entries say what a trustee is, so a group is not marked as one:
+    wherever a name is listed the warning says it may be a group, whose members hold Send As through it
   - **A Deny.** A trustee a Deny entry names is not a holder, whatever allows they also have, of their own or
     inherited: the Deny overrides them, as Mailbox Permissions' own reading has it, so they cannot send and lose nothing
     at the move. They are not listed apart for that reason. A Deny on a group is not applied to its members, whose

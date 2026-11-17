@@ -92,11 +92,17 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
             return (Holders.Count, ThroughTheAccount.Count) switch
             {
                 (0, 0) => $"No one holds Send As on this mailbox {Where}.",
-                (0, _) => $"No one is granted Send As by name on this mailbox {Where}.{through} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
-                _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}.{through} Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
+                (0, _) => $"No one is granted Send As by name on this mailbox {Where}.{through}{MayBeAGroup} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
+                _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}.{through}{MayBeAGroup} Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
             };
         }
     }
+
+    /// <summary>
+    /// Said wherever a holder is listed: neither side's entries say what a trustee is, so a name may be a group, and
+    /// then everyone in it holds Send As and loses it at the move.
+    /// </summary>
+    public const string MayBeAGroup = " A name listed may be a group, whose members hold Send As through it.";
 }
 
 public class MigrationBatchResult

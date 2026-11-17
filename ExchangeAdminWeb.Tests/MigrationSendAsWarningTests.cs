@@ -93,7 +93,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(["carol@contoso.test", "dave@contoso.test", "erin@contoso.test (inherited)"], sendAs.Holders);
         Assert.True(sendAs.NeedsAttention);
         Assert.Equal("Send As on this mailbox is held in Exchange Online by: carol@contoso.test; dave@contoso.test; erin@contoso.test (inherited). "
-            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
         Assert.Contains($"Get-RecipientPermission {Address}", _exchange.CallList());
     }
 
@@ -110,7 +110,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(["CONTOSO\\helpdesk (inherited)"], sendAs.Holders);
         Assert.True(sendAs.NeedsAttention);
         Assert.Equal("Send As on this mailbox is held on-premises by: CONTOSO\\helpdesk (inherited). "
-            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
         Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
     }
 
@@ -126,6 +126,20 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
         Assert.Equal(["CONTOSO\\carol"], OnPremHolders(rows));
         Assert.Equal(["carol@contoso.test"], CloudHolders([CloudEntry("carol@contoso.test", inherited: inheritedFirst), CloudEntry("carol@contoso.test", inherited: !inheritedFirst)]));
+    }
+
+    // Neither side's entries say what a trustee is, so wherever a name is listed the warning says it may be a group -
+    // and says nothing of the kind where no name is.
+    [Fact]
+    public void WhereverAHolderIsListed_TheWarningSaysItMayBeAGroup()
+    {
+        const string group = " A name listed may be a group, whose members hold Send As through it.";
+        Assert.Equal(group, MigrationSendAsHolders.MayBeAGroup);
+
+        Assert.Contains(group, MigrationSendAsHolders.Read("on-premises", ["CONTOSO\\helpdesk"]).Notice, StringComparison.Ordinal);
+        Assert.Contains(group, MigrationSendAsHolders.Read("on-premises", [], ["CONTOSO\\ops"]).Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(group, MigrationSendAsHolders.Read("on-premises", []).Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(group, MigrationSendAsHolders.NotRead("on-premises", "the read failed").Notice, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -310,7 +324,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(["CONTOSO\\ops", "CONTOSO\\Domain Admins (inherited)", "CONTOSO\\auditors (all extended rights)"], sendAs.ThroughTheAccount);
         Assert.Equal("Send As on this mailbox is held on-premises by: CONTOSO\\carol. "
             + "Send As also comes with full control of its account, held by: CONTOSO\\ops; CONTOSO\\Domain Admins (inherited); CONTOSO\\auditors (all extended rights). "
-            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
     }
 
     // Nobody is granted Send As by name, yet someone can send: it is said as that, never as "no one holds Send As",
@@ -328,7 +342,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.True(sendAs.HasSomethingToSay);
         Assert.Equal("No one is granted Send As by name on this mailbox on-premises. "
             + "Send As also comes with full control of its account, held by: CONTOSO\\ops. "
-            + "It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.", sendAs.Notice);
+            + "A name listed may be a group, whose members hold Send As through it. It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.", sendAs.Notice);
         Assert.DoesNotContain("No one holds Send As", sendAs.Notice, StringComparison.Ordinal);
     }
 
@@ -515,7 +529,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         await Call(page, "CheckSingleEligibility");
 
         const string notice = "Send As on this mailbox is held in Exchange Online by: carol@contoso.test. "
-            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.";
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.";
         var text = page.RenderText();
         Assert.Contains($"{Address} IS eligible to migrate to On-Premises", text, StringComparison.Ordinal);
         Assert.Contains("Warning: ", text, StringComparison.Ordinal);
@@ -566,7 +580,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
         const string notice = "No one is granted Send As by name on this mailbox on-premises. "
             + "Send As also comes with full control of its account, held by: CONTOSO\\ops. "
-            + "It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.";
+            + "A name listed may be a group, whose members hold Send As through it. It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.";
         var text = page.RenderText();
         Assert.Contains(notice, text, StringComparison.Ordinal);
         Assert.DoesNotContain("Warning: ", text, StringComparison.Ordinal);
