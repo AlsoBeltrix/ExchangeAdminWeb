@@ -425,7 +425,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         };
         var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Single(_exchange.CallList(), call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal));
@@ -438,7 +438,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         _exchange.Failures["Remove-BlockedSenderAddress"] = MigrationStubExchange.Refused(refusal);
         var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal(refusal, result.Message);
@@ -452,7 +452,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         _exchange.Failures["Remove-BlockedSenderAddress"] = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
         var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         // Both attempts met the error: the first, and the one retry - never a third.
         Assert.False(result.Success);
