@@ -473,6 +473,26 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Contains($"There is no existing permission entry found for user: {Trustee}", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("could not be confirmed", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        // The state Exchange reports, and nothing of how it came about: the module can send a request again by itself,
+        // so the answer may follow a removal its own first send made.
+        Assert.EndsWith($". Exchange reports no permission entry for {Trustee} on this calendar now.", result.Message, StringComparison.Ordinal);
+        foreach (var claim in new[] { "Nothing was written", "nothing was written", "was not changed", "No change" })
+            Assert.DoesNotContain(claim, result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("RemoveCalendarPermission")]
+    [InlineData("RemoveCalendarPermissionOnPrem")]
+    public async Task ACalendarRemovalExchangeRefusesOtherwise_SaysNothingOfTheEntry(string write)
+    {
+        _h.Failures["Remove-MailboxFolderPermission"] = write.EndsWith("OnPrem", StringComparison.Ordinal)
+            ? ExchangeWriteHarness.RefusedOnPrem("The folder is locked for the stand-in.")
+            : ExchangeWriteHarness.Refused("The folder is locked for the stand-in.");
+
+        var result = await (write.EndsWith("OnPrem", StringComparison.Ordinal) ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.False(result.Success);
+        Assert.DoesNotContain("Exchange reports no permission entry", result.Message, StringComparison.Ordinal);
     }
 
     // The sentence quotes the user, by whatever name Exchange chooses: a dead session's words inside that name are a
@@ -498,6 +518,40 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     public async Task ACloudCalendarSet_AnsweredNoEntry_WithADeadSessionsWordsAfterTheSentence_IsStillNotFollowedByAnAdd()
     {
         _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry("Connection Team. The session was closed by the remote host");
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    // The user as the command sent it is left out exactly, whatever punctuation the name holds: a full stop and a space
+    // inside it do not end it.
+    [Theory]
+    [InlineData("Dr. Session Host")]
+    [InlineData("Connection Team, Building 2; Floor 3 (Annex)")]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_ForTheUserItSent_WhateverPunctuationTheNameHolds_StillAddsOne(string user)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(user);
+
+        var result = await CalendarService(_h.Pool).SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), user, CalendarAccessRight.Reviewer,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        var add = Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Equal(user, ExchangeWriteHarness.Bound(add, "User")?.ToString());
+    }
+
+    // A name Exchange echoes in another form is cut at the punctuation that can end it: a dead session's words after a
+    // comma, a semicolon or a closing bracket are read, and hold the Add back.
+    [Theory]
+    [InlineData("Connection Team, and the session was closed by the remote host")]
+    [InlineData("Connection Team; the session was closed by the remote host")]
+    [InlineData("Connection Team) on a session that was closed by the remote host")]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_WithADeadSessionsWordsAfterTheNamesPunctuation_IsNotFollowedByAnAdd(string named)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(named);
 
         var result = await Cloud("SetCalendarPermission", _h.Pool);
 
@@ -790,6 +844,30 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Contains(" could not be confirmed: ", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    // On a cloud-only mailbox, a right that really was granted or removed is said as that, and beside it a Send As
+    // found as asked after an error is said as found - with the error, and never as granted or removed.
+    [Theory]
+    [InlineData("AddMailboxPermissions", "Add-RecipientPermission", true)]
+    [InlineData("RemoveMailboxPermissions", "Remove-RecipientPermission", false)]
+    public async Task ACloudMailboxChange_WithOneRightMade_AndSendAsFoundInPlaceAfterAnError_SaysEachForWhatItIs(string write, string command, bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[$"EXO|{ExchangeWriteHarness.Validated(Checked).Identity}|{Trustee}"] = true;
+        _h.FailsAfterApplying[command] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+
+        var result = await Cloud(write, _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        var note = MailboxPermissionService.InPlaceAfterError(grant, "The stand-in gave up waiting for its answer");
+        Assert.Equal(grant
+            ? $"{Trustee} has been granted FullAccess rights to {Typed}. SendAs for {Trustee} on {Typed}: {note}."
+            : $"FullAccess rights removed for {Trustee} on {Typed}. SendAs for {Trustee} on {Typed}: {note}.", result.Message);
+        Assert.Equal(["FullAccess", "SendAs"], result.AppliedRights);
+        Assert.Equal(["FullAccess"], result.ChangedRights);
+        Assert.Equal(["FullAccess"], MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant));
+        Assert.Equal(note, Assert.Single(result.SendAsSides!).Note);
     }
 
     [Theory]
