@@ -226,6 +226,77 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal([MailboxPermissionService.UnnamedSendAsHolder, "carol@contoso.test"], holders);
     }
 
+    // ---- rows as remoting delivers them -----------------------------------------------------------
+
+    // What a remoted row's values are made from: an object with a text of its own, and the two enums by their numbers.
+    public sealed class RemotePrincipal(string name)
+    {
+        public override string ToString() => name;
+    }
+
+    public sealed class RemoteRight(string name)
+    {
+        public override string ToString() => name;
+    }
+
+    public enum RemoteInheritance { None, All, Descendents, SelfAndChildren, Children }
+
+    public enum RemoteAccess { Allow, Deny }
+
+    // A row serialized and deserialized, as a remoting boundary does to it: an object arrives as a property bag whose
+    // own text is the original's, and an enum as its number whose own text is its name.
+    private static PSObject Remoted(PSObject row) => (PSObject)PSSerializer.Deserialize(PSSerializer.Serialize(row, 3));
+
+    private static PSObject RemotedOnPremEntry(string user, RemoteInheritance applies = RemoteInheritance.All, bool deny = false) =>
+        Remoted(Row(("User", new RemotePrincipal(user)), ("ExtendedRights", new[] { new RemoteRight("Send-As") }),
+            ("IsInherited", false), ("Deny", deny), ("InheritanceType", applies)));
+
+    [Fact]
+    public void ARemotedRow_IsReadByItsValuesOwnText_NotByTheirBaseObjects()
+    {
+        var carol = RemotedOnPremEntry("CONTOSO\\carol");
+        var childOnly = RemotedOnPremEntry("CONTOSO\\henry", RemoteInheritance.Descendents);
+        var childrenOnly = RemotedOnPremEntry("CONTOSO\\ivy", RemoteInheritance.Children);
+
+        // The shapes are remoting's: the trustee is no longer its type, and the enum is a number.
+        var user = Assert.IsType<PSObject>(carol.Properties["User"].Value);
+        Assert.IsNotType<RemotePrincipal>(user.BaseObject);
+        Assert.NotEqual("CONTOSO\\carol", user.BaseObject.ToString());
+        Assert.IsType<int>(Assert.IsType<PSObject>(childOnly.Properties["InheritanceType"].Value).BaseObject);
+
+        Assert.Equal(["CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders([carol, childOnly, childrenOnly]));
+        // The module's own reading is the same reading: an entry for the objects below the account grants nothing on it.
+        Assert.True(MailboxPermissionService.OnPremReading([carol]).Allows);
+        Assert.False(MailboxPermissionService.OnPremReading([childOnly]).Allows);
+        Assert.False(MailboxPermissionService.OnPremReading([childrenOnly]).Allows);
+    }
+
+    // Where only the number of an enum arrives, the number is read: 2 and 4 are the two child-only inheritance values,
+    // and 1 is Deny.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void AnInheritanceTypeThatArrivesAsItsNumber_IsReadByItsNumber(int inheritance, bool appliesToTheAccount)
+    {
+        var row = Row(("User", "CONTOSO\\carol"), ("ExtendedRights", new[] { "Send-As" }), ("IsInherited", false), ("Deny", false), ("InheritanceType", inheritance));
+
+        Assert.Equal(appliesToTheAccount, MailboxPermissionService.OnPremReading([row]).Allows);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnExchangeOnlineDeny_IsReadWhetherItArrivesAsItsNameOrItsNumber(bool asNumber)
+    {
+        var remoted = Remoted(Row(("Trustee", "carol@contoso.test"), ("AccessControlType", RemoteAccess.Deny), ("IsInherited", false)));
+        var row = asNumber ? Row(("Trustee", "carol@contoso.test"), ("AccessControlType", 1), ("IsInherited", false)) : remoted;
+
+        Assert.Empty(MailboxPermissionService.ExchangeOnlineSendAsHolders([row]));
+    }
+
     // ---- the page: shown, recorded, mailed -------------------------------------------------------
 
     [Fact]

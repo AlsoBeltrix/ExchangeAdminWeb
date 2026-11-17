@@ -613,7 +613,7 @@ public class MailboxPermissionService : ExchangeServiceBase
             if (KindOf(row, isDeny) != SendAsEntryKind.OwnAllow)
                 continue;
 
-            var trustee = Unwrap(row.Properties[trusteeProperty]?.Value)?.ToString()?.Trim();
+            var trustee = Text(row.Properties[trusteeProperty]?.Value);
             if (string.IsNullOrEmpty(trustee))
                 trustee = UnnamedSendAsHolder;
             else if (IsWellKnownPrincipal(trustee))
@@ -659,11 +659,20 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal const string InheritedEntryStillGrants = "an inherited entry still grants Send As";
 
+    // AccessControlType by its name or, where only the number arrives, by its number: Allow is 0, Deny is 1.
     private static bool IsDeny(PSObject row) =>
-        string.Equals(Unwrap(row.Properties["AccessControlType"]?.Value)?.ToString(), "Deny", StringComparison.OrdinalIgnoreCase)
+        Text(row.Properties["AccessControlType"]?.Value) is { } type
+            && (string.Equals(type, "Deny", StringComparison.OrdinalIgnoreCase) || type == "1")
         || IsTrue(row.Properties["Deny"]?.Value);
 
     private static object? Unwrap(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+
+    /// <summary>
+    /// A row's value as text, read as a remoted row's is: the PSObject's own string form, trimmed. A value that crossed
+    /// a remoting boundary is a property bag, or a number, that carries the original's text as its own - an object's
+    /// base is then an empty bag and an enum's base its number - so the base object's text is not the value's.
+    /// </summary>
+    private static string? Text(object? value) => (value is PSObject wrapped ? wrapped.ToString() : value?.ToString())?.Trim();
 
     private static bool IsTrue(object? value) => Unwrap(value) switch
     {
@@ -1303,26 +1312,35 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <c>InheritanceType</c>: <c>Descendents</c> and <c>Children</c> name the objects below it only. Every other
     /// value - <c>None</c>, <c>All</c>, <c>SelfAndChildren</c> - and a row that does not say, applies to the account.
     /// </summary>
+    /// <remarks>
+    /// Read by name or, where only the number arrives, by number: of the directory's five inheritance values
+    /// (None 0, All 1, Descendents 2, SelfAndChildren 3, Children 4), 2 and 4.
+    /// </remarks>
     private static bool AppliesToTheAccount(PSObject row)
     {
-        var applies = Unwrap(row.Properties["InheritanceType"]?.Value)?.ToString()?.Trim();
+        var applies = Text(row.Properties["InheritanceType"]?.Value);
         return !string.Equals(applies, "Descendents", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(applies, "Descendants", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(applies, "Children", StringComparison.OrdinalIgnoreCase);
+            && !string.Equals(applies, "Children", StringComparison.OrdinalIgnoreCase)
+            && applies is not ("2" or "4");
     }
 
     /// <summary>Whether one row of <c>Get-ADPermission</c> names Send As, read whether Exchange writes it "Send As" or "Send-As".</summary>
-    private static bool NamesSendAs(PSObject row)
+    private static bool NamesSendAs(PSObject row) =>
+        ExtendedRightNames(row).Any(name => string.Equals(name.Replace(" ", "").Replace("-", ""), "SendAs", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The extended rights one row of <c>Get-ADPermission</c> names, each as its own text; none when it names none.</summary>
+    private static IReadOnlyList<string> ExtendedRightNames(PSObject row)
     {
-        var rights = Unwrap(row.Properties["ExtendedRights"]?.Value);
-        var names = rights switch
+        var rights = row.Properties["ExtendedRights"]?.Value;
+        var names = Unwrap(rights) switch
         {
             null => [],
             string one => [one],
-            System.Collections.IEnumerable many => many.Cast<object?>().Select(item => Unwrap(item)?.ToString() ?? ""),
-            _ => new[] { rights.ToString() ?? "" },
+            System.Collections.IEnumerable many => many.Cast<object?>().Select(item => Text(item) ?? ""),
+            _ => new[] { Text(rights) ?? "" },
         };
-        return names.Any(name => string.Equals(name.Replace(" ", "").Replace("-", ""), "SendAs", StringComparison.OrdinalIgnoreCase));
+        return names.Where(name => !string.IsNullOrWhiteSpace(name)).ToList();
     }
 
     /// <summary>
