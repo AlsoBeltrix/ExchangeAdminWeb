@@ -989,13 +989,14 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         _h.SendAsDenies[ExoEntry] = true;
         var service = new Service(_h);
 
-        var result = await Change(service, grant: true, CloudOnly(), onPrem: null);
+        var result = await Change(service, grant: true, Synced(), Bound());
 
         Assert.True(result.Unconfirmed, result.Message);
-        Assert.Contains($"Exchange Online returned an error for the grant {ReturnedNoRefusal}, and reading it back shows a Deny entry for the grantee, which overrides a grant.",
-            result.Message, StringComparison.Ordinal);
-        Assert.Single(_h.CallsTo("Get-RecipientPermission"));
+        Assert.Contains($"Exchange Online returned an error for the grant {ReturnedNoRefusal}, and reading it back shows a Deny entry for the grantee, which overrides a grant. "
+            + "Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Get-RecipientPermission")); // a Deny does not go away by waiting
         Assert.Empty(service.Pauses);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
     }
 
     // ---- Exchange Online has the right and on-premises does not: who is mailed (owner ruling 2026-11-12) -----------

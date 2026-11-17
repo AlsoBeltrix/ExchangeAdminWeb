@@ -222,8 +222,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.")]
     public async Task ACloudMailboxRight_ExchangeRefuses_OrThatMeetsThePreFlightError_IsFailed_AsBefore(string failure)
     {
-        // Exchange answering is a known outcome; the pre-flight error proves no cmdlet ran. Neither is unconfirmed.
-        _h.Failures["Add-RecipientPermission"] = failure;
+        // Exchange's refusal is a known outcome; the pre-flight error proves no cmdlet ran. Neither is unconfirmed.
+        _h.Failures["Add-RecipientPermission"] = failure == PreFlight ? failure : ExchangeWriteHarness.Refused(failure);
 
         var result = await Cloud("AddMailboxPermissions", _h.Pool);
 
