@@ -878,6 +878,10 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
 
     // ---- the page ---------------------------------------------------------------------------------
 
+    /// <summary>What the page's authorization check answers; a test withdraws it, or makes it unreadable, part-way through a change.</summary>
+    private volatile bool _authorized = true;
+    private volatile bool _authorizationUnreadable;
+
     private (Page Page, EmailService Email, Service Service) BuildPage(string primary, Guid mailbox, string state = "Enabled")
     {
         var service = new Service(_h);
@@ -885,7 +889,9 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var authentication = Substitute.For<AuthenticationStateProvider>();
         authentication.GetAuthenticationStateAsync().Returns(Task.FromResult(new AuthenticationState(_h.Operator)));
         var authorization = Substitute.For<IAuthorizationService>();
-        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(AuthorizationResult.Success());
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(_ =>
+            _authorizationUnreadable ? Task.FromException<AuthorizationResult>(new InvalidOperationException("The section access store could not be read."))
+            : Task.FromResult(_authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
 
         var page = new Page();
         SetProperty(page, "OofService", service);
@@ -1104,6 +1110,50 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
         Assert.Equal(false, notice[3]);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    // The operator's authorization is checked again immediately before the write: the location read and the read of
+    // the state before come after the first check, and each can wait on a connection. Withdrawn in between, the change
+    // is refused with nothing written, on either side.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuthorizationWithdrawnWhileTheStateBeforeIsRead_IsRefusedAtTheWrite_AndNothingIsWritten(bool onPrem)
+    {
+        var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
+        _h.AtCall = command => { if (command == "Get-MailboxAutoReplyConfiguration") _authorized = false; };
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.Equal("Authorization denied. Nothing was written.", shown.Message);
+        Assert.Single(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var row = SingleRow("OutOfOffice_Denied");
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(email.ReceivedCalls());
+        Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
+    }
+
+    // A check that could not be made is not a yes: refused the same way, in its own words.
+    [Fact]
+    public async Task AuthorizationThatCannotBeReadAtTheWrite_IsRefused_AndNothingIsWritten()
+    {
+        var (page, email, _) = BuildPage(OnPremAddress, OnPrem);
+        _h.AtCall = command => { if (command == "Get-MailboxAutoReplyConfiguration") _authorizationUnreadable = true; };
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.Equal("Your permission could not be checked again before the write. Nothing was written.", shown.Message);
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var row = SingleRow("OutOfOffice_Denied");
+        Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(email.ReceivedCalls());
     }
 
     [Fact]

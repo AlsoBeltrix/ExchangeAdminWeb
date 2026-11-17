@@ -434,9 +434,9 @@
         // seconds. Leaving that above the Begin is exactly the PARTIAL shape
         // docs/ProgressCoverage-Plan.md records against MfaReset.ExecuteReset.
         //
-        // Six steps, because the sequence is fixed once the operation proceeds. A refusal
+        // Seven steps, because the sequence is fixed once the operation proceeds. A refusal
         // completes early at the step it reached, which is what happened, not a lie about size.
-        using var activity = Progress.Begin("Out of Office", oofLabel, ActivitySize.Steps(6));
+        using var activity = Progress.Begin("Out of Office", oofLabel, ActivitySize.Steps(7));
 
         // The try starts HERE, above the target check, not below it. isSetting is raised before
         // the awaited protected-principal check, so that check has two ways out of this method:
@@ -553,6 +553,27 @@
                     previousState = currentOof.State ?? "Unknown";
             }
             catch (Exception ex) { Logger.LogWarning(ex, "Could not retrieve current OOF state for {Target} before mutation", target); }
+
+            // Checked again here, immediately before the write. The location read and the read of the state before
+            // each take a connection - for a mailbox that lives on-premises a session of its own, which can wait
+            // minutes - so the check above can be that old by now. A denial, and a check that could not be made,
+            // refuse with nothing written.
+            activity.Step("checking your permission again");
+            if (await ReauthorizeAsync() is { } denied)
+            {
+                setResult = PermissionResult.Fail(denied);
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, denied,
+                        SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to write audit log for the OOF authorization refusal at the write on {Target}", target);
+                }
+                return;
+            }
 
             // The write takes the mailbox the check validated, never request.Mailbox: the
             // captured address is what the operator asked for, the validation's mailbox is what it is.
@@ -674,6 +695,25 @@
             activity.Complete(setResult?.Success ?? false, setResult?.Message);
         }
     }
+
+    // Null when the operator may still use the module, else the refusal, in the words the permission pages' own
+    // re-check refuses with. A check that throws refuses too: an answer that could not be read is not a yes.
+    private async Task<string?> ReauthorizeAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "OutOfOffice");
+            return authCheck.Succeeded ? null : SelfGrantRefusalRecord.ReauthorizationDenied;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "The authorization re-check before the auto-reply write could not be made");
+            return AuthorizationNotRead;
+        }
+    }
+
+    private const string AuthorizationNotRead = "Your permission could not be checked again before the write. Nothing was written.";
 
     private static string GetStateBadge(string state) => state switch
     {
