@@ -916,8 +916,10 @@ Room mailbox metadata configuration and booking policy management.
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
     under "Not written". The apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed,
-    and ends "Check the room in Exchange Online before re-running." A refusal Exchange Online answered, and the
-    pre-flight error that proves no cmdlet ran, stay "Not written".
+    and ends "Check the room in Exchange Online before re-running." Only a failure the rule reads as a refusal - an
+    error from Exchange Online that names one, which the one refusal recorded from production does not - and the
+    pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
+    "Outcome not known" too.
   - *A calendar permission* is sent as `Add-MailboxFolderPermission`, then `Set-MailboxFolderPermission`, and each
     command's answer is read. A permission the Add granted is in place whatever the Set then answers (its step says
     what the Set answered); one that already existed refuses the Add and is decided by the Set.
@@ -1943,7 +1945,7 @@ Null fields are omitted. `error` appears on every result but `Success`.
 |---|---|
 | `Success` | The operation succeeded. |
 | `Failed` | The operation failed or was refused. A refusal is a `Failed` row too; see the conventions below to tell one from a write that failed. |
-| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made (Send As, an Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
+| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made (Send As, an on-premises Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
 | `Cancelled` | The operator cancelled - a change stopped before its write was sent (nothing written; a Conference Rooms bulk job's row stopped by the job's cancel included), or a read cancelled (Message Analysis, Recipient Lookup). |
 | `Ineligible` | Migration eligibility checks only (`CheckMigrationEligibility`): the check found the mailbox not eligible. |
 
@@ -1952,9 +1954,11 @@ A search for `result="Failed"` therefore misses changes filed `Undetermined` tha
 
 **What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an Out of Office change,
 a Migration batch create and the Exchange Online steps of a Conference Rooms Room Type apply tell a write whose outcome
-is unknown from one that failed. A write command that fails once it was sent is read by what the failure is, never by
-the words in its error text. It is `Failed` only on evidence that it was refused; every other failure is
-`Undetermined`:
+is unknown from one that failed. A write command that fails once it was sent is read by what the failure is - the
+types of its exceptions, and the id, category and reason of its error records - and not by what its sentence says of
+a connection, a session or a timeout. Its words are read in three places only, each named below: the pre-flight
+error, the names an error quotes, and Calendar's "no existing permission entry" sentence. It is `Failed` only on
+evidence that it was refused; every other failure is `Undetermined`:
 
 - **No answer came back** - the request timed out, failed in transit or was cancelled by something other than the
   operator, or the session to on-premises Exchange broke. The write may have been made: `Undetermined`, "... could not
@@ -1962,10 +1966,13 @@ the words in its error text. It is `Failed` only on evidence that it was refused
 - **Exchange refused the command** - the error came from Exchange (the Exchange Online module built it from an error
   response, or it came back over the on-premises session) and it names a refusal: its category is object not found,
   invalid argument, permission denied or already exists, or the exception it names is a not-found, a permission
-  entry that is missing or already there, or a parameter that could not be bound. Or PowerShell could not start the
-  command at all: the session does not have it, one of its parameters could not be bound, or the endpoint's language
-  mode ran none of it. `Failed`, even when the sentence speaks of a connection or a session. This is a reading of
-  the error; except for Send As, the mailbox is not read to check it.
+  entry that is missing or already there, or a parameter that could not be bound. A refusal for an object counts only
+  when the object it names - its target, or a name it quotes - is one the command itself sent, or it names none: one
+  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. Or
+  PowerShell could not start the command at all: the session does not have it, one of its parameters could not be
+  bound, or the endpoint's language mode ran none of it (read by that error's id, `ScriptsNotAllowed`, not by its
+  words). `Failed`, even when the sentence speaks of a connection or a session. This is a reading of the error;
+  except for Send As, the mailbox is not read to check it.
 - **Anything else** - an error from Exchange that names no refusal (a server-side or transient error, a throttling
   answer, a directory or store timeout that on-premises Exchange reports, a kind the app does not recognise), an
   error made on this server, or a command PowerShell flagged as failed without any error: `Undetermined`. An error
@@ -1973,7 +1980,15 @@ the words in its error text. It is `Failed` only on evidence that it was refused
 
 So `Undetermined` means "check before repeating", not "probably made": a command Exchange did refuse is filed
 `Undetermined` whenever its error carries none of those marks. Exchange Online's "couldn't be found" error for a
-recipient has been seen to carry none.
+recipient has been seen to carry none. For that reason nothing the app does in ordinary use waits on a refusal being
+recognised. The one refusal that is part of an ordinary change is Calendar's: a Set for a user with no entry yet is
+answered "There is no existing permission entry found for user: ...", and that sentence - read in its words, the
+user it names left out, and only when nothing in the failure says its session failed - is what sends the Add; on a
+removal the same sentence is the plain failure that says there was nothing to remove.
+
+The pre-flight error ("You must call Connect-ExchangeOnline ...") is also read in its words: the module raises it
+before a cmdlet runs, so nothing was written: `Failed`, never `Undetermined` - unless the same failure also shows a
+lost answer.
 
 A failure before the command was sent - a check, the connection, a credential - is `Failed` with nothing written, and
 the operator's own cancel before the send is `Cancelled`. "Sent" means handed to PowerShell to run. An Exchange Online
@@ -1983,13 +1998,18 @@ received it: the two cannot be told apart. On-premises, a session that could not
 that breaks once the command was handed to it is `Undetermined`.
 
 The connection pool never sends a write a second time because its answer was lost: it runs a command again only on
-the one error that proves the first attempt never ran, and not when the same failure also shows a lost answer. Some
-writes are also read back once Exchange or the directory accepted them (Send As, an Out of Office change,
-a Conference Rooms directory write): a read-back that cannot be made leaves the result `Undetermined` as well. Send As
-in Exchange Online also lets the mailbox settle an error. After an error that names no refusal it is read back up to
-three times, as an accepted write is: the requested state showing confirms the change, and anything else is
-`Undetermined`. After a refusal it is read once: `Failed`, unless the mailbox shows the requested state or cannot be
-read, which is `Undetermined`. A lost answer is `Undetermined` without a read.
+the one error that proves the first attempt never ran, and - for any call that may write - not when the same failure
+also shows a lost answer. A call the app makes as a read alone is run again on that error whatever else the failure
+shows: a read is safe to repeat. (The Exchange Online module has a retry of its own, inside the cmdlet: it sends a
+request again on a 401, 503 or 504 response and on some transient server errors, so a refusal such as "already
+exists" can follow a change its first attempt made.) Some writes are also read back once Exchange or the directory
+accepted them (Send As, an on-premises Out of Office change, a Conference Rooms directory write): a read-back that
+cannot be made leaves the result `Undetermined` as well. Send As in Exchange Online also lets the mailbox settle an
+error. After any error - a refusal, or one that names none - it is read back up to three times, as an accepted write
+is. If the requested state shows, the right is in place: the result says so as found ("in place", not "granted"),
+keeps Exchange's error, and tells the grantee and the owner nothing of that side, because the read-back cannot show
+whether this change made it so. If it does not show, a refusal is `Failed` and an error that names no refusal is
+`Undetermined`; a read-back that cannot be made is `Undetermined`. A lost answer is `Undetermined` without a read.
 
 The other Exchange Online writes do not make this distinction: a Blocked Senders unblock that fails inside its time
 bound, Migration's user actions and its batch actions other than the create, and a Conference Rooms Room Finder
