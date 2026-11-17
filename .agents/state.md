@@ -596,7 +596,29 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `ExoConnectionPool.cs`). One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; it
   confirms the Conference Rooms stall as HIGH and ON MASTER (the Add-first permission step under the recorded
   production shape; REPAIRED on master by bef471c5, below); MEDIUM and LOW items - `.agents/review/reviewer-comparison.md`.
-  Follow-ups B1-B10 sent to the lost-answer agent (worktree `lost2`, branch `fix/lost-answer-followups`); the
+  Follow-ups B1-B10 MERGED 3ab3a7d3, app 2.37.23 at a747f144 by the supervisor (2026-11-17; Mailbox
+  Permissions 1.8.7, Calendar Permissions 1.4.22). The branch had merged master 0fea3f9e into itself and passed
+  there: 10703 xUnit (10671 + 32), 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master had gained
+  only records since and its code after the merge is identical to that tree (verified by diff); worktree and
+  branch removed. Branch commits: `git log --first-parent --no-merges fb5dbd8a..a88aacc9` (11; two of them
+  carry more than one finding each, said by the agent, left). What changed: both test harnesses have
+  `RecordedRefusal` (the one shape recorded from production); a calendar REMOVAL answered "no existing
+  permission entry" is the plain failure in Exchange's words, not "could not be confirmed"; the no-entry
+  recogniser reads dead-session words outside the user the sentence names (closes the Conference Rooms HIGH
+  for a grantee called "... Session ..."; known limit: a name with a full stop and a space is still cut
+  short); Send As in Exchange Online is read back up to three times after ANY error, and a mailbox that shows
+  the requested state is "in place" with the error kept in a note (a refused Send As takes about four seconds
+  to be Failed); a refusal for an object counts only when the object the error names is one the command sent;
+  the pre-flight error is read from the failure in hand; a declared read (`RunPooledReadAsync`) is run again
+  on the pre-flight error whatever else it shows, and nothing that can carry a write is. B10 not borne out by
+  the module's proxy script (no change). One blind review with the misreported-outcome lens dispatched
+  2026-11-17 (the Send As "in place after an error" reading is new behaviour). AGENT-REPORTED, to settle after
+  that review: the Exchange Online module re-sends a request by itself up to five times on 401/503/504 and
+  five named transient errors, so an "already exists" refusal can follow a change its own first attempt made -
+  a recognised `ResourceExists` refusal would then be filed Failed while the change exists (Send As is
+  covered by the read-back; other writes are not); the Send As note is not carried into the audit row for a
+  cloud-only mailbox. The supervisor's own full run on master a747f144 (three merges since its last) was
+  started in the `trial` worktree. The
   Migration name collision (G9) to the Migration agent. NOISE, told to the owner: the only Exchange Online refusal on record carries no category and no type, so
   until a dev check shows otherwise EVERY real Exchange Online refusal of a covered write (Full Access, calendar
   Set/Add/Remove, Migration create steps, cloud Out of Office, the Conference Rooms room-type apply) will read
@@ -665,8 +687,9 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   repaired on the lost-answer follow-up branch); MEDIUM - with on-premises Exchange unusable, "nothing to
   clear" is decided from Exchange Online's copy and reported as a green success (the supervisor's brief asked
   for it; wrong, the copy can be behind), and the test stand-in cannot produce a first grant; LOW items -
-  `.agents/review/reviewer-comparison.md`. FOURTH ROUND QUEUED until the lost-answer follow-ups merge (same
-  function): the mail tip step is "not checked" whenever the on-premises tip could not be read, whatever
+  `.agents/review/reviewer-comparison.md`. FOURTH ROUND SENT 2026-11-17 (the agent resumed in worktree `cr4`,
+  branch `fix/conference-rooms-repairs-4`, from master a747f144; scratchpad `brief-cr4.md`; it closes on guard
+  proofs): the mail tip step is "not checked" whenever the on-premises tip could not be read, whatever
   Exchange Online shows; the stand-in folder behaves as Exchange does and first grants are tested under the
   recorded shape; README says the Add rests on Exchange's sentence; the wording and audit LOWs. The worktree
   `cr3` and its branch are removed (content verified on master by diff at the merge). Queued: administrator notices saying FAILED for Partial and Undetermined
@@ -724,7 +747,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
   to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.22). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.23). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

@@ -737,3 +737,8 @@ triaged by the supervisor from the quoted code:
   `CreationDateTime`, property-set-scoped Deny rows, wildcard or GUID identities, the real not-found text.
 
 Third round (N1-N8) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+## Lost-answer follow-ups, merge 3ab3a7d3 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, with the misreported-outcome lens) of the branch's own commits in
+fb5dbd8a..a88aacc9 dispatched 2026-11-17, because Send As is now read back after any error and reported "in
+place" when the mailbox shows it. Until its result is added here the range is recorded as unreviewed.
