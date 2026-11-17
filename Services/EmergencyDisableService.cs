@@ -331,6 +331,35 @@ public static class CloudLookupText
 }
 
 /// <summary>
+/// The rule for a cloud state that cannot be read at all: the whole disable is refused, the on-premises steps
+/// with it, and nothing is written.
+/// </summary>
+/// <remarks>
+/// "Cannot be read" is not an answer about the account - it is no Graph credential for the module, or no usable
+/// answer to the first look at the cloud (a throttled or failed request, a timeout, an answer that does not say
+/// whether the account is synced). It is a different thing from every answer Entra ID does give - this
+/// account's, another account's, none - on which the on-premises steps run. The rule is stated once, here, and
+/// applied at the two places a disable can find the cloud unreadable, so that it is changed in one place.
+/// </remarks>
+public static class CloudStateUnreadableRule
+{
+    /// <summary>
+    /// What the refused run says: why, that nothing was written, and how that leaves the on-premises account -
+    /// not disabled by this run, and still enabled when the run read it so.
+    /// </summary>
+    /// <param name="enabledOnPremises">
+    /// The on-premises state the run read before it stopped, or null when it stopped before reading it.
+    /// </param>
+    public static string Refusal(string cause, bool? enabledOnPremises) =>
+        $"{cause.Trim().TrimEnd('.')}. Nothing was written: " + enabledOnPremises switch
+        {
+            true => "the on-premises account was NOT disabled and is still enabled.",
+            false => "the on-premises account was already disabled before this run, and this run did nothing else to it.",
+            _ => "the on-premises account was NOT disabled by this run, and if it was enabled it still is.",
+        };
+}
+
+/// <summary>
 /// How one run of Sign out again ended. <see cref="Done"/> and <see cref="SignedOutNowStillOwed"/> revoked
 /// sessions; only <see cref="Done"/> leaves nothing owed.
 /// </summary>
@@ -610,7 +639,8 @@ public class EmergencyDisableService
         var graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
         if (graphClient == null)
         {
-            var msg = GraphCredentialsUnavailable();
+            // Without the credential the cloud cannot be read at all: CloudStateUnreadableRule.
+            var msg = CloudStateUnreadableRule.Refusal(GraphCredentialsUnavailable(), enabledOnPremises: null);
             _operationTrace.Step("GetGraphCredentials", "Failed", backend: "Delinea");
             steps.Add(new DisableStepResult("GetGraphCredentials", "FAILED", msg));
             opScope.Complete(false, msg);
@@ -641,11 +671,11 @@ public class EmergencyDisableService
         // does not decide whether the on-premises steps run: an account whose cloud side is another account's
         // object, or matched only by name, or which has no cloud account at all, is still disabled
         // on-premises. Only a cloud state that could not be read at all stops the run here, before anything
-        // is written.
+        // is written: CloudStateUnreadableRule.
         var lookup = await FindCloudAccountAsync(target, graphClient);
         if (lookup.Kind == CloudLookupKind.Unreadable)
         {
-            var msg = $"Failed to read Entra pre-state: {lookup.Detail}";
+            var msg = CloudStateUnreadableRule.Refusal($"Failed to read Entra pre-state: {lookup.Detail}", preAdEnabled);
             _operationTrace.Step("ReadEntraPreState", "Failed", backend: "MicrosoftGraph",
                 details: new Dictionary<string, object?> { ["reason"] = lookup.Detail });
             steps.Add(new DisableStepResult("ReadEntraPreState", "FAILED", msg));

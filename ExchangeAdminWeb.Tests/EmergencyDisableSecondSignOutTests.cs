@@ -430,7 +430,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
 
         Assert.False(result.Success);
-        Assert.Equal($"Failed to read Entra pre-state: {EmergencyDisableService.SyncStateNotReported}", result.Error);
+        Assert.Equal(
+            $"Failed to read Entra pre-state: {EmergencyDisableService.SyncStateNotReported} "
+            + "Nothing was written: the on-premises account was NOT disabled and is still enabled.",
+            result.Error);
         Assert.Equal(new DisableStepResult("ReadEntraPreState", "FAILED", result.Error), result.Steps[^1]);
         Assert.Equal(["GET user"], _graphCalls);
         Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
@@ -439,6 +442,47 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
         Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
         Assert.Empty(Mails());
+    }
+
+    // ---- a cloud state that cannot be read at all: the one rule -----------------------------------------
+
+    [Theory]
+    [InlineData(true, "Failed to read Entra pre-state: Graph API returned 503 reading user state. Nothing was written: the on-premises account was NOT disabled and is still enabled.")]
+    [InlineData(false, "Failed to read Entra pre-state: Graph API returned 503 reading user state. Nothing was written: the on-premises account was already disabled before this run, and this run did nothing else to it.")]
+    public async Task ACloudStateThatCannotBeReadAtAll_RefusesTheWholeDisable_AndSaysTheOnPremisesAccountWasNotDisabled(
+        bool enabledOnPremises, string said)
+    {
+        // The search lists the account and the read of it is answered 503: nothing is known of the cloud state.
+        _cloudEnabled = null;
+        _enabledOnPremises = enabledOnPremises;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal(said, result.Error);
+        Assert.Equal(new DisableStepResult("ReadEntraPreState", "FAILED", said), result.Steps[^1]);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
+        Assert.Equal(said, Text(row, "error"));
+        Assert.Empty(Mails());
+    }
+
+    [Theory]
+    [InlineData(true, "the on-premises account was NOT disabled and is still enabled.")]
+    [InlineData(false, "the on-premises account was already disabled before this run, and this run did nothing else to it.")]
+    [InlineData(null, "the on-premises account was NOT disabled by this run, and if it was enabled it still is.")]
+    public void TheRefusalOfTheRule_SaysWhyThatNothingWasWritten_AndHowItLeavesTheOnPremisesAccount(bool? enabledOnPremises, string leaves)
+    {
+        Assert.Equal(
+            $"The cloud could not be read. Nothing was written: {leaves}",
+            CloudStateUnreadableRule.Refusal("The cloud could not be read.", enabledOnPremises));
+        Assert.Equal(
+            CloudStateUnreadableRule.Refusal("The cloud could not be read.", enabledOnPremises),
+            CloudStateUnreadableRule.Refusal("The cloud could not be read", enabledOnPremises));
     }
 
     // ---- the owed decision is made on the cloud state read after the on-premises disable ---------------

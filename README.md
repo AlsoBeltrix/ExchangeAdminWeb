@@ -882,7 +882,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     An account with no SID to search by is looked for by name only, and the run says a cloud account under another
     name would not be found that way;
   - the search or the read is not answered, or Entra ID does not report whether the account is synced (never read
-    as "cloud-only"): the cloud state is not known, and the disable is refused before any write
+    as "cloud-only"), or the module has no Graph credential: the cloud state is not known, and the whole disable is
+    refused before any write - one rule (`CloudStateUnreadableRule`). The refusal says the on-premises account was
+    NOT disabled and, when the run had read it, that it is still enabled
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
   its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
