@@ -574,7 +574,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   SECOND ROUND sent 2026-11-17 (the agent resumed in worktree `d1b`, branch `fix/recheck-before-write-b`;
   scratchpad `brief-d1b.md`): one shared "everything this write was allowed on" ask that includes the servicer
   grant, a real bound, the revocation flag, an unreadable store told apart from a denial (K13), and a recipe in
-  the developer guide; reviewed once more after merge. THE SECOND BATCH (every other module of the survey,
+  the developer guide; reviewed once more after merge. STALL: that agent sat at an approval prompt from 04:02 to
+  04:55 on 2026-11-17 (a compound shell command containing `git checkout --`, against its brief); found at a
+  goal check-in from its transcript's last write, stopped and resumed by the supervisor with the rule restated
+  (commit a draft as WIP rather than revert a file; never chain a file-changing command). THE SECOND BATCH (every other module of the survey,
   several agents in parallel, by family) starts when that round is merged, because it will call that piece;
   modules with a branch in flight go last. THE SURVEY of every mutating handler
   (the second batch's work list) is `.agents/review/recheck-survey-2026-11-17.md`: outside these six, no
