@@ -909,7 +909,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   started in a catch that a stop entered is cut - a HIGH if not); LOW items - `.agents/review/reviewer-comparison.md`.
   Sent to the fourth agent (scratchpad `brief-dep6-review.md`), measurement and MEDIUM first. THE MERGE CONDITION
   (a review with no HIGH) IS MET for 90674905; the merge waits for the measurement, the MEDIUM, the open LOW
-  list and the branch's own merge of master.
+  list and the branch's own merge of master. The fourth agent HANDED BACK 2026-11-17 at dea4b071 (913 Pester,
+  agent-reported; stopped by its own decision): THE MEASUREMENT IS SAFE for the promotion - in about 2,200
+  stops under both editions a command started in a catch that a stop entered was cut every time and the
+  catch's last flag was never reached; corrections to the earlier record: a stop does not always skip a catch
+  (an error raised in the try's own scope while the stop is in force is caught; PowerShell 7 raises one itself
+  in about 3% of stops landing as a native program starts there, 5.1 never in 400), and a catch that calls NO
+  command runs to its end after a stop (`deploy.ps1` has one such branch, judged unreachable on a stop by
+  reading, untested); the MEDIUM repaired (a marker written by something else is one typed outcome at the
+  write, at the clear after completion and at the clear after a rollback: the pool is not started and nothing
+  says the folder is whole; a new case in the restart decision, asked first, default off); V3 and V4 repaired.
+  OPEN: about thirty LOW items (the plan record's "Open, not started" table). A FIFTH fresh agent started
+  2026-11-17 (scratchpad `brief-dep7.md`), ordered by what can start a pool wrongly: the one-step file replace,
+  then `deploy.ps1` starting its pool before everything it owes the folder is done (after a read-back on a
+  stop; a fresh install before its settings file), then the locks, then the wording items, then the merge of
+  master. The four commits since 90674905 change the start decision (towards not starting only) and are
+  unreviewed: one more narrow pass over 90674905..tip before the merge.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and

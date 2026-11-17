@@ -574,3 +574,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 deploy backup fifth review pair: narrow pass 328,746 tokens, 34 tool calls; general pass. Both: no CRITICAL, no HIGH; one MEDIUM, one assumption to measure, LOW items; sent to the fourth agent.
 - 2026-11-17 lost-answer follow-ups, second round (C1-C7): the same Fable agent, 909,904 tokens, 201 tool calls; merged 7a87af60, app 2.37.26; closes on guard proofs. Conference Rooms fourth round: the same agent, 618,681 tokens, 318 tool calls; handed back at 5b050219; trial merge being gated.
 - 2026-11-17 Conference Rooms fourth round merged 8d0d20c7 after a supervisor-run trial merge (10925 xUnit); fifth round sent (worktree `cr5`).
+- 2026-11-17 deploy backup, fourth agent: 632,749 tokens, 267 tool calls; handed back at dea4b071 (the stop measurement safe; the MEDIUM, V3 and V4 repaired; about thirty LOW items open); a fifth fresh agent started.
