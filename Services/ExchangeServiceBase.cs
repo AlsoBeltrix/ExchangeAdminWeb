@@ -1589,7 +1589,7 @@ public abstract class ExchangeServiceBase
     // made alike: an alias is not an address, and a refusal that names the object otherwise than the command did
     // decides nothing.
     private static string StraightQuotes(string text) =>
-        text.Replace('‘', '\'').Replace('’', '\'').Replace('“', '"').Replace('”', '"');
+        text.Replace((char)0x2018, '\'').Replace((char)0x2019, '\'').Replace((char)0x201C, '"').Replace((char)0x201D, '"');
 
     // A name in quotes: 'X' or "X", the opening quote not inside a word - the apostrophe of "couldn't" opens nothing.
     private static readonly Regex QuotedName =

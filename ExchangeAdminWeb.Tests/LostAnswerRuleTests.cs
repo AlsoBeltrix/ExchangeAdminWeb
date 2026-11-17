@@ -960,12 +960,15 @@ public class LostAnswerRuleTests
     // A parameter the far end could not bind never reached the cmdlet's work, whatever it names.
     [InlineData("Cannot bind parameter 'AccessRights'. Cannot convert value \"Reviewerr\".", "NotSpecified", "ParameterBindingException", false)]
     // Typographic quotes are quotes: the name inside them is read as the plain ones' is.
-    [InlineData("The operation couldn’t be performed because object ‘room1@contoso.test’ couldn’t be found.", "ObjectNotFound", "Exception", false)]
-    [InlineData("The value “msExchDelegateListLink” isn’t valid.", "InvalidArgument", "Exception", true)]
+    // ({LS} {RS} {LD} {RD} stand for the left and right single and double typographic quotes: this file is pure ASCII.)
+    [InlineData("The operation couldn{RS}t be performed because object {LS}room1@contoso.test{RS} couldn{RS}t be found.", "ObjectNotFound", "Exception", false)]
+    [InlineData("The value {LD}msExchDelegateListLink{RD} isn{RS}t valid.", "InvalidArgument", "Exception", true)]
     // The object named otherwise than the command named it - a display name for the address it sent - decides nothing.
     [InlineData("The operation couldn't be performed because object 'Room One' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", true)]
     public void ARefusalForAnObject_IsARefusalOnlyWhenTheObjectIsOneTheCommandSent(string text, string category, string reason, bool unknown)
     {
+        text = text.Replace("{LS}", ((char)0x2018).ToString(), StringComparison.Ordinal).Replace("{RS}", ((char)0x2019).ToString(), StringComparison.Ordinal)
+            .Replace("{LD}", ((char)0x201C).ToString(), StringComparison.Ordinal).Replace("{RD}", ((char)0x201D).ToString(), StringComparison.Ordinal);
         var tracker = new Tracker();
         var failure = Base.FailureOf(NamedWrite, ps => ps.AddCommand("Add-Thing")
             .AddParameter("Identity", "room1@contoso.test")

@@ -481,7 +481,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     {
         _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(user);
 
-        var result = await CalendarService(_h.Pool).SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), user, CalendarAccessRight.Reviewer);
+        var result = await CalendarService(_h.Pool).SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), user, CalendarAccessRight.Reviewer,
+            TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
         var add = Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
