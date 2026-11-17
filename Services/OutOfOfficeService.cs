@@ -447,8 +447,16 @@ public class OutOfOfficeService : ExchangeServiceBase
         var change = new AutoReplyChange(state, internalMessage, externalMessage, startUtc, endUtc);
         return side == OutOfOfficeSide.OnPremises
             ? await SetOnPremAsync(request, mailbox, change)
-            : new OutOfOfficeWrite(await SetCloudAsync(emailAddress, mailbox, change), Sent: null);
+            : await SetCloudAsync(emailAddress, mailbox, change);
     }
+
+    /// <summary>
+    /// What the page makes of a write that threw instead of answering. Each side turns the throws it can place into a
+    /// result of its own - not sent, or outcome unknown - so one that still leaves is not known to have come before the
+    /// command was sent: its outcome is unknown, never "nothing was written" and never a plain failure.
+    /// </summary>
+    internal static OutOfOfficeWrite Threw(string shown, Exception ex) =>
+        new(NotConfirmed($"Whether the auto-reply of {shown} was changed could not be confirmed: {Cause(ex)}. {CheckBeforeRetry}"), Sent: null);
 
     private static OutOfOfficeWrite NotSent(string refusal) => new(PermissionResult.Fail(refusal), Sent: false);
 
@@ -456,18 +464,50 @@ public class OutOfOfficeService : ExchangeServiceBase
         ? $"Auto-reply disabled for {shown}{where}."
         : $"Auto-reply set to {state} for {shown}{where}.";
 
-    // Single-write (Set-MailboxAutoReplyConfiguration): safe to retry on a dead session.
-    private Task<PermissionResult> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change) =>
-        RunAsync((ps, tracker) =>
+    // The Exchange Online write. Single-write (Set-MailboxAutoReplyConfiguration): safe to retry on a dead session.
+    // What is known of a write that did not succeed is said: a throw before the command was sent - the pool refusing
+    // or failing the borrow - wrote nothing; Exchange's own refusal is a failed change; and a command whose answer was
+    // lost once it was sent, by the shared rule for a lost answer, leaves the outcome unknown.
+    private async Task<OutOfOfficeWrite> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change)
+    {
+        var submission = new PermissionWriteSubmission();
+        var answerLost = false;
+        PermissionResult result;
+        try
         {
-            ps.AddCommand("Set-MailboxAutoReplyConfiguration")
-              .AddParameter("Identity", mailbox.Identity);
-            foreach (var (name, value) in change.Parameters())
-                ps.AddParameter(name, value);
-            ps.AddParameter("ErrorAction", "Stop");
+            result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
+            {
+                answerLost = false; // each attempt reads its own failure
+                ps.AddCommand("Set-MailboxAutoReplyConfiguration")
+                  .AddParameter("Identity", mailbox.Identity);
+                foreach (var (name, value) in change.Parameters())
+                    ps.AddParameter(name, value);
+                ps.AddParameter("ErrorAction", "Stop");
 
-            Invoke(ps, tracker);
-        }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true);
+                submission.Submitting();
+                try
+                {
+                    Invoke(ps, tracker);
+                }
+                catch (Exception ex) when (OutcomeUnknown(ex, tracker))
+                {
+                    answerLost = true;
+                    throw;
+                }
+            }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true));
+        }
+        catch (PermissionWriteNotSubmittedException ex)
+        {
+            _logger.LogError(ex, "The auto-reply write for {Target} was not sent", shown);
+            return NotSent($"The auto-reply of {shown} was not changed: {Cause(ex.InnerException ?? ex)}. {NothingWritten}");
+        }
+
+        if (result.Success || !answerLost)
+            return new OutOfOfficeWrite(result, Sent: submission.Submitted);
+
+        return new OutOfOfficeWrite(NotConfirmed(
+            $"Whether the auto-reply of {shown} was changed could not be confirmed: {result.Message.Trim().TrimEnd('.')}. {CheckBeforeRetry}"), Sent: true);
+    }
 
     /// <summary>
     /// The on-premises write as one pipeline for the no-language endpoint: <c>-Identity</c> and then each parameter the
@@ -487,7 +527,7 @@ public class OutOfOfficeService : ExchangeServiceBase
     private async Task<OutOfOfficeWrite> SetOnPremAsync(OutOfOfficeRequest request, ValidatedMailbox mailbox, AutoReplyChange change)
     {
         var shown = request.Mailbox;
-        var sent = false;
+        var submission = new PermissionWriteSubmission();
         try
         {
             var creds = await OnPremCredentialsAsync("on-prem auto-reply change");
@@ -509,7 +549,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                         [mailbox.Identity, .. parameters.Select(parameter => parameter.Value)]);
 
                     var command = new ConnectionErrorTracker();
-                    sent = true;
+                    submission.Submitting();
                     try
                     {
                         Invoke(ps, command);
@@ -543,7 +583,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                 }
             }), _onPremThrottle);
         }
-        catch (Exception ex) when (!sent)
+        catch (Exception ex) when (!submission.Submitted)
         {
             _logger.LogError(ex, "The on-premises auto-reply write for {Target} was not sent", shown);
             return NotSent($"{shown} is an on-premises mailbox, and its auto-reply was not changed: {Cause(ex)}. {NothingWritten}");

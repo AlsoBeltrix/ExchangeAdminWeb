@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Management.Automation;
+using System.Management.Automation.Remoting;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
@@ -512,6 +513,103 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal($"{Typed} is an on-premises mailbox, and its auto-reply was not changed: Failed to connect to on-prem Exchange at the stand-in after 3 attempts. Nothing was written.",
             write.Result.Message);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    // ---- what is known of a cloud write that did not succeed ------------------------------------------
+
+    private void ExchangeOnlineIsSwitchedOff() =>
+        _h.Enablement.SaveEnablement(new Dictionary<string, bool> { [ExoConnectionPool.ConfigModuleKey] = false });
+
+    // The pool refused the borrow: the command was never sent, so nothing was written - said, not left as a throw.
+    [Fact]
+    public async Task ACloudWriteThePoolHandsNoConnectionTo_WroteNothing_AndSaysSo()
+    {
+        ExchangeOnlineIsSwitchedOff();
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.False(write.Sent);
+        Assert.Equal($"The auto-reply of {CloudAddress} was not changed: Exchange Online module is not enabled. Enable it in Admin Settings and configure "
+            + "the connection on the Exchange Online config page. Nothing was written.", write.Result.Message);
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    // The command went out and its answer never came back: the write may have taken. Unknown, by the shared rule for a
+    // lost answer - not a failed change - and the command is not sent a second time.
+    [Fact]
+    public async Task ACloudWriteWhoseAnswerIsLostOnceSent_IsAnUnknownOutcome_AndIsNotSentAgain()
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = new PSRemotingTransportException("Processing data from remote server stand-in failed.");
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed);
+        Assert.True(write.Sent);
+        Assert.StartsWith($"Whether the auto-reply of {CloudAddress} was changed could not be confirmed:", write.Result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Check its auto-reply before trying again.", write.Result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    [Fact]
+    public async Task ACloudWriteExchangeRefuses_IsAFailedChange_ThatWasSent()
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = "The auto-reply could not be saved.";
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.True(write.Sent);
+        Assert.Contains("The auto-reply could not be saved", write.Result.Message, StringComparison.Ordinal);
+    }
+
+    // On the page: the pool hands the location read and the read of the state before their connections and refuses
+    // the write's. The row says no change was attempted and names no identity written; the administrators are mailed.
+    [Fact]
+    public async Task ACloudChangeThePoolRefusesAtTheWrite_IsRecordedAsNotAttempted_WithNoIdentityWritten()
+    {
+        var (page, email, _) = BuildPage(CloudAddress, Cloud);
+        _h.AtCall = command => { if (command == "Get-MailboxAutoReplyConfiguration") ExchangeOnlineIsSwitchedOff(); };
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.StartsWith($"The auto-reply of {Typed} was not changed: Exchange Online module is not enabled", shown.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was written.", shown.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var row = SingleRow("OutOfOffice_Set");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.False(row.TryGetProperty(ValidatedMailbox.AuditKey, out _));
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal("SetOutOfOffice_Enabled", notice[2]);
+        Assert.Equal(false, notice[3]);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    [Fact]
+    public async Task ACloudChangeWhoseAnswerIsLostOnceSent_IsFiledUndetermined_AndOnlyTheAdministratorsAreMailed()
+    {
+        var (page, email, _) = BuildPage(CloudAddress, Cloud);
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = new PSRemotingTransportException("Processing data from remote server stand-in failed.");
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        var row = SingleRow("OutOfOffice_Set");
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        Assert.Equal(Cloud.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal("SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
+        Assert.Equal(false, notice[3]);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
     // ---- a state Exchange did not report -----------------------------------------------------------

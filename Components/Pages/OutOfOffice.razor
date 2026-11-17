@@ -564,11 +564,12 @@
             }
             catch (Exception writeEx)
             {
-                // A write that throws is a failed change like one Exchange refused: it takes the same audit row and
-                // the same administrator mail below. The catch at the end of this handler records a throw and
-                // mails no one, so the write's throw must not reach it.
+                // The service turns every throw it can place into a result - not sent, or outcome unknown - so a
+                // write that still throws is one whose outcome is unknown. It takes the same audit row and the same
+                // administrator mail below; the catch at the end of this handler records a throw and mails no one,
+                // so the write's throw must not reach it.
                 Logger.LogError(writeEx, "The auto-reply write for {Target} threw", target);
-                write = new OutOfOfficeWrite(PermissionResult.Fail(writeEx.Message), Sent: null);
+                write = OutOfOfficeService.Threw(target, writeEx);
             }
             setResult = write.Result;
 
