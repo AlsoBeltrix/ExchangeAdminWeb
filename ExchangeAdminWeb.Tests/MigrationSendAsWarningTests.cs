@@ -460,7 +460,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
         _exchange.Failures[sizeRead] = Refusal;
 
-        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address);
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, TestContext.Current.CancellationToken);
 
         Assert.NotNull(sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable);
         Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
@@ -474,7 +474,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
         _exchange.Failures["OnPrem Connect"] = Refusal;
 
-        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address);
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, TestContext.Current.CancellationToken);
 
         Assert.Equal(Refusal, sizes.MailboxUnreadable);
         Assert.Null(sendAs.Holders);
