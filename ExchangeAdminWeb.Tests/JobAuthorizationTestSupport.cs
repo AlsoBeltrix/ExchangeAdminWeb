@@ -1,10 +1,13 @@
+using ExchangeAdminWeb.Authorization;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Jobs;
 using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -40,6 +43,9 @@ internal sealed class JobAuthorizationStores : IDisposable
     private readonly Dictionary<string, string[]> _access = new();
     private readonly SectionAccessRepository _sections;
     private readonly ModuleEnablementRepository _enablement;
+    private readonly ModuleEnablementService _enablementService;
+    private readonly ModuleCatalog _catalog = new();
+    private readonly List<ServiceProvider> _providers = [];
 
     public JobAuthorization Authorization { get; }
 
@@ -52,7 +58,7 @@ internal sealed class JobAuthorizationStores : IDisposable
         var config = new ConfigurationBuilder().Build();
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(_temp.Path);
-        var catalog = new ModuleCatalog();
+        var catalog = _catalog;
         var moduleConfig = new ModuleConfigService(catalog, env, TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
         _sections = new SectionAccessRepository(TestConfigStore.Create(_temp.Path));
         Allow(section, GroupSid);
@@ -61,11 +67,27 @@ internal sealed class JobAuthorizationStores : IDisposable
         _enablement = TestConfigStore.CreateModuleEnablement(_temp.Path);
         _enablement.SaveAll(Enabled(true));
         Sections = new SectionAccessService(config, NullLogger<SectionAccessService>.Instance, env, catalog, _sections);
+        _enablementService = new ModuleEnablementService(catalog, env, moduleConfig, _enablement, config, NullLogger<ModuleEnablementService>.Instance);
         Authorization = new JobAuthorization(
             catalog,
-            new ModuleEnablementService(catalog, env, moduleConfig, _enablement, config, NullLogger<ModuleEnablementService>.Instance),
+            _enablementService,
             Sections,
             NullLogger<JobAuthorization>.Instance);
+    }
+
+    /// <summary>
+    /// The application's own policy check over these stores - the policies the catalog generates, decided
+    /// by the real group handler: what a page's <c>AuthorizeAsync</c> asks in production.
+    /// </summary>
+    public IAuthorizationService Policies()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddAuthorization(options => _catalog.ConfigureAuthorizationPolicies(options, []));
+        services.AddSingleton<IAuthorizationHandler>(new GroupAuthorizationHandler(
+            NullLogger<GroupAuthorizationHandler>.Instance, Sections, _catalog, _enablementService));
+        var provider = services.BuildServiceProvider();
+        _providers.Add(provider);
+        return provider.GetRequiredService<IAuthorizationService>();
     }
 
     /// <summary>The snapshot an enqueuer saves for a submitter the section's one group authorized.</summary>
@@ -97,5 +119,10 @@ internal sealed class JobAuthorizationStores : IDisposable
     // The module's parent is enabled throughout: only the module's own switch is the test's.
     private Dictionary<string, bool> Enabled(bool module) => new() { ["ExchangeOnline"] = true, [_moduleId] = module };
 
-    public void Dispose() => _temp.Dispose();
+    public void Dispose()
+    {
+        foreach (var provider in _providers)
+            provider.Dispose();
+        _temp.Dispose();
+    }
 }

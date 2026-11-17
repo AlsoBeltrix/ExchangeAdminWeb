@@ -51,6 +51,9 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
     private BulkJob QueueMessageTraceExport(JobAuthorizationStores stores, ClaimsPrincipal? principal)
     {
         var page = new MessageTracePage();
+        // Every policy allowed: these tests are about what the queued job records, which is decided from the
+        // section's groups and never from the page's own permission check.
+        PageAuthorizationStandIn.AllowEveryPolicy(page, principal);
         Set(page, "BulkJobs", _queue);
         Set(page, "SectionAccess", stores.Sections);
         Set(page, "Audit", _audit);

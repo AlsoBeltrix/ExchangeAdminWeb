@@ -289,24 +289,31 @@ public class ModuleCatalogTests
     }
 
     [Fact]
-    public void Catalog_MessageTrace_DescriptionsSayTheSplitIsNotEnforcedYet()
+    public void Catalog_MessageTrace_DescriptionsSayWhatEachGrantGives_NowThePagesEnforceTheSplit()
     {
-        // These two sentences are rendered beside the grants on the Module Config Access tab
-        // (ModuleConfig.razor:184-187), and they are the only thing telling an administrator what
-        // a grant does. While the split is declared but inert, describing the FINAL behaviour
-        // makes the page lie: every gate still accepts the parent policy, so a group granted only
-        // MessageTrace can still search traces (review finding mtps-1).
+        // These two sentences are rendered beside the grants on the Module Config Access tab, and
+        // they are the only thing telling an administrator what a grant does. Both pages and the
+        // detail-export job now ask for MessageTraceSearch (MessageTraceSearchPermissionTests),
+        // so the sentences say what each grant gives: the module's own, header analysis and no
+        // trace search; Trace Search, the searches and their exports, and only beside the first.
         //
-        // DELIBERATE TRIPWIRE ON THE ENFORCEMENT SLICE. When the pages and the job processor
-        // actually consult MessageTraceSearch, the descriptions become true and must be rewritten
-        // to the final wording - and this test must be rewritten with them, to assert the final
-        // wording instead. It fails until someone does, which is how the copy and the code are
-        // kept from drifting apart.
+        // The wording and the gates move together. A sentence that claims more or less than the
+        // gates give makes an administrator grant on false information.
         var module = _catalog.GetById("MessageTrace")!;
         var granular = Assert.Single(module.GranularPermissions);
 
-        Assert.Contains("NOT YET SPLIT", module.MainPermission.Description);
-        Assert.Contains("NOT YET ENFORCED", granular.Description);
+        Assert.StartsWith("Open the module and analyse message headers", module.MainPermission.Description);
+        Assert.Contains("Searching message traces needs Trace Search below as well.", module.MainPermission.Description);
+        Assert.StartsWith("Search message traces:", granular.Description);
+        Assert.Contains("every operator's detail exports", granular.Description);
+        Assert.Contains("only for members who also hold Header Analysis above", granular.Description);
+
+        // Neither still carries the wording of the time the split was declared and nothing enforced it.
+        Assert.All(new[] { module.MainPermission.Description, granular.Description }, description =>
+        {
+            Assert.DoesNotContain("NOT YET", description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Will grant", description, StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     [Fact]
