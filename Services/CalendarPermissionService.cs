@@ -242,7 +242,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     }
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
-    private static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
+    internal static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
     {
         to.HasConnectionError |= from.HasConnectionError;
         to.HasRetriablePrecheckError |= from.HasRetriablePrecheckError;
@@ -291,7 +291,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// A Set that names no entry beside a session that failed is followed by nothing: whether it took is unknown, and an
     /// Add would go out on that session.
     /// </remarks>
-    private static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set)
+    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set)
     {
         if (!NamesNoPermissionEntry(setFailure))
             return false;

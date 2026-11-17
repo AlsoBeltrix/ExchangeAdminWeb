@@ -41,11 +41,24 @@ public enum RoomMailTipAction
     /// <summary>The type has no mail tip, and the one the room holds is one a room type sets: it is cleared.</summary>
     Clear,
 
-    /// <summary>The type has no mail tip, and the one the room holds is not one a room type sets: it is left in place.</summary>
+    /// <summary>The type has no mail tip, and the one the room holds does not match a room type's: it is left in place.</summary>
     Leave,
 
     /// <summary>The type has no mail tip, and the room's own was not reported: nothing is cleared.</summary>
     NotRead,
+}
+
+/// <summary>Whether the mail tip write a Room Type apply planned was made.</summary>
+public enum RoomMailTipOutcome
+{
+    /// <summary>The mail tip asked for is in place.</summary>
+    Made,
+
+    /// <summary>It was refused, withheld or never sent: the room's mail tip is as it was.</summary>
+    NotMade,
+
+    /// <summary>It was sent, and whether it was made could not be told.</summary>
+    NotKnown,
 }
 
 /// <summary>
@@ -68,7 +81,7 @@ public sealed record RoomMailTipChange(RoomMailTipAction Action, string? Previou
         RoomMailTipAction.Set => Previous is null ? $"Set: {New}" : $"Set (the room already holds it): {New}",
         RoomMailTipAction.Replace => $"Replaced: '{Previous}' with '{New}'",
         RoomMailTipAction.Clear => $"Cleared: '{Previous}'",
-        RoomMailTipAction.Leave => $"Left in place: '{Previous}' (not one a room type sets)",
+        RoomMailTipAction.Leave => $"Left in place: '{Previous}' (does not match a mail tip the current room-type settings produce)",
         RoomMailTipAction.NotRead => "Not cleared: the room's mail tip was not reported",
         _ => "None: the type has no mail tip and the room holds none",
     };
@@ -294,6 +307,16 @@ public class RoomOperationResult
     // tip is written. Null for an apply refused, or failed, before the room's mail tip was read. Whether the write it
     // names was made is the result's to say; the audit records the text it takes away as the old value.
     public RoomMailTipChange? MailTip { get; set; }
+
+    // Whether the mail tip write MailTip names was made, for an apply that planned one: made when it is in place, not
+    // made when it was refused, withheld or never sent, not known when it was sent and its outcome could not be told.
+    // Null when the apply planned no mail tip write. The audit records it beside the planned old and new values.
+    public RoomMailTipOutcome? MailTipOutcome { get; set; }
+
+    // The objectGUID of the Active Directory object a synced room's mail tip was written on, when the read-back showed
+    // the write. Apart from WrittenDirectoryObject, which for a Room Type apply is the room type tag's alone: the two
+    // writes go to the same account, and the audit names which of them an identifier belongs to.
+    public string? MailTipWrittenDirectoryObject { get; set; }
 
     // Set, with the step that refused, when a Room Type apply was refused before anything was sent to Exchange Online or
     // Active Directory because of the room's sync state or its on-premises preflight. The audit records it as refusedAt,

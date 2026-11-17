@@ -145,7 +145,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                     Audit(job, actionAudit, target, r.Success, ticket, r.Success ? null : r.Message,
                         oldValues: tipOld, newValues: newValues,
                         room: room, writtenDirectoryObject: r.WrittenDirectoryObject, membershipConfirmed: r.DirectoryMembershipConfirmed,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined,
+                        applied: isFinder ? null : r);
                     // A synced room's on-premises side of a Room Type row has a row of its own, as on the page.
                     if (!isFinder)
                     {
@@ -313,7 +314,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     private void Audit(BulkJob job, string action, string target, bool success, string ticket,
         string? error = null, Dictionary<string, object?>? newValues = null, ValidatedMailbox? room = null,
         string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null,
-        bool cancelled = false, string? refusedAt = null, bool undetermined = false, Dictionary<string, object?>? oldValues = null)
+        bool cancelled = false, string? refusedAt = null, bool undetermined = false, Dictionary<string, object?>? oldValues = null,
+        RoomOperationResult? applied = null)
     {
         try
         {
@@ -325,15 +327,20 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
-                extra: Filed(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
+                extra: Filed(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
-                    attributesConfirmed), refusedAt), undetermined), cancelled));
+                    attributesConfirmed), refusedAt), undetermined), applied), cancelled));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Audit failed for bulk job {Job} target {Target}", job.Id, target);
         }
     }
+
+    // A Room Type row's extra with what its own audit row records of the mail tip beside its values - whether the change
+    // was made, and the object a synced room's mail tip was written on - as the page's row records it.
+    private static Dictionary<string, object?>? WithMailTip(Dictionary<string, object?>? extra, RoomOperationResult? applied) =>
+        applied is null ? extra : ConferenceRoomService.WithMailTipOutcome(extra, applied, onPremises: false);
 
     // kd-58 A9. A row's extra, filed Cancelled when the operator's cancel stopped it (kd-57's FiledCancelled).
     private static Dictionary<string, object?>? Filed(Dictionary<string, object?>? extra, bool cancelled) =>
