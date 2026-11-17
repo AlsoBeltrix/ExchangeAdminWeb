@@ -1032,11 +1032,24 @@
             var grantRefused = $"Authorization denied. {ActionLabel(action)} requires the {PermissionLabel(action)} permission.";
             var grantRefusedAudit = $"Authorization denied - {policy}";
 
-            if (await ActingOperatorAsync() is not { } actingOperator)
+            // Every ask goes through the shared re-check, so one that throws or does not answer is a
+            // refusal - nothing was written - and not an exception for the catch below to file as a
+            // failed action.
+            Task<OperatorRecheck> AskGrantAsync() =>
+                AuthorizationRecheck.OperatorAsync(ActingOperatorAsync, grantRefused, Logger, "an Intune device action");
+
+            // What a refused grant is recorded as: the policy when it is not held, the refusal itself
+            // when the check could not be made.
+            string GrantAuditOf(string refusal) => refusal == grantRefused ? grantRefusedAudit : refusal;
+
+            var firstAsk = await AskGrantAsync();
+            if (!firstAsk.Granted)
             {
-                Refuse(grantRefused, grantRefusedAudit);
+                Refuse(firstAsk.Refusal, GrantAuditOf(firstAsk.Refusal));
                 return;
             }
+
+            var actingOperator = firstAsk.Operator;
 
             // 2. Ticket, mandatory.
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -1113,12 +1126,15 @@
             //    above reads Graph and the directory, and an operator whose grant went while it ran
             //    must not write. Refused in step 1's words and, like step 1, with no administrator
             //    notification.
-            if (await ActingOperatorAsync() is not { } writingOperator)
+            var secondAsk = await AskGrantAsync();
+            if (!secondAsk.Granted)
             {
-                Refuse(grantRefused, grantRefusedAudit);
+                Refuse(secondAsk.Refusal, GrantAuditOf(secondAsk.Refusal));
                 notifyAdmins = false;
                 return;
             }
+
+            var writingOperator = secondAsk.Operator;
 
             // 5. The write. Reachable only with every gate above passed.
             var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId);

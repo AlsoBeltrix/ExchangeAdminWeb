@@ -43,6 +43,23 @@ public static class AuthorizationRecheck
         return made ? refusal : UnreadableNothingWritten;
     }
 
+    /// <summary>
+    /// A page's own ask, which needs the operator it read as well as the answer: the operator as
+    /// <paramref name="permittedOperator"/> read them when they hold the permission; otherwise the refusal -
+    /// <paramref name="denied"/> when they do not hold it, <see cref="UnreadableNothingWritten"/> when the check
+    /// threw or did not answer within the bound. Fail closed, as <see cref="RefusalAsync"/> is.
+    /// </summary>
+    /// <param name="permittedOperator">Reads the operator afresh: the operator while they hold the permission, null when they do not.</param>
+    /// <param name="denied">The page's words for an operator who does not hold the permission.</param>
+    public static async Task<OperatorRecheck> OperatorAsync(
+        Func<Task<System.Security.Claims.ClaimsPrincipal?>> permittedOperator, string denied, ILogger logger, string write, TimeSpan? bound = null)
+    {
+        var (made, permitted) = await AskAsync(permittedOperator, logger, write, bound ?? Bound);
+        if (!made)
+            return new OperatorRecheck(null, UnreadableNothingWritten);
+        return permitted is null ? new OperatorRecheck(null, denied) : new OperatorRecheck(permitted, null);
+    }
+
     /// <summary>The answer, or that it could not be had: the ask threw, or the bound ran out.</summary>
     private static async Task<(bool Made, T? Answer)> AskAsync<T>(Func<Task<T>> ask, ILogger logger, string write, TimeSpan bound)
     {
@@ -66,4 +83,18 @@ public static class AuthorizationRecheck
             return (false, default);
         }
     }
+}
+
+/// <summary>
+/// What a page's ask answered: the operator, read afresh, when they hold the permission; otherwise the refusal to show.
+/// </summary>
+public readonly record struct OperatorRecheck(System.Security.Claims.ClaimsPrincipal? Operator, string? Refusal)
+{
+    /// <summary>The operator holds the permission.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Operator))]
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(false, nameof(Refusal))]
+    public bool Granted => Operator is not null;
+
+    /// <summary>The refusal is that the check could not be made, not that the operator lacks the permission.</summary>
+    public bool CouldNotBeMade => Refusal == AuthorizationRecheck.UnreadableNothingWritten;
 }

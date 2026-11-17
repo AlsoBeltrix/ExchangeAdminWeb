@@ -205,7 +205,7 @@ public class IntuneDevicesPageTests
         var code = ProgressScan.CodeView(body);
         var protectionIndex = code.IndexOf("ProtectedPrincipalServicing.ForCloudUserAsync(", StringComparison.Ordinal);
         Assert.True(protectionIndex >= 0, "ExecuteActionAsync no longer runs the protected-principal check.");
-        var lastAsk = code.LastIndexOf("await ActingOperatorAsync()", WriteIndex(body), StringComparison.Ordinal);
+        var lastAsk = code.LastIndexOf("await AskGrantAsync()", WriteIndex(body), StringComparison.Ordinal);
         Assert.True(lastAsk > protectionIndex,
             "the granular policy is not asked again after the protected-principal check, immediately before the Graph write.");
     }

@@ -882,11 +882,24 @@
             const string grantRefused = "Authorization denied. Remediation requires the Risky Users Remediate permission.";
             const string grantRefusedAudit = "Authorization denied - RiskyUsersRemediate";
 
-            if (await RemediatingOperatorAsync() is not { } remediatingOperator)
+            // Every ask goes through the shared re-check, so one that throws or does not answer is a
+            // refusal - nothing was written - and not an exception for the catch below to file as a
+            // failed action.
+            Task<OperatorRecheck> AskGrantAsync() =>
+                AuthorizationRecheck.OperatorAsync(RemediatingOperatorAsync, grantRefused, Logger, "a risk remediation");
+
+            // What a refused grant is recorded as: the policy when it is not held, the refusal itself
+            // when the check could not be made.
+            string GrantAuditOf(string refusal) => refusal == grantRefused ? grantRefusedAudit : refusal;
+
+            var firstAsk = await AskGrantAsync();
+            if (!firstAsk.Granted)
             {
-                Refuse(grantRefused, grantRefusedAudit);
+                Refuse(firstAsk.Refusal, GrantAuditOf(firstAsk.Refusal));
                 return;
             }
+
+            var remediatingOperator = firstAsk.Operator;
 
             // 2. Ticket, mandatory.
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -935,9 +948,9 @@
             //    above reads Graph and the directory, and an operator whose grant went while it ran
             //    must not write. Refused in step 1's words and, like step 1, with no administrator
             //    notification.
-            if (await RemediatingOperatorAsync() is null)
+            if ((await AskGrantAsync()).Refusal is { } refusedBeforeTheWrite)
             {
-                Refuse(grantRefused, grantRefusedAudit);
+                Refuse(refusedBeforeTheWrite, GrantAuditOf(refusedBeforeTheWrite));
                 notifyAdmins = false;
                 return;
             }

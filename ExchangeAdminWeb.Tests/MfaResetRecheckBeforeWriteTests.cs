@@ -47,6 +47,26 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
     }
 
+    // A permission that cannot be read is a refusal like any other - nothing was removed - and not a failed reset: one
+    // row in the shared piece's words, and no mail. Whichever of the page's two asks it is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APermissionThatCannotBeReadAtThePagesAsk_IsRefused_RemovesNothing_AndMailsNobody(bool afterTheProtectionCheck)
+    {
+        var page = PageWithMethodsListed();
+        const string unreadable = "the section access store could not be read";
+        if (afterTheProtectionCheck)
+            _h.DuringTheProtectionCheck = () => _h.PermissionUnreadable = unreadable;
+        else
+            _h.PermissionUnreadable = unreadable;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Empty(_h.Graph.Requests);
+        AssertThePlainRefusal(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
     // ---- the reset's ask before each delete ----------------------------------------------------------
 
     [Fact]

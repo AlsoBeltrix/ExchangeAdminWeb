@@ -70,11 +70,11 @@ public class PageAuthorizationRecheckTests
     [InlineData("BlockedSenders.razor", "ConfirmUnblock",
         "await UnblockingOperatorAsync()", "ProtectionGate.EvaluateAsync(", "BlockedSenderSvc.UnblockSenderAsync(")]
     [InlineData("MfaReset.razor", "ExecuteReset",
-        "await ResettingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "MfaService.ResetAllMethodsAsync(")]
+        "await AskPermissionAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "MfaService.ResetAllMethodsAsync(")]
     [InlineData("RiskyUsers.razor", "ExecuteActionAsync",
-        "await RemediatingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "RiskyUsersService.ApplyActionAsync(")]
+        "await AskGrantAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "RiskyUsersService.ApplyActionAsync(")]
     [InlineData("IntuneDevices.razor", "ExecuteActionAsync",
-        "await ActingOperatorAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "PerformActionAsync(action")]
+        "await AskGrantAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "PerformActionAsync(action")]
     public void WriteHandler_AsksThePermissionAgainAfterTheProtectionCheck_AndAwaitsNothingElseBeforeTheWrite(
         string page, string handler, string recheck, string protectionCheck, string write)
     {

@@ -74,6 +74,33 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(1, _h.AdminNotifications());
     }
 
+    // A grant that cannot be read is a refusal like any other - nothing was sent - and not a failed action: one row
+    // in the shared piece's words, and no mail. Whichever of the page's two asks it is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AGrantThatCannotBeReadAtThePagesAsk_IsRefused_SendsNothing_AndMailsNobody(bool afterTheProtectionCheck)
+    {
+        var page = PageWithATicket();
+        const string unreadable = "the section access store could not be read";
+        if (afterTheProtectionCheck)
+            _h.DuringTheProtectionCheck = () => _h.PermissionUnreadable = unreadable;
+        else
+            _h.PermissionUnreadable = unreadable;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     /// <summary>The verdict the page shows for the user's row.</summary>
     private static (bool Success, string Message) Shown(Page page)
     {
