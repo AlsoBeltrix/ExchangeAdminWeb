@@ -354,7 +354,10 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         };
     }
 
-    /// <summary>The undo's own refused record, for a refusal at its save's re-check: nothing reached the directory.</summary>
+    /// <summary>
+    /// The undo's own refused record, for a refusal at its save's re-check: nothing reached the directory. It is the
+    /// one record of that refusal - the save writes none of its own for a reversal.
+    /// </summary>
     private JsonElement AssertTheUndoWasRefusedAtItsRecheck(LocalAd.User user, UndoResult result, string shown)
     {
         Assert.Empty(_h.Ad.Sets);
@@ -362,7 +365,8 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         Assert.Equal(shown, result.Error);
         Assert.Equal("Lead Analyst", user.Attributes["title"]);
 
-        var undo = _h.AuditEvents().Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        var undo = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
         Assert.Equal("Failed", Text(undo, "result"));
         Assert.Equal("Authorization", Text(undo, "refusedAt"));
         Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
@@ -431,32 +435,38 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
         var result = await UndoTheTitle(alex, UndoRecheck);
 
-        Assert.Empty(_h.Ad.Sets);
-        Assert.False(result.Success);
-        Assert.Equal(Denied, result.Error);
-        Assert.Equal("Lead Analyst", alex.Attributes["title"]);
-
         var (calls, schemaReads) = Assert.Single(_asks);
         Assert.Contains(ReRead(alex), calls);
         Assert.Equal(1, schemaReads);
 
-        // The save's refusal, and the undo's own refused record - the one the event log writes for its own
-        // authorization refusal - which never marks the edit reversed.
-        var records = _h.AuditEvents();
-        Assert.Equal(2, records.Count);
-        AssertRefusedForAuthorization(records.Single(r => Text(r, "action") == "ADAttributeEdit_Refused"), alex, Denied);
-        var undo = records.Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
-        Assert.Equal("Failed", Text(undo, "result"));
-        Assert.Equal("Authorization", Text(undo, "refusedAt"));
-        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal(Denied, Text(undo, "error"));
+        // One record: the undo's own refused one - the one the event log writes for its own authorization refusal -
+        // which never marks the edit reversed. The save, which made the refusal, leaves a reversal's to the undo.
+        var undo = AssertTheUndoWasRefusedAtItsRecheck(alex, result, Denied);
         Assert.Equal("op-forward-1", Text(undo, "originalOperationId"));
         Assert.DoesNotContain("op-forward-1", ReversedOperations.From(
-            records,
+            _h.AuditEvents(),
             e => e.TryGetProperty("originalOperationId", out var id) ? id.GetString() : null,
             e => e.TryGetProperty("result", out var outcome) ? outcome.GetString() : null));
+    }
 
-        Assert.Empty(_h.Notices);
+    // The save's other refusals of a reversal are still the save's to record, beside the undo's: only the re-check's
+    // is one event told twice.
+    [Fact]
+    public async Task AnUndoTheSaveRefusesBeforeItsRecheck_KeepsBothRecords()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var edit = AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst");
+        edit["_undoMaxLevel"] = 0;
+
+        var result = await _h.CreateUndoService().ExecuteUndoAsync(
+            edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator(), UndoRecheck);
+
+        Assert.False(result.Success);
+        Assert.Empty(_asks);
+        var records = _h.AuditEvents();
+        Assert.Equal(2, records.Count);
+        Assert.Equal("LevelCheck", Text(records.Single(r => Text(r, "action") == "ADAttributeEdit_Refused"), "refusedAt"));
+        Assert.Single(records, r => Text(r, "action") == "ADAttributeEditor_Undo");
     }
 
     [Fact]

@@ -323,7 +323,8 @@ public class ADAttributeEditorUndoService : IUndoableModule
             {
                 // The SaveAsync already audits failure internally, but we also need the undo-specific audit. A save
                 // the authorization re-check refused sent nothing, so its undo record is the refused one the event
-                // log writes for its own authorization refusal.
+                // log writes for its own authorization refusal - and the only record of it: the save leaves that
+                // refusal of a reversal for this one to record.
                 LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error, servicedNote,
                     refusedAt: saveResult.ReauthorizationRefused ? "Authorization" : null);
                 scope.Complete(false, saveResult.Error);

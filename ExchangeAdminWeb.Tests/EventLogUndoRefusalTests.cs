@@ -296,14 +296,10 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal("Authorization denied.", shown);
         Assert.Null(Field<string?>(page, "undoSuccess"));
 
-        // The save's refusal and the undo's own refused record; no record of the event log's, which handed it on.
-        var records = _h.AuditEvents();
-        Assert.Equal(2, records.Count);
-        var refusal = records.Single(r => Text(r, "action") == "ADAttributeEdit_Refused");
-        Assert.Equal("Authorization", Text(refusal, "refusedAt"));
-        Assert.False(refusal.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal(shown, Text(refusal, "error"));
-        var undo = records.Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        // One record, the undo's own refused one: none of the save's, which leaves a reversal's refusal to the undo,
+        // and none of the event log's, which handed it on.
+        var undo = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
         Assert.Equal("Failed", Text(undo, "result"));
         Assert.Equal("Authorization", Text(undo, "refusedAt"));
         Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
@@ -354,7 +350,8 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal(shownRefusal, Field<string?>(page, "undoError"));
         Assert.Null(Field<string?>(page, "undoSuccess"));
 
-        var undo = _h.AuditEvents().Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        var undo = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
         Assert.Equal("Failed", Text(undo, "result"));
         Assert.Equal("Authorization", Text(undo, "refusedAt"));
         Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());

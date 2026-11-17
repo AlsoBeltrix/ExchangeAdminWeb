@@ -1092,7 +1092,8 @@ public class ADAttributeEditorService
         // Set by the undo path only, so the notice reads as a reversal rather than another update.
         AttributeEditReversal? reversal = null)
     {
-        var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, reauthorize, maxLevel);
+        var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, reauthorize, maxLevel,
+            isReversal: reversal is not null);
         if (!result.ReauthorizationRefused)
             await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
         return result;
@@ -1136,7 +1137,8 @@ public class ADAttributeEditorService
         string ticket,
         System.Security.Claims.ClaimsPrincipal? actingUser,
         Func<Task<AttributeEditAuthority>>? reauthorize,
-        int? maxLevel)
+        int? maxLevel,
+        bool isReversal)
     {
         var allowlist = GetAllowlist();
         if (allowlist == null)
@@ -1273,7 +1275,10 @@ public class ADAttributeEditorService
 
                 if (await AuthorizationRecheck.RefusalAsync(recheck, _logger, "an attribute write", RecheckBound) is { } denied)
                 {
-                    LogRefusal(target, performedBy, ip, ticket, "Authorization", denied);
+                    // One record for one refusal. A forward save's is the editor's own, written here; an undo's is
+                    // the undo's refused record, which its caller writes from this result.
+                    if (!isReversal)
+                        LogRefusal(target, performedBy, ip, ticket, "Authorization", denied);
                     return new(false, denied, null, ReauthorizationRefused: true);
                 }
 
