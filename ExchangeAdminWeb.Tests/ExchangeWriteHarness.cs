@@ -164,6 +164,24 @@ internal sealed class ExchangeWriteHarness : IDisposable
         new(new Exception(message), AnsweredErrorId, category, null);
 
     /// <summary>
+    /// A failure for <see cref="Failures"/> in the one shape a refusal by Exchange Online has been RECORDED in from
+    /// production: what the module's proxy builds from an error response and rethrows - a plain exception whose text is
+    /// "id|type|message" with the id and the type empty, the server's exception as the module files it (no class name),
+    /// under <see cref="AnsweredErrorId"/>, with no category and the reason "Exception". Nothing in it but its words says
+    /// what Exchange refused: the rule reads it as an error that names no refusal. A flow that Exchange refuses in
+    /// ordinary use - a Set with no entry to set, an entry that is already there - must come out right with THIS shape:
+    /// no normal path may depend on a refusal being recognised. On-premises it comes back as a remote record that names
+    /// nothing either.
+    /// </summary>
+    /// <param name="type">The server's exception type, when the test wants one in the text and on the filed exception.</param>
+    public static ErrorRecord RecordedRefusal(string message, string type = "")
+    {
+        var built = new Exception($"|{type}|{message}");
+        built.Data[ExchangeServiceBase.ServerExceptionDataKey] = new PSObject(new { ClassName = type, Message = message });
+        return new ErrorRecord(built, AnsweredErrorId, ErrorCategory.NotSpecified, null);
+    }
+
+    /// <summary>
     /// One of those records for a test that throws it from C# - out of <see cref="AtCall"/>, say - where a record cannot
     /// be thrown: the exception PowerShell throws a record under, carrying it, its message the record's own.
     /// </summary>

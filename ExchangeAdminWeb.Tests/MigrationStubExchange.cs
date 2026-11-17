@@ -224,6 +224,14 @@ internal sealed class MigrationStubExchange : IDisposable
     /// </summary>
     public static Func<string, ErrorRecord> ServiceError(string message) => Refused(message, ErrorCategory.NotSpecified);
 
+    /// <summary>
+    /// A refusal in the one shape recorded from production (<see cref="NotFoundAsBareText"/> is the same, for a lookup):
+    /// Exchange's words as "||message" over a plain exception, no category, the reason "Exception", an id of the server
+    /// and request that names no type - written by the module's proxy and rethrown, so the stub rethrows it too. The rule
+    /// reads it as an error that names no refusal; a flow Exchange refuses in ordinary use must come out right with it.
+    /// </summary>
+    public static Func<string, ErrorRecord> RecordedRefusal(string message) => _ => BareText($"||{message}");
+
     /// <summary>PowerShell's own "not found": the ObjectNotFound category.</summary>
     public static ErrorRecord NotFoundByCategory(string identity) =>
         new(new InvalidOperationException($"No object {identity} exists."), "StubLookup", ErrorCategory.ObjectNotFound, identity);
@@ -829,7 +837,9 @@ internal sealed class MigrationStubExchange : IDisposable
         if ($null -ne $failure) {
             if ($failure -is [array]) { foreach ($entry in $failure) { Write-Error -ErrorRecord ($entry.Invoke([string]$Identity)) -ErrorAction Continue }; $PSCmdlet.WriteError($failure[0].Invoke([string]$Identity)); return }
             if ($failure -is [string] -or $failure -is [System.Exception]) { throw $failure; return }
-            $PSCmdlet.WriteError($failure.Invoke([string]$Identity)); return
+            $record = $failure.Invoke([string]$Identity)
+            if ($record.Exception.Data.Contains('{{Rethrown}}')) { try { Write-StandInRecord -Record $record } catch { throw $_ }; return }
+            $PSCmdlet.WriteError($record); return
         }
         {{answer}}
         """;
