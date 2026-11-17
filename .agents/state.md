@@ -535,8 +535,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   its structure (transport types = answer lost; cmdlet-answered evidence = refused; neither = UNKNOWN); the
   pool is byte-identical; a bare thrown string in a test is no longer a refusal - the note for agents is the
   scratchpad `note-lost-answer.md`, sent to every branch in flight with a new rule: merge master into your
-  branch and gate the merged tree before handing back. Blind review plus narrow pass: dispatched, NOT YET BACK
-  - unreviewed until recorded. Told to the owner: THE dev check (provoke a refusal, expect Failed, not "could
+  branch and gate the merged tree before handing back. Blind review plus narrow pass (two Opus passes): one HIGH (unconfirmed
+  shape): "Exchange answered" is read from the response envelope, which a 5xx after a commit would also carry;
+  MEDIUM: Send As judged by one immediate read-back after an undecided error; on-premises remote errors always
+  a refusal - `.agents/review/reviewer-comparison.md`. Repairs A1-A8 sent, the agent resumed (`lost`). Told to
+  the owner: THE dev check (provoke a refusal, expect Failed, not "could
   not be confirmed"); several writes pass `allowRetry: true` to the pool (the retry fires only on the
   pre-flight error; pinned); Blocked Senders unblock, cloud Out of Office, Migration batch/user actions and
   Conference Rooms' Exchange Online steps do not ask the outcome question yet (queued); Send As in Exchange
@@ -545,6 +548,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
 - SUPERVISOR PRACTICE from 2026-11-16 evening: a branch is trial-merged and gated in the worktree
   `D:\source\ExchangeAdminWeb-wt\trial` (detached) before master is touched, because branches that pass alone
   failed merged (four tests of the third permissions round against the lost-answer rule).
+- Message Analysis permission split merged c0b897c4, app 2.37.16 at 13545998 by the supervisor (2026-11-16;
+  Message Analysis 1.9.0). Gated first as a trial merge on master-with-the-lost-answer-rule: 10245 xUnit, 19
+  warnings, format, diff-check and ASCII clean, run by the supervisor (this is also the supervisor's full run
+  for the lost-answer merge); master's tree verified identical to the gated tree; worktree and branch removed.
+  `docs/MessageTracePermissionSplit-Plan.md` slices 2-4: Trace Search (`MessageTraceSearch`, fail-closed,
+  requires the module permission) gates searches, delivery detail, both exports, the export job (held to it
+  before every row and at the end through `ModulePermission.RequiredByJobs`) and Downloadable Reports; header
+  analysis stays on `MessageTrace`; a refused job is listed Denied. Blind review: no CRITICAL or HIGH -
+  `.agents/review/reviewer-comparison.md`; LOW items queued as a Message Analysis follow-up slice (not started).
+  DEPLOY NOTES for the owner (told 2026-11-16): a group holding only `MessageTrace` loses trace search and
+  exports (per the 2026-09-21 ruling, nothing is seeded; the record says two groups hold the main permission
+  and one holds Trace Search); export jobs queued or running at deploy are refused (Denied) with no mail;
+  until Trace Search has a group an error is logged on every page open. The plan's status line still says
+  awaiting merge - to set to Implemented with its dev checklist (items 1-13) pending.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
@@ -572,18 +589,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
   domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
-  `mtp` `feat/message-trace-permission-split-finish` (from 3e0f11c9) - HANDED BACK at 37be77ca (10072 xUnit, agent-reported):
-  slices 2-4 of the approved Message Analysis permission split (Trace Search required for searches, detail, exports,
-  jobs and Downloadable Reports; header analysis stays on the main permission). Blind review (one Opus pass): no
-  CRITICAL or HIGH, no path lets a header-only operator reach trace data; LOW items (successful exports and report
-  views unaudited - older; "This did not finish." on refusals; the Denied text always names Trace Search; an error
-  logged on every page open until Trace Search has a group). NOT merged: trial merge in progress. Deploy notes told
-  to the owner: a group holding only the main permission loses trace search; export jobs queued before the deploy
-  are refused (Denied) with no mail;
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.15). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.16). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
