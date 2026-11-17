@@ -1931,20 +1931,28 @@ rendered (aud-a29g).
   keeps another, the session ends at its next check, although nothing changed in Active
   Directory. A grant added later is remembered from the first check after it appears. If the
   access settings cannot be read, the check fails closed and the session ends.
-- **Each lookup tries a second domain controller before it fails.** The app asks Windows to locate
-  a domain controller of the account's domain and asks that controller by its host name. If the
-  read fails, the app at once tells Windows to discover again, discarding the controller it had
-  remembered (`Get-ADDomainController -Discover -ForceDiscover`), and asks the controller named
-  then - never the one that just failed. A read the second controller answers is an ordinary
-  answer and counts nothing. Only when that one fails too, or Windows names no other controller,
-  is the lookup one failed lookup under the rule below. Both tries share the one 60 seconds, so a
-  controller that neither answers nor refuses for all of it leaves no time for the second. If two
-  controllers disagree because a change has not replicated yet, the answer is the one of the read
-  that succeeded. When Windows can name no controller on either try, the read is made by the
-  domain's name, as it was before, and the log says so. No controller, site or domain is named in
-  any setting. The log names each controller that failed and why, and says when a second one
-  answered; the audit line of a session ended for failed lookups says how many controllers the
-  failed lookup asked, and names them.
+- **A lookup asks a second domain controller when the first does not answer.** The app asks
+  Windows to locate a domain controller of the account's domain and asks that controller by its
+  host name. If it does not answer - it cannot be contacted, the connection fails, the request
+  times out, or it has said nothing after 30 seconds, half of the lookup's 60 - the app at once
+  asks Windows to locate another and asks that one, never the one that did not answer. A read the
+  second controller answers is an ordinary answer and counts nothing; only when that one does not
+  answer either, or Windows names no other controller, is the lookup one failed lookup under the
+  rule below. A controller that does answer is believed, whatever it answers: "no such account",
+  or an account whose groups cannot be read, is one failed lookup at once and is never asked of a
+  second controller, which might not have heard of a deletion yet. So is any failure the app
+  cannot tell from an answer. To find another controller the app tells Windows to discard the one
+  it remembers for the domain (`Get-ADDomainController -Discover -ForceDiscover`); that changes
+  the controller every program on the server is handed for that domain, so the app does it only
+  after a controller did not answer and at most once in 60 seconds for a domain, asking without
+  discarding in between. If two controllers disagree because a change has not replicated yet, the
+  answer is the one of the read that succeeded. When Windows can name no controller, the read is
+  made by the domain's name, as it was before, and the log says so; a directory session that
+  cannot be opened at all is one failed lookup. No controller, site or domain is named in any
+  setting. The log names each controller with the kind of failure, and says when a second one
+  answered; the audit line of a session ended for failed lookups says which controllers the
+  failed lookup asked, what each was asked for (the route to the account's domain, or the
+  account), and which answered, which answered with a failure and which did not answer.
 - **One failed lookup does not end a session** (sweep-c item 15). When the directory read fails or
   does not answer within 60 seconds, the account's last answer is used instead if it was read
   within one interval plus two minutes - so the answer of the tab's previous check, or of a recent

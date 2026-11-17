@@ -18,9 +18,9 @@ namespace ExchangeAdminWeb.Tests;
 /// Directory does on the point kd-87 is about.
 /// <para>
 /// Every stand-in here is a domain of one controller, <see cref="LocatedController"/>, which every discovery names -
-/// the one told to look again included. So a read that fails here fails once: its second attempt is refused the
-/// controller that just failed and asks nothing. A second controller that answers is
-/// <see cref="MembershipReadSecondControllerTests"/>'s subject.
+/// the one told to look again included. A failure scripted as a text or a plain error shows nothing about whether
+/// that controller can be reached, so it is the controller's answer and the read fails on it at once. A controller
+/// that does not answer, and a second one that does, are <see cref="MembershipReadSecondControllerTests"/>'s subject.
 /// </para>
 /// </remarks>
 public class OperatorMembershipDirectoryTests
@@ -276,14 +276,29 @@ public class OperatorMembershipDirectoryTests
     [Fact]
     public async Task TheCommandSessionOfEveryAttemptIsDisposed()
     {
+        // The one controller cannot be contacted, as the module says it: the only failure a second attempt is made for.
+        var commands = WithDomain().Throws("Get-ADUser", new Microsoft.ActiveDirectory.Management.ADServerDownException());
+
+        await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => Create(commands).GetMembershipAsync(OperatorSid, "CONTOSO", Ct));
+
+        // A session for the attempt whose controller did not answer and one for the second, which asked the locator
+        // and nothing else.
+        Assert.Equal(2, commands.Disposals);
+        Assert.Single(commands.Calls, c => c.Command == "Get-ADUser");
+    }
+
+    [Fact]
+    public async Task AReadThatFailsOnAnAnswer_OpensOneSession_AndDisposesIt()
+    {
         var commands = WithDomain().Returns("Get-ADUser", DirectoryCommandOutcome.Failure("boom"));
 
         await Assert.ThrowsAsync<DirectoryUnavailableException>(
             () => Create(commands).GetMembershipAsync(OperatorSid, "CONTOSO", Ct));
 
-        // A session for the attempt that failed and one for the second, which asked the locator and nothing else.
-        Assert.Equal(2, commands.Disposals);
+        Assert.Equal(1, commands.Disposals);
         Assert.Single(commands.Calls, c => c.Command == "Get-ADUser");
+        Assert.Equal(2, commands.Calls.Count(c => c.Command == "Get-ADDomainController"));
     }
 
     [Theory(Timeout = 20000)]
@@ -315,10 +330,12 @@ public class OperatorMembershipDirectoryTests
 
         var reads = directory.Calls.Where(c => c.Command == "Get-ADUser").ToList();
         Assert.Equal(2, reads.Count);
+        // Each attempt runs under a token of its own, which the caller's cancel cancels - that it does, command by
+        // command, is MembershipReadSecondControllerTests' - so what is seen here is a token that can be cancelled.
         Assert.All(reads, read =>
         {
             Assert.True(read.Cancellable, "A read went through the overload that cannot be stopped.");
-            Assert.Equal(cancel.Token, read.Token);
+            Assert.True(read.Token.CanBeCanceled, "A read ran under a token that cannot be cancelled.");
         });
 
         // So do the commands before them: the two discoveries and the two route lookups.
@@ -328,7 +345,7 @@ public class OperatorMembershipDirectoryTests
         Assert.All(before, call =>
         {
             Assert.True(call.Cancellable, $"{call.Command} went through the overload that cannot be stopped.");
-            Assert.Equal(cancel.Token, call.Token);
+            Assert.True(call.Token.CanBeCanceled, $"{call.Command} ran under a token that cannot be cancelled.");
         });
     }
 
