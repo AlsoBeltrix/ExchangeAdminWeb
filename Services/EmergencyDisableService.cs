@@ -180,6 +180,21 @@ public static class SecondSignOutText
         : $"{upn} is disabled on-premises and its cloud account is still enabled. Its sign-in sessions were revoked now, which ends every session issued before now. "
           + "The cloud account is not synced from on-premises, so no sync will disable it: it is NOT disabled in the cloud, new sign-in may remain possible, and a sign-out is STILL OWED once it is disabled there.";
 
+    /// <summary>
+    /// What confirming Sign out again will do for the account as it stands: the sentence the page shows before
+    /// the operator confirms, one for each state in which a revoke is sent.
+    /// </summary>
+    public static string WillDo(SignOutPlanKind kind, string upn, bool synced) => kind switch
+    {
+        SignOutPlanKind.CompleteTheSignOut =>
+            $"The cloud shows {upn} disabled. Confirm to revoke its sign-in sessions: that ends every session it has, and completes the sign-out.",
+        SignOutPlanKind.SignOutNowStillOwed when synced =>
+            $"{upn} is disabled on-premises and the cloud still shows it enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now, and a further sign-out stays owed until the cloud shows the account disabled.",
+        SignOutPlanKind.SignOutNowStillOwed =>
+            $"{upn} is disabled on-premises and its cloud account, which is not synced from on-premises, is still enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now; the cloud account stays enabled, and a sign-out stays owed, until it is disabled in Entra ID.",
+        _ => "",
+    };
+
     /// <summary>An account that is not disabled anywhere: the control signs out a disabled account, and is no general sign-out.</summary>
     public static string NotDisabled(string upn) =>
         $"{upn} is not disabled: it is enabled on-premises and in the cloud. Nothing was sent. {Control} signs out an account that has been disabled; disable it first.";
@@ -255,6 +270,12 @@ public enum SecondSignOutOutcome
 {
     /// <summary>The ticket, the protection check or the module's Graph secret stopped it.</summary>
     Refused,
+
+    /// <summary>
+    /// A check, not a run: the account's state was read, a revoke would be sent, and nothing has been - the
+    /// message is what confirming will do.
+    /// </summary>
+    AwaitingConfirmation,
     CloudStateUnreadable,
     CloudAccountNotFound,
     CloudAccountNotBound,
@@ -307,7 +328,7 @@ public enum SignOutPlanKind
 /// <summary>
 /// The states of an account read for Sign out again, and what follows from them. <see cref="Cloud"/> is the
 /// bound cloud account a revoke goes to, set unless the plan is to refuse; <see cref="Text"/> is the refusal
-/// when it is.
+/// when it is, and otherwise what confirming will do.
 /// </summary>
 public sealed record SignOutPlan(
     SignOutPlanKind Kind,
@@ -1448,9 +1469,31 @@ public class EmergencyDisableService
     /// own credentials and the same ticket, protected-principal and servicing checks as the disable.
     /// </remarks>
     /// <param name="actingUser">The operator, for the protected-principal servicer decision; required, as on the disable.</param>
-    public async Task<SecondSignOutResult> SignOutAgainAsync(
+    public Task<SecondSignOutResult> SignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser)
+        System.Security.Claims.ClaimsPrincipal? actingUser) =>
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmed: true);
+
+    /// <summary>
+    /// The check before the confirmation: the same ticket, protection and credential gates and the same reads
+    /// of the account's state as <see cref="SignOutAgainAsync"/>, and nothing sent.
+    /// </summary>
+    /// <remarks>
+    /// The write is confirmed knowing what it will do, and what it will do depends on the state the account
+    /// is in, which is only known by reading it. A state in which a revoke would be sent answers
+    /// <see cref="SecondSignOutOutcome.AwaitingConfirmation"/> with that sentence and writes no audit row: it
+    /// is a read. A state in which none would be is the refusal it would be on the run itself, with its row,
+    /// so an operator who asked for a sign-out and was refused is on record whether or not a confirmation was
+    /// ever shown. The confirmed run reads the state again: it acts on the account as it is then.
+    /// </remarks>
+    public Task<SecondSignOutResult> CheckSignOutAgainAsync(
+        ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
+        System.Security.Claims.ClaimsPrincipal? actingUser) =>
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmed: false);
+
+    private async Task<SecondSignOutResult> RunSignOutAgainAsync(
+        ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
+        System.Security.Claims.ClaimsPrincipal? actingUser, bool confirmed)
     {
         ticket = TicketGate.Sanitize(ticket);
         var upn = target.UserPrincipalName;
@@ -1465,7 +1508,7 @@ public class EmergencyDisableService
         {
             using var opScope = _operationTrace.BeginOperation(
                 module: "EmergencyDisable",
-                action: "SecondSignOut",
+                action: confirmed ? "SecondSignOut" : "SecondSignOutCheck",
                 actor: performedBy,
                 ipAddress: ip,
                 target: upn,
@@ -1519,6 +1562,14 @@ public class EmergencyDisableService
             var plan = await AssessSignOutAsync(target, graphClient);
             if (plan.Cloud is not { } cloud)
                 return NotRevoked(plan.RefusalOutcome, plan.Step, plan.Text, servicedNote);
+
+            // The check ends here: the state is read, a revoke would be sent, and none is. What confirming
+            // will do is the answer; a read leaves no audit row.
+            if (!confirmed)
+            {
+                opScope.Complete(true, null);
+                return settled = new SecondSignOutResult(SecondSignOutOutcome.AwaitingConfirmation, plan.Text);
+            }
 
             stage = "RevokeEntraSessions";
             var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
@@ -1633,7 +1684,10 @@ public class EmergencyDisableService
 
         // Disabled in the cloud: a revoke now ends every session it has, and no sign-in can follow it.
         if (!cloud.Enabled)
-            return new SignOutPlan(SignOutPlanKind.CompleteTheSignOut, cloud, SecondSignOutOutcome.Done, "RevokeEntraSessions", "");
+        {
+            return new SignOutPlan(SignOutPlanKind.CompleteTheSignOut, cloud, SecondSignOutOutcome.Done, "RevokeEntraSessions",
+                SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, upn, cloud.IsSynced));
+        }
 
         // Still enabled in the cloud. Whether there is a disable to follow is the on-premises account's state;
         // an account with no on-premises half has none, and no sync concerns it.
@@ -1666,7 +1720,8 @@ public class EmergencyDisableService
 
         return enabledOnPremises
             ? SignOutPlan.Refuse(SecondSignOutOutcome.AccountNotDisabled, "ReadADState", SecondSignOutText.NotDisabled(upn))
-            : new SignOutPlan(SignOutPlanKind.SignOutNowStillOwed, cloud, SecondSignOutOutcome.SignedOutNowStillOwed, "RevokeEntraSessions", "");
+            : new SignOutPlan(SignOutPlanKind.SignOutNowStillOwed, cloud, SecondSignOutOutcome.SignedOutNowStillOwed, "RevokeEntraSessions",
+                SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, upn, cloud.IsSynced));
     }
 
     /// <summary>The action a run that sent a revoke is filed and mailed under: its own when more is owed after it.</summary>

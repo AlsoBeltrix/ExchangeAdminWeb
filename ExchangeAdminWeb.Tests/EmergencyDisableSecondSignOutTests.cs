@@ -1063,12 +1063,116 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
 
         _cloudEnabled = false;
-        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+        SignOutAgainOn(page);
 
         var answer = Field<(bool success, string message)?>(page, "operationResult");
         Assert.True(answer!.Value.success);
         Assert.EndsWith(
             " SECURITY TEAM NOT NOTIFIED of this sign-out: sending failed. Tell them manually.", answer.Value.message, StringComparison.Ordinal);
+    }
+
+    // ---- Sign out again is confirmed knowing what it will do ---------------------------------------------
+
+    [Theory]
+    [InlineData("disabled in the cloud", SignOutPlanKind.CompleteTheSignOut)]
+    [InlineData("disabled on-premises, the cloud still enabled", SignOutPlanKind.SignOutNowStillOwed)]
+    public async Task TheCheck_ReadsTheAccountsStateAndSaysWhatConfirmingWillDo_AndSendsAndRecordsNothing(string state, SignOutPlanKind kind)
+    {
+        if (state == "disabled in the cloud")
+            _cloudEnabled = false;
+        else
+            _enabledOnPremises = false;
+
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
+        Assert.False(check.SessionsRevoked);
+        Assert.Equal(SecondSignOutText.WillDo(kind, Account.UserPrincipalName, synced: true), check.Message);
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.Empty(AuditRows(_h.Root));
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public void WhatConfirmingWillDo_IsSaidForEachStateInWhichARevokeIsSent()
+    {
+        const string upn = "alex.doe@example.test";
+
+        Assert.Equal(
+            "The cloud shows alex.doe@example.test disabled. Confirm to revoke its sign-in sessions: that ends every session it has, and completes the sign-out.",
+            SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, upn, synced: true));
+        Assert.Equal(
+            "alex.doe@example.test is disabled on-premises and the cloud still shows it enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now, and a further sign-out stays owed until the cloud shows the account disabled.",
+            SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, upn, synced: true));
+        Assert.Equal(
+            "alex.doe@example.test is disabled on-premises and its cloud account, which is not synced from on-premises, is still enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now; the cloud account stays enabled, and a sign-out stays owed, until it is disabled in Entra ID.",
+            SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, upn, synced: false));
+    }
+
+    [Fact]
+    public async Task TheCheck_OfAnAccountARunWouldRefuse_IsThatRefusal_WithItsRow_AndStagesNothing()
+    {
+        // Enabled on-premises and in the cloud: there is nothing to confirm.
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.AccountNotDisabled, check.Outcome);
+        Assert.Equal(SecondSignOutText.NotDisabled(Account.UserPrincipalName), check.Message);
+        Assert.Equal(["GET user"], _graphCalls);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("AccountNotDisabled", Text(row, "outcome"));
+    }
+
+    [Fact]
+    public void ThePage_TheButtonStagesAConfirmationAndSendsNothing_CancelSendsNothing_ConfirmSends()
+    {
+        _cloudEnabled = false;
+        var page = PageFor();
+        var plan = SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, Account.UserPrincipalName, synced: true);
+
+        // The button: the state is read, the confirmation is staged, and nothing is sent or recorded.
+        RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
+
+        Assert.Equal(plan, Field<string>(page, "signOutPlan"));
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.Empty(AuditRows(_h.Root));
+
+        // Cancel: the confirmation goes, and nothing is sent.
+        typeof(Page).GetMethod("CancelSignOut", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(page, null);
+
+        Assert.Null(Field<string>(page, "signOutPlan"));
+        Assert.Equal(["GET user"], _graphCalls);
+
+        // A confirm with nothing staged confirms nothing.
+        var unstaged = Call(page, "SignOutAgain");
+
+        Assert.True(unstaged.IsCompletedSuccessfully);
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.Empty(AuditRows(_h.Root));
+
+        // Staged again and confirmed: the revoke is sent, and the confirmation is gone.
+        RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        Assert.Equal(["GET user", "GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Null(Field<string>(page, "signOutPlan"));
+        Assert.True(Field<(bool success, string message)?>(page, "operationResult")!.Value.success);
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(Assert.Single(AuditRows(_h.Root)), "action"));
+    }
+
+    [Fact]
+    public void ThePage_AnAccountTheCheckRefuses_StagesNoConfirmation_AndSaysWhy()
+    {
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
+
+        Assert.Null(Field<string>(page, "signOutPlan"));
+        Assert.Equal(
+            (false, SecondSignOutText.NotDisabled(Account.UserPrincipalName)),
+            Field<(bool success, string message)?>(page, "operationResult")!.Value);
+        Assert.Equal(["GET user"], _graphCalls);
     }
 
     // ---- the page --------------------------------------------------------------------------------------
@@ -1088,19 +1192,20 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains(SecondSignOutText.Window, notice, StringComparison.Ordinal);
 
         // The control, used before the sync: it signs the account out now, shows no green banner, and stays owed.
+        // The button's check reads the state; the confirmed run reads it again and sends the revoke.
         _graphCalls.Clear();
-        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+        SignOutAgainOn(page);
 
         Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
         Assert.Equal(
             $"{SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced: true)} Security team notified of this sign-out.",
             Field<string>(page, "secondSignOutNotice"));
-        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
         Assert.False(Field<bool>(page, "secondSignOutDone"));
 
         // Once the cloud shows it disabled, the sign-out is done and the notice goes.
         _cloudEnabled = false;
-        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+        SignOutAgainOn(page);
 
         var answer = Field<(bool success, string message)?>(page, "operationResult");
         Assert.True(answer!.Value.success);
@@ -1126,12 +1231,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // ---- no exit of the write is without its audit row ---------------------------------------------------
 
     [Theory]
+    [InlineData("CheckSignOutAgain", "EmergencyDisable_SecondSignOut_Refused")]
     [InlineData("SignOutAgain", "EmergencyDisable_SecondSignOut_Refused")]
     [InlineData("ExecuteDisable", "EmergencyDisable_Refused")]
     public void ThePagesOwnAuthorizationRefusal_IsRefusedBeforeTheService_AndRecordedAsTheServicesRefusalsAre(string handler, string action)
     {
         _cloudEnabled = false;
         var page = PageFor(authorized: false);
+        SetField(page, "signOutPlan", "a confirmation staged before access was removed");
 
         RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
 
@@ -1150,12 +1257,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Theory]
+    [InlineData("CheckSignOutAgain", "EmergencyDisable_SecondSignOut_Refused")]
     [InlineData("SignOutAgain", "EmergencyDisable_SecondSignOut_Refused")]
     [InlineData("ExecuteDisable", "EmergencyDisable_Refused")]
     public void AnAuthorizationCheckThatThrows_IsARecordedRefusal_NotAnErrorWithNoRow(string handler, string action)
     {
         _cloudEnabled = false;
         var page = PageFor(authorizationThrows: new InvalidOperationException("The authorization service did not answer."));
+        SetField(page, "signOutPlan", "a confirmation staged before the service stopped answering");
 
         RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
 
@@ -1176,7 +1285,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var page = PageFor();
         SetField(page, "ticketNumber", "");
 
-        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+        RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
 
         var said = SelfGrantRefusalRecord.TicketRefused(TicketGate.RequiredMessage);
         Assert.Equal((false, said), Field<(bool success, string message)?>(page, "operationResult")!.Value);
@@ -1217,7 +1326,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // Both buttons carry the label the owed text tells the operator to use.
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
             page, @">\s*" + System.Text.RegularExpressions.Regex.Escape(SecondSignOutText.Control) + @"\s*</button>").Count);
-        Assert.Equal(2, page.Split("@onclick=\"SignOutAgain\"").Length - 1);
+        Assert.Equal(2, page.Split("@onclick=\"CheckSignOutAgain\"").Length - 1);
 
         // The top note with its longer ending: three sentences, under 350 characters.
         const string start = "<small><strong>High-Impact Operation:</strong> ";
@@ -1321,6 +1430,17 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             new FixedProtection(_h, () => _protectionThrows is { } failure ? throw failure : _protection),
             new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),
             _h.Trace, new AuditService(_h.Log, _h.Trace), _email, _h.Factory, _h.Config);
+    }
+
+    /// <summary>
+    /// What an operator does to sign an account out again: the button, which checks the account's state, and - when
+    /// that staged a confirmation - the confirm.
+    /// </summary>
+    private static void SignOutAgainOn(Page page)
+    {
+        RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
+        if (Field<string>(page, "signOutPlan") is not null)
+            RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
     }
 
     private Page PageFor(bool authorized = true, Exception? authorizationThrows = null)

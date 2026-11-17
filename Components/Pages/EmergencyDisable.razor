@@ -134,7 +134,26 @@
         <!-- Right Panel: Confirm -->
         <div class="col-lg-4">
             <div class="card" style="position: sticky; top: 1rem;">
-                @if (resolvedPrincipal != null && !protectedBlocked && disableResult == null)
+                @if (signOutPlan != null && resolvedPrincipal != null)
+                {
+                    @* Sign out again is a write, and what it does depends on the state the account is in: the
+                       check read that state, this says what confirming will do, and nothing is sent until then. *@
+                    <div class="card-header bg-warning"><strong>Confirm Sign-Out</strong></div>
+                    <div class="card-body">
+                        <p class="mb-3">@signOutPlan</p>
+                        <button class="btn btn-warning w-100" @onclick="SignOutAgain"
+                                title="Revokes the sign-in sessions of @resolvedPrincipal.DisplayName as described above."
+                                disabled="@isDisabling">
+                            Confirm sign-out
+                        </button>
+                        <button class="btn btn-outline-secondary w-100 mt-2" @onclick="CancelSignOut"
+                                title="Leaves the account as it is; nothing has been sent."
+                                disabled="@isDisabling">
+                            Cancel
+                        </button>
+                    </div>
+                }
+                else if (resolvedPrincipal != null && !protectedBlocked && disableResult == null)
                 {
                     <div class="card-header bg-danger text-white"><strong>Confirm Disable</strong></div>
                     <div class="card-body">
@@ -183,8 +202,8 @@
                                 disabled="@(isDisabling || !confirmed || !TicketGate.IsPresent(ticketNumber))">
                             Disable Account Now
                         </button>
-                        <button class="btn btn-outline-danger w-100 mt-2" @onclick="SignOutAgain"
-                                title="For an account that has been disabled: revokes its sign-in sessions; an account that is not disabled is refused."
+                        <button class="btn btn-outline-danger w-100 mt-2" @onclick="CheckSignOutAgain"
+                                title="For an account that has been disabled: reads its state and says what signing it out will do, before anything is sent."
                                 disabled="@(isDisabling || !TicketGate.IsPresent(ticketNumber))">
                             Sign out again
                         </button>
@@ -211,8 +230,8 @@
                         }
                         @if (SecondSignOutOwed)
                         {
-                            <button class="btn btn-warning w-100" @onclick="SignOutAgain"
-                                    title="Revokes the disabled account's sign-in sessions now, and says whether a further sign-out stays owed."
+                            <button class="btn btn-warning w-100" @onclick="CheckSignOutAgain"
+                                    title="Reads the disabled account's state and says what signing it out will do, before anything is sent."
                                     disabled="@isDisabling">
                                 Sign out again
                             </button>
@@ -288,6 +307,10 @@
     // since been done on this page. Both belong to one operation and are cleared with it.
     private string? secondSignOutNotice;
     private bool secondSignOutDone;
+
+    // What confirming Sign out again will do for the account as the check just read it. Set, the confirmation
+    // is shown in place of the card's other controls; nothing is sent until it is confirmed.
+    private string? signOutPlan;
 
     // What became of the disable's notice, naming it: the module sends another for each Sign out again, and
     // "notified" alone does not say of which. The notice of a run that leaves a sign-out owed carries that too.
@@ -570,16 +593,19 @@
     }
 
     /// <summary>
-    /// Sign out again for the account on the page: revokes the sessions of an account that has been disabled.
-    /// Offered after a disable that left a sign-out owed, and for an account looked up later.
+    /// The Sign out again button: reads the state the account on the page is in and stages the confirmation
+    /// that says what signing it out will do. Nothing is sent. Offered after a disable that left a sign-out
+    /// owed, and for an account looked up later.
     /// </summary>
     /// <remarks>
-    /// The disable's own shape: ignored while a disable or a sign-out runs, the account and the ticket read
-    /// once above the yield, authorization re-checked before the service is called. The service decides
-    /// whether a revoke is sent, from the account's state as it reads it then - none for an account that is
-    /// not disabled, or whose state cannot be read - and the page repeats what it decided.
+    /// The disable asks for a ticked box before its button; this write's confirmation has to say what it will
+    /// do, and that depends on the account's state - done, signed out now with more owed, or refused - which
+    /// only a read knows. So the button is a check: a state in which a revoke would be sent stages the
+    /// confirmation, and one in which none would be is the refusal it would be on the run, said and recorded
+    /// by the service. The disable's own shape otherwise: ignored while anything runs, the account and the
+    /// ticket read once above the yield, authorization re-checked before the service is called.
     /// </remarks>
-    private async Task SignOutAgain()
+    private async Task CheckSignOutAgain()
     {
         if (isDisabling || isLoading) return;
 
@@ -593,6 +619,75 @@
 
         isDisabling = true;
         operationResult = null;
+        signOutPlan = null;
+        await Task.Yield();
+
+        var handedToTheService = false;
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
+            if (!authCheck.Succeeded)
+            {
+                RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
+                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, "Authorization denied."));
+                operationResult = (false, "Authorization denied.");
+                return;
+            }
+
+            using var activity = Progress.Begin(
+                "Emergency Disable", $"Checking {principal.DisplayName} before signing out", ActivitySize.Unknown);
+
+            handedToTheService = true;
+            var check = await DisableService.CheckSignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User);
+            var confirmable = check.Outcome == SecondSignOutOutcome.AwaitingConfirmation;
+            activity.Complete(confirmable, confirmable ? null : check.Message);
+
+            if (confirmable)
+                signOutPlan = check.Message;
+            else
+                operationResult = (false, check.Message);
+        }
+        catch (Exception ex)
+        {
+            operationResult = (false, ex.Message);
+            Logger.LogError(ex, "Emergency disable sign-out check failed");
+            if (!handedToTheService)
+            {
+                RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
+                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
+            }
+        }
+        finally
+        {
+            isDisabling = false;
+        }
+    }
+
+    /// <summary>Leaves the staged sign-out unconfirmed: nothing was sent, and nothing is.</summary>
+    private void CancelSignOut() => signOutPlan = null;
+
+    /// <summary>
+    /// The confirmed sign-out: revokes the sessions of the account on the page, as the staged confirmation
+    /// said. A click with nothing staged confirms nothing and does nothing.
+    /// </summary>
+    /// <remarks>
+    /// The disable's own shape: ignored while a disable or a sign-out runs, the account and the ticket read
+    /// once above the yield, authorization re-checked before the service is called. The service reads the
+    /// account's state again and decides from it whether a revoke is sent - none for an account that is not
+    /// disabled, or whose state cannot be read - and the page repeats what it decided.
+    /// </remarks>
+    private async Task SignOutAgain()
+    {
+        if (isDisabling || isLoading) return;
+        if (resolvedPrincipal == null || signOutPlan == null) return;
+
+        var principal = resolvedPrincipal;
+        var ticket = ticketNumber;
+
+        isDisabling = true;
+        operationResult = null;
+        signOutPlan = null;
         await Task.Yield();
 
         var handedToTheService = false;
@@ -679,6 +774,7 @@
         operationResult = null;
         secondSignOutNotice = null;
         secondSignOutDone = false;
+        signOutPlan = null;
         confirmed = false;
         ticketNumber = "";
         moveToLockdownOu = LockdownDefaultArmed && lockdownOuConfigured;
