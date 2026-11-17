@@ -32,7 +32,13 @@ public interface IUndoableModule
     /// exactly as it does at execute.
     /// </param>
     Task<UndoPreview> PreviewUndoAsync(Dictionary<string, object?> auditEvent, System.Security.Claims.ClaimsPrincipal? actingUser);
-    Task<UndoResult> ExecuteUndoAsync(Dictionary<string, object?> auditEvent, string performedBy, string ip, string ticket, System.Security.Claims.ClaimsPrincipal? actingUser);
+
+    /// <param name="reauthorize">
+    /// The caller's authorization re-check, which the module asks as the last thing awaited before it sends the
+    /// reversal's write: null while the operator may still undo, otherwise the refusal the operator is shown.
+    /// REQUIRED: a module handed none, or one that throws, refuses and writes nothing.
+    /// </param>
+    Task<UndoResult> ExecuteUndoAsync(Dictionary<string, object?> auditEvent, string performedBy, string ip, string ticket, System.Security.Claims.ClaimsPrincipal? actingUser, Func<Task<string?>>? reauthorize);
 
     /// <summary>
     /// Records an undo of <paramref name="auditEvent"/> that the caller refused before calling

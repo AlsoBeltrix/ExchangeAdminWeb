@@ -927,20 +927,18 @@ public class ADAttributeEditorServiceTests : IDisposable
     // --- Failure-path auditing (source-level guard) ---
 
     [Fact]
-    public void PerformSave_ThrownSetAdUserFailure_IsAudited()
+    public void WritePrepared_ThrownSetAdUserFailure_IsAudited()
     {
         // Set-ADUser runs with -ErrorAction Stop, so real failures THROW from
-        // ps.Invoke() and bypass the HadErrors branch. PerformSave opens a real
-        // runspace requiring the ActiveDirectory module, so it cannot be unit-
-        // hosted; this source-level guard (same approach as
-        // PageAuthorizationRecheckTests) fails if the catch-and-audit around the
-        // Set-ADUser invoke is ever removed, which would recreate the
-        // unaudited-failure dead branch.
+        // ps.Invoke() and bypass the HadErrors branch. This source-level guard
+        // (same approach as PageAuthorizationRecheckTests) fails if the
+        // catch-and-audit around the Set-ADUser invoke, in the save's write half,
+        // is ever removed, which would recreate the unaudited-failure dead branch.
         var source = ReadServiceSource("ADAttributeEditorService.cs");
-        var start = source.IndexOf("private AttributeSaveResult PerformSave", StringComparison.Ordinal);
-        Assert.True(start >= 0, "PerformSave not found");
+        var start = source.IndexOf("private AttributeSaveResult WritePrepared", StringComparison.Ordinal);
+        Assert.True(start >= 0, "WritePrepared not found");
         var setAdUser = source.IndexOf("AddCommand(\"Set-ADUser\")", start, StringComparison.Ordinal);
-        Assert.True(setAdUser >= 0, "Set-ADUser command not found in PerformSave");
+        Assert.True(setAdUser >= 0, "Set-ADUser command not found in WritePrepared");
 
         var afterSetAdUser = source[setAdUser..];
         var catchIdx = afterSetAdUser.IndexOf("catch (Exception ex)", StringComparison.Ordinal);

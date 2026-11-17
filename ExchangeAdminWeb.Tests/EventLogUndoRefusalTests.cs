@@ -260,6 +260,67 @@ public sealed class EventLogUndoRefusalTests : IDisposable
             e => e.TryGetProperty("result", out var outcome) ? outcome.GetString() : null));
     }
 
+    [Theory]
+    [InlineData("EventLog")]
+    [InlineData("UndoAuditedActions")]
+    public async Task AnUndoWhosePermissionIsWithdrawnWhileTheModulePrepared_WritesNothing_IsRecordedRefused_AndTheEditKeepsItsUndo(string revoked)
+    {
+        // The page's own check passes and the module is called. The permission goes while the module's save pins
+        // its domain controller - after the undo's lookup and protection check - and the save, handed the page's
+        // check, asks it again before it writes.
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        var pin = _h.Ad.RootDseHost;
+        _h.Ad.RootDseHost = server =>
+        {
+            _denied.Add(revoked);
+            return pin(server);
+        };
+
+        await ExecuteUndo(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("Lead Analyst", alex.Attributes["title"]);
+        var shown = Field<string?>(page, "undoError");
+        Assert.Equal("Authorization denied.", shown);
+        Assert.Null(Field<string?>(page, "undoSuccess"));
+
+        // The save's refusal and the undo's own refused record; no record of the event log's, which handed it on.
+        var records = _h.AuditEvents();
+        Assert.Equal(2, records.Count);
+        var refusal = records.Single(r => Text(r, "action") == "ADAttributeEdit_Refused");
+        Assert.Equal("Authorization", Text(refusal, "refusedAt"));
+        Assert.False(refusal.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(shown, Text(refusal, "error"));
+        var undo = records.Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal("Authorization", Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(shown, Text(undo, "error"));
+        Assert.Equal(Ticket, Text(undo, "ticket"));
+
+        Assert.Equal(1, _h.Service.SessionsOpened - 1); // the undo's lookup, then the save's session
+        Assert.Empty(_h.Notices);
+        AssertNotReversed(page);
+    }
+
+    [Fact]
+    public async Task AnUndoWhosePermissionHolds_AsksBothPoliciesAgainBeforeTheWrite_AndTheReversalGoes()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+
+        await ExecuteUndo(page);
+
+        // The reversal is reported before the trailing reload of the log, which this page has no log service for.
+        Assert.StartsWith("Undo completed successfully.", Field<string?>(page, "undoSuccess"), StringComparison.Ordinal);
+        Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
+        Assert.Equal("Analyst", alex.Attributes["title"]);
+        // Each policy asked twice: by the page before the module is called, and by the module's save before its write.
+        foreach (var policy in new[] { "EventLog", "UndoAuditedActions" })
+            Assert.Equal(2, _authorization.ReceivedCalls().Count(call => Equals(call.GetArguments()[2], policy)));
+    }
+
     [Fact]
     public void ARefusalWhoseRecordCannotBeWritten_IsLogged_NotThrown()
     {
@@ -773,7 +834,8 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         }
 
         public Task<UndoResult> ExecuteUndoAsync(
-            Dictionary<string, object?> auditEvent, string performedBy, string ip, string ticket, ClaimsPrincipal? actingUser) =>
+            Dictionary<string, object?> auditEvent, string performedBy, string ip, string ticket, ClaimsPrincipal? actingUser,
+            Func<Task<string?>>? reauthorize) =>
             throw new InvalidOperationException("no undo runs in these tests");
 
         public void LogUndoRefused(

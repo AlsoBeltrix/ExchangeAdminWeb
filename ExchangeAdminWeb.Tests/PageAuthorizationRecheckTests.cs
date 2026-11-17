@@ -26,8 +26,16 @@ public class PageAuthorizationRecheckTests
     public void AdminEventLog_ExecuteUndo_RechecksBothPoliciesBeforeWrite()
     {
         var body = GetMethodBody("AdminEventLog.razor", "ExecuteUndo");
-        Assert.Contains("AuthorizeAsync(authState.User, \"EventLog\")", body);
-        Assert.Contains("AuthorizeAsync(authState.User, \"UndoAuditedActions\")", body);
+        Assert.Contains("AuthorizeAsync(undoState.User, \"EventLog\")", body);
+        Assert.Contains("AuthorizeAsync(undoState.User, \"UndoAuditedActions\")", body);
+
+        // The same check is asked before the module is called and handed to the module, which asks it
+        // again as the last thing awaited before it writes (EventLogUndoRefusalTests runs both).
+        var code = ProgressScan.CodeView(body);
+        var firstAsk = code.IndexOf("await UndoRefusalAsync()", StringComparison.Ordinal);
+        var handedOn = code.IndexOf("handler.ExecuteUndoAsync(", StringComparison.Ordinal);
+        Assert.True(firstAsk >= 0 && handedOn > firstAsk, "ExecuteUndo no longer asks its re-check before it calls the module");
+        Assert.Matches(new Regex(@"handler\.ExecuteUndoAsync\([^;]*\bUndoRefusalAsync\)\s*;", RegexOptions.Singleline), code);
     }
 
     [Fact]
