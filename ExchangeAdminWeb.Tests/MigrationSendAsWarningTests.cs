@@ -179,6 +179,97 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
     }
 
+    // ---- a cancellation-type failure of the read is the read's failure ---------------------------
+
+    // Exchange and remoting raise cancellation-type exceptions of their own - a request that timed out - and no caller's
+    // token is in play on this path. Such a failure is "could not be read" for that mailbox, never a changed verdict.
+    public static TheoryData<string, MigrationDirection> CancellationTypes()
+    {
+        var data = new TheoryData<string, MigrationDirection>();
+        foreach (var type in new[] { nameof(OperationCanceledException), nameof(TaskCanceledException), nameof(PipelineStoppedException) })
+        {
+            data.Add(type, MigrationDirection.ToOnPrem);
+            data.Add(type, MigrationDirection.ToCloud);
+        }
+        return data;
+    }
+
+    private static Exception CancellationOf(string type) => type switch
+    {
+        nameof(OperationCanceledException) => new OperationCanceledException("the request was cancelled by the transport"),
+        nameof(TaskCanceledException) => new TaskCanceledException("the request timed out"),
+        _ => new PipelineStoppedException("the pipeline was stopped"),
+    };
+
+    private void TheSendAsReadRaises(Exception failure, MigrationDirection direction) =>
+        _exchange.Behaviour[direction == MigrationDirection.ToCloud ? "OnPremSendAsReadThrows" : "SendAsReadThrows"] = failure;
+
+    [Theory]
+    [MemberData(nameof(CancellationTypes))]
+    public async Task ACancellationTypeRaisedByTheSendAsRead_IsNotRead_AndTheMailboxStaysEligible(string type, MigrationDirection direction)
+    {
+        TheSendAsReadRaises(CancellationOf(type), direction);
+
+        var result = direction == MigrationDirection.ToCloud ? await ToCloud() : await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        Assert.Empty(result.IneligibilityReasons);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Null(sendAs.Holders);
+        Assert.StartsWith($"Who holds Send As on this mailbox {sendAs.Where} could not be read: ", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // The bulk check has no catch around a row: a throw out of one row's check loses every row of the file.
+    [Theory]
+    [MemberData(nameof(CancellationTypes))]
+    public async Task ACancellationTypeRaisedByTheSendAsRead_LosesNoRowOfABulkFile(string type, MigrationDirection direction)
+    {
+        foreach (var address in new[] { Address, Other })
+        {
+            if (direction == MigrationDirection.ToCloud)
+                _exchange.OnPremMailboxes[address] = Row(("Identity", address));
+            else
+                _exchange.Mailboxes[address] = CloudMailbox(address);
+        }
+        TheSendAsReadRaises(CancellationOf(type), direction);
+
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes($"EmailAddress\n{Address}\n{Other}\n"));
+        var checkedRows = await _exchange.Service().CheckBulkMigrationEligibilityAsync(csv, direction);
+
+        Assert.Equal((2, 2, 0), (checkedRows.TotalUsers, checkedRows.EligibleUsers, checkedRows.UndeterminedUsers));
+        Assert.All(checkedRows.EligibilityResults, row => Assert.Null(Assert.IsType<MigrationSendAsHolders>(row.SendAs).Holders));
+    }
+
+    [Fact]
+    public async Task TheSingleCheck_WhoseSendAsReadRaisesACancellationType_StaysEligible_AndSaysTheReadFailed()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        TheSendAsReadRaises(new TaskCanceledException("the request timed out"), MigrationDirection.ToOnPrem);
+        var page = Page(_exchange.Email());
+        Field("singleEmail").SetValue(page, Address);
+        Field("singleTicketNumber").SetValue(page, Ticket);
+        Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
+
+        await Call(page, "CheckSingleEligibility");
+
+        Assert.Equal(MigrationStatus.Eligible, Assert.IsType<MigrationEligibilityResult>(Field("singleResult").GetValue(page)).Status);
+        var text = page.RenderText();
+        Assert.Contains("Who holds Send As on this mailbox in Exchange Online could not be read: ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be determined", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A cancel of the caller's own token, if one is ever passed, is still a cancel.
+    [Fact]
+    public async Task ACancelOfTheCallersOwnToken_StillCancels()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _exchange.Service().ReadSendAsHoldersAsync(Address, MigrationDirection.ToOnPrem, cancelled.Token));
+    }
+
     // ---- a list read in part is not the list ----------------------------------------------------
 
     private const string CutShort = "There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter.";

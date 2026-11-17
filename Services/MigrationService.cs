@@ -287,18 +287,24 @@ public class MigrationService : ExchangeServiceBase
     /// Who holds Send As on the mailbox on the side it lives on today - on-premises for a move to Exchange Online,
     /// Exchange Online for a move back - or why that could not be read. Under this module's own credentials: its
     /// Exchange Online connection, and the on-premises account its size check already uses. The rows are read by Mailbox
-    /// Permissions' Send As pieces. Never throws but for a cancellation: a failure is the answer "could not be read".
+    /// Permissions' Send As pieces.
     /// </summary>
-    private async Task<MigrationSendAsHolders> ReadSendAsHoldersAsync(string emailAddress, MigrationDirection direction)
+    /// <remarks>
+    /// The read never changes a verdict and never stops a check: every failure of it is the answer "could not be read",
+    /// a cancellation-type exception included - Exchange and remoting raise those of their own (a request that timed
+    /// out), and with no caller's token in play such an exception is the read's failure, not anybody's cancel. Only a
+    /// cancel of <paramref name="cancellationToken"/> itself leaves as a cancellation; no caller passes one today.
+    /// </remarks>
+    internal async Task<MigrationSendAsHolders> ReadSendAsHoldersAsync(string emailAddress, MigrationDirection direction, CancellationToken cancellationToken = default)
     {
         var where = direction == MigrationDirection.ToCloud ? SendAsOnPremises : SendAsInExchangeOnline;
         try
         {
             return direction == MigrationDirection.ToCloud
-                ? await ReadOnPremSendAsHoldersAsync(emailAddress)
-                : await ReadCloudSendAsHoldersAsync(emailAddress);
+                ? await ReadOnPremSendAsHoldersAsync(emailAddress, cancellationToken)
+                : await ReadCloudSendAsHoldersAsync(emailAddress, cancellationToken);
         }
-        catch (Exception ex) when (!IsCancellation(ex))
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "The Send As holders of {Email} could not be read {Where}", emailAddress, where);
             return MigrationSendAsHolders.NotRead(where, ResolveFailure(ex).primary);
@@ -327,7 +333,7 @@ public class MigrationService : ExchangeServiceBase
         return warnings.Count == 0 ? read : read with { Incomplete = $"the read answered with a warning ({string.Join(" | ", warnings)})" };
     }
 
-    private Task<MigrationSendAsHolders> ReadCloudSendAsHoldersAsync(string emailAddress) =>
+    private Task<MigrationSendAsHolders> ReadCloudSendAsHoldersAsync(string emailAddress, CancellationToken cancellationToken) =>
         RunPooledQueryAsync((ps, tracker) =>
         {
             try
@@ -342,26 +348,27 @@ public class MigrationService : ExchangeServiceBase
                   .AddParameter("ErrorAction", "Stop");
                 return WithWarnings(ps, HoldersRead(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker))));
             }
-            catch (Exception ex) when (!IsCancellation(ex))
+            catch (Exception ex)
             {
-                // Returned, not thrown: the tracker holds what Invoke classified, so the pool still discards a dead session.
+                // Every failure, a cancellation-type one included (ReadSendAsHoldersAsync). Returned, not thrown: the
+                // tracker holds what Invoke classified, so the pool still discards a dead session.
                 _logger.LogWarning(ex, "Get-RecipientPermission failed for {Email}", emailAddress);
                 return MigrationSendAsHolders.NotRead(SendAsInExchangeOnline, $"Get-RecipientPermission failed: {ResolveFailure(ex).primary}");
             }
-        }, allowRetry: true);
+        }, allowRetry: true, cancellationToken);
 
-    private async Task<MigrationSendAsHolders> ReadOnPremSendAsHoldersAsync(string emailAddress)
+    private async Task<MigrationSendAsHolders> ReadOnPremSendAsHoldersAsync(string emailAddress, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(_onPremServerUri))
             return MigrationSendAsHolders.NotRead(SendAsOnPremises, OnPremNotConfigured);
 
-        var creds = await GetModuleCredentialsAsync("on-prem Send As holders read");
+        var creds = await GetModuleCredentialsAsync("on-prem Send As holders read", cancellationToken);
         if (creds is null)
             return MigrationSendAsHolders.NotRead(SendAsOnPremises, OnPremCredentialsUnavailable);
 
         return await ThrottledAsync(() => Task.Run(() =>
         {
-            using var runspace = OpenOnPremRunspace(CancellationToken.None);
+            using var runspace = OpenOnPremRunspace(cancellationToken);
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
@@ -373,7 +380,7 @@ public class MigrationService : ExchangeServiceBase
                 AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
                 return WithWarnings(ps, HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps))));
             }
-            catch (Exception ex) when (!IsCancellation(ex))
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "The on-premises Send As entries of {Email} could not be read", emailAddress);
                 return MigrationSendAsHolders.NotRead(SendAsOnPremises, $"the on-premises read failed: {ResolveFailure(ex).primary}");
@@ -382,7 +389,7 @@ public class MigrationService : ExchangeServiceBase
             {
                 RemoveOnPremSession(ps);
             }
-        }), _onPremThrottle);
+        }), _onPremThrottle, cancellationToken);
     }
 
     // sweep-c item 14. The warm directory sessions the excluded-group check is lent: the protected-principal check's

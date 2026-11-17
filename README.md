@@ -64,6 +64,9 @@ Check migration eligibility and create move batches between Exchange Online and 
     they are the administrators' and the system's own entries, which every account carries. Unverified against a live
     server: if on-premises Exchange reports such an entry in another shape, it is not recognised and its trustee is not
     listed. Exchange Online has no such route
+  - **The read never changes a verdict or stops a check.** Every failure of it is "could not be read" for that
+    mailbox, a cancellation-type error Exchange or remoting raises of its own (a request that timed out) included: no
+    operator's cancel reaches this read, so such an error is the read's failure. A bulk file keeps every row
   - **A list read in part is not the list.** Exchange Online is asked for every entry (`-ResultSize Unlimited`): past
     its default the cmdlet cuts the list short with a warning and no error. If either side's read writes a warning all
     the same, what it read is listed and the check adds "The list may not be complete: ..." with the warning's own
