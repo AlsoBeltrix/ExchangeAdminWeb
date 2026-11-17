@@ -904,6 +904,15 @@ public class EmergencyDisableService
         }
         else
         {
+            // Whether a synced account's window is open is read BEFORE the revoke, after the on-premises disable.
+            // The window is shut only if the cloud already showed the account disabled when the revoke was
+            // made: no sign-in can then follow it. Read after the revoke, a sync landing between the two
+            // would read as "no window" for a run whose revoke was made while sign-in was still possible -
+            // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
+            var cloudEnabledAtTheRevoke = isSynced && disabledOnPremises
+                ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
+                : preEntraEnabled;
+
             // 6c. Revoke Entra sign-in sessions
             (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
             steps.Add(revokeResult);
@@ -925,12 +934,14 @@ public class EmergencyDisableService
 
             // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
             // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
-            // its own, never folded into the green steps above it. Decided on the cloud state as it is now,
-            // after the on-premises disable - the read taken before it is stale by every step since.
+            // its own, never folded into the green steps above it. Decided on the cloud state as the revoke
+            // found it - read after the on-premises disable and before the revoke, not the read taken before
+            // the disable, which is stale by every step since - and, for an account that is not synced, on
+            // what this run's own cloud disable came to.
             // And on whether this run's own sign-out was made: one that was not leaves the sessions the account
             // already had, which no sync ends, so a sign-out is owed now and the row says so.
             var cloudEnabledNow = isSynced
-                ? (disabledOnPremises ? await IsCloudStillEnabledAsync(target, cloud, graphClient) : preEntraEnabled)
+                ? cloudEnabledAtTheRevoke
                 : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
             secondSignOut = DecideSecondSignOut(
                 isSynced, disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
@@ -1351,8 +1362,8 @@ public class EmergencyDisableService
 
     /// <summary>
     /// Whether the cloud still shows the account enabled, read by its object id after the on-premises disable
-    /// for the decision on the second sign-out. A read that cannot be made answers "still enabled": of the two
-    /// mistakes, the one that leaves a sign-out owed is the safe one.
+    /// and before the revoke, for the decision on the second sign-out. A read that cannot be made answers
+    /// "still enabled": of the two mistakes, the one that leaves a sign-out owed is the safe one.
     /// </summary>
     private async Task<bool> IsCloudStillEnabledAsync(ResolvedDirectoryPrincipal target, CloudAccount cloud, GraphTokenClient graphClient)
     {
@@ -1429,8 +1440,9 @@ public class EmergencyDisableService
     /// too, another after it. An account disabled nowhere owes nothing: the run failed, and is run again.
     /// </remarks>
     /// <param name="cloudStillEnabled">
-    /// The cloud state after this run: for a synced account the read made AFTER the on-premises disable
-    /// (<see cref="IsCloudStillEnabledAsync"/>), true when that read could not be made.
+    /// The cloud state this run's revoke was made in: for a synced account the read made AFTER the on-premises
+    /// disable and BEFORE the revoke (<see cref="IsCloudStillEnabledAsync"/>), true when that read could not be
+    /// made; for an account that is not synced, whether this run's own cloud disable left it enabled.
     /// </param>
     /// <param name="revokeConfirmed">Whether Entra ID answered that this run's revoke was made.</param>
     internal static SecondSignOutState DecideSecondSignOut(

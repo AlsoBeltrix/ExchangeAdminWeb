@@ -71,6 +71,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool?[]? _cloudEnabledByRead;
     private int _cloudReads;
 
+    // A directory sync carries the on-premises disable to the cloud the moment the revoke has been taken: every read
+    // after it finds the account disabled.
+    private bool _syncLandsRightAfterTheRevoke;
+
     // Whether Entra ID holds the account at all, and the on-premises SID it reports for it (null: none). Until a test
     // says otherwise the cloud object is what a tenant holds: one synced from this account carries this account's SID,
     // and one that is not synced - created in the cloud under the same name - carries none.
@@ -702,7 +706,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(false, true, SecondSignOutState.Owed)]        // enabled now, whatever the earlier read said
     [InlineData(true, null, SecondSignOutState.Owed)]         // the read after the disable cannot be made: owed
     [InlineData(false, null, SecondSignOutState.Owed)]
-    public async Task TheOwedDecision_IsMadeOnTheCloudStateReadAfterTheOnPremisesDisable_AndAReadThatFailsIsOwed(
+    public async Task TheOwedDecision_IsMadeOnTheCloudStateReadAfterTheOnPremisesDisable_AndBeforeTheRevoke_AndAReadThatFailsIsOwed(
         bool before, bool? after, SecondSignOutState expected)
     {
         _cloudEnabledByRead = [before, after];
@@ -713,10 +717,25 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(expected, result.SecondSignOut);
         Assert.Equal(expected == SecondSignOutState.Owed, result.Steps.Any(step => step.Step == "SecondSignOut"));
 
-        // The second read follows the on-premises disable and the revoke, and asks for the bound object by its id.
-        Assert.Equal(["GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
-        Assert.Equal($"GET /v1.0/users/{CloudId}", _graphPaths[^1]);
+        // The second read asks for the cloud object by its id, and it is made before the revoke: the window is shut
+        // only if the cloud showed the account disabled when the revoke was made.
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal($"GET /v1.0/users/{CloudId}", _graphPaths[1]);
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+    }
+
+    [Fact]
+    public async Task ASyncThatLandsAfterTheRevoke_LeavesTheSecondSignOutOwed()
+    {
+        // Enabled when the run looked and when the revoke was made; a sync disables it in the cloud straight after.
+        // A read made after the revoke would find it disabled and conclude that no window was ever open.
+        _syncLandsRightAfterTheRevoke = true;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
+        Assert.False(_cloudEnabled);
     }
 
     [Fact]
@@ -2515,6 +2534,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 throw new HttpRequestException("The connection was closed before an answer was received.");
             if (_revokeStatus is { } status)
                 return new HttpResponseMessage(status);
+            if (_syncLandsRightAfterTheRevoke)
+                _cloudEnabled = false;
             return _revokeAnswers ? Json("""{"value":true}""") : new HttpResponseMessage(HttpStatusCode.Forbidden);
         }
 

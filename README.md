@@ -890,7 +890,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
   on how the environment signs in, and how long on its sync; the app knows neither and assumes neither), and a
   session obtained in that window is not covered by the revoke made at the disable. Whether that window is open is
-  decided on the cloud state read again after the on-premises disable; a read that fails counts as open
+  decided on the cloud state read again after the on-premises disable and before the revoke - only an account the
+  cloud already showed disabled when the revoke was made has no window, so a sync landing after the revoke leaves
+  the second sign-out owed; a read that fails counts as open
 - **A run that leaves a sign-out owed is not reported as finished.** The steps carry a `SecondSignOut` row marked
   OWED; the page shows a warning in place of the green banner; the audit log gets an
   `EmergencyDisable_SecondSignOutOwed` row beside the disable's own. The disable's own row is still filed Success
