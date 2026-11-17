@@ -1571,10 +1571,24 @@ public abstract class ExchangeServiceBase
     }
 
     /// <summary>
-    /// What an unknown outcome is said to come of, for a caller whose message names it: the answer, not the connection - a
-    /// timeout is no failed connection. The error's own words follow it.
+    /// What an unknown outcome is said to come of when the failure shows that no answer came back, for a caller whose
+    /// message names it: the answer, not the connection - a timeout is no failed connection. The error's own words follow it.
     /// </summary>
     internal const string AnswerNotReceived = "Exchange's answer to the command was not received";
+
+    /// <summary>
+    /// What an unknown outcome is said to come of when an error did come back and names no refusal. Said of the command:
+    /// such an error may be Exchange's or one made on this side, and nothing in it says which. The error's own words
+    /// follow it.
+    /// </summary>
+    internal const string ErrorShowsNoOutcome = "the command failed with an error that does not show whether it took effect";
+
+    /// <summary>
+    /// What an outcome <see cref="OutcomeUnknown"/> found unknown came of, in words: <see cref="AnswerNotReceived"/> only
+    /// when the failure's structure shows a lost answer, <see cref="ErrorShowsNoOutcome"/> for every other.
+    /// </summary>
+    protected internal static string UnknownOutcomeCause(Exception ex, ConnectionErrorTracker tracker) =>
+        ReadFailure(ex, tracker) == FailureReading.AnswerLost ? AnswerNotReceived : ErrorShowsNoOutcome;
 
     /// <summary>
     /// Set the tracker's connection/precheck flags from a thrown exception and/or the error
