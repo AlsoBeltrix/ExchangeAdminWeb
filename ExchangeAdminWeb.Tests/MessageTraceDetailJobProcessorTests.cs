@@ -593,34 +593,22 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
 
     /// <summary>
     /// Ends a queued job the way named, with no row run: cancelled by its operator while it waits,
-    /// or found unfinished when the application starts. Returns once its completion has been audited,
-    /// which is the last thing a completion does.
+    /// or found unfinished when the application starts. Returns once its completion hook has returned,
+    /// so everything the completion writes - the audit row is the last of it - is there to read.
     /// </summary>
-    private async Task EndWithoutRunningARow(BulkJobService runner, BulkJob job, bool atStartUp)
+    private static async Task EndWithoutRunningARow(BulkJobService runner, BulkJob job, bool atStartUp)
     {
-        if (atStartUp)
-            runner.InitializeAsync();
-        else
+        if (!atStartUp)
+        {
+            // A queued job's cancel runs its completion hook before it answers.
             Assert.True(runner.CancelJob(job.Id));
-
-        // The start-up completions run off the start-up path, with no handle to await.
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!ExportAuditFiled() && DateTime.UtcNow < deadline)
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-    }
-
-    private bool ExportAuditFiled()
-    {
-        try
-        {
-            return Directory.EnumerateFiles(_tempDir, "*.jsonl", SearchOption.AllDirectories)
-                .Any(path => File.ReadAllText(path).Contains("\"MessageTrace_DetailExport\"", StringComparison.Ordinal));
+            return;
         }
-        catch (IOException)
-        {
-            // The log is being written at this moment; look again.
-            return false;
-        }
+
+        // The start-up completions run off the start-up path; the runner hands back the task they run on.
+        // The bound is for a hook that never returns, which fails the test here instead of hanging it.
+        runner.InitializeAsync();
+        await runner.StartupCompletions.WaitAsync(TimeSpan.FromMinutes(2), TestContext.Current.CancellationToken);
     }
 
     [Theory]

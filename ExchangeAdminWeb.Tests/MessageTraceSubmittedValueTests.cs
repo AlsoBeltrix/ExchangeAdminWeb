@@ -35,11 +35,38 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
     private readonly IJSRuntime _js = Substitute.For<IJSRuntime>();
     private readonly RecordingProgress _progress = new();
 
+    // Set once the change has landed. The Exchange Online connection attempt waits for it on its own thread, so a
+    // handler whose only unfinished await is that attempt is still suspended when the change lands, however the
+    // threads are scheduled.
+    private readonly ManualResetEventSlim _changeLanded = new(false);
+
     public void Dispose()
     {
+        _changeLanded.Set();
         _exchange.Dispose();
         _credentials.Dispose();
+        _changeLanded.Dispose();
     }
+
+    /// <summary>
+    /// As <see cref="SubmittedValueHarness.RunWithChangeWhileSuspended"/>, for a handler that waits on the Exchange
+    /// Online connection: the attempt is held until <paramref name="whileSuspended"/> has run, then fails as before.
+    /// </summary>
+    private void RunWithChangeWhileConnecting(Func<Task> handler, Action whileSuspended) =>
+        RunWithChangeWhileSuspended(handler, () =>
+        {
+            try
+            {
+                whileSuspended();
+            }
+            finally
+            {
+                _changeLanded.Set();
+            }
+        });
+
+    // Bounded, so an attempt nobody releases fails its test at the harness's own bound instead of hanging it.
+    private void HoldTheConnectionAttempt() => _changeLanded.Wait(CancellableVaultCredentials.Bound);
 
     [Fact]
     public void FillTraceFormOrAKeystrokeLandingWhileATraceRuns_LeavesTheAuditRowOnTheSearchRun()
@@ -47,7 +74,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
         var page = PageOver();
         SetField(page, "sender", SenderA);
 
-        RunWithChangeWhileSuspended(() => Call(page, "RunTrace"), () =>
+        RunWithChangeWhileConnecting(() => Call(page, "RunTrace"), () =>
         {
             // Fill Trace Form, which stays clickable during a trace, and a keystroke in the ticket box.
             SetField(page, "sender", "other.sender@contoso.test");
@@ -68,7 +95,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
         var page = PageOver();
         SetField(page, "sender", SenderA);
 
-        RunWithChangeWhileSuspended(() => Call(page, "RunTrace"), () =>
+        RunWithChangeWhileConnecting(() => Call(page, "RunTrace"), () =>
         {
             var second = Call(page, "RunTrace");
             Assert.True(second.IsCompleted, "a second trace during a trace started a second trace");
@@ -83,7 +110,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
     {
         var page = PageOver();
 
-        RunWithChangeWhileSuspended(() => Call(page, "ToggleDetail", 0, CloudMessage("<m1@contoso.test>")),
+        RunWithChangeWhileConnecting(() => Call(page, "ToggleDetail", 0, CloudMessage("<m1@contoso.test>")),
             () => SetField(page, "ticketNumber", "INC9999"));
 
         var row = Assert.Single(_credentials.AuditRows());
@@ -96,7 +123,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
     {
         var page = PageOver(CloudMessage("<m1@contoso.test>"), CloudMessage("<m2@contoso.test>"));
 
-        RunWithChangeWhileSuspended(() => Call(page, "DownloadSelectedDetails"),
+        RunWithChangeWhileConnecting(() => Call(page, "DownloadSelectedDetails"),
             () => SetField(page, "ticketNumber", "INC9999"));
 
         var row = Assert.Single(_credentials.AuditRows());
@@ -110,7 +137,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
     {
         var page = PageOver(CloudMessage("<m1@contoso.test>"));
 
-        RunWithChangeWhileSuspended(() => Call(page, "DownloadSelectedDetails"), () =>
+        RunWithChangeWhileConnecting(() => Call(page, "DownloadSelectedDetails"), () =>
         {
             var second = Call(page, "DownloadSelectedDetails");
             Assert.True(second.IsCompleted, "a second download during a download started a second download");
@@ -152,7 +179,7 @@ public sealed class MessageTraceSubmittedValueTests : IDisposable
     private Page PageOver(params MessageTraceResult[] messages)
     {
         var page = new Page();
-        Set(page, "MsgTrace", new MessageTraceService(_exchange.Pool(connects: false), null!,
+        Set(page, "MsgTrace", new MessageTraceService(_exchange.Pool(connects: false, beforeConnect: HoldTheConnectionAttempt), null!,
             NullLogger<MessageTraceService>.Instance, _credentials.Configuration, _credentials.Service, _credentials.Trace));
         Set(page, "HeaderAnalysis", new HeaderAnalysisService(NullLogger<HeaderAnalysisService>.Instance));
         Set(page, "Audit", _credentials.Audit);

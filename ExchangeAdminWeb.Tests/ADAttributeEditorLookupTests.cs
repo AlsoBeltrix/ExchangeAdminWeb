@@ -145,7 +145,7 @@ public sealed class ADAttributeEditorLookupTests : IDisposable
 
         var result = await undo.ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
-            "EXAMPLE\\operator", "10.0.0.5", "CHG0004", AttributeEditorHarness.Operator());
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0004", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);

@@ -29,13 +29,20 @@
 
 <div class="container-fluid">
     <div class="alert alert-danger py-2 mb-3">
-        <small><strong>High-Impact Operation:</strong> Disabling an account revokes all sessions, resets the password, and blocks sign-in across AD and Entra ID. This action is audited.@(SecurityRecipientConfigured ? " The security team and the administrators are notified immediately." : " NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.")</small>
+        <small><strong>High-Impact Operation:</strong> Disables the account, resets its password and revokes its sessions; audited. A synced account stays enabled in the cloud until the next directory sync; use Sign out again after it.@(SecurityRecipientConfigured ? " The security team and the administrators are notified immediately." : " NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.")</small>
     </div>
     <h1 class="mb-4">Emergency Disable<ModuleVersion /></h1>
 
     @if (operationResult != null)
     {
         <ResultBanner Success="operationResult.Value.success" Message="@operationResult.Value.message" OnDismiss="() => operationResult = null" />
+    }
+
+    @if (secondSignOutNotice != null)
+    {
+        @* Neither green nor red: the on-premises disable is done and the cloud is not. It stays until the
+           second sign-out is done or a new operation starts. *@
+        <div class="alert alert-warning">@secondSignOutNotice</div>
     }
 
     <div class="row g-3">
@@ -136,7 +143,7 @@
                             <li>Disable the AD account</li>
                             <li>Reset password to random value</li>
                             <li>Revoke all Entra ID sessions</li>
-                            <li>Disable Entra ID sign-in</li>
+                            <li>Disable Entra ID sign-in (a synced account: at the next directory sync)</li>
                             @if (moveToLockdownOu)
                             {
                                 <li>Move the account to the lockdown OU</li>
@@ -176,13 +183,23 @@
                                 disabled="@(isDisabling || !confirmed || !TicketGate.IsPresent(ticketNumber))">
                             Disable Account Now
                         </button>
+                        <button class="btn btn-outline-danger w-100 mt-2" @onclick="SignOutAgain"
+                                title="For an account disabled here earlier: revokes its sign-in sessions again, once the cloud shows it disabled."
+                                disabled="@(isDisabling || !TicketGate.IsPresent(ticketNumber))">
+                            Sign out again
+                        </button>
                     </div>
                 }
                 else if (disableResult != null)
                 {
                     <div class="card-header"><strong>Result</strong></div>
                     <div class="card-body">
-                        @if (disableResult.Success)
+                        @if (disableResult.Success && SecondSignOutOwed)
+                        {
+                            <p class="text-warning"><strong>Disabled on-premises. Not complete in the cloud.</strong></p>
+                            <p class="text-muted">@SecondSignOutText.Window @SecurityNotificationText.For(disableResult.Notification) A snapshot has been saved for potential re-enablement.</p>
+                        }
+                        else if (disableResult.Success)
                         {
                             <p class="text-success"><strong>Account disabled successfully.</strong></p>
                             <p class="text-muted">@SecurityNotificationText.For(disableResult.Notification) A snapshot has been saved for potential re-enablement.</p>
@@ -191,6 +208,18 @@
                         {
                             <p class="text-danger"><strong>Operation failed or partially completed.</strong></p>
                             <p class="text-muted">@SecurityNotificationText.For(disableResult.Notification) Review the step results. Manual follow-up may be required for failed steps.</p>
+                        }
+                        @if (SecondSignOutOwed)
+                        {
+                            <button class="btn btn-warning w-100" @onclick="SignOutAgain"
+                                    title="Revokes the account's sign-in sessions again, once the cloud shows it disabled."
+                                    disabled="@isDisabling">
+                                Sign out again
+                            </button>
+                        }
+                        else if (secondSignOutDone)
+                        {
+                            <p class="text-success mb-0"><strong>Second sign-out done.</strong></p>
                         }
                     </div>
                 }
@@ -201,7 +230,8 @@
                         <p class="text-muted mb-2">1. Enter the UPN or email of the compromised account</p>
                         <p class="text-muted mb-2">2. Verify the resolved identity</p>
                         <p class="text-muted mb-2">3. Enter a ticket number</p>
-                        <p class="text-muted mb-0">4. Confirm and execute</p>
+                        <p class="text-muted mb-2">4. Confirm and execute</p>
+                        <p class="text-muted mb-0">5. For a synced account, sign out again after the next directory sync</p>
                     </div>
                 }
             </div>
@@ -253,6 +283,14 @@
     private bool lockdownOuConfigured;
     private EmergencyDisableResult? disableResult;
     private (bool success, string message)? operationResult;
+
+    // The disable just run left a second sign-out owed: what the page says about it, and whether it has
+    // since been done on this page. Both belong to one operation and are cleared with it.
+    private string? secondSignOutNotice;
+    private bool secondSignOutDone;
+
+    private bool SecondSignOutOwed =>
+        disableResult is { SecondSignOut: SecondSignOutState.Owed } && !secondSignOutDone;
 
     protected override async Task OnInitializedAsync()
     {
@@ -448,6 +486,7 @@
 
         isDisabling = true;
         operationResult = null;
+        secondSignOutNotice = null;
         await Task.Yield();
 
         try
@@ -466,21 +505,88 @@
                 "Emergency Disable", $"Disabling {principal.DisplayName}", ActivitySize.Unknown);
 
             disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, moveToLockdown);
-            activity.Complete(disableResult.Success, disableResult.Error);
+            var owed = disableResult.SecondSignOut == SecondSignOutState.Owed;
+            activity.Complete(disableResult.Success,
+                disableResult.Error ?? (owed ? "Disabled on-premises; a second sign-out is owed." : null));
 
-            if (disableResult.Success)
-            {
-                operationResult = (true, $"Account {principal.DisplayName} has been disabled. {SecurityNotificationText.For(disableResult.Notification)}");
-            }
-            else
+            // Said whether or not the run succeeded: the on-premises disable is made, and the cloud is not done.
+            if (owed)
+                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName)} {SecurityNotificationText.For(disableResult.Notification)}";
+
+            if (!disableResult.Success)
             {
                 operationResult = (false, disableResult.Error ?? "Operation failed or partially completed. Review step results.");
+            }
+            else if (!owed)
+            {
+                // Green only for a disable with nothing left to do; an owed second sign-out is the notice above.
+                operationResult = (true, $"Account {principal.DisplayName} has been disabled. {SecurityNotificationText.For(disableResult.Notification)}");
             }
         }
         catch (Exception ex)
         {
             operationResult = (false, ex.Message);
             Logger.LogError(ex, "Emergency disable execution failed");
+        }
+        finally
+        {
+            isDisabling = false;
+        }
+    }
+
+    /// <summary>
+    /// The second sign-out for the account on the page: revokes its sessions again, once the cloud shows it
+    /// disabled. Offered after a disable that left it owed, and for an account looked up later.
+    /// </summary>
+    /// <remarks>
+    /// The disable's own shape: ignored while a disable or a sign-out runs, the account and the ticket read
+    /// once above the yield, authorization re-checked before the service is called. The service decides
+    /// whether a revoke is sent - it reads the cloud state first and sends none while the account still
+    /// shows enabled or cannot be read - and the page repeats what it decided.
+    /// </remarks>
+    private async Task SignOutAgain()
+    {
+        if (isDisabling || isLoading) return;
+        if (resolvedPrincipal == null || !TicketGate.IsPresent(ticketNumber)) return;
+
+        var principal = resolvedPrincipal;
+        var ticket = ticketNumber;
+
+        isDisabling = true;
+        operationResult = null;
+        await Task.Yield();
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
+            if (!authCheck.Succeeded)
+            {
+                operationResult = (false, "Authorization denied.");
+                return;
+            }
+
+            using var activity = Progress.Begin(
+                "Emergency Disable", $"Signing out {principal.DisplayName} again", ActivitySize.Unknown);
+
+            var result = await DisableService.SignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User);
+            activity.Complete(result.Done, result.Message);
+
+            // The notification sentence only for a run that sent a revoke; the others mailed nobody and say so by saying nothing.
+            operationResult = (result.Done, result.Notification == SecurityNotificationOutcome.NotAttempted
+                ? result.Message
+                : $"{result.Message} {SecurityNotificationText.For(result.Notification)}");
+
+            if (result.Done)
+            {
+                secondSignOutDone = true;
+                secondSignOutNotice = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            operationResult = (false, ex.Message);
+            Logger.LogError(ex, "Emergency disable second sign-out failed");
         }
         finally
         {
@@ -513,6 +619,8 @@
         resolvedPrincipal = null;
         disableResult = null;
         operationResult = null;
+        secondSignOutNotice = null;
+        secondSignOutDone = false;
         confirmed = false;
         ticketNumber = "";
         moveToLockdownOu = LockdownDefaultArmed && lockdownOuConfigured;

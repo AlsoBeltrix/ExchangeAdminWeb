@@ -66,7 +66,7 @@ public sealed class ClickGateStuckFlagTests
                  {
                      "AuthStateProvider.GetAuthenticationStateAsync()",
                      "AuthorizationService.AuthorizeAsync(authState.User, \"BlockedSendersUnblock\")",
-                     "ProtectionGate.EvaluateAsync(address, authState.User)",
+                     "ProtectionGate.EvaluateAsync(address, unblockingOperator)",
                      "OperationTrace.BeginOperation(",
                  })
         {

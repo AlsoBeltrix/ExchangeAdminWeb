@@ -113,6 +113,14 @@ public sealed class BulkJobService
     // -------------------------------------------------------------------------
 
     /// <summary>
+    /// The completion hooks of the jobs <see cref="InitializeAsync"/> found unfinished, which run off the start-up path:
+    /// complete once the last of them has returned, and already complete when there were none. It never faults - each
+    /// hook's failure is logged where it happens. Nothing in the application waits on it; it is how a test knows the
+    /// hooks are over.
+    /// </summary>
+    internal Task StartupCompletions { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
     /// Called once at startup from Program.cs (alongside the config migrator / enablement seeding),
     /// before the app serves requests. Migrates the jobs database, prunes old terminal jobs, and -
     /// the load-bearing anti-brittleness rule - flips EVERY non-terminal job (Running OR Queued) to
@@ -150,7 +158,7 @@ public sealed class BulkJobService
             // Fire completion notifications for interrupted jobs off the startup path (fire-and-forget,
             // fully guarded) so a closed tab still yields an email, without adding email latency/
             // failure surface to app startup itself.
-            _ = Task.Run(() =>
+            StartupCompletions = Task.Run(() =>
             {
                 foreach (var job in interrupted)
                 {

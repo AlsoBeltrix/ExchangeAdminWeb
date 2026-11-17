@@ -1,0 +1,295 @@
+using System.Collections;
+using System.Management.Automation;
+using System.Text;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using Microsoft.AspNetCore.Components.Forms;
+using NSubstitute;
+using static ExchangeAdminWeb.Tests.MigrationStubExchange;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// A move does not carry Send As to the other side. The eligibility check of a mailbox that can be moved reads who holds
+/// Send As where the mailbox lives today and shows it as a warning beside the verdict: it never changes the verdict, and
+/// a read that fails is said as such, never as "no holders".
+/// </summary>
+/// <remarks>
+/// The real service over <see cref="MigrationStubExchange"/> - Exchange Online in the pool, on-premises Exchange in the
+/// service's own seams - and the page's handlers and render tree. No Exchange, no directory.
+/// </remarks>
+public sealed class MigrationSendAsWarningTests : IDisposable
+{
+    private const string Address = "shared.box@contoso.test";
+    private const string Ticket = "INC0001";
+    private const string Refusal = "the account lacks the role that reads permissions";
+
+    private readonly MigrationStubExchange _exchange = new() { OnPremConfigured = true };
+
+    public MigrationSendAsWarningTests()
+    {
+        _exchange.Protection = new Hashtable { ["*"] = "clear" };
+    }
+
+    public void Dispose() => _exchange.Dispose();
+
+    // A mailbox in Exchange Online, checked for the move back on-premises.
+    private Task<MigrationEligibilityResult> ToOnPrem()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        return _exchange.Service().CheckMigrationEligibilityAsync(Address, MigrationDirection.ToOnPrem);
+    }
+
+    // A mailbox on-premises, not in Exchange Online, checked for the move there.
+    private Task<MigrationEligibilityResult> ToCloud()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        return _exchange.Service().CheckMigrationEligibilityAsync(Address, MigrationDirection.ToCloud);
+    }
+
+    private static PSObject CloudEntry(string trustee, bool inherited = false, string type = "Allow") =>
+        Row(("Trustee", trustee), ("AccessControlType", type), ("AccessRights", new[] { "SendAs" }), ("IsInherited", inherited));
+
+    private static PSObject OnPremEntry(string user, string right = "Send-As", bool inherited = false, bool deny = false, string applies = "All") =>
+        Row(("User", user), ("ExtendedRights", new[] { right }), ("IsInherited", inherited), ("Deny", deny), ("InheritanceType", applies));
+
+    // ---- the move back on-premises: Exchange Online's entries ------------------------------------
+
+    [Fact]
+    public async Task AMoveBackOnPremises_NamesWhoHoldsSendAsInExchangeOnline_AndStaysEligible()
+    {
+        _exchange.SendAsEntries[Address] = new ArrayList
+        {
+            CloudEntry("NT AUTHORITY\\SELF"),
+            CloudEntry("carol@contoso.test"),
+            CloudEntry("dave@contoso.test"),
+            CloudEntry("carol@contoso.test"),
+            CloudEntry("erin@contoso.test", inherited: true),
+            CloudEntry("frank@contoso.test", type: "Deny"),
+            CloudEntry("S-1-5-10"),
+        };
+
+        var result = await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        Assert.Empty(result.IneligibilityReasons);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Equal(["carol@contoso.test", "dave@contoso.test"], sendAs.Holders);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal("Send As on this mailbox is held in Exchange Online by: carol@contoso.test; dave@contoso.test. "
+            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.Contains($"Get-RecipientPermission {Address}", _exchange.CallList());
+    }
+
+    [Fact]
+    public async Task NoHolders_IsSaidAsNone_AndAsksNothingOfTheOperator()
+    {
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("NT AUTHORITY\\SELF") };
+
+        var result = await ToOnPrem();
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Empty(sendAs.Holders!);
+        Assert.False(sendAs.NeedsAttention);
+        Assert.Equal("No one holds Send As on this mailbox in Exchange Online.", sendAs.Notice);
+    }
+
+    // The two ways a cmdlet fails: a terminating error, and an error it writes. Neither is "no holders", and neither
+    // changes the verdict.
+    [Theory]
+    [InlineData("throw")]
+    [InlineData("error")]
+    public async Task ASendAsReadThatFails_IsSaidAsNotRead_NeverAsNoHolders_AndDoesNotBlock(string how)
+    {
+        if (how == "throw")
+            _exchange.Failures["Get-RecipientPermission"] = Refusal;
+        else
+            _exchange.Failures["Get-RecipientPermission"] = Refused(Refusal);
+
+        var result = await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        Assert.Empty(result.IneligibilityReasons);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Null(sendAs.Holders);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal($"Who holds Send As on this mailbox in Exchange Online could not be read: Get-RecipientPermission failed: {Refusal}. "
+            + "Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASessionWithoutTheCmdlet_IsNotRead_AndDoesNotBlock()
+    {
+        _exchange.Missing.Add("Get-RecipientPermission");
+
+        var result = await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        Assert.Null(Assert.IsType<MigrationSendAsHolders>(result.SendAs).Holders);
+    }
+
+    [Fact]
+    public async Task AMailboxThatCannotBeMoved_IsNotAskedForItsHolders()
+    {
+        // No cloud mailbox at the address: not eligible to move back, so there is no move to warn about.
+        var result = await _exchange.Service().CheckMigrationEligibilityAsync(Address, MigrationDirection.ToOnPrem);
+
+        Assert.Equal(MigrationStatus.Ineligible, result.Status);
+        Assert.Null(result.SendAs);
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("Get-RecipientPermission", StringComparison.Ordinal));
+    }
+
+    // ---- the move to Exchange Online: the on-premises account's entries --------------------------
+
+    [Fact]
+    public async Task AMoveToExchangeOnline_NamesWhoHoldsSendAsOnPremises_FromTheAccountsOwnEntries()
+    {
+        _exchange.OnPremPermissionEntries.AddRange(new[]
+        {
+            OnPremEntry("NT AUTHORITY\\SELF"),
+            OnPremEntry("CONTOSO\\carol"),
+            OnPremEntry("CONTOSO\\dave", right: "Send As"),
+            OnPremEntry("CONTOSO\\erin", inherited: true),
+            OnPremEntry("CONTOSO\\frank", deny: true),
+            OnPremEntry("CONTOSO\\gina", right: "Receive-As"),
+            OnPremEntry("CONTOSO\\henry", applies: "Descendents"),
+            OnPremEntry("BUILTIN\\Administrators"),
+            OnPremEntry("S-1-5-21-1-2-3-1104"),
+        });
+
+        var result = await ToCloud();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
+        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.Contains($"OnPrem Get-Mailbox {Address}", _exchange.CallList());
+        Assert.Contains($"OnPrem Get-ADPermission {Address}", _exchange.CallList()); // the stand-in logs the mailbox the pipeline was asked for
+    }
+
+    [Theory]
+    [InlineData("OnPrem Get-ADPermission", "the on-premises read failed: " + Refusal)]
+    [InlineData("OnPrem Credentials on-prem Send As holders read", Refusal)]
+    public async Task AnOnPremisesReadThatFails_IsSaidAsNotRead_AndDoesNotBlock(string step, string reason)
+    {
+        _exchange.Failures[step] = Refusal;
+
+        var result = await ToCloud();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        Assert.Empty(result.IneligibilityReasons);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Null(sendAs.Holders);
+        Assert.StartsWith($"Who holds Send As on this mailbox on-premises could not be read: {reason}. ", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // ---- what the rows say: nothing named for an environment ------------------------------------
+
+    [Theory]
+    [InlineData("NT AUTHORITY\\SELF", true)]
+    [InlineData("nt authority\\SYSTEM", true)]
+    [InlineData("BUILTIN\\Administrators", true)]
+    [InlineData("S-1-5-10", true)]
+    [InlineData("S-1-5-32-544", true)]
+    [InlineData("S-1-5-21-1-2-3-1104", false)]
+    [InlineData("CONTOSO\\carol", false)]
+    [InlineData("carol@contoso.test", false)]
+    public void AWindowsPrincipal_IsToldFromAnAccount_ByItsAuthorityOrItsSid(string trustee, bool wellKnown) =>
+        Assert.Equal(wellKnown, MailboxPermissionService.IsWellKnownPrincipal(trustee));
+
+    [Fact]
+    public void AnEntryThatNamesNoHolder_IsStillListed()
+    {
+        var holders = MailboxPermissionService.ExchangeOnlineSendAsHolders(
+            [CloudEntry(""), CloudEntry("carol@contoso.test")]);
+
+        Assert.Equal([MailboxPermissionService.UnnamedSendAsHolder, "carol@contoso.test"], holders);
+    }
+
+    // ---- the page: shown, recorded, mailed -------------------------------------------------------
+
+    [Fact]
+    public async Task TheSingleCheck_ShowsTheWarning_RecordsIt_AndMailsIt_AndTheMailboxStaysEligible()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("carol@contoso.test") };
+        var email = _exchange.Email();
+        var page = Page(email);
+        Field("singleEmail").SetValue(page, Address);
+        Field("singleTicketNumber").SetValue(page, Ticket);
+        Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
+
+        await Call(page, "CheckSingleEligibility");
+
+        const string notice = "Send As on this mailbox is held in Exchange Online by: carol@contoso.test. "
+            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.";
+        var text = page.RenderText();
+        Assert.Contains($"{Address} IS eligible to migrate to On-Premises", text, StringComparison.Ordinal);
+        Assert.Contains("Warning: ", text, StringComparison.Ordinal);
+        Assert.Contains(notice, text, StringComparison.Ordinal);
+
+        var mail = Assert.Single(email.Mails);
+        Assert.True(mail.Success);
+        Assert.Equal([$"Mailbox={Address}", "Eligibility=Eligible", $"Send As={notice}"], mail.Rows);
+        Assert.Null(mail.Error);
+
+        var row = Assert.Single(_exchange.AuditEvents(), e => e.GetProperty("action").GetString() == "CheckMigrationEligibility");
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal(notice, row.GetProperty("sendAsWarning").GetString());
+    }
+
+    [Fact]
+    public async Task TheSingleCheck_WhoseSendAsReadFailed_SaysSo_AndTheMailboxStaysEligible()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        _exchange.Failures["Get-RecipientPermission"] = Refusal;
+        var page = Page(_exchange.Email());
+        Field("singleEmail").SetValue(page, Address);
+        Field("singleTicketNumber").SetValue(page, Ticket);
+        Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
+
+        await Call(page, "CheckSingleEligibility");
+
+        var text = page.RenderText();
+        Assert.Contains($"{Address} IS eligible to migrate to On-Premises", text, StringComparison.Ordinal);
+        Assert.Contains($"Who holds Send As on this mailbox in Exchange Online could not be read: Get-RecipientPermission failed: {Refusal}.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("No one holds Send As", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be determined", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task TheBulkCheck_ShowsEachRowsWarning_AndCountsTheRowEligible()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("carol@contoso.test") };
+        var page = Page(_exchange.Email());
+        Field("csvFile").SetValue(page, Csv("wave-a.csv", Address));
+        Field("bulkTicketNumber").SetValue(page, Ticket);
+        Field("migrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
+        Field("tabIndex").SetValue(page, 1);
+
+        await Call(page, "CheckBulkEligibility");
+
+        var checkedRows = Assert.IsType<MigrationBatchResult>(Field("bulkResult").GetValue(page));
+        Assert.Equal((1, 1, 0), (checkedRows.EligibleUsers, checkedRows.TotalUsers, checkedRows.UndeterminedUsers));
+        Assert.Contains("Send As on this mailbox is held in Exchange Online by: carol@contoso.test.", page.RenderText(), StringComparison.Ordinal);
+    }
+
+    private RenderableMigration Page(RecordingEmail email)
+    {
+        var page = _exchange.Page(_exchange.Service());
+        Set(page, "Email", email);
+        Set(page, "Progress", new RecordingProgress());
+        return page;
+    }
+
+    private static IBrowserFile Csv(string name, params string[] addresses)
+    {
+        var file = Substitute.For<IBrowserFile>();
+        file.Name.Returns(name);
+        file.OpenReadStream(Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new MemoryStream(Encoding.UTF8.GetBytes("EmailAddress\n" + string.Join("\n", addresses) + "\n")));
+        return file;
+    }
+}

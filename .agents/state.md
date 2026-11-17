@@ -399,12 +399,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Exchange Online `Get-Recipient -Filter` accepts `ExternalDirectoryObjectId`; on-premises `Get-ADPermission`
   rows carry `InheritanceType` over remoting; whether Exchange Online can name a non-mail-enabled security
   group as a Send As trustee.
-- MESSAGE TRACE TIMING TESTS (a defect to fix, its own slice): `MessageTraceDetailJobProcessorTests`
-  `Runner_AJobThatNeverRanARow_AndMayNoLongerRun_DeliversNothing` (atStartUp True; `ExportAudit()` finds no row:
-  "Sequence contains no matching element") failed CI on 2026-11-11 (44263b70) and 2026-11-16 (bce60b6a) and once
-  locally; `MessageTraceSubmittedValueTests`
-  `FillTraceFormOrAKeystrokeLandingWhileATraceRuns_LeavesTheAuditRowOnTheSearchRun` failed once on master at
-  b1582384 under load. CI has been red since 2026-11-11 for this.
+- Message Trace timing tests fixed, merged 5339f889, app 2.37.10 at b1d70724 by the supervisor (2026-11-16; 9912
+  xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor; worktree and branch
+  removed). Both were test-side races, reproduced with injected delays, ten clean runs with the fix, nine
+  failures with it reverted (agent-reported): the start-up test now awaits the runner's new internal
+  `StartupCompletions`; five page tests hold the connection attempt until the change has landed. Blind review
+  (one Opus pass): no CRITICAL, HIGH or MEDIUM - `.agents/review/reviewer-comparison.md`. CI stays red until
+  this is pushed (remotes hold bce60b6a). Queued follow-up: the same held-await shape in about ten other
+  `*SubmittedValue*` / `*BusyGuard*` test files (after the agents in those modules merge); `EmailSelectedDetails`
+  lifts the download's busy guard (older product gap); doc and stale-comment lows.
 - Owner answers 2026-11-16 (`.agents/decisions.md`): the 12:25 push of bce60b6a was his own (remotes hold
   bce60b6a; everything later is local); the protected-user list is not confidential (item closed); a synced
   room's mail tip is to be written through on-premises Exchange (`Set-RemoteMailbox -MailTip`) - queued, needs
@@ -419,32 +422,169 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   object's domain, located at run time (`Get-ADDomainController -Discover`), Room Finder included; an unknown
   bulk row is labelled; the mail tip is cleared for a type with none (synced: only when the room is read as
   holding one - the agent's choice, told to nobody yet, superseded when the mail tip moves on-premises).
-  Blind review: narrow pass back (no CRITICAL or HIGH; MEDIUM: an Exchange Online write whose send threw is
-  listed "Not written" or the apply "Failed" when its outcome is unknown; LOW: `Add-MailboxFolderPermission`
-  swallowed then reported not written; an interrupted job's completion mail drops the unknown count); general
-  pass NOT YET BACK - unreviewed until both are recorded in `.agents/review/reviewer-comparison.md`.
+  Blind review plus narrow pass (two Opus passes, 2026-11-16): no CRITICAL or HIGH; MEDIUM: an Exchange Online
+  write whose send threw is listed "Not written"/"Failed" when its outcome is unknown; a no-tip type now clears
+  ANY mail tip on a room that is not synced, a hand-written one included, unrecorded (from the supervisor's own
+  brief); LOW items and an unconfirmed other-domain refusal - `.agents/review/reviewer-comparison.md`. All sent
+  to the `cr2` agent (below) as part of its branch.
   Agent-noticed, unfixed: the on-premises room-list add still passes the domain name as `-Server`; a cloud-only
   room's tag is written before permissions and time zone; `ADAttributeEditorService.PinDomainController` falls
   back to the domain name; a credential lookup that throws in the pre-check propagates as a plain Failed row.
   Dev checks to add to section 2: `Get-ADDomainController -Discover -Writable -Service ADWS -DomainName` under
   the app pool identity; `Set-Mailbox -MailTip $null` clears a tip; no Exchange Online cmdlet sets the
   had-errors flag on a successful call; the wording of a real refusal under Stop.
+- Hybrid slice 7 (Emergency Disable) merged 6de95b05 (2026-11-16; Emergency Disable 1.8.0, no base bump; 9932
+  xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor). Range
+  a785b652..20a9a1ed. For a synced account the disable now warns that the cloud account stays enabled until the
+  next sync, records a second sign-out as owed (step row, audit rows, follow-up mail) and offers "Sign out
+  again"; no scheduler (the 2026-06-17 decision removed the app's only hosted service). Blind review plus narrow
+  pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: a failed first revoke is never retried because "Sign out
+  again" refused until the cloud showed disabled (the supervisor's brief); the disable's own mail says SUCCESS
+  for an incomplete run - `.agents/review/reviewer-comparison.md`. Repairs E1-E12 sent to the agent, resumed on
+  the same branch. Agent choices told to the owner 2026-11-16, no objection recorded and none asked for: a
+  synced disable keeps audit result Success with `secondSignOut=Owed` plus a separate owed row; "Sign out again"
+  is offered for any looked-up account; nothing is owed when the cloud already showed the account disabled.
+  Noticed: `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...` failed once in a baseline run
+  (another load-sensitive test). Dev checks to add to section 2: `accountEnabled` flips after the sync and Sign
+  out again then reports done; a revoke with the cloud account disabled ends sessions obtained in the window.
+- Hybrid slice 6 (Migration) merged 7dd04d11, app 2.37.11 at b892dbf6 by the supervisor (2026-11-16; Migration
+  1.27.12; 9968 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor). Range
+  a785b652..cfd99294; worktree `h6` kept for its review repairs. Eligible mailboxes get a non-blocking warning
+  naming who holds Send As on the side the mailbox lives on (the Mailbox Permissions reading pieces generalised
+  in place and reused; a failed read is never "no holders"); a batch created but not started, or without its
+  auto-complete, is Partial; a lost answer is Undetermined. Blind review: narrow pass back - no CRITICAL or
+  HIGH; MEDIUM: (1) APP-WIDE - `OutcomeUnknown` / `IsConnectionError` tell a lost answer from a refusal by
+  words in the error text ("connection", "session", "runspace"); in REST mode a timeout or dropped request
+  without those words is read as a refusal, so a write that may have landed is a plain failure - queued as its
+  own shared-rule fix (classify by exception type); (2) an unknown create does not say auto-start and
+  auto-complete were not sent; LOW items. General pass back: one HIGH from the supervisor's own brief - inherited Send As
+  holders are left out, so the check can say "No one holds Send As" when a group granted on the container does;
+  MEDIUM: a cancellation-type exception from the Send As read fails a whole bulk file; LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs F1-F14 sent to the agent, resumed on the same branch (`h6`). Agent choices told to the owner: Partial is filed Failed with an
+  `outcome` extra; each eligible move to Exchange Online opens a second on-premises session (bulk checks take
+  about twice as long on-premises). Noticed: `ExtendedLogServiceTests` has load-sensitive tests (two different
+  ones failed once each in agents' runs); a create that throws before any write leaves no audit row or mail.
+  Dev checks to add to section 2: the Migration on-premises account may run `Get-Mailbox | Get-ADPermission`;
+  the rows carry `User`, `ExtendedRights`, `Deny`, `IsInherited`, `InheritanceType`; Exchange Online
+  `Get-RecipientPermission -AccessRights SendAs` works for the app; Resume starts a batch sitting at Created.
+- Hybrid slice 5 (Out of Office) merged e23c9d06, app 2.37.12 at 97a7821b by the supervisor (2026-11-16; Out of
+  Office 1.2.0; 10013 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by the supervisor).
+  Range a785b652..e35a0ec8; worktree `h5` kept for review repairs. The module reads where the mailbox lives
+  first; an on-premises mailbox's auto-reply is read and written on-premises with the module's OWN credential
+  (new config field `DelineaSecretId` on Out of Office), bound to the validated GUID and read back; an unknown
+  outcome is Undetermined; missing setup refuses in four distinct sentences; a write that throws now records
+  its row and mails the administrators (the Constitution mismatch called D6 - closed by this slice, pending
+  review). `AddOnPremWrite` moved to the Exchange base. Blind review plus narrow pass (two Opus passes): no CRITICAL
+  or HIGH; MEDIUM: a message with a lone "<" makes an applied on-premises write read back as failed; a differing
+  read-back is filed Failed though the auto-reply is on - `.agents/review/reviewer-comparison.md`. Repairs O1-O11
+  sent to the agent, resumed on the same branch (`h5`, fast-forwarded to cd713e62). OWNER DECISION ASKED 2026-11-16, not answered: no separate on-premises
+  permission was added (the one Out of Office permission covers both sides, per ruling 2026-11-12 (1) and as
+  Migration and Message Trace do); Mailbox and Calendar Permissions have a power-user gate. Owner setup for
+  dev: an on-premises Exchange secret ID in Out of Office Module Config. Dev checks to add to section 2:
+  on-premises Exchange accepts the mailbox GUID for both auto-reply cmdlets; the no-language endpoint accepts
+  the one-pipeline Set with a DateTime; how on-premises Exchange reports schedule times back (no zone would
+  make every scheduled change "could not be confirmed"); `AutoReplyState` arrives as text; Exchange does not
+  rewrite the message beyond wrapping it in HTML.
+- Re-check immediately before the write, first batch, merged 6862b375, app 2.37.13 at 68ed3e9c by the supervisor
+  (2026-11-16; Blocked Senders 1.5.8, MFA Reset 1.6.11, Risky Users 1.6.10, Intune Devices 1.6.10, AD Attribute
+  Editor 1.7.19, Event Log 1.5.8; 10042 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by
+  the supervisor). Range 1709262f..5e42be17. Four pages ask the policy a second time as the last awaited step
+  before the service call (the first ask kept, so a view-only operator gets no lookups); MFA Reset's service asks
+  a required delegate before EACH delete and reports a reset stopped part-way (Failed row with removed and
+  not-removed lists, mailed); AD Attribute Editor's save is split into `PrepareSave` and `WritePrepared` with
+  the delegate asked between them under the throttle; the Event Log undo passes its own check
+  (`IUndoableModule.ExecuteUndoAsync` takes it); the fail-closed wrapper is one shared piece,
+  `Services/AuthorizationRecheck.cs`. Supervisor rulings applied under the 2026-11-13 ruling, told to the owner:
+  the split save; a part-way MFA reset is partial and mailed; a second-ask refusal mails nobody (as the first).
+  Blind review: narrow pass back - no CRITICAL or HIGH; MEDIUM (older): an MFA reset that THROWS after some
+  deletes loses the removed count; LOW: a sent-and-failed delete listed "Not removed"; same-type methods
+  indistinguishable; a second ask that throws on three pages is filed and mailed as a failed action. General
+  pass back: five MEDIUM - the undo's and the forward save's re-check do not re-ask the editor's own grant,
+  enablement, level or servicer grant; Intune's Entra removal uses a stale principal; awaited work still sits
+  inside four services after the last ask; the spec and guide wrongly claim only three modules differ (Cloud
+  Password Reset and Group Management also do) - `.agents/review/reviewer-comparison.md`. Repairs K1-K15 sent to
+  the agent, resumed (`d1a`), with a survey of every mutating module as the second batch's work list. STILL OPEN for this rule (the mismatch called D1): Mailbox
+  Permissions and Calendar Permissions (after `r3`), Emergency Disable (after `h7`), Out of Office (its review
+  repair O7 adds the ask before the write); and a connection, credential or token fetch still sits after the
+  last ask in Blocked Senders, Risky Users, Intune Devices and each MFA delete. Dev check to add to section 2:
+  a real attribute save and a real undo end to end (the session is opened on one pool thread and written from
+  another).
+- Third permissions round merged ec08796f, app 2.37.14 at de533ae1 by the supervisor (2026-11-16; Mailbox
+  Permissions 1.8.5, Calendar Permissions 1.4.20; 10100 xUnit, 19 warnings, format, diff-check and ASCII clean on
+  master, run by the supervisor; merged cleanly over slices 5 and 6 and the re-check batch, which touched the
+  same files). Range 1709262f..6f860029. Full Access alone on a synced on-premises mailbox is written for one
+  account bound by the forest lookup or refused (`BindGranteeInForestAsync`, `FullAccessAloneIsBound`); the
+  self-grant check refuses the operator's own name under a domain the forest does not resolve (the agent
+  confirmed the gap was real); an unknown Exchange Online side carries what its command named; a throw after a
+  returned write leaves the write's result standing (`PermissionChangeFailure.Banner(step, ex, written)`). Blind
+  review plus narrow pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: the new self-grant pre-check can be
+  skipped by white space or a logon name that is not the account name, and misses a group under an unresolved
+  domain; an orphaned or trusted-forest Full Access entry can no longer be removed -
+  `.agents/review/reviewer-comparison.md`. Repairs V1-V8 sent to the agent, resumed (`r3`). Told to the owner: removals of
+  Full Access on a synced on-premises mailbox now need the Directory Read Credential; a display name no longer
+  resolves; a written change followed by a later throw is a red failure on a single change but a SUCCESS row in
+  a CSV run (the agent left it; reviewers asked). Agent-noticed, unfixed: the Full Access audit row does not
+  record the bound account's GUID; Calendar Permissions' on-premises write names the user as typed on a synced
+  mailbox; Full Access alone on a cloud mailbox names the grantee as typed to Exchange Online. Dev check to add
+  to section 2: on-premises `Add-`/`Remove-MailboxPermission` accept an objectGUID as `-User`.
+- The lost-answer rule merged c110ca19, app 2.37.15 at 317bea19 by the supervisor (2026-11-16; Migration 1.27.13).
+  The branch had first merged master (3c8eb548) into itself and passed there: 10186 xUnit, 19 warnings, format,
+  diff-check and ASCII clean, AGENT-RUN on a tree whose code is identical to master's merge (verified by diff);
+  the supervisor's own full run of this master rides with the next trial merge. Range: 47885fe6, 7de0d395,
+  eac93c8c, 2d90126f, plus fixtures 8e8e0797. `ExchangeServiceBase.OutcomeUnknown` now reads a failed write by
+  its structure (transport types = answer lost; cmdlet-answered evidence = refused; neither = UNKNOWN); the
+  pool is byte-identical; a bare thrown string in a test is no longer a refusal - the note for agents is the
+  scratchpad `note-lost-answer.md`, sent to every branch in flight with a new rule: merge master into your
+  branch and gate the merged tree before handing back. Blind review plus narrow pass: dispatched, NOT YET BACK
+  - unreviewed until recorded. Told to the owner: THE dev check (provoke a refusal, expect Failed, not "could
+  not be confirmed"); several writes pass `allowRetry: true` to the pool (the retry fires only on the
+  pre-flight error; pinned); Blocked Senders unblock, cloud Out of Office, Migration batch/user actions and
+  Conference Rooms' Exchange Online steps do not ask the outcome question yet (queued); Send As in Exchange
+  Online keeps its read-back as judge (agent's choice); the agent read, read-only, a cached Exchange Online
+  module proxy script in the service account's temp folder for error shapes.
+- SUPERVISOR PRACTICE from 2026-11-16 evening: a branch is trial-merged and gated in the worktree
+  `D:\source\ExchangeAdminWeb-wt\trial` (detached) before master is touched, because branches that pass alone
+  failed merged (four tests of the third permissions round against the lost-answer rule).
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
-  `h5` `fix/hybrid-5-ooo-onprem` - Out of Office on an on-premises mailbox (plus its admin mail when a write throws);
-  `h6` `fix/hybrid-6-migration` - Send As holders warned at eligibility; batch created but not started is partial;
-  `h7` `fix/hybrid-7-emergency-disable` - cloud lag stated; second sign-out or recorded as owed;
-  `mt` `fix/message-trace-test-races` - the two timing-sensitive Message Trace tests (CI red since 2026-11-11);
-  `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
-  `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: Blocked Senders, MFA Reset, AD Attribute
-  Editor, Risky Users, Intune Devices;
-  `dep` `fix/deploy-premirror-backup` - deploy.ps1 binaries backup before the mirror (scripts and Pester only).
+  `h6` `fix/hybrid-6-migration` - slice 6's review repairs F1-F14 (the agent resumed on its branch, fast-forwarded to db91238f);
+  `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
+  6de95b05);
+  `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
+  `d1a` `fix/recheck-before-write-a` - merged (above); the worktree is kept for its review repairs;
+  `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
+  branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
+  deploy restores a MIX and starts the pool over it) and one MEDIUM (fresh-install rollback), both regressions, plus LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs D1-D15 done at 11202f59 (817 Pester, 0 new analyzer findings,
+  agent-reported): pool restarted after a rollback only when the folder was being served at the start; an incomplete-mirror
+  record under the backup root (a deploy over a marked folder refuses and prints the restore command); per-backup records
+  (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged. Second pair of blind reviews
+  (2026-11-16): the dev deploy is clean of the earlier HIGH; the PROMOTION has the same class (a re-run after a failed
+  promotion restores a mix and starts prod) and still starts prod after a failed rollback; MEDIUM and LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 sent, the agent resumed; a third review before any merge.
+  OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
+  leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
+  auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
+  still restarts prod after a failed rollback (older - queued as a finding). The agent's edit to
+  `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
+  permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
+  `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
+  domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
+  `mtp` `feat/message-trace-permission-split-finish` (from 3e0f11c9) - HANDED BACK at 37be77ca (10072 xUnit, agent-reported):
+  slices 2-4 of the approved Message Analysis permission split (Trace Search required for searches, detail, exports,
+  jobs and Downloadable Reports; header analysis stays on the main permission). Blind review (one Opus pass): no
+  CRITICAL or HIGH, no path lets a header-only operator reach trace data; LOW items (successful exports and report
+  views unaudited - older; "This did not finish." on refusals; the Denied text always names Trace Search; an error
+  logged on every page open until Trace Search has a group). NOT merged: trial merge in progress. Deploy notes told
+  to the owner: a group holding only the main permission loses trace search; export jobs queued before the deploy
+  are refused (Denied) with no mail;
+  `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
+  Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.9). Merge one branch at a time with the master gates after each; each merged range gets
-  its blind review (and the narrow pass where it writes). Queued behind them: the synced-room mail tip through
-  on-premises Exchange (after `cr`); the third permissions round; hybrid slice 8 (after 5 to 7, it touches their
+  code (master is 2.37.15). Merge one branch at a time with the master gates after each; each merged range gets
+  its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
   weekend because of one"): the prompt was a compound shell command using `sed -i` for a guard-proof mutation.

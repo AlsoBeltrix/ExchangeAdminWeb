@@ -196,7 +196,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.4",
+            Version = "1.8.5",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -223,7 +223,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.4.19",
+            Version = "1.4.20",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -249,7 +249,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.11",
+            Version = "1.27.13",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -344,19 +344,22 @@ public sealed class ModuleCatalog
         {
             Id = "OutOfOffice",
             DisplayName = "Out of Office",
-            Description = "View or configure automatic reply (out of office) settings for Exchange Online mailboxes.",
+            Description = "View or configure automatic reply (out of office) settings for Exchange Online and on-premises mailboxes.",
             Route = "out-of-office",
             IconCss = "bi bi-clock-fill-nav-menu",
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.1.10",
+            Version = "1.2.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
                 "OutOfOffice",
-                "Open the module and read or change any mailbox's automatic reply state, schedule and reply text.",
-                FailClosed: true)
+                "Open the module and read or change any mailbox's automatic reply state, schedule and reply text, whether the mailbox lives in Exchange Online or on the on-premises Exchange servers.",
+                FailClosed: true),
+            ConfigFields = [
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential used to read and set auto-replies on on-premises mailboxes; until it is set, an on-premises mailbox is refused.", Required: false)
+            ]
         },
         new()
         {
@@ -368,7 +371,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -476,7 +479,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.11",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -608,11 +611,11 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.11",
+            Version = "1.8.0",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
-                "Open the module and disable a user in on-premises AD and Entra ID, reset their password and revoke their sign-in sessions in one run - the user is locked out immediately.",
+                "Open the module and disable a user in on-premises AD and Entra ID, reset their password and revoke their sign-in sessions in one run, and sign a synced user out again once the cloud shows the account disabled.",
                 FailClosed: true),
             GranularPermissions = [],
             ConfigFields = [
@@ -667,7 +670,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -804,7 +807,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.9",
+            Version = "1.6.10",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -894,7 +897,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.18",
+            Version = "1.7.19",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -943,7 +946,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.7",
+            Version = "1.5.8",
             MainPermission = new(
                 "Access",
                 "EventLog",

@@ -1,0 +1,534 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using ExchangeAdminWeb.Modules;
+using ExchangeAdminWeb.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using static ExchangeAdminWeb.Tests.MigrationStubExchange;
+using static ExchangeAdminWeb.Tests.SubmittedValueHarness;
+using Page = ExchangeAdminWeb.Components.Pages.EmergencyDisable;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// An account synced from on-premises stays enabled in the cloud until the next directory sync, so the sessions revoked
+/// at the disable do not cover a sign-in made in that window. The disable says so and records a second sign-out as
+/// owed; the second sign-out revokes again only once the cloud shows the account disabled.
+/// </summary>
+/// <remarks>
+/// Behaviour, end to end over stand-ins: the real service, configuration store, vault client and Graph client run over
+/// <see cref="GraphVaultHarness"/>'s network, the directory steps in a local session whose cmdlets are functions
+/// (<see cref="DirectoryModuleImportTests.StandIn"/>), and the mail through a substitute. Nothing reaches a directory,
+/// a vault, Graph or a mail relay.
+/// </remarks>
+public sealed class EmergencyDisableSecondSignOutTests : IDisposable
+{
+    private const string SecurityTeam = "soc@example.test";
+    private const string Administrators = "admins@example.test";
+    private const string Ticket = "INC0001";
+    private const string Operator = @"EXAMPLE\operator";
+
+    private static readonly ResolvedDirectoryPrincipal Account = DirectoryModuleImportTests.Target;
+
+    private readonly GraphVaultHarness _h = new();
+    private readonly EmailService _email = Substitute.For<EmailService>(
+        new ConfigurationBuilder().Build(), Substitute.For<ILogger<EmailService>>());
+    private readonly List<string> _directoryCalls = [];
+    private readonly List<string> _graphCalls = [];
+
+    // The cloud account as Graph answers it. A null enabled state is a read Graph refuses.
+    private bool? _cloudEnabled = true;
+    private bool _synced = true;
+    private bool _revokeAnswers = true;
+    private bool _directoryRefusesTheDisable;
+    private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
+
+    public EmergencyDisableSecondSignOutTests()
+    {
+        _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
+        {
+            ["DelineaSecretId"] = "7",
+            ["GraphDelineaSecretId"] = "42",
+            ["NotifySecurityTeam"] = SecurityTeam,
+        });
+        _h.Network.Secrets[7] = new Dictionary<string, string>
+        {
+            ["Username"] = "svc-disable",
+            ["Password"] = "not-a-secret",
+            ["Domain"] = "EXAMPLE",
+        };
+        _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
+        _h.Network.Graph = AnswerGraph;
+
+        _email.AdminRecipients.Returns([Administrators]);
+        _email.SendModuleNotificationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string?>())
+            .Returns(Task.FromResult(new NotificationDispatch(1, 1, null)));
+    }
+
+    public void Dispose() => _h.Dispose();
+
+    // ---- the disable -----------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ASyncedAccount_IsNotReportedComplete_TheWindowIsStated_AndTheSecondSignOutIsOwed()
+    {
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        // Every step this run made worked - and the result still says the cloud is not done.
+        Assert.True(result.Success);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        var owed = Assert.Single(result.Steps, step => step.Step == "SecondSignOut");
+        Assert.Equal("OWED", owed.Status);
+        Assert.Equal(SecondSignOutText.Owed, owed.Detail);
+        Assert.Contains("stays enabled until the next directory sync", owed.Detail, StringComparison.Ordinal);
+        Assert.Contains("sign-in remains possible until then", owed.Detail, StringComparison.Ordinal);
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor(owed.Status));
+
+        // Sessions were revoked once, and the cloud account was not written.
+        Assert.Equal(["POST revokeSignInSessions"], _graphCalls.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+
+        // The disable's own row carries it, and the owed sign-out has a row of its own naming the account.
+        var rows = AuditRows(_h.Root);
+        var disable = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal("Success", Text(disable, "result"));
+        Assert.Equal("Owed", Text(disable, "secondSignOut"));
+        var owedRow = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal("Failed", Text(owedRow, "result"));
+        Assert.Equal(Account.UserPrincipalName, Text(owedRow, "target"));
+        Assert.Equal(Ticket, Text(owedRow, "ticket"));
+        Assert.Equal(SecondSignOutText.OwedFor(Account.UserPrincipalName), Text(owedRow, "error"));
+
+        // The disable's notice says it, and the follow-up mail goes to the administrators and the security team.
+        var mails = Mails();
+        Assert.All(mails.Where(mail => mail.Action == "EmergencyDisable"),
+            mail => Assert.StartsWith("OWED - ", mail.Details["SecondSignOut"], StringComparison.Ordinal));
+        var followUps = mails.Where(mail => mail.Action == "EmergencyDisable_SecondSignOutOwed").ToList();
+        Assert.Equal([Administrators, SecurityTeam], followUps.Select(mail => mail.Recipients));
+        Assert.All(followUps, mail =>
+        {
+            Assert.False(mail.Success);
+            Assert.Equal(Account.UserPrincipalName, mail.Details["Target UPN"]);
+            Assert.Equal(SecondSignOutText.Owed, mail.Details["What to do"]);
+            Assert.Contains(SecondSignOutText.Control, mail.Details["What to do"], StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task ACloudOnlyAccount_BehavesAsBefore_NoWindowIsStatedAndNothingIsOwed()
+    {
+        _synced = false;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.Equal(
+            ["TicketValidation", "ProtectedPrincipalCheck", "GetADCredentials", "GetGraphCredentials", "ReadPreState",
+                "PersistSnapshot", "DisableAD", "ResetPassword", "LockdownMove", "RevokeEntraSessions", "DisableEntra"],
+            result.Steps.Select(step => step.Step));
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("directory sync", StringComparison.Ordinal));
+        Assert.Equal(["POST revokeSignInSessions", "PATCH user"], _graphCalls.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+
+        var rows = AuditRows(_h.Root);
+        Assert.Equal("NotNeeded", Text(Assert.Single(rows), "secondSignOut"));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal("EmergencyDisable", mail.Action);
+            Assert.DoesNotContain("SecondSignOut", mail.Details.Keys);
+        });
+    }
+
+    [Fact]
+    public async Task ASyncedAccountTheCloudAlreadyShowsDisabled_HasNoWindow_AndOwesNothing()
+    {
+        _cloudEnabled = false;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.DoesNotContain(result.Steps, step => step.Step == "SecondSignOut");
+        Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+    }
+
+    [Fact]
+    public async Task ASyncedAccountWhoseOnPremisesDisableFails_OwesNoSecondSignOut()
+    {
+        // The owed record says the account is disabled on-premises; on a run where it is not, it is not written.
+        _directoryRefusesTheDisable = true;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.DoesNotContain(result.Steps, step => step.Step == "SecondSignOut");
+        Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.DoesNotContain(Mails(), mail => mail.Action == "EmergencyDisable_SecondSignOutOwed");
+    }
+
+    [Theory]
+    [InlineData(true, true, true, SecondSignOutState.Owed)]
+    [InlineData(false, true, true, SecondSignOutState.NotNeeded)]
+    [InlineData(true, false, true, SecondSignOutState.NotNeeded)]
+    [InlineData(true, true, false, SecondSignOutState.NotNeeded)]
+    public void TheSecondSignOut_IsOwedOnlyForASyncedAccountDisabledWhileTheCloudShowedItEnabled(
+        bool synced, bool disabledOnPremises, bool cloudWasEnabled, SecondSignOutState expected)
+    {
+        Assert.Equal(expected, EmergencyDisableService.DecideSecondSignOut(synced, disabledOnPremises, cloudWasEnabled));
+    }
+
+    // ---- the second sign-out ---------------------------------------------------------------------------
+
+    [Fact]
+    public async Task WhileTheCloudStillShowsTheAccountEnabled_NothingIsRevoked_AndTheSignOutStaysOwed()
+    {
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudStillEnabled, result.Outcome);
+        Assert.False(result.Done);
+        Assert.Equal(
+            $"The cloud still shows {Account.UserPrincipalName} enabled. Sessions were NOT revoked again; the second sign-out is still owed. Try again after the next directory sync.",
+            result.Message);
+        Assert.Equal(["GET user"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("ReadEntraState", Text(row, "refusedAt"));
+        Assert.Equal("CloudStillEnabled", Text(row, "outcome"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task ACloudStateThatCannotBeRead_IsNotTakenForDisabled_NothingIsRevoked_AndTheSignOutStaysOwed()
+    {
+        _cloudEnabled = null;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudStateUnreadable, result.Outcome);
+        Assert.False(result.Done);
+        Assert.StartsWith($"The cloud state of {Account.UserPrincipalName} could not be read: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Sessions were NOT revoked again; the second sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["GET user"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("ReadEntraState", Text(row, "refusedAt"));
+        Assert.Equal("CloudStateUnreadable", Text(row, "outcome"));
+        Assert.Equal("NotDone", Text(row, "secondSignOut"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task OnceTheCloudShowsTheAccountDisabled_SessionsAreRevokedAgain_AuditedAndMailed()
+    {
+        _cloudEnabled = false;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.True(result.Done);
+        Assert.Equal(SecondSignOutText.Done(Account.UserPrincipalName), result.Message);
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(Account.UserPrincipalName, Text(row, "target"));
+        Assert.Equal("Done", Text(row, "secondSignOut"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        Assert.All(mails, mail =>
+        {
+            Assert.Equal("EmergencyDisable_SecondSignOut", mail.Action);
+            Assert.True(mail.Success);
+            Assert.Equal("DONE", mail.Details["Second sign-out"]);
+        });
+    }
+
+    [Fact]
+    public async Task ARevokeGraphRefuses_IsNotDone_AndTheSignOutStaysOwed()
+    {
+        _cloudEnabled = false;
+        _revokeAnswers = false;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.RevokeFailed, result.Outcome);
+        Assert.False(result.Done);
+        Assert.EndsWith("The second sign-out is still owed.", result.Message, StringComparison.Ordinal);
+
+        // A revoke was sent, so this is the sign-out's own row, failed - not a refusal's.
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("NotDone", Text(row, "secondSignOut"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.False(mail.Success);
+            Assert.Equal("STILL OWED", mail.Details["Second sign-out"]);
+        });
+    }
+
+    [Fact]
+    public async Task WithoutTheModulesGraphSecret_TheSignOutCannotRun_AndIsRecordedAsStillOwed()
+    {
+        _cloudEnabled = false;
+        _h.Network.Secrets.Remove(42);
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.Refused, result.Outcome);
+        Assert.Equal(
+            "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. Sessions were NOT revoked again; the second sign-out is still owed.",
+            result.Message);
+        Assert.Empty(_graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("GetGraphCredentials", Text(row, "refusedAt"));
+    }
+
+    [Theory]
+    [InlineData("a blank ticket")]
+    [InlineData("a protected account")]
+    [InlineData("a protection check that fails")]
+    public async Task TheSecondSignOut_IsRefusedAsTheDisableIs_BeforeAnythingIsReadOrSent(string refusal)
+    {
+        _cloudEnabled = false;
+        var ticket = Ticket;
+        switch (refusal)
+        {
+            case "a blank ticket":
+                ticket = "  ";
+                break;
+            case "a protected account":
+                _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
+                break;
+            default:
+                _protection = ProtectedPrincipalResult.Failed("the protection rules could not be read");
+                break;
+        }
+
+        // An operator who is no servicer: an anonymous principal holds no group.
+        var result = await Service().SignOutAgainAsync(Account, ticket, Operator, "10.0.0.1", new ClaimsPrincipal(new ClaimsIdentity()));
+
+        Assert.Equal(SecondSignOutOutcome.Refused, result.Outcome);
+        Assert.Empty(_graphCalls);
+        Assert.Empty(_h.Network.SecretsRead);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal(refusal == "a blank ticket" ? "TicketValidation" : "ProtectedPrincipalCheck", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    // ---- the page --------------------------------------------------------------------------------------
+
+    [Fact]
+    public void ThePage_AfterASyncedAccountsDisable_ShowsNoGreenBanner_StatesTheWindow_AndOffersTheSecondSignOut()
+    {
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        var notice = Field<string>(page, "secondSignOutNotice");
+        Assert.Equal(
+            $"Account {Account.DisplayName} is disabled on-premises. NOT COMPLETE in the cloud: {SecondSignOutText.Owed} Security team notified.",
+            notice);
+        Assert.Contains(SecondSignOutText.Window, notice, StringComparison.Ordinal);
+
+        // The control: while the cloud still shows the account enabled it revokes nothing and says so.
+        _graphCalls.Clear();
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        var answer = Field<(bool success, string message)?>(page, "operationResult");
+        Assert.False(answer!.Value.success);
+        Assert.StartsWith($"The cloud still shows {Account.UserPrincipalName} enabled.", answer.Value.message, StringComparison.Ordinal);
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.NotNull(Field<string>(page, "secondSignOutNotice"));
+
+        // Once it shows disabled, the sign-out is done and the notice goes.
+        _cloudEnabled = false;
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        answer = Field<(bool success, string message)?>(page, "operationResult");
+        Assert.True(answer!.Value.success);
+        Assert.Equal($"{SecondSignOutText.Done(Account.UserPrincipalName)} Security team notified.", answer.Value.message);
+        Assert.Null(Field<string>(page, "secondSignOutNotice"));
+        Assert.True(Field<bool>(page, "secondSignOutDone"));
+    }
+
+    [Fact]
+    public void ThePage_AfterACloudOnlyAccountsDisable_ShowsTheGreenBannerAsBefore_AndNoWindow()
+    {
+        _synced = false;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var banner = Field<(bool success, string message)?>(page, "operationResult");
+        Assert.True(banner!.Value.success);
+        Assert.Equal($"Account {Account.DisplayName} has been disabled. Security team notified.", banner.Value.message);
+        Assert.Null(Field<string>(page, "secondSignOutNotice"));
+    }
+
+    [Fact]
+    public void ThePage_SecondSignOut_ReChecksAuthorizationBeforeTheService_AndIsRefusedWithoutIt()
+    {
+        _cloudEnabled = false;
+        var page = PageFor(authorized: false);
+
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        var answer = Field<(bool success, string message)?>(page, "operationResult");
+        Assert.Equal((false, "Authorization denied."), answer!.Value);
+        Assert.Empty(_graphCalls);
+        Assert.Empty(AuditRows(_h.Root));
+    }
+
+    [Fact]
+    public void ThePage_OffersTheControlTheTextsName_AndItsTopNoteStaysShort()
+    {
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
+
+        // Both buttons carry the label the owed text tells the operator to use.
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
+            page, @">\s*" + System.Text.RegularExpressions.Regex.Escape(SecondSignOutText.Control) + @"\s*</button>").Count);
+        Assert.Equal(2, page.Split("@onclick=\"SignOutAgain\"").Length - 1);
+
+        // The top note with its longer ending: three sentences, under 350 characters.
+        const string start = "<small><strong>High-Impact Operation:</strong> ";
+        var from = page.IndexOf(start, StringComparison.Ordinal) + start.Length;
+        var fixedPart = page[from..page.IndexOf("@(SecurityRecipientConfigured", from, StringComparison.Ordinal)];
+        var longest = "High-Impact Operation: " + fixedPart
+            + " NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.";
+        Assert.Contains(" NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.", page, StringComparison.Ordinal);
+        Assert.True(longest.Length < 350, $"The page note is {longest.Length} characters.");
+        Assert.Equal(3, longest.Split(". ").Length);
+    }
+
+    // ---- stand-ins -------------------------------------------------------------------------------------
+
+    private sealed record Mail(string Recipients, string Action, bool Success, IReadOnlyDictionary<string, string> Details);
+
+    private List<Mail> Mails() =>
+        _email.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync))
+            .Select(call => call.GetArguments())
+            .Select(a => new Mail((string)a[0]!, (string)a[3]!, (bool)a[4]!, (IReadOnlyDictionary<string, string>)a[6]!))
+            .ToList();
+
+    /// <summary>Graph as these tests need it: the user's state, the revoke, the cloud disable. Each call is noted.</summary>
+    private HttpResponseMessage? AnswerGraph(HttpRequestMessage request)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+
+        if (request.Method == HttpMethod.Post && path.EndsWith("/revokeSignInSessions", StringComparison.Ordinal))
+        {
+            _graphCalls.Add("POST revokeSignInSessions");
+            return _revokeAnswers ? Json("""{"value":true}""") : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }
+
+        if (request.Method == HttpMethod.Patch)
+        {
+            _graphCalls.Add("PATCH user");
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+
+        _graphCalls.Add("GET user");
+        return _cloudEnabled is { } enabled
+            ? Json(JsonSerializer.Serialize(new { accountEnabled = enabled, onPremisesSyncEnabled = _synced ? (bool?)true : null }))
+            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+    }
+
+    private static HttpResponseMessage Json(string body) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private EmergencyDisableService Service()
+    {
+        var sectionAccess = new SectionAccessService(
+            _h.Config, NullLogger<SectionAccessService>.Instance, _h.Environment, new ModuleCatalog(),
+            new Services.Storage.SectionAccessRepository(TestConfigStore.Create(_h.Root)));
+
+        var directory = _directoryRefusesTheDisable
+            ? [.. DirectoryModuleImportTests.DisableDirectory.Where(command => command.Name != "Set-ADUser"),
+                ("Set-ADUser", "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'")]
+            : DirectoryModuleImportTests.DisableDirectory;
+
+        return new StandInDirectoryDisable(
+            () => DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory),
+            new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
+            _h.ModuleConfig,
+            new FixedProtection(_h, () => _protection),
+            new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),
+            _h.Trace, new AuditService(_h.Log, _h.Trace), _email, _h.Factory, _h.Config);
+    }
+
+    private Page PageFor(bool authorized = true)
+    {
+        var page = new Page();
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"));
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(user));
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+
+        Set(page, "DisableService", Service());
+        Set(page, "Progress", new RecordingProgress());
+        Set(page, "AuthStateProvider", auth);
+        Set(page, "AuthorizationService", authorization);
+        Set(page, "Logger", NullLogger<Page>.Instance);
+        SetField(page, "currentUser", Operator);
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "resolvedPrincipal", Account);
+        SetField(page, "confirmed", true);
+        SetField(page, "ticketNumber", Ticket);
+        return page;
+    }
+
+    /// <summary>The service with only its directory session replaced by a local one.</summary>
+    private sealed class StandInDirectoryDisable(
+        Func<System.Management.Automation.Runspaces.Runspace> open,
+        ModuleCredentialService credentials, ModuleConfigService moduleConfig, ProtectedPrincipalService protection,
+        ProtectedPrincipalServicerService servicers, OperationTraceService trace, AuditService audit, EmailService email,
+        GraphClientFactory graphClients, IConfiguration config)
+        : EmergencyDisableService(credentials, moduleConfig, protection, servicers, trace, audit, email, graphClients, config,
+            NullLogger<EmergencyDisableService>.Instance)
+    {
+        internal override System.Management.Automation.Runspaces.Runspace CreateDirectoryRunspace() => open();
+    }
+
+    /// <summary>The protection check answers what the test says; no directory is read.</summary>
+    private sealed class FixedProtection(GraphVaultHarness h, Func<ProtectedPrincipalResult> answer)
+        : ProtectedPrincipalService(h.Environment, h.Config, h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(h.Root), h.Delinea,
+            NullLogger<ProtectedPrincipalService>.Instance)
+    {
+        public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) => Task.FromResult(answer());
+    }
+}
