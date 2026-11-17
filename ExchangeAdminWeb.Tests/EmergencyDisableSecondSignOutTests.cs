@@ -201,13 +201,22 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string?>())
-            .Returns(_ => Task.FromResult(_mailDispatch));
+            .Returns(call => Task.FromResult(DispatchTo((string)call[0])));
         _email.SendModuleNotificationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<ModuleNoticeState>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string?>())
-            .Returns(_ => Task.FromResult(_mailDispatch));
+            .Returns(call => Task.FromResult(DispatchTo((string)call[0])));
     }
+
+    // What the relay does with one copy of a notice: the administrators' copy as a test set it, any other as _mailDispatch.
+    private NotificationDispatch? _administratorsMailDispatch;
+    private NotificationDispatch DispatchTo(string recipients) =>
+        recipients == Administrators && _administratorsMailDispatch is { } theirs ? theirs : _mailDispatch;
+
+    // The audit rows of a run that cannot be written, by name: "closing" (a disable's), "signOut" (a sign-out's own),
+    // "gap" (a notice that did not go). Writing one of them throws.
+    private readonly HashSet<string> _rowsThatCannotBeWritten = [];
 
     public void Dispose() => _h.Dispose();
 
@@ -2109,6 +2118,84 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("Owed", Text(row, "secondSignOut"));
     }
 
+    [Fact]
+    public async Task SignOutAgain_WhoseOwnRowCannotBeWritten_KeepsWhatTheRevokeAnswered_SendsItsNotice_AndSaysTheRowIsMissing()
+    {
+        // The revoke is answered 2xx, and the run's own audit row then cannot be written.
+        _cloudEnabled = false;
+        _rowsThatCannotBeWritten.Add("signOut");
+
+        var result = await SignOutAsShown(Account);
+
+        // Not "undetermined": the revoke was made, and the run says so, with what is missing.
+        Assert.Equal(SecondSignOutOutcome.Done, result.Outcome);
+        Assert.EndsWith("The audit row of this run could NOT be written: record it by hand.", result.Message, StringComparison.Ordinal);
+
+        // The notice does not depend on the row: it went, and the result says so.
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
+    }
+
+    [Fact]
+    public void ThePage_SaysWhetherTheNoticeWent_ForASignOutWhoseOwnRowCouldNotBeWritten()
+    {
+        _cloudEnabled = false;
+        _rowsThatCannotBeWritten.Add("signOut");
+        var page = PageFor();
+
+        SignOutAgainOn(page);
+
+        var banner = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.True(banner.success);
+        Assert.Contains("could NOT be written", banner.message, StringComparison.Ordinal);
+        Assert.EndsWith("Security team notified of this sign-out.", banner.message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADisableWhoseClosingRowCannotBeWritten_StillWritesTheOwedRow_SendsItsNotice_AndSaysTheRowIsMissing()
+    {
+        _rowsThatCannotBeWritten.Add("closing");
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "AuditRow").Status);
+        Assert.Equal(["EmergencyDisable_SecondSignOutOwed"], AuditRows(_h.Root).Select(row => Text(row, "action")));
+        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+    }
+
+    [Fact]
+    public async Task ADisableWhoseGapRowCannotBeWritten_StillReturnsItsResult()
+    {
+        _mailDispatch = new NotificationDispatch(1, 0, "smtp refused");
+        _rowsThatCannotBeWritten.Add("gap");
+
+        var result = await DisableAsShown(Account);
+
+        Assert.True(result.Success);
+        Assert.Equal(SecurityNotificationOutcome.Failed, result.Notification);
+        Assert.DoesNotContain(AuditRows(_h.Root), row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, "ADMINISTRATORS NOT NOTIFIED of the disable and the sign-out it leaves owed: sending failed.", "Failed")]
+    [InlineData(1, "ADMINISTRATORS ONLY PARTIALLY NOTIFIED of the disable and the sign-out it leaves owed: some addresses did not receive it.", "PartiallySent")]
+    public async Task TheAdministratorsCopyThatDidNotGo_LeavesAGapRowOfItsOwn_AsTheSecurityTeamsDoes(int delivered, string said, string recorded)
+    {
+        // The security team's copy goes; the administrators' does not, or not to every address.
+        _administratorsMailDispatch = new NotificationDispatch(2, delivered, "smtp refused");
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        var gap = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_NotificationGap");
+        Assert.Equal("Failed", Text(gap, "result"));
+        Assert.Equal(said, Text(gap, "error"));
+        Assert.Equal("administrators", Text(gap, "recipients"));
+        Assert.Equal(recorded, Text(gap, "notification"));
+    }
+
     // ---- the cloud showing the account disabled is not the whole answer: the on-premises account is read -----
 
     [Theory]
@@ -2707,8 +2794,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 break;
         }
 
+        // Neither copy went: each leaves a gap row under the notice's own action, saying whose copy it was.
         Assert.Equal(SecurityNotificationOutcome.Failed, outcome);
-        var gap = Assert.Single(AuditRows(_h.Root), row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal));
+        var gaps = AuditRows(_h.Root).Where(row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["administrators", "securityTeam"], gaps.Select(row => Text(row, "recipients")));
+        Assert.All(gaps, row => Assert.Equal(action, Text(row, "action")));
+        Assert.Equal($"ADMINISTRATORS NOT NOTIFIED of {said}: sending failed.", Text(gaps[0], "error"));
+        var gap = gaps[1];
         Assert.Equal(action, Text(gap, "action"));
         Assert.Equal(named, Text(gap, "notice"));
         Assert.Equal("Failed", Text(gap, "notification"));
@@ -3461,6 +3553,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             },
             () => _owedRowCannotBeWritten,
             () => _stopBefore,
+            row => _rowsThatCannotBeWritten.Contains(row),
             new ModuleCredentialService(
                 _h.ModuleConfig, _directoryCredentialFetchThrows ? null! : _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
@@ -3611,6 +3704,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     /// </summary>
     private sealed class StandInDirectoryDisable(
         Func<System.Management.Automation.Runspaces.Runspace> open, Func<bool> owedRowCannotBeWritten, Func<string?> stopBefore,
+        Func<string, bool> rowCannotBeWritten,
         ModuleCredentialService credentials, ModuleConfigService moduleConfig, ProtectedPrincipalService protection,
         ProtectedPrincipalServicerService servicers, OperationTraceService trace, AuditService audit, EmailService email,
         GraphClientFactory graphClients, IConfiguration config)
@@ -3623,6 +3717,36 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         {
             if (next == stopBefore())
                 throw new InvalidOperationException($"Stopped before {next}.");
+        }
+
+        internal override void LogAudit(
+            ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, bool success, List<DisableStepResult> steps,
+            string? errorDetail, string? servicedNote, bool lockdownRequested, LockdownOutcome lockdownOutcome,
+            LockdownStampOutcome lockdownStampOutcome, SecondSignOutState secondSignOut, RevokeOutcome revoke, AuditResult? filedAs,
+            CloudLookupKind cloud, string operationId)
+        {
+            if (rowCannotBeWritten("closing"))
+                throw new IOException("The audit log could not be written.");
+            base.LogAudit(target, performedBy, ip, ticket, success, steps, errorDetail, servicedNote, lockdownRequested, lockdownOutcome,
+                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId);
+        }
+
+        internal override void LogSecondSignOut(
+            ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, SecondSignOutOutcome outcome, string message,
+            string? servicedNote, string? refusedAt, AuditResult? filedAs = null, bool matchedByName = false)
+        {
+            if (rowCannotBeWritten("signOut"))
+                throw new IOException("The audit log could not be written.");
+            base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName);
+        }
+
+        internal override void LogNotificationGap(
+            ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, SecurityNotificationOutcome outcome,
+            string noticeAction, string notice, bool administrators = false)
+        {
+            if (rowCannotBeWritten("gap"))
+                throw new IOException("The audit log could not be written.");
+            base.LogNotificationGap(target, performedBy, ip, ticket, outcome, noticeAction, notice, administrators);
         }
 
         internal override void LogSecondSignOutOwed(

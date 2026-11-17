@@ -85,6 +85,14 @@ public static class SecurityNotificationText
             $"SECURITY TEAM NOT NOTIFIED of {notice}: sending failed. Tell them manually.",
         _ => $"No notice of {notice} was attempted.",
     };
+
+    /// <summary>The same for the administrators' copy of a notice, when it did not go to every address.</summary>
+    public static string ForAdministrators(SecurityNotificationOutcome outcome, string notice) => outcome switch
+    {
+        SecurityNotificationOutcome.PartiallySent =>
+            $"ADMINISTRATORS ONLY PARTIALLY NOTIFIED of {notice}: some addresses did not receive it.",
+        _ => $"ADMINISTRATORS NOT NOTIFIED of {notice}: sending failed.",
+    };
 }
 
 /// <summary>
@@ -1337,10 +1345,21 @@ public class EmergencyDisableService
             : revokeUnconfirmedOnly ? RevokeUnconfirmedError
             : "One or more steps failed. Review step details and escalate for manual follow-up.";
 
-        // 8. Audit the operation
-        LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
-            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
-            revokeUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
+        // 8. Audit the operation. A row that cannot be written is logged and does not stop what follows it:
+        // the owed row and the notice are not this row's to withhold, and the page is not sent back to its
+        // confirm form for a run that was made.
+        try
+        {
+            LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
+                moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
+                revokeUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The audit row of the disable of {Upn} could not be written", target.UserPrincipalName);
+            steps.Add(new DisableStepResult("AuditRow", "FAILED",
+                "The audit row of this run could NOT be written. The steps above are what the run did: record them by hand."));
+        }
 
         // The owed second sign-out is a durable record of its own: the row above is the disable's, and
         // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
@@ -1364,7 +1383,7 @@ public class EmergencyDisableService
         // once on a page the operator may already have closed.
         var disableNotice = SecurityNotificationText.DisableNoticeFor(secondSignOut);
         if (notification != SecurityNotificationOutcome.Sent)
-            LogNotificationGap(target, performedBy, ip, ticket, notification, "EmergencyDisable", disableNotice);
+            TryLogNotificationGap(target, performedBy, ip, ticket, notification, "EmergencyDisable", disableNotice);
 
         // 10. Return result. The account is handed back as the run left it: a lockdown move gave it a new
         // distinguished name, and a later action on it - Sign out again - must not go by the old one.
@@ -2571,10 +2590,20 @@ public class EmergencyDisableService
             var done = outcome == SecondSignOutOutcome.Done;
             var revoked = revoke == RevokeOutcome.Revoked;
 
+            // The run's own row. One that cannot be written is logged and said, and stops nothing after it: the
+            // revoke has its answer, the answer is what the run reports, and the notice does not wait on the row.
             stage = "Record";
-            LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
-                filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null,
-                matchedByName: plan.MatchedByName is not null);
+            try
+            {
+                LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
+                    filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null,
+                    matchedByName: plan.MatchedByName is not null);
+            }
+            catch (Exception rowFailure)
+            {
+                _logger.LogError(rowFailure, "The audit row of the sign-out of {Upn} ({Outcome}) could not be written", upn, outcome);
+                message = $"{message} The audit row of this run could NOT be written: record it by hand.";
+            }
 
             // The run's own row is written. Whatever fails from here - the owed row, the mail, its gap row -
             // does not unmake it: the answer stands. Its notice is "not attempted" until one has been: nothing
@@ -2607,11 +2636,11 @@ public class EmergencyDisableService
                 details["CloudAccount"] = $"MATCHED BY NAME - {match}";
             var notification = await DispatchNoticeAsync(
                 target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message,
-                SignOutNoticeState(outcome));
+                SignOutNoticeState(outcome), SecurityNotificationText.SignOutNotice);
             // Only now is there something to say of the notice: what its dispatch came to.
             settled = settled with { Notification = notification };
             if (notification != SecurityNotificationOutcome.Sent)
-                LogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
+                TryLogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
 
             opScope.Complete(revoked, revoked ? null : message);
             return settled;
@@ -2807,7 +2836,7 @@ public class EmergencyDisableService
     /// and a revoke made with more owed after it is filed under its own action, so no reader counts it as the
     /// last one.
     /// </summary>
-    private void LogSecondSignOut(
+    internal virtual void LogSecondSignOut(
         ResolvedDirectoryPrincipal target,
         string performedBy,
         string ip,
@@ -3040,7 +3069,7 @@ public class EmergencyDisableService
         LogSecondSignOut(target, performedBy, ip, TicketGate.Sanitize(ticket), SecondSignOutOutcome.Refused, reason,
             servicedNote: null, refusedAt: step);
 
-    private void LogAudit(
+    internal virtual void LogAudit(
         ResolvedDirectoryPrincipal target,
         string performedBy,
         string ip,
@@ -3161,7 +3190,8 @@ public class EmergencyDisableService
                 : "One or more steps failed. Manual follow-up required.");
 
             return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail,
-                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly, incompleteInTheCloud is not null, cloud));
+                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly, incompleteInTheCloud is not null, cloud),
+                SecurityNotificationText.DisableNoticeFor(secondSignOut));
         }
         catch (Exception ex)
         {
@@ -3176,7 +3206,7 @@ public class EmergencyDisableService
     /// </summary>
     private static bool IsReportedStep(string step) =>
         step is "CloudAccount" or "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove"
-            or "LockdownStamp" or "SecondSignOut" or "UnexpectedError";
+            or "LockdownStamp" or "SecondSignOut" or "UnexpectedError" or "AuditRow";
 
     /// <summary>
     /// What the disable's notice states in place of SUCCESS or FAILED, or null when one of those is the truth.
@@ -3256,7 +3286,9 @@ public class EmergencyDisableService
         string ticket,
         Dictionary<string, string> stepDetails,
         string? errorDetail,
-        ModuleNoticeState? state = null)
+        ModuleNoticeState? state = null,
+        // The notice as a sentence names it, for the gap row of a copy that did not go.
+        string notice = SecurityNotificationText.DisableNotice)
     {
         try
         {
@@ -3280,9 +3312,17 @@ public class EmergencyDisableService
             {
                 var adminDispatch = await SendTo(string.Join(";", administrators));
                 if (!adminDispatch.AllDelivered)
+                {
                     _logger.LogWarning(
                         "{Action} notice for {Target}: {Delivered} of {Requested} administrator address(es) received it",
                         action, target.UserPrincipalName, adminDispatch.Delivered, adminDispatch.Requested);
+
+                    // The administrators' copy that did not go is on record as the security team's is: a gap row of
+                    // its own, saying whose copy it was.
+                    TryLogNotificationGap(target, performedBy, ip, ticket,
+                        adminDispatch.AnyDelivered ? SecurityNotificationOutcome.PartiallySent : SecurityNotificationOutcome.Failed,
+                        action, notice, administrators: true);
+                }
             }
             else if (securityTeam.Count == 0)
             {
@@ -3376,14 +3416,16 @@ public class EmergencyDisableService
     /// </remarks>
     /// <param name="noticeAction">The action the notice was sent under.</param>
     /// <param name="notice">The notice as the sentence names it (<see cref="SecurityNotificationText"/>).</param>
-    private void LogNotificationGap(
+    /// <param name="administrators">Whether the copy that did not go was the administrators', not the security team's.</param>
+    internal virtual void LogNotificationGap(
         ResolvedDirectoryPrincipal target,
         string performedBy,
         string ip,
         string ticket,
         SecurityNotificationOutcome outcome,
         string noticeAction,
-        string notice)
+        string notice,
+        bool administrators = false)
     {
         _audit.LogModuleAction(
             performedBy,
@@ -3393,8 +3435,31 @@ public class EmergencyDisableService
             target.UserPrincipalName,
             false,
             ticket,
-            SecurityNotificationText.For(outcome, notice),
-            new Dictionary<string, object?> { ["notification"] = outcome.ToString(), ["notice"] = noticeAction });
+            administrators ? SecurityNotificationText.ForAdministrators(outcome, notice) : SecurityNotificationText.For(outcome, notice),
+            new Dictionary<string, object?>
+            {
+                ["notification"] = outcome.ToString(),
+                ["notice"] = noticeAction,
+                ["recipients"] = administrators ? "administrators" : "securityTeam",
+            });
+    }
+
+    /// <summary>
+    /// Writes a gap row. One that cannot be written is logged and stops nothing: the run it belongs to has
+    /// been made, and its answer stands.
+    /// </summary>
+    private void TryLogNotificationGap(
+        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
+        SecurityNotificationOutcome outcome, string noticeAction, string notice, bool administrators = false)
+    {
+        try
+        {
+            LogNotificationGap(target, performedBy, ip, ticket, outcome, noticeAction, notice, administrators);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The row recording a notice of {Action} that did not go for {Upn} could not be written", noticeAction, target.UserPrincipalName);
+        }
     }
 
     /// <summary>

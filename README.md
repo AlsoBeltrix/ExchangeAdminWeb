@@ -1140,6 +1140,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
   that the security team is not notified; the administrators are. A notice that is not sent leaves a gap row of its
   own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it was. The
+  administrators' copy that does not go to every address leaves a gap row too (`recipients: administrators`). A
+  notice does not wait on an audit row: a row that cannot be written - a run's own, an owed row, a gap row - is
+  logged, said where the run has a place to say it, and stops neither the rows after it nor the mail. The
   disable notice's Lockdown line opens DISABLED only when the on-premises disable was made: with it failed the
   line says NOT DISABLED ON-PREMISES, and the skipped cloud disable of a synced account says that no sync will
   disable it
