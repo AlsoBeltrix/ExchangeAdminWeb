@@ -627,8 +627,9 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   five named transient errors, so an "already exists" refusal can follow a change its own first attempt made -
   a recognised `ResourceExists` refusal would then be filed Failed while the change exists (Send As is
   covered by the read-back; other writes are not); the Send As note is not carried into the audit row for a
-  cloud-only mailbox. The supervisor's own full run on master a747f144 (three merges since its last) was
-  started in the `trial` worktree. The
+  cloud-only mailbox. SUPERVISOR-RUN on master a747f144 in the `trial` worktree (2026-11-17, covering the
+  Conference Rooms, Migration and lost-answer merges, each taken on its agent's run): build 19 warnings 0
+  errors, 10703 xUnit passed 0 failed, format clean. The
   Migration name collision (G9) to the Migration agent. NOISE, told to the owner: the only Exchange Online refusal on record carries no category and no type, so
   until a dev check shows otherwise EVERY real Exchange Online refusal of a covered write (Full Access, calendar
   Set/Add/Remove, Migration create steps, cloud Out of Office, the Conference Rooms room-type apply) will read
@@ -759,7 +760,28 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the record first (host name, a per-machine marker independent of the backup root, unique names, one encoding) and
   to take Q3 (does IIS restart a stopped pool) from Microsoft's documentation, cited, not from memory. LEFT ON DISK,
   owner told, not deleted: `C:\Users\mcoelho\AppData\Local\Temp\2\Pester_4ayw` (a stale test folder, no links, two
-  lock files). A fourth review before any merge.
+  lock files). That agent HANDED BACK 2026-11-17 at 0c00990f (875 Pester, analyzer 426 with none new, diff-check
+  and ASCII clean, agent-reported; it stopped by its own decision after a slip in a guard proof, disclosed, never
+  executed; it also used chained `sed -i` for some permanent test edits, disclosed): Q2, Q3, Q4, Q5, Q7, Q9,
+  Q10, Q11, Q13, Q14, Q17 and the two supervisor items repaired; Q6, Q8, Q12, Q15, Q16, Q18 and the 5.1 host of
+  the interrupt test NOT started. Design, written into the plan record first: records carry machine, the
+  spelling given and the physical folder; names are keyed by a hash of machine and folder; a per-machine MARKER
+  of an incomplete mirror under `<CommonApplicationData>\ExchangeAdminWeb\DeployState`, independent of the
+  backup root, written before the mirror (if it cannot be written the mirror does not start); backup folder
+  names change shape; old records without a machine are unreadable (never matched, swept or restored from).
+  Q3 from Microsoft's documentation: a pool with `autoStart` true is started when IIS starts; what stopping a
+  pool leaves `autoStart` as is NOT settled by the documentation, so nothing in IIS is changed and every
+  verdict that leaves a pool stopped now says whether IIS would start it by itself and the command that
+  prevents it. TOLD TO THE OWNER: the first real deploy or promotion that reaches a mirror creates
+  `C:\ProgramData\ExchangeAdminWeb\DeployState` on the host. Supervisor's read-only leftover check after the
+  hand-back: that folder does not exist; the only temp test folder is the known `Pester_4ayw`. Agent's design
+  choices for the reviewers: a publish folder on a network share is not machine-scoped; the marker's name
+  carries no machine; the marker folder's permissions are neither set nor checked; the lock is still only under
+  the backup root. Dev checks to add: what `autoStart` reads after a deploy stopped the pool; whether a pool
+  with `autoStart` false and `startMode` AlwaysRunning stays stopped across `iisreset`; the shape
+  `Get-ItemProperty ... -Name autoStart` returns under 5.1. FOURTH PAIR of blind reviews dispatched 2026-11-17
+  over 92c52f8a..0c00990f, and a third FRESH agent started on the remaining six findings and the 5.1 test
+  (scratchpad `brief-dep5.md`). No merge before a review with no HIGH.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
