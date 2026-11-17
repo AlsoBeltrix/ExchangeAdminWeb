@@ -661,9 +661,10 @@ public class PageRequestRevalidationTests
         var before = domain.Calls.Count;
 
         // The account is deleted. The controller the locator hands out knows; the other has not heard yet, and would
-        // still answer for the account with every group it had.
+        // still answer for the account with every group it had - and a fresh discovery, were one made, would name it.
         dc1.Accounts.Remove(OperatorSid);
         Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
+        domain.Discovers = call => call.Forced ? Dc2 : null;
 
         // "No such account" is the read's failure, as it always was: the first is forgiven from the recorded answer,
         // the second in a row ends the session.

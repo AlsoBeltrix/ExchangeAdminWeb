@@ -211,9 +211,11 @@ public class MembershipReadSecondControllerTests
         var before = domain.Calls.Count;
         var sessionsBefore = domain.Sessions.Count;
 
-        // The account has been deleted. The first controller knows; the second has not heard yet and would answer for it.
+        // The account has been deleted. The first controller knows; the second has not heard yet and would answer for
+        // it - and a fresh discovery, were one made, would name that second controller.
         dc1.Accounts.Remove(OperatorSid);
         Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
+        domain.Discovers = call => call.Forced ? Dc2 : null;
 
         var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
             () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
@@ -232,11 +234,11 @@ public class MembershipReadSecondControllerTests
 
         // The log says which controller answered and the kind of answer. The command's own words name the account
         // that was read, and stay out of it.
+        Assert.DoesNotContain(log.Lines, line => line.Message.Contains(OperatorSid, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(log.Lines, line => line.Message.Contains("Cannot find", StringComparison.OrdinalIgnoreCase));
         var warning = Assert.Single(log.At(LogLevel.Warning));
         Assert.Contains($"domain controller {Dc1} answered for the account with a failure (InvalidOperationException, ObjectNotFound)", warning, StringComparison.Ordinal);
         Assert.Empty(log.At(LogLevel.Information));
-        Assert.DoesNotContain(log.Lines, line => line.Message.Contains(OperatorSid, StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(log.Lines, line => line.Message.Contains("Cannot find", StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]
