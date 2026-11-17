@@ -926,6 +926,8 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         var row = Assert.Single(_exchange.AuditEvents(), e => e.GetProperty("action").GetString() == "CheckMigrationEligibility");
         Assert.Equal("Success", row.GetProperty("result").GetString());
         Assert.Equal(notice, row.GetProperty("sendAsWarning").GetString());
+        Assert.Equal("yes", row.GetProperty("sendAsHeldByName").GetString());
+        Assert.False(row.TryGetProperty("sendAsThroughTheAccount", out _));
     }
 
     [Fact]
@@ -947,9 +949,11 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.DoesNotContain("could not be determined", text, StringComparison.OrdinalIgnoreCase);
     }
 
-    // Holders through the account alone: shown, recorded and mailed, in the same place, without the word Warning.
+    // Holders through the account alone: shown, recorded and mailed, without the word Warning - and under a field and a
+    // row of their own, so that the record's sendAsWarning and the mail's "Send As" row still mean a holder by name, or a
+    // read that could not say.
     [Fact]
-    public async Task TheSingleCheck_WithHoldersThroughTheAccountAlone_ShowsRecordsAndMailsThem_WithoutTheWordWarning()
+    public async Task TheSingleCheck_WithHoldersThroughTheAccountAlone_ShowsRecordsAndMailsThem_ApartFromTheWarning()
     {
         _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
         _exchange.OnPremPermissionEntries[Address] = new ArrayList { AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }) };
@@ -967,9 +971,57 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         var text = page.RenderText();
         Assert.Contains(notice, text, StringComparison.Ordinal);
         Assert.DoesNotContain("Warning: ", text, StringComparison.Ordinal);
-        Assert.Contains($"Send As={notice}", Assert.Single(email.Mails).Rows);
+        Assert.Equal([$"Mailbox={Address}", "Eligibility=Eligible", $"Send As through the account={notice}"], Assert.Single(email.Mails).Rows);
         var row = Assert.Single(_exchange.AuditEvents(), e => e.GetProperty("action").GetString() == "CheckMigrationEligibility");
-        Assert.Equal(notice, row.GetProperty("sendAsWarning").GetString());
+        Assert.False(row.TryGetProperty("sendAsWarning", out _));
+        Assert.Equal("no", row.GetProperty("sendAsHeldByName").GetString());
+        Assert.Equal(notice, row.GetProperty("sendAsThroughTheAccount").GetString());
+    }
+
+    // The record's word for whether anyone holds it by name, and where each kind of answer is recorded and mailed.
+    [Fact]
+    public void TheRecordAndTheMail_SayWhetherAHolderByNameExists()
+    {
+        static (string HeldByName, bool Warning, bool ThroughTheAccount, string? MailRow) Of(MigrationSendAsHolders sendAs)
+        {
+            var extra = MigrationService.SendAsAuditExtra(sendAs)!;
+            return ((string)extra["sendAsHeldByName"]!, extra.ContainsKey("sendAsWarning"), extra.ContainsKey("sendAsThroughTheAccount"), MigrationService.SendAsMailRow(sendAs)?.Key);
+        }
+
+        Assert.Equal(("yes", true, false, "Send As"), Of(MigrationSendAsHolders.Read("on-premises", ["CONTOSO\\carol"], ["CONTOSO\\ops"])));
+        Assert.Equal(("no", false, true, "Send As through the account"), Of(MigrationSendAsHolders.Read("on-premises", [], ["CONTOSO\\ops"])));
+        Assert.Equal(("no", false, false, null), Of(MigrationSendAsHolders.Read("in Exchange Online", [])));
+        Assert.Equal(("not known", true, false, "Send As"), Of(MigrationSendAsHolders.NotRead("on-premises", "the read failed")));
+        Assert.Equal(("not known", true, false, "Send As"), Of(MigrationSendAsHolders.Read("on-premises", [], ["CONTOSO\\ops"]) with { Incomplete = "a warning" }));
+        Assert.Null(MigrationService.SendAsAuditExtra(null));
+        Assert.Null(MigrationService.SendAsMailRow(null));
+    }
+
+    // Listing the holders through the account is one switch. On, as it is left: they are listed apart. Off: they are not
+    // listed, the answer is of holders by name only and says so - never "no one holds Send As", which nobody looked for.
+    [Fact]
+    public void ListingTheHoldersThroughTheAccount_IsOneSwitch()
+    {
+        Assert.True(MigrationService.ListsHoldersThroughTheAccount);
+        MailboxPermissionService.SendAsHolder[] holders =
+        [
+            new("CONTOSO\\carol", Inherited: true),
+            new("CONTOSO\\ops", Inherited: false, MailboxPermissionService.SendAsRoute.FullControl),
+        ];
+
+        var listed = MigrationService.HoldersRead("on-premises", holders, listThroughTheAccount: true);
+        Assert.Equal(["CONTOSO\\carol (inherited)"], listed.Holders);
+        Assert.Equal(["CONTOSO\\ops"], listed.ThroughTheAccount);
+
+        var byNameOnly = MigrationService.HoldersRead("on-premises", holders, listThroughTheAccount: false);
+        Assert.Equal(["CONTOSO\\carol (inherited)"], byNameOnly.Holders);
+        Assert.Empty(byNameOnly.ThroughTheAccount);
+        Assert.DoesNotContain("full control", byNameOnly.Notice, StringComparison.Ordinal);
+
+        var none = MigrationService.HoldersRead("on-premises", [holders[1]], listThroughTheAccount: false);
+        Assert.Equal("No one is granted Send As by name on this mailbox on-premises.", none.Notice);
+        Assert.False(none.HasSomethingToSay);
+        Assert.Equal("no", none.HeldByName);
     }
 
     [Fact]

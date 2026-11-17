@@ -336,12 +336,54 @@ public class MigrationService : ExchangeServiceBase
         }
     }
 
-    // What a read's holders come to for the warning, each with its mark: those an entry grants Send As by name, and apart
-    // from them those who hold it only through a right over the whole account.
-    private static MigrationSendAsHolders HoldersRead(string where, IReadOnlyList<MailboxPermissionService.SendAsHolder> holders) =>
-        MigrationSendAsHolders.Read(where,
-            holders.Where(holder => holder.Route == MailboxPermissionService.SendAsRoute.ByName).Select(holder => holder.Shown).ToList(),
-            holders.Where(holder => holder.Route != MailboxPermissionService.SendAsRoute.ByName).Select(holder => holder.Shown).ToList());
+    /// <summary>
+    /// Whether the Send As warning lists, apart from the holders by name, those who hold Send As through a right over
+    /// the mailbox's whole account - full control, or every extended right. The one switch for it: the listing
+    /// (<see cref="HoldersRead"/>) and the page's note read it, and nothing else decides it.
+    /// </summary>
+    internal static readonly bool ListsHoldersThroughTheAccount = true;
+
+    /// <summary>
+    /// What a read's holders come to for the warning, each with its mark: those an entry grants Send As by name, and -
+    /// when they are listed (<paramref name="listThroughTheAccount"/>) - apart from them those who hold it through a
+    /// right over the whole account. Not listed, they are not looked at: the answer is then of holders by name only,
+    /// and says so, never "no one holds Send As".
+    /// </summary>
+    internal static MigrationSendAsHolders HoldersRead(string where, IReadOnlyList<MailboxPermissionService.SendAsHolder> holders, bool listThroughTheAccount)
+    {
+        var byName = holders.Where(holder => holder.ByName).Select(holder => holder.Shown).ToList();
+        return listThroughTheAccount
+            ? MigrationSendAsHolders.Read(where, byName, holders.Where(holder => !holder.ByName).Select(holder => holder.Shown).ToList())
+            : MigrationSendAsHolders.Read(where, byName) with { ByNameOnly = true };
+    }
+
+    /// <summary>
+    /// What the eligibility check's record carries of Send As, or null when it was not read. <c>sendAsHeldByName</c>
+    /// says in a word whether anyone is granted Send As by name. <c>sendAsWarning</c> is there only for a warning - a
+    /// holder by name, or a read that could not say - so its presence signals one; holders through the account alone
+    /// are recorded under <c>sendAsThroughTheAccount</c>.
+    /// </summary>
+    internal static Dictionary<string, object?>? SendAsAuditExtra(MigrationSendAsHolders? sendAs)
+    {
+        if (sendAs is null)
+            return null;
+
+        var extra = new Dictionary<string, object?> { ["sendAsHeldByName"] = sendAs.HeldByName };
+        if (sendAs.NeedsAttention)
+            extra["sendAsWarning"] = sendAs.Notice;
+        else if (sendAs.HasSomethingToSay)
+            extra["sendAsThroughTheAccount"] = sendAs.Notice;
+        return extra;
+    }
+
+    /// <summary>
+    /// The eligibility check's mail row of Send As, by the same rule as <see cref="SendAsAuditExtra"/>: "Send As" only
+    /// for a warning, "Send As through the account" for holders through the account alone, none when there is nothing
+    /// to say.
+    /// </summary>
+    internal static KeyValuePair<string, string>? SendAsMailRow(MigrationSendAsHolders? sendAs) =>
+        sendAs is not { HasSomethingToSay: true } ? null
+        : new KeyValuePair<string, string>(sendAs.NeedsAttention ? "Send As" : "Send As through the account", sendAs.Notice);
 
     // A read that answered with a warning is not taken as the whole list. Exchange cuts a long list short with a warning
     // and no error, in words this code does not try to recognise - they are the server's, in its language - so any
@@ -371,7 +413,7 @@ public class MigrationService : ExchangeServiceBase
                   .AddParameter("AccessRights", "SendAs")
                   .AddParameter("ResultSize", "Unlimited")
                   .AddParameter("ErrorAction", "Stop");
-                return WithWarnings(ps, HoldersRead(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker))));
+                return WithWarnings(ps, HoldersRead(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker)), listThroughTheAccount: true));
             }
             catch (Exception ex)
             {
@@ -425,7 +467,7 @@ public class MigrationService : ExchangeServiceBase
         {
             ps.Streams.Warning.Clear();
             AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
-            return WithWarnings(ps, HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps))));
+            return WithWarnings(ps, HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps)), ListsHoldersThroughTheAccount));
         }
         catch (Exception ex)
         {

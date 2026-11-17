@@ -2025,14 +2025,15 @@
                 checkDetail = string.IsNullOrWhiteSpace(checkDetail) ? protectedNote : $"{checkDetail}; {protectedNote}";
             }
             // The Send As warning goes on the record and in the mail in its own field, never in the reasons: it is not one.
-            var sendAsWarning = singleResult.SendAs is { HasSomethingToSay: true } sendAs ? sendAs.Notice : null;
+            // That field and the mail's "Send As" row are there only for a holder by name, or a read that could not say;
+            // holders through the account alone go under a name of their own (MigrationService.SendAsAuditExtra).
             try { Audit.LogMigrationCheck(currentUser, ipAddress, email, singleResult.Status.ToString(),
-                ticket, checkDetail, sendAsWarning is null ? null : new Dictionary<string, object?> { ["sendAsWarning"] = sendAsWarning }); }
+                ticket, checkDetail, MigrationService.SendAsAuditExtra(singleResult.SendAs)); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the Migration eligibility check of {Email}", email); } // the audit is its own step
 
             var checkRows = new Dictionary<string, string> { ["Mailbox"] = email, ["Eligibility"] = singleResult.Status.ToString() };
-            if (sendAsWarning is not null)
-                checkRows["Send As"] = sendAsWarning;
+            if (MigrationService.SendAsMailRow(singleResult.SendAs) is { } sendAsRow)
+                checkRows[sendAsRow.Key] = sendAsRow.Value;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, ipAddress, $"CheckMigrationEligibility_{direction}",
                 singleResult.Status == MigrationStatus.Eligible, ticket,

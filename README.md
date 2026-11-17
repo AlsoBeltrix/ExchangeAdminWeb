@@ -51,9 +51,11 @@ Check migration eligibility and create move batches between Exchange Online and 
   fails does not lose the sizes),
   Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
-  row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,
-  why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox Permissions
-  afterwards
+  row). That field and that row are there only for a holder by name, or a read that could not say whether there is one,
+  so their presence signals a real holder; `sendAsHeldByName` on the record says it in a word (`yes`, `no`,
+  `not known`). The warning never changes the verdict: a read that fails or cannot be made says the holders could not
+  be read, why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox
+  Permissions afterwards
   - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
     the mailbox itself, and of each entry the mailbox inherits from a container above it - a group or service account
     granted Send As on the container that holds the mailboxes - marked `(inherited)` (the entry's own `IsInherited`;
@@ -65,11 +67,13 @@ Check migration eligibility and create move batches between Exchange Online and 
     "Send As also comes with full control of its account, held by: ...", with `(all extended rights)` where it is not
     full control. A trustee who holds it both ways is listed in both sentences, each listing marked by its own entries:
     an inherited Send As entry stays `(inherited)` whatever its trustee holds through the account. When these are the
-    only holders
-    the check says "No one is granted Send As by name" and names them, without the word Warning: on most directories
-    they are the administrators' and the system's own entries, which every account carries. Unverified against a live
-    server: if on-premises Exchange reports such an entry in another shape, it is not recognised and its trustee is not
-    listed. Exchange Online has no such route
+    only holders the check says "No one is granted Send As by name" and names them, without the word Warning, and
+    records and mails them under names of their own (`sendAsThroughTheAccount`, a `Send As through the account` row):
+    on most directories they are the administrators' and the system's own entries, which every account carries.
+    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`); off,
+    the check answers of holders by name only and says so. Unverified against a live server: if on-premises Exchange
+    reports such an entry in another shape, it is not recognised and its trustee is not listed. Exchange Online has no
+    such route
   - **The read never changes a verdict or stops a check.** Every failure of it is "could not be read" for that
     mailbox, a cancellation-type error Exchange or remoting raises of its own (a request that timed out) included: no
     operator's cancel reaches this read, so such an error is the read's failure. A bulk file keeps every row

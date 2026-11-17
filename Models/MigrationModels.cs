@@ -87,6 +87,24 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
     /// <summary>Whether there is anyone, or any failure, to tell the operator of: everything but "no one holds Send As".</summary>
     public bool HasSomethingToSay => NeedsAttention || ThroughTheAccount.Count > 0;
 
+    /// <summary>
+    /// The read was of holders by name only: those who hold Send As through the account were not listed, so nothing is
+    /// said of them - and "no one holds Send As" is not said either, only that no one is granted it by name.
+    /// </summary>
+    public bool ByNameOnly { get; init; }
+
+    /// <summary>
+    /// Whether anyone is granted Send As on the mailbox by an entry that names it, for a record that must say so in a
+    /// word: "yes"; "no" - a whole list with none; "not known" - the read failed, or read none in a list that may not
+    /// be whole. Holders through the account do not make it "yes".
+    /// </summary>
+    public string HeldByName => Holders switch
+    {
+        null => "not known",
+        { Count: > 0 } => "yes",
+        _ => Incomplete is null ? "no" : "not known",
+    };
+
     /// <summary>What the page, the record and the mail say of it.</summary>
     public string Notice
     {
@@ -100,6 +118,7 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
             return (Holders.Count, ThroughTheAccount.Count) switch
             {
                 (0, 0) when Incomplete is not null => $"No holder of Send As on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.",
+                (0, 0) when ByNameOnly => $"No one is granted Send As by name on this mailbox {Where}.",
                 (0, 0) => $"No one holds Send As on this mailbox {Where}.",
                 // A list read in part makes no absolute claim either: "no one is granted" is said only of a whole list.
                 (0, _) when Incomplete is not null => $"No holder granted Send As by name on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Check Send As by hand as well.{through}{MayBeAGroup} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
