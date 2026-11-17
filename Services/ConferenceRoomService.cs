@@ -890,6 +890,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // happened: the no-op said "Added to room list" as the add did - the claim aud-a2p took out of the on-prem
         // fallback's messages.
         var alreadyInList = false;
+        // A list Exchange reported as synchronized from on-premises - the one whose on-prem add the preflight proved
+        // before anything was written - is not asked to take the add in Exchange Online, which refuses a membership
+        // write on a synced group: the membership is written on-premises. The add of such a list never rests on that
+        // refusal being sent, or on how it reads.
+        var addOnPrem = false;
 
         var opResult = await RunAsync((ps, tracker) =>
         {
@@ -936,7 +941,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var alreadyMember = IsListMember(members, roomPrimary);
             alreadyInList = alreadyMember;
 
-            if (!alreadyMember)
+            if (!alreadyMember && list.TakesOnPremFallback)
+            {
+                addOnPrem = true;
+            }
+            else if (!alreadyMember)
             {
                 _operationTrace?.Step("AddToRoomList", backend: "EXO", command: "Add-DistributionGroupMember", target: room.Identity);
                 ps.AddCommand("Add-DistributionGroupMember")
@@ -974,50 +983,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     });
                     return result;
 
-                // On-prem-mastered (DirSync'd) room list: EXO rejects the cloud add. Fall back
-                // to adding the membership on-prem, exactly as City/State/Country are written
-                // on-prem and synced up.
+                // Exchange Online refused the add as one for an on-prem-mastered group, on a list it did not
+                // report as synchronized from on-premises (aud-a2f): surfaced. Nothing proved an on-prem add
+                // could complete, and an on-prem group found by the list's name would not be the list
+                // Exchange holds. A list it did report as synchronized is never sent the cloud add.
                 case RoomListAddAction.OnPremFallback:
-                    // aud-a2f. Only a list Exchange reported as synchronized from on-premises - the
-                    // one whose on-prem add the preflight proved before anything was written - is
-                    // added on-prem. Any other list refusing the cloud add is surfaced: nothing
-                    // proved that add could complete, and an on-prem group found by the list's name
-                    // would not be the list Exchange holds.
-                    if (!list.TakesOnPremFallback)
-                    {
-                        result.Success = false;
-                        result.Message = $"{opResult.Message} Exchange reported room list '{roomListName}' as not synchronized from on-premises, so the room was not added on-prem instead.";
-                        result.Steps.Add(new RoomOperationStep { Stage = "Add to room list", Success = false, Error = result.Message });
-                        return result;
-                    }
-
-                    _operationTrace?.Step("AddToRoomListOnPrem", backend: "AD", command: "Set-ADGroup", target: room.DirectoryObjectGuid ?? roomEmail);
-                    var (adError, adWritten, adConfirmed) = await AddToRoomListViaAdAsync(room, roomEmail, roomListName, list.PrimarySmtpAddress, directory);
-                    if (adError == null)
-                    {
-                        result.Success = true;
-                        result.WrittenDirectoryObject = adWritten; // null when it was already a member (aud-a2g)
-                        // aud-a2n. Confirmed only by the read-back, after the write was refused or erred: no
-                        // object written, and the detail, with the write's error, on the step and the row.
-                        result.DirectoryMembershipConfirmed = adConfirmed;
-                        // aud-a2o. Neither a written object nor a confirmed membership is the add's already-a-member
-                        // no-op, which wrote nothing: its step says the room was already there - the cloud no-op's
-                        // label, on-prem - rather than reading as the add it used to share a label with.
-                        var alreadyMember = adWritten is null && adConfirmed is null;
-                        result.Steps.Add(new RoomOperationStep { Stage = alreadyMember ? $"Already in '{roomListName}' (on-prem)" : $"Add to '{roomListName}' (on-prem)", Success = true, Error = adConfirmed });
-                        // aud-a2p. The message says what the add did: only the add whose write put the room there says it
-                        // was written. The no-op wrote nothing, and a membership confirmed after a refused or failing write
-                        // is not recorded as this row's (aud-a2n). The caller shows a failure's message and replaces a
-                        // success's, so none of these is shown today; each is true if one ever is.
-                        result.Message = adWritten is not null
-                            ? BuildRoomListAddedMessage(roomListName, viaOnPrem: true)
-                            : BuildOnPremRoomListNotWrittenMessage(roomListName, confirmedAfterWrite: adConfirmed is not null);
-                        return result;
-                    }
-
                     result.Success = false;
-                    result.Message = adError;
-                    result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}' (on-prem)", Success = false, Error = adError });
+                    result.Message = $"{opResult.Message} Exchange reported room list '{roomListName}' as not synchronized from on-premises, so the room was not added on-prem instead.";
+                    result.Steps.Add(new RoomOperationStep { Stage = "Add to room list", Success = false, Error = result.Message });
                     return result;
 
                 // Any other error: surface as-is, no fallback, no masking.
@@ -1027,6 +1000,39 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     result.Steps.Add(new RoomOperationStep { Stage = "Add to room list", Success = false, Error = opResult.Message });
                     return result;
             }
+        }
+
+        if (addOnPrem)
+        {
+            // The membership of a synced list, written on-prem exactly as City/State/Country are, and synced up.
+            _operationTrace?.Step("AddToRoomListOnPrem", backend: "AD", command: "Set-ADGroup", target: room.DirectoryObjectGuid ?? roomEmail);
+            var (adError, adWritten, adConfirmed) = await AddToRoomListViaAdAsync(room, roomEmail, roomListName, list.PrimarySmtpAddress, directory);
+            if (adError == null)
+            {
+                result.Success = true;
+                result.WrittenDirectoryObject = adWritten; // null when it was already a member (aud-a2g)
+                // aud-a2n. Confirmed only by the read-back, after the write was refused or erred: no
+                // object written, and the detail, with the write's error, on the step and the row.
+                result.DirectoryMembershipConfirmed = adConfirmed;
+                // aud-a2o. Neither a written object nor a confirmed membership is the add's already-a-member
+                // no-op, which wrote nothing: its step says the room was already there - the cloud no-op's
+                // label, on-prem - rather than reading as the add it used to share a label with.
+                var alreadyMember = adWritten is null && adConfirmed is null;
+                result.Steps.Add(new RoomOperationStep { Stage = alreadyMember ? $"Already in '{roomListName}' (on-prem)" : $"Add to '{roomListName}' (on-prem)", Success = true, Error = adConfirmed });
+                // aud-a2p. The message says what the add did: only the add whose write put the room there says it
+                // was written. The no-op wrote nothing, and a membership confirmed after a refused or failing write
+                // is not recorded as this row's (aud-a2n). The caller shows a failure's message and replaces a
+                // success's, so none of these is shown today; each is true if one ever is.
+                result.Message = adWritten is not null
+                    ? BuildRoomListAddedMessage(roomListName, viaOnPrem: true)
+                    : BuildOnPremRoomListNotWrittenMessage(roomListName, confirmedAfterWrite: adConfirmed is not null);
+                return result;
+            }
+
+            result.Success = false;
+            result.Message = adError;
+            result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}' (on-prem)", Success = false, Error = adError });
+            return result;
         }
 
         result.Success = true;

@@ -1240,11 +1240,10 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     }
 
     [Fact]
-    public async Task ASyncedList_IsReadAndRefusedTheCloudAddByItsGuid_ThenAddedOnPrem()
+    public async Task ASyncedList_IsReadByItsGuid_ThenAddedOnPrem_WithNoCloudAdd()
     {
-        // A synced list makes three Exchange calls on it: the preflight's membership read, the add's, and the
-        // cloud add Exchange refuses as on-prem-mastered. Each names the Guid. (The refusal is thrown before
-        // the stand-in looks at the identity, so here only the pins show a call made by name.)
+        // A synced list makes two Exchange calls on it: the preflight's membership read and the add's. Each names
+        // the Guid. The cloud add, which Exchange refuses for a synced group, is not sent.
         _h.ListGuids[List] = ListGuid;
         _h.ListNamesakes[List] = NamesakeGuid;
         _h.ListSyncState[List] = true;
@@ -1254,7 +1253,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         var calls = ListCalls();
-        Assert.Equal(["Get-DistributionGroupMember", "Get-DistributionGroupMember", "Add-DistributionGroupMember"],
+        Assert.Equal(["Get-DistributionGroupMember", "Get-DistributionGroupMember"],
             calls.Select(c => (string)c["__Command"]!));
         Assert.All(calls, c => Assert.Equal(ListGuid, ExchangeWriteHarness.Bound(c, "Identity")));
         Assert.Single(_h.CallsTo("Set-ADGroup"));
