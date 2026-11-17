@@ -519,7 +519,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   returned write leaves the write's result standing (`PermissionChangeFailure.Banner(step, ex, written)`). Blind
   review plus narrow pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: the new self-grant pre-check can be
   skipped by white space or a logon name that is not the account name, and misses a group under an unresolved
-  domain; an orphaned or trusted-forest Full Access entry can no longer be removed - 
+  domain; an orphaned or trusted-forest Full Access entry can no longer be removed -
   `.agents/review/reviewer-comparison.md`. Repairs V1-V8 sent to the agent, resumed (`r3`). Told to the owner: removals of
   Full Access on a synced on-premises mailbox now need the Directory Read Credential; a display name no longer
   resolves; a written change followed by a later throw is a red failure on a single change but a SUCCESS row in
