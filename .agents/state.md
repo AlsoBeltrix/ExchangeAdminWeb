@@ -601,7 +601,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   a controller that does not answer or is read-only is replaced once before any write; a room account in
   another domain is found through the global catalog; Room Finder's unknown outcome is said as that; an
   interrupted job's notice counts unknown rows from the stored rows (`IBulkJobRows`). Blind review plus narrow
-  pass: dispatched, NOT YET BACK - unreviewed until recorded. Told to the owner: a synced room with no
+  pass (two Opus passes): no CRITICAL; one HIGH on an unverified shape, ON MASTER until repaired - the permission
+  step sends the Add first, the Add is refused on every apply (Anonymous and Default always exist), and if that
+  refusal is not recognised as answered every Room Type apply stops Undetermined; MEDIUM and LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs R1-R13 sent, the agent resumed in worktree `cr3` (branch
+  `fix/conference-rooms-repairs-3`). Queued: administrator notices saying FAILED for Partial and Undetermined
+  (after the shared mail shape in the slice 7 branch merges). Told to the owner: a synced room with no
   on-premises Exchange recipient, or a deployment with no on-premises Exchange server setting, can set no room
   type on a synced room (refused whole). Agent-noticed: a tip setting stored empty is empty though its help
   says blank uses the default; `MigrationStubExchange.CallList()` races (one unrelated test failure in one

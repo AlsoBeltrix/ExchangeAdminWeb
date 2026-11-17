@@ -586,3 +586,36 @@ was bound, and an empty identifier never equals an empty one. Findings, triaged 
 
 Sent back to the agent (H1, H1b, H1c, H2, M1, L1-L10; the unreadable-cloud case held for the owner), resumed on
 the same branch; the branch is reviewed again before it merges. Not part of the like-for-like tally.
+
+## Conference Rooms mail tip merge f1e971d4 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over the branch's 19 own commits in
+1dcf9ac6..f7bebb97, 2026-11-16: a general defect hunt and the narrow write-path pass. No CRITICAL. Both: no
+write goes to the wrong recipient or object, none to a global catalog, nothing on-premises for a room that is
+not synced; the ledger never lists a refused, undecided or unsent write as written; every unanswered write
+stops the apply; the controller is replaced only before any write; credential isolation holds; no injection;
+bulk counts come from stored rows. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (general, rests on an unverified shape): the permission step now sends `Add-MailboxFolderPermission
+  -ErrorAction Stop` first and lets its answer decide; `Anonymous` and `Default` always exist, so the Add is
+  refused on EVERY apply, and if that refusal is not recognised as answered every Room Type apply stops
+  Undetermined at "Permission: Anonymous" with earlier steps written. Calendar Permissions sends the Set first
+  and does not depend on the marks. ON MASTER NOW; repair sent.
+- MEDIUM (general): every synced apply is refused whole when on-premises Exchange is unset, unreachable or
+  holds no recipient, even with no mail tip to write - the tag used to be written through AD; a tip a type
+  set under an earlier setting is never cleared and the result says "not one a room type sets"; a room
+  account in another domain is probably refused by the on-premises Exchange lookup's scope, with wrong advice
+  (unconfirmed).
+- MEDIUM (narrow): the on-premises mail tip write and read-back name no controller, so an accepted write can
+  read back old and be filed "NOT written" rather than unknown (unconfirmed); administrator notices say FAILED
+  for Partial and Undetermined outcomes (Undetermined-as-FAILED is new).
+- LOW: the audit row's old/new tip values come from the plan whatever the outcome; a tip set on a room that
+  held none is not recorded; the main row can contradict itself about the written directory object; a clear's
+  read-back cannot tell no tip from tip not reported; an apply that is complete can stop as Partial; a Room
+  Finder row stopped at City/State/Country does not say what was skipped; the Add's own refusal reason is
+  dropped; the global-catalog fallback runs on any failure; the preview plans an unread sync state as not
+  synced; translated tips may survive a clear (unconfirmed); two tests assert on source text; a list of
+  unverified Exchange/AD shapes for the dev check.
+
+Sent back to the agent (R1-R13), resumed in a new worktree (`cr3`); the notice labels wait for the shared mail
+shape another branch adds. Not part of the like-for-like tally.
