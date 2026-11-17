@@ -344,6 +344,17 @@ public class MigrationService : ExchangeServiceBase
     internal static readonly bool ListsHoldersThroughTheAccount = true;
 
     /// <summary>
+    /// The single check's page note on Send As: what the check lists, and no more than it lists. Each account or group
+    /// an entry grants Send As, the entry its own or an inherited one - not everyone who can send, since a group's
+    /// members are not looked up - and, when they are listed, the holders of full control of the account, apart.
+    /// Three short sentences, under the page-note limit either way.
+    /// </summary>
+    internal static string SendAsPageNote(bool listsHoldersThroughTheAccount) =>
+        "A move does not carry Send As. For a mailbox that can be moved, the check names each account or group granted Send As where it lives today, by its own or an inherited entry"
+        + (listsHoldersThroughTheAccount ? ", and apart from them who holds full control of its account" : "")
+        + "; a group's members are not listed. Grant it again after the move with Mailbox Permissions.";
+
+    /// <summary>
     /// What a read's holders come to for the warning, each with its mark: those an entry grants Send As by name, and -
     /// when they are listed (<paramref name="listThroughTheAccount"/>) - apart from them those who hold it through a
     /// right over the whole account. Not listed, they are not looked at: the answer is then of holders by name only,

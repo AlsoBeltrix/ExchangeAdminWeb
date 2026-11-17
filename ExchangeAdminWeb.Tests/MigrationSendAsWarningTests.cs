@@ -997,6 +997,32 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Null(MigrationService.SendAsMailRow(null));
     }
 
+    // The page note says what the check lists - accounts and groups granted Send As, a group's members not expanded, and
+    // the holders of full control apart when they are listed - never "everyone who can send". It keeps to the note's
+    // limits whichever way the switch stands: three sentences, under 350 characters.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThePageNote_SaysWhatIsListed_WithinTheNotesLimits(bool listsHoldersThroughTheAccount)
+    {
+        var note = MigrationService.SendAsPageNote(listsHoldersThroughTheAccount);
+
+        Assert.Contains("names each account or group granted Send As where it lives today, by its own or an inherited entry", note, StringComparison.Ordinal);
+        Assert.Contains("a group's members are not listed", note, StringComparison.Ordinal);
+        Assert.Equal(listsHoldersThroughTheAccount, note.Contains("apart from them who holds full control of its account", StringComparison.Ordinal));
+        Assert.DoesNotContain("everyone", note, StringComparison.OrdinalIgnoreCase);
+        Assert.True(note.Length < 350, $"the note is {note.Length} characters");
+        Assert.Equal(3, note.Split(". ", StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public void ThePage_ShowsTheNote_ForTheSwitchAsItStands()
+    {
+        var page = Page(_exchange.Email());
+
+        Assert.Contains(MigrationService.SendAsPageNote(MigrationService.ListsHoldersThroughTheAccount), page.RenderText(), StringComparison.Ordinal);
+    }
+
     // Listing the holders through the account is one switch. On, as it is left: they are listed apart. Off: they are not
     // listed, the answer is of holders by name only and says so - never "no one holds Send As", which nobody looked for.
     [Fact]
