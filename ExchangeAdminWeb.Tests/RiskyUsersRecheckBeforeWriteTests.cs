@@ -145,6 +145,52 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- a protected user, remediated only by an operator who may service it ---------------------------
+
+    private const string Module = "RiskyUsers";
+
+    // The grant that let the action begin is the module's servicer entry in the section-access store, read at every
+    // evaluation. An administrator who removes it while the service gets its token has withdrawn it: nothing is sent.
+    // The operator, and every policy they hold, are unchanged - only an ask that decides the grant again refuses.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheProtectedRefusal()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        Assert.Null(Text(row, "protectedPrincipalServiced"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("This user is a protected principal. Risk remediation is not permitted.", message);
+    }
+
+    // Still serviced when the request is sent, but by another entry than the one that held at the page's check: the
+    // row names the grant of the last ask.
+    [Fact]
+    public async Task TheServicerEntryChangedWhileTheServiceGotItsToken_IsSent_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module, OtherServicerGroup);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Equal([Dismiss], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(ServicedBy(OtherServicerGroup), Text(row, "protectedPrincipalServiced"));
+    }
+
     /// <summary>The verdict the page shows for the user's row.</summary>
     private static (bool Success, string Message) Shown(Page page)
     {

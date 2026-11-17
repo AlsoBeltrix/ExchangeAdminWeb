@@ -715,6 +715,10 @@ Reset user MFA authentication methods via Microsoft Graph API.
   last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
   is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
   removed and the refusal is recorded. If it goes between deletes the reset stops part-way
+- For a protected user, who may service them is decided again at each of those checks after the first, from the
+  module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
+  reset as a protected user's is; withdrawn between deletes it stops the reset part-way. The audit record names the
+  grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
   deletes, stops the reset part-way the same way, with the cause. The page, the audit record and the administrators'
@@ -1111,6 +1115,10 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   protected-principal check, and a last time once the app holds its Graph sign-in, as
   the final step before the request is sent; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded
+- For a protected user, who may service them is decided again at each of those checks
+  after the first, from the module's servicer group as it is configured at that moment:
+  a grant withdrawn meanwhile refuses the action as a protected user's is, and the audit
+  record of an action that was sent names the grant that held at the last check
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1189,6 +1197,11 @@ wipe a device via Microsoft Graph API.
   the final step before the request is sent; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
   own permission the same way, as the final step before its own request
+- Where the device's primary user is protected, who may service them is decided again
+  at each of those checks after the first - the Entra ID removal's included - from the
+  module's servicer group as it is configured at that moment: a grant withdrawn
+  meanwhile refuses that request as a protected user's is, and the audit record of a
+  request that was sent names the grant that held at its last check
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and
@@ -1301,7 +1314,11 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   command is sent, and again if that connection proves dead and a fresh one is used; an
   operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded
 - A configurable protected-principal servicer group can be granted access to unblock
-  otherwise-protected senders for this module only (see Protected Users / Excluded Users)
+  otherwise-protected senders for this module only (see Protected Users / Excluded Users).
+  Who may service a protected sender is decided again at each permission check after the
+  first, from that group as it is configured at that moment: a grant withdrawn meanwhile
+  refuses the unblock as a protected sender's is, and the audit record of an unblock that
+  was sent names the grant that held at the last check
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
 - **Requires:** Exchange Online connection (no module-specific Delinea secret)
 - Section access key: `BlockedSenders` (granular: `BlockedSendersUnblock`)

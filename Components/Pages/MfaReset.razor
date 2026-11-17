@@ -14,6 +14,7 @@
 @inject ILogger<MfaReset> Logger
 @inject ProtectedPrincipalService ProtectedPrincipalService
 @inject ProtectedPrincipalServicerService Servicers
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 
 <PageTitle>MFA Reset</PageTitle>
 
@@ -376,36 +377,27 @@
                 return;
             }
 
-            // The operator's permission to reset, read afresh each time it is asked: the operator while it holds, null
-            // when it does not.
-            async Task<System.Security.Claims.ClaimsPrincipal?> ResettingOperatorAsync()
+            // What the reset is allowed on, stated once. Every ask of it reads the operator afresh, and one that throws or
+            // does not answer is a refusal - nothing was written - not an exception for the catch below to file as a
+            // failed reset.
+            const string protectedRefused = "This user is a protected principal. MFA reset is not permitted.";
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an MFA reset")
+                .Requiring("MfaReset", "Authorization denied.", "Authorization denied");
+
+            // A refusal with nothing removed: shown and recorded the same way wherever it is asked, and sent to no
+            // administrator. A re-check that could not be made at all says so, in the shared piece's words.
+            void RefusePermission(WriteRefusal refusal)
             {
-                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "MfaReset");
-                return authCheck.Succeeded ? authState.User : null;
-            }
-
-            const string permissionRefused = "Authorization denied.";
-
-            // Every ask goes through the shared re-check, so one that throws or does not answer is a refusal - nothing
-            // was written - and not an exception for the catch below to file as a failed reset.
-            Task<OperatorRecheck> AskPermissionAsync() =>
-                AuthorizationRecheck.OperatorAsync(ResettingOperatorAsync, permissionRefused, Logger, "an MFA reset");
-
-            // A refused permission with nothing removed: shown and recorded the same way wherever it is asked, and sent
-            // to no administrator. A re-check that could not be made at all says so, in the shared piece's words.
-            void RefusePermission(string refusal)
-            {
-                result = new MfaResetResult { Success = false, Message = refusal };
+                result = new MfaResetResult { Success = false, Message = refusal.Message };
                 Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
-                    errorDetail: refusal == permissionRefused ? "Authorization denied" : refusal,
-                    extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+                    errorDetail: refusal.Recorded,
+                    extra: refusal.Extra());
                 notifyAdmins = false;
             }
 
             // Asked here first, so an operator who may not reset is refused before the user is looked up on their behalf
             // and they are told whether it is protected.
-            var firstAsk = await AskPermissionAsync();
+            var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
                 RefusePermission(firstAsk.Refusal);
@@ -417,7 +409,10 @@
 
             // Protected principal check, of the Entra user the reset names: Graph is asked for the user by its UPN, so a synced
             // user's account is checked by its on-premises SID in whatever domain holds it. A user Graph does not hold is refused
-            // in the words a reset that cannot read the user's methods uses.
+            // in the words a reset that cannot read the user's methods uses. What it finds joins what the reset is allowed
+            // on: a protected user's methods are removed only while the operator may service it, and every later ask
+            // decides that again from the servicer entry as it stands then.
+            WriteAuthority authority;
             try
             {
                 var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
@@ -428,7 +423,7 @@
                     {
                         ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous => "Identity is ambiguous — matches multiple AD users.",
                         ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => $"Protection check failed: {protection.FailReason}",
-                        ProtectedPrincipalServicing.CloudUserRefusal.Protected => "This user is a protected principal. MFA reset is not permitted.",
+                        ProtectedPrincipalServicing.CloudUserRefusal.Protected => protectedRefused,
                         ProtectedPrincipalServicing.CloudUserRefusal.NotFound =>
                             $"Could not read MFA methods - nothing was reset. Graph request for {upn} failed: 404 NotFound.",
                         _ => "Protection check unavailable.",
@@ -444,7 +439,8 @@
                         methodTypes: methodTypesBeforeReset);
                     return;
                 }
-                servicedAuditDetail = protection.ServicedNote;
+
+                authority = permission.ForTarget(protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused));
             }
             catch (Exception ex)
             {
@@ -456,17 +452,16 @@
                 return;
             }
 
-            // Asked again, as the last thing awaited before the reset: the protection check above reads Graph and the
-            // directory, and an operator whose permission went while it ran must not reset.
-            if ((await AskPermissionAsync()).Refusal is { } refusedBeforeTheReset)
+            // Everything again, before the reset is called: the protection check above reads Graph and the directory, and
+            // an operator whose permission went while it ran must not reset.
+            if (await authority.AskAsync() is { } refusedBeforeTheReset)
             {
                 RefusePermission(refusedBeforeTheReset);
                 return;
             }
 
-            // The reset removes the methods one by one, so it is handed the same check and asks it before each delete.
-            var reset = await MfaService.ResetAllMethodsAsync(upn,
-                async () => await ResettingOperatorAsync() is null ? permissionRefused : null);
+            // The reset removes the methods one by one, so it is handed the same authority and asks it before each delete.
+            var reset = await MfaService.ResetAllMethodsAsync(upn, authority);
 
             // Refused before the first delete: nothing was removed, so it is the refusal above and no more.
             if (reset.RefusedBeforeAnyDelete && reset.RecheckRefusal is { } refusedByTheReset)
@@ -475,6 +470,8 @@
                 return;
             }
 
+            // The servicer note of the last ask that let a delete go: the grant that held when it was sent.
+            servicedAuditDetail = authority.ServicedNote;
             result = reset;
 
             // The serviced note rides `extra`, never errorDetail: this call is the SUCCESS path,

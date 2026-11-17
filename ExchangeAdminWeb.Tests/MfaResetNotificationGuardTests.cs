@@ -100,6 +100,7 @@ public sealed class MfaResetNotificationGuardTests : IDisposable
         Inject(page, "Tickets", new TicketGate(new ServiceNowService(config, NullLogger<ServiceNowService>.Instance, http)));
         Inject(page, "AuthStateProvider", authState);
         Inject(page, "AuthorizationService", authorization);
+        Inject(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Inject(page, "Logger", NullLogger<MfaReset>.Instance);
         Inject(page, "ProtectedPrincipalService", protection);
         Set(page, "listedUpn", "alex.morgan@example.test");

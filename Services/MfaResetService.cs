@@ -66,13 +66,13 @@ public class MfaResetService
     /// that cannot be renewed between deletes - does not escape: it ends the reset as the same part-way result, with
     /// the cause, and a delete nothing answered is listed as outcome unknown.
     /// </summary>
-    /// <param name="reauthorize">
-    /// The caller's re-check: null while the operator may still reset, otherwise the refusal. REQUIRED: none handed
-    /// over, or one that throws, refuses. A refusal before the first delete removes nothing
+    /// <param name="authority">
+    /// Everything the reset was allowed on, from the page that holds the operator. REQUIRED: none handed over, or one
+    /// that throws, refuses. A refusal before the first delete removes nothing
     /// (<see cref="MfaResetResult.RefusedBeforeAnyDelete"/>); one after it stops the reset part-way, and the result
     /// names what was removed and what was not (<see cref="MfaResetResult.StoppedPartWay"/>).
     /// </param>
-    public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName, Func<Task<string?>>? reauthorize)
+    public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName, WriteAuthority? authority)
     {
         GraphTokenClient client;
         List<AuthMethod> methods;
@@ -122,7 +122,7 @@ public class MfaResetService
 
             // Asked with the client and its token in hand, as the last thing awaited before this delete is sent: the
             // deletes before it took time, and an operator whose permission went meanwhile removes nothing more.
-            if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an MFA method delete") is { } refusal)
+            if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an MFA method delete") is { } refusal)
                 return StoppedByTheRecheck(userPrincipalName, refusal, outcomes, deletesSent);
 
             deletesSent++;
@@ -179,7 +179,7 @@ public class MfaResetService
     /// and nothing was removed. After one it is a reset stopped part-way: never a success, and it says what became
     /// of every method, so nobody has to work out what state the account is in.
     /// </summary>
-    private MfaResetResult StoppedByTheRecheck(string userPrincipalName, string refusal, MfaMethodOutcome[] outcomes, int deletesSent)
+    private MfaResetResult StoppedByTheRecheck(string userPrincipalName, WriteRefusal refusal, MfaMethodOutcome[] outcomes, int deletesSent)
     {
         if (deletesSent == 0)
         {
@@ -187,7 +187,7 @@ public class MfaResetService
             return new MfaResetResult
             {
                 Success = false,
-                Message = refusal,
+                Message = refusal.Message,
                 RemovedCount = 0,
                 TotalMethods = outcomes.Length,
                 RecheckRefusal = refusal
@@ -195,7 +195,7 @@ public class MfaResetService
         }
 
         // Nothing-was-written is true only of a re-check that refused before the first delete.
-        var why = refusal == AuthorizationRecheck.UnreadableNothingWritten ? AuthorizationRecheck.Unreadable : refusal;
+        var why = refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable : refusal.Message;
         return NotEveryMethodRemoved(userPrincipalName,
             $"MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed ({why.TrimEnd('.')}).",
             outcomes, deletesSent, refusal);
@@ -218,7 +218,7 @@ public class MfaResetService
     /// opens with <paramref name="how"/> it ended and then says what became of every method, each group apart.
     /// </summary>
     private MfaResetResult NotEveryMethodRemoved(
-        string userPrincipalName, string how, MfaMethodOutcome[] outcomes, int deletesSent, string? recheckRefusal = null)
+        string userPrincipalName, string how, MfaMethodOutcome[] outcomes, int deletesSent, WriteRefusal? recheckRefusal = null)
     {
         var message = $"{how} {Describe(outcomes)}";
         _logger.LogWarning("MFA reset for {User} did not remove every method: {Outcome}", userPrincipalName, message);
@@ -343,7 +343,7 @@ public class MfaResetResult
     public int DeletesSent { get; set; }
 
     /// <summary>The refusal of the authorization re-check that stopped the reset; null when none did.</summary>
-    public string? RecheckRefusal { get; set; }
+    public WriteRefusal? RecheckRefusal { get; set; }
 
     /// <summary>The re-check refused before any delete was sent: nothing was removed.</summary>
     public bool RefusedBeforeAnyDelete => RecheckRefusal is not null && DeletesSent == 0;

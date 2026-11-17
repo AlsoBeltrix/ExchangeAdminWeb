@@ -52,8 +52,34 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
     private readonly List<string> _asked = [];
     private bool _mayUnblock = true;
 
-    /// <summary>The operator the circuit holds now: the signed-in operator, until the circuit is revoked.</summary>
-    private ClaimsPrincipal _operator = new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"));
+    private const string ServicerSid = "S-1-5-21-1000-2000-3000-2222";
+    private const string OtherServicerSid = "S-1-5-21-1000-2000-3000-3333";
+
+    /// <summary>
+    /// The operator the circuit holds now: the signed-in operator, a member of both servicer groups, until the circuit
+    /// is revoked.
+    /// </summary>
+    private ClaimsPrincipal _operator = new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.Role, ServicerSid), new Claim(ClaimTypes.Role, OtherServicerSid)],
+        "Negotiate"));
+
+    /// <summary>Whether the protection rules protect the sender.</summary>
+    private bool _senderIsProtected;
+
+    /// <summary>The circuit's revocation mark, as the page is handed it.</summary>
+    private readonly ExchangeAdminWeb.Authorization.CircuitRevocation _revocation = new();
+
+    /// <summary>
+    /// Sets the module's servicer entry in the section-access store, as an administrator editing it does: the groups
+    /// that may service a protected sender from now on, none when none is given.
+    /// </summary>
+    private void SetServicers(params string[] groups) =>
+        new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(TestConfigStore.Create(_directory)).SaveAll(
+            new Dictionary<string, string[]>
+            {
+                ["BlockedSenders"] = ["S-1-5-21-1000-2000-3000-1111"],
+                [ProtectedPrincipalServicerService.SectionKeyFor("BlockedSenders")] = groups,
+            });
 
     public BlockedSendersRecheckBeforeWriteTests() => Directory.CreateDirectory(_directory);
 
@@ -182,12 +208,50 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
 
         await ConfirmUnblock(page);
 
+        // The page's asks are the shared ask too: one that cannot be made is a refusal in its words, not a failed preflight.
         Assert.False(UnblockWasSent(), "an unblock was sent although the permission could not be read before the write");
-        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders");
-        Assert.Equal("UnblockSender_Denied", Text(row, "action"));
-        Assert.Equal("Failed", Text(row, "result"));
-        Assert.Equal("Preflight failed before the write: the section access store could not be read", Text(row, "error"));
-        Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
+        AssertThePermissionRefusal(page, progress,
+            shown: AuthorizationRecheck.UnreadableNothingWritten, recorded: AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // ---- a protected sender, unblocked only by an operator who may service it ------------------------------------
+
+    // The grant that let the unblock begin is an entry in the section-access store, read at every evaluation. An
+    // administrator who removes it while the unblock waits for its connection has withdrawn it: the unblock is not sent.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheServiceWaitedForItsConnection_SendsNoUnblock_AndRecordsTheProtectedRefusal()
+    {
+        using var progress = new ActivityProgressService();
+        _senderIsProtected = true;
+        SetServicers(ServicerSid);
+        var page = UnblockPage(progress, whileConnecting: _ => SetServicers());
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "a protected sender was unblocked after the operator's servicer grant was removed");
+        AssertThePermissionRefusal(page, progress,
+            shown: BlockedSenderProtectionGate.ProtectedMessage,
+            recorded: "Protected principal - matched rules: User: spam@fabrikam.test");
+    }
+
+    // Still serviced when the command is sent, but by another entry than the one that held at the page's check: the
+    // row names the grant of the last ask.
+    [Fact]
+    public async Task TheServicerEntryChangedWhileTheServiceWaited_IsUnblocked_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        using var progress = new ActivityProgressService();
+        _senderIsProtected = true;
+        SetServicers(ServicerSid);
+        var page = UnblockPage(progress, whileConnecting: _ => SetServicers(OtherServicerSid));
+
+        await ConfirmUnblock(page);
+
+        Assert.True(UnblockWasSent(), "a protected sender its operator may service was not unblocked");
+        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders" && Text(r, "action") != "ListBlockedSenders");
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(
+            $"Protected principal serviced by an authorised operator - matched rules: User: spam@fabrikam.test; authorised by {OtherServicerSid}",
+            Text(row, "protectedPrincipalServiced"));
     }
 
     // The service's ask is the shared re-check: a permission that cannot be read there refuses, in its words.
@@ -215,21 +279,21 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         var connects = 0;
         var service = new BlockedSenderService(_exchange.Pool(beforeConnect: () => Interlocked.Increment(ref connects)), null!,
             NullLogger<BlockedSenderService>.Instance, _exchange.Trace);
-        Func<Task<string?>>? reauthorize = recheck switch
+        var authority = recheck switch
         {
-            "refused" => () => Task.FromResult<string?>("Authorization denied."),
-            "throws" => () => throw new InvalidOperationException("the permission could not be read"),
+            "refused" => WriteAuthorityStandIn.Refusing(),
+            "throws" => WriteAuthorityStandIn.Throwing(),
             _ => null,
         };
 
         var refused = await Assert.ThrowsAsync<BlockedSenderUnblockRefusedException>(
-            () => service.UnblockSenderAsync(Sender, "", reauthorize, TestContext.Current.CancellationToken));
+            () => service.UnblockSenderAsync(Sender, "", authority, TestContext.Current.CancellationToken));
 
         Assert.False(UnblockWasSent(), "an unblock was sent although its re-check did not allow it");
-        Assert.Equal(recheck == "refused" ? "Authorization denied." : AuthorizationRecheck.UnreadableNothingWritten, refused.Refusal);
+        Assert.Equal(recheck == "refused" ? "Authorization denied." : AuthorizationRecheck.UnreadableNothingWritten, refused.Refusal.Message);
         Assert.Equal(Sender, refused.Address);
 
-        var next = await service.UnblockSenderAsync(Sender, "", () => Task.FromResult<string?>(null), TestContext.Current.CancellationToken);
+        var next = await service.UnblockSenderAsync(Sender, "", WriteAuthorityStandIn.Allowing(), TestContext.Current.CancellationToken);
         Assert.True(next.Success, next.Message);
         Assert.Equal(1, connects);
     }
@@ -288,9 +352,12 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         protected override void HandleException(Exception exception) => throw exception;
     }
 
-    /// <summary>Protects nobody, without a directory, and says when the gate asked it about the sender.</summary>
-    private sealed class NobodyProtected(IWebHostEnvironment environment, IConfiguration config, ModuleConfigService moduleConfig,
-        ExchangeAdminWeb.Services.Storage.ProtectedPrincipalRepository repository, DelineaService delinea, Action asked)
+    /// <summary>
+    /// Resolves the sender without a directory, says when the gate asked it about the sender, and protects it when
+    /// <paramref name="protects"/> says so.
+    /// </summary>
+    private sealed class ScriptedProtection(IWebHostEnvironment environment, IConfiguration config, ModuleConfigService moduleConfig,
+        ExchangeAdminWeb.Services.Storage.ProtectedPrincipalRepository repository, DelineaService delinea, Action asked, Func<bool> protects)
         : ProtectedPrincipalService(environment, config, moduleConfig, repository, delinea, NullLogger<ProtectedPrincipalService>.Instance)
     {
         public override bool HasCentralConfig => true;
@@ -308,7 +375,9 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         }
 
         public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) =>
-            Task.FromResult(ProtectedPrincipalResult.NotProtected());
+            Task.FromResult(protects()
+                ? ProtectedPrincipalResult.Protected("protected for test", $"User: {target.UserPrincipalName}")
+                : ProtectedPrincipalResult.NotProtected());
     }
 
     private BlockedSenderProtectionGate Gate(Action asked)
@@ -331,7 +400,8 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
             new ModuleCatalog(), new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(TestConfigStore.Create(_directory)));
 
         return new BlockedSenderProtectionGate(
-            new NobodyProtected(environment, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_directory), delinea, asked),
+            new ScriptedProtection(environment, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_directory), delinea, asked,
+                () => _senderIsProtected),
             new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),
             NullLogger<BlockedSenderProtectionGate>.Instance);
     }
@@ -383,6 +453,7 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Set(page, "Audit", _exchange.Audit);
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", authorization);
+        Set(page, "Revocation", _revocation);
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "OperationTrace", _exchange.Trace);
         Set(page, "Logger", NullLogger<Page>.Instance);

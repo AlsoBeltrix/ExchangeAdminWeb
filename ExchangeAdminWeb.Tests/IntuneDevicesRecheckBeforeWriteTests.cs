@@ -277,6 +277,81 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- a protected user's device, acted on only by an operator who may service that user -------------
+
+    private const string Module = "IntuneDevices";
+    private const string ProtectedRefused = "The primary user of this device is a protected principal. Retire is not permitted.";
+
+    // The grant that let the action begin is the module's servicer entry in the section-access store, read at every
+    // evaluation. An administrator who removes it while the service gets its token has withdrawn it: nothing is sent.
+    // The operator, and every policy they hold, are unchanged - only an ask that decides the grant again refuses.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheProtectedRefusal()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal(ProtectedRefused, message);
+    }
+
+    [Fact]
+    public async Task TheServicerEntryChangedWhileTheServiceGotItsToken_IsSent_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module, OtherServicerGroup);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(ServicedBy(OtherServicerGroup), Text(row, "protectedPrincipalServiced"));
+    }
+
+    // The Entra ID removal is a second write of the same device: it needs the primary user's servicer grant as the
+    // retire did, asked for itself. Removed once the retire has gone, the object stays and the retire keeps its verdict.
+    [Fact]
+    public async Task TheServicerEntryRemovedAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysSo()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.OnTokenRequest = () =>
+        {
+            // The second token is the Entra half's, fetched after its own page ask has passed.
+            if (_h.Graph.Requests.Contains(Retire))
+                _h.SetServicers(Module);
+        };
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        var rows = _h.AuditRows();
+        var retire = rows.Single(r => Text(r, "action") == "IntuneDevices_Retire");
+        Assert.Equal("Success", Text(retire, "result"));
+        Assert.Equal(ServicedBy(ServicerGroup), Text(retire, "protectedPrincipalServiced"));
+        var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Failed", Text(entra, "result"));
+        Assert.Equal(ProtectedRefused, Text(entra, "error"));
+        Assert.Null(Text(entra, "protectedPrincipalServiced"));
+        Assert.Equal(ProtectedRefused, EntraShown(page));
+    }
+
     /// <summary>The verdict the page shows for the device.</summary>
     private static (bool Success, string Message) Shown(Page page)
     {

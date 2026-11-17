@@ -11,6 +11,7 @@
 @inject EmailService Email
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject OperationTraceService OperationTrace
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
@@ -373,10 +374,11 @@
         BlockedSenderGateDecision gate;
         OperationTraceService.OperationScope scope;
 
-        // The permission check the preflight below defines, kept for the write: the service asks it
-        // once more with its connection held, and a refusal there is recorded as the preflight's is.
-        Func<Task<string?>> permissionRefusalAsync;
-        Action<string> refusePermission;
+        // Everything the unblock is allowed on, which the preflight below builds, kept for the
+        // write: the service asks it once more with its connection held, and a refusal there is
+        // recorded as the preflight's is.
+        WriteAuthority authority;
+        Action<WriteRefusal> refusePermission;
         try
         {
             activity.Step("checking whether this sender may be unblocked");
@@ -404,46 +406,42 @@
             // The operator's permission to unblock: a user removed from the section group (or whose
             // module was disabled) mid-session must not keep mutating. The unblock write requires the
             // granular BlockedSendersUnblock policy; viewing the list only requires the main
-            // BlockedSenders policy. Each ask reads the operator afresh and answers with them, or with
-            // null when the permission is not held. It touches nothing on the page: the service asks
-            // it too, from wherever its pooled call runs.
-            async Task<System.Security.Claims.ClaimsPrincipal?> UnblockingOperatorAsync()
-            {
-                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "BlockedSendersUnblock");
-                return authCheck.Succeeded ? authState.User : null;
-            }
+            // BlockedSenders policy. Stated once; every ask of it reads the operator afresh, touches
+            // nothing on the page, and is a refusal when it throws or does not answer.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an unblock")
+                .Requiring("BlockedSendersUnblock", "Authorization denied. You do not have permission to unblock senders.",
+                    "Authorization denied (BlockedSendersUnblock).");
 
-            const string permissionRefused = "Authorization denied. You do not have permission to unblock senders.";
-
-            // A refused permission with nothing sent: recorded and shown the same way wherever it is
-            // asked, and sent to no administrator. A re-check that could not be made at all says so.
-            void RefusePermission(string refusal)
+            // A refusal with nothing sent: recorded and shown the same way wherever it is asked, and
+            // sent to no administrator. A re-check that could not be made at all says so.
+            void RefusePermission(WriteRefusal refusal)
             {
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",
                         "BlockedSenders", address, success: false, ticketNumber: ticket,
-                        errorDetail: refusal == permissionRefused ? "Authorization denied (BlockedSendersUnblock)." : refusal);
+                        errorDetail: refusal.Recorded);
                 }
                 catch (Exception ex)
                 {
                     Logger.LogWarning(ex, "Failed to write audit for denied unblock of {Address}", address);
                 }
-                result = PermissionResult.Fail(refusal);
+                result = PermissionResult.Fail(refusal.Message);
                 isLoading = false;
             }
 
-            permissionRefusalAsync = async () => await UnblockingOperatorAsync() is null ? permissionRefused : null;
             refusePermission = RefusePermission;
 
             // Asked here first, so an operator who may not unblock is refused before the protection
             // gate looks the sender up on their behalf and tells them whether it is protected.
-            if (await UnblockingOperatorAsync() is not { } unblockingOperator)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                RefusePermission(permissionRefused);
+                RefusePermission(firstAsk.Refusal);
                 return;
             }
+
+            var unblockingOperator = firstAsk.Operator;
 
             // Protected-principal gate. Unblocking changes a principal's mail-flow state, so it is a
             // mutating operation on a target and must be gated like every other one - this module was
@@ -476,13 +474,19 @@
                 return;
             }
 
-            // Asked again before the unblock is called: the gate above is an Exchange round trip, and
-            // an operator whose permission went while it ran must not unblock. It is not the last
+            // What the gate found joins what the unblock is allowed on: a protected sender is
+            // unblocked only while the operator may service it, and every later ask decides that
+            // again from the servicer entry as it stands then.
+            authority = permission.ForTarget(gate.Protection
+                ?? throw new InvalidOperationException("The protection gate allowed the unblock without saying what it found of the sender."));
+
+            // Everything again before the unblock is called: the gate above is an Exchange round trip,
+            // and an operator whose permission went while it ran must not unblock. It is not the last
             // ask. The service waits for a pooled Exchange Online connection before it sends, which
-            // can take minutes, so it is handed the same check and asks it with the connection held.
-            if (await UnblockingOperatorAsync() is null)
+            // can take minutes, so it is handed the same authority and asks it with the connection held.
+            if (await authority.AskAsync() is { } refusedBeforeTheUnblock)
             {
-                RefusePermission(permissionRefused);
+                RefusePermission(refusedBeforeTheUnblock);
                 return;
             }
 
@@ -524,17 +528,17 @@
             OperationTrace.Step("BackendWrite", backend: "ExchangeOnline", command: "Remove-BlockedSenderAddress", target: address);
             // kd-6: bounded by the service (BlockedSenderService.UnblockTimeout) and handed this activity's
             // token, so the navigation guard's OK - or the circuit closing - stops the wait as well.
-            // The service asks the permission once more itself, with its connection held, as the last
+            // The service asks everything once more itself, with its connection held, as the last
             // thing it awaits before the command - and again if the pool retries on a fresh one.
-            opResult = await BlockedSenderSvc.UnblockSenderAsync(address, unblockReason, permissionRefusalAsync,
+            opResult = await BlockedSenderSvc.UnblockSenderAsync(address, unblockReason, authority,
                 activity.CancellationToken);
             scope.Complete(opResult.Success, opResult.Success ? null : opResult.Message);
         }
         catch (BlockedSenderUnblockRefusedException ex)
         {
-            // The permission went while the service waited for its connection. Nothing was sent: the
-            // refusal an operator without the permission gets, and no administrator notification.
-            scope.Complete(false, ex.Refusal);
+            // What the unblock was allowed on went while the service waited for its connection.
+            // Nothing was sent: the refusal of what refused, and no administrator notification.
+            scope.Complete(false, ex.Refusal.Message);
             refusePermission(ex.Refusal);
             return;
         }
@@ -565,8 +569,9 @@
         // Audit the outcome. An audit-write failure must not change the already-committed result.
         try
         {
-            // gate.AuditDetail is populated on an ALLOW only when the target was a protected
-            // principal serviced by an authorised operator. Recording it is the entire
+            // The authority carries a servicer note only when the target was a protected principal
+            // serviced by an authorised operator - the note of its last ask, so of the grant that
+            // held when the unblock was sent. Recording it is the entire
             // accountability mechanism for that feature: there is no confirmation prompt and no
             // alert, by design, because servicing VIP mailboxes is the exec support team's routine
             // work. The audit must therefore carry which rules were overridden and under whose
@@ -581,8 +586,8 @@
             // kd-10: on EVERY outcome (pgwt-7) - a failed or unconfirmed unblock of a protected principal
             // must still say who was authorised to attempt it. kd-6: an unconfirmed one is also filed
             // Undetermined rather than Failed (the aud-a73 rule).
-            var serviced = !string.IsNullOrWhiteSpace(gate.AuditDetail)
-                ? new Dictionary<string, object?> { ["protectedPrincipalServiced"] = gate.AuditDetail }
+            var serviced = !string.IsNullOrWhiteSpace(authority.ServicedNote)
+                ? new Dictionary<string, object?> { ["protectedPrincipalServiced"] = authority.ServicedNote }
                 : null;
             if (outcomeUnknown)
                 serviced = FiledUndetermined(serviced);

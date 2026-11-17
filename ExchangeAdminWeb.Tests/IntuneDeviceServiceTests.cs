@@ -93,8 +93,8 @@ public class IntuneDeviceServiceTests
         return (service, handler);
     }
 
-    /// <summary>A write's authorization re-check, answering that the operator may still act.</summary>
-    private static Task<string?> StillAuthorized() => Task.FromResult<string?>(null);
+    /// <summary>A write's authority, of an operator who may still act.</summary>
+    private static WriteAuthority StillAuthorized => WriteAuthorityStandIn.Allowing();
 
     // T7: a failed search must never render as "no devices found."
     [Theory]
@@ -953,25 +953,25 @@ public class IntuneDeviceServiceTests
     {
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
-        Func<Task<string?>>? reauthorize = recheck switch
+        var authority = recheck switch
         {
-            "refused" => () => Task.FromResult<string?>("Authorization denied."),
-            "throws" => () => throw new InvalidOperationException("the permission could not be read"),
+            "refused" => WriteAuthorityStandIn.Refusing(),
+            "throws" => WriteAuthorityStandIn.Throwing(),
             _ => null,
         };
 
         var result = await (write switch
         {
-            "delete" => service.DeleteDeviceAsync("dev-1", reauthorize),
-            "retire" => service.RetireDeviceAsync("dev-1", reauthorize),
-            "wipe" => service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), reauthorize),
-            _ => service.RemoveEntraDeviceAsync(EntraDeviceId, reauthorize),
+            "delete" => service.DeleteDeviceAsync("dev-1", authority),
+            "retire" => service.RetireDeviceAsync("dev-1", authority),
+            "wipe" => service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), authority),
+            _ => service.RemoveEntraDeviceAsync(EntraDeviceId, authority),
         });
 
         Assert.Equal(0, handler.GraphRequestCount);
         Assert.False(result.Success);
         var expected = recheck == "refused" ? "Authorization denied." : AuthorizationRecheck.UnreadableNothingWritten;
-        Assert.Equal(expected, result.RecheckRefusal);
+        Assert.Equal(expected, result.RecheckRefusal?.Message);
         Assert.Equal(expected, result.Message);
     }
 

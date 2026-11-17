@@ -16,7 +16,13 @@ namespace ExchangeAdminWeb.Services;
 /// </param>
 public readonly record struct BlockedSenderGateDecision(bool Denied, string? Reason, string? AuditDetail = null)
 {
-    public static BlockedSenderGateDecision Allow() => new(false, null);
+    /// <summary>
+    /// For an unblock that is allowed, what the gate found of the sender in the form the unblock's re-check needs: not
+    /// protected, or protected and unblocked only while the operator may service it. Null when denied.
+    /// </summary>
+    public TargetProtection? Protection { get; init; }
+
+    public static BlockedSenderGateDecision Allow() => new(false, null) { Protection = TargetProtection.NotProtected };
 
     public static BlockedSenderGateDecision Deny(string reason, string? auditDetail = null) =>
         new(true, reason, auditDetail ?? reason);
@@ -31,8 +37,8 @@ public readonly record struct BlockedSenderGateDecision(bool Denied, string? Rea
     /// and under whose authority. That record is the whole accountability story for this feature -
     /// there is no confirmation prompt or alert, by design, because this is routine work.
     /// </remarks>
-    public static BlockedSenderGateDecision AllowAsServicer(string auditDetail) =>
-        new(false, null, auditDetail);
+    public static BlockedSenderGateDecision AllowAsServicer(string auditDetail, TargetProtection protection) =>
+        new(false, null, auditDetail) { Protection = protection };
 }
 
 /// <summary>
@@ -213,7 +219,8 @@ public class BlockedSenderProtectionGate
                     address, rules, servicer.ServicerGroup);
 
                 return BlockedSenderGateDecision.AllowAsServicer(
-                    $"Protected principal serviced by an authorised operator - matched rules: {rules}; authorised by {servicer.ServicerGroup}");
+                    $"Protected principal serviced by an authorised operator - matched rules: {rules}; authorised by {servicer.ServicerGroup}",
+                    ServicedOnly(check.MatchedRules, qualifier: null));
             }
 
             _logger.LogWarning("Blocking unblock of protected principal {Address} - matched rules: {Rules}", address, rules);
@@ -226,6 +233,13 @@ public class BlockedSenderProtectionGate
 
         return BlockedSenderGateDecision.Allow();
     }
+
+    // A protected sender an authorised servicer may unblock, for the unblock's re-check: who may service it is decided
+    // again at every ask, from the servicer entry as it stands then, with the note and the refusal this gate gives.
+    private TargetProtection ServicedOnly(IReadOnlyCollection<string> matchedRules, string? qualifier) =>
+        TargetProtection.Protected(_servicers, ModuleId, matchedRules, qualifier,
+            new WriteRefusal(ProtectedMessage, WriteRefusal.ProtectedPrincipalStep,
+                $"Protected principal{(qualifier is null ? "" : $" ({qualifier})")} - matched rules: {string.Join(", ", matchedRules)}"));
 
     /// <summary>
     /// Runs the protected-principal rules against an address that resolved to no directory object.
@@ -274,7 +288,8 @@ public class BlockedSenderProtectionGate
                     address, rules, servicer.ServicerGroup);
 
                 return BlockedSenderGateDecision.AllowAsServicer(
-                    $"Protected principal (directory-unresolved) serviced by an authorised operator - matched rules: {rules}; authorised by {servicer.ServicerGroup}");
+                    $"Protected principal (directory-unresolved) serviced by an authorised operator - matched rules: {rules}; authorised by {servicer.ServicerGroup}",
+                    ServicedOnly(check.MatchedRules, qualifier: "directory-unresolved"));
             }
 
             _logger.LogWarning("Blocking unblock of {Address} - unresolved, but a protected row names it: {Rules}", address, rules);

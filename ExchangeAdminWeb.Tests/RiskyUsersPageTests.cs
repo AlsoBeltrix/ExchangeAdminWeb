@@ -465,7 +465,8 @@ public class RiskyUsersPageTests
         // be revoked while the page is open.
         var body = MethodBody("ExecuteActionAsync");
 
-        var authIndex = body.IndexOf("AuthorizeAsync(authState.User, \"RiskyUsersRemediate\")", StringComparison.Ordinal);
+        // The policy is named in what the write is allowed on, stated before the write and asked through the shared ask.
+        var authIndex = body.IndexOf(".Requiring(\"RiskyUsersRemediate\",", StringComparison.Ordinal);
         Assert.True(authIndex >= 0, "ExecuteActionAsync does not re-check RiskyUsersRemediate.");
         Assert.True(WriteIndex(body) > authIndex, "the remediate re-check does not precede the Graph write.");
 
@@ -474,22 +475,22 @@ public class RiskyUsersPageTests
         var code = ProgressScan.CodeView(body);
         var protectionIndex = code.IndexOf("ProtectedPrincipalServicing.ForCloudUserAsync(", StringComparison.Ordinal);
         Assert.True(protectionIndex >= 0, "ExecuteActionAsync no longer runs the protected-principal check.");
-        var lastAsk = code.LastIndexOf("await AskGrantAsync()", WriteIndex(body), StringComparison.Ordinal);
+        var lastAsk = code.LastIndexOf("await authority.AskAsync()", WriteIndex(body), StringComparison.Ordinal);
         Assert.True(lastAsk > protectionIndex,
             "the remediate grant is not asked again after the protected-principal check, immediately before the Graph write.");
 
-        // The service is handed the same check to ask as its own last step, and what it refuses is recorded as a
+        // The service is handed the same authority to ask as its own last step, and what it refuses is recorded as a
         // refusal before anything else is done with the result.
         var write = code[WriteIndex(body)..];
         Assert.StartsWith(
-            "RiskyUsersService.ApplyActionAsync(userId, action, async () => await RemediatingOperatorAsync() is null ? grantRefused : null);",
+            "RiskyUsersService.ApplyActionAsync(userId, action, authority);",
             Regex.Replace(write, @"\s+", " "));
         var refused = write.IndexOf("if (applied.RecheckRefusal is { } refusedByTheService)", StringComparison.Ordinal);
         Assert.True(refused >= 0, "a write the service's re-check refused is no longer read from its result.");
         Assert.True(refused < write.IndexOf("result = applied;", StringComparison.Ordinal),
             "the service's refusal must be recorded before the result is taken as an outcome.");
-        Assert.StartsWith(
-            "{ Refuse(refusedByTheService, GrantAuditOf(refusedByTheService)); notifyAdmins = false; return; }",
+        Assert.Matches(
+            new Regex(@"^\{ Refuse\(refusedByTheService[^{}]*\); notifyAdmins = false; return; \}"),
             Regex.Replace(write[(refused + "if (applied.RecheckRefusal is { } refusedByTheService)".Length)..], @"\s+", " ").TrimStart());
     }
 

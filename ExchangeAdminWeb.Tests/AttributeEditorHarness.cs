@@ -218,11 +218,17 @@ internal sealed class AttributeEditorHarness : IDisposable
     }
 
     /// <summary>Authorises <see cref="ServicerSid"/> to service protected principals in this module.</summary>
-    public void GrantServicer() =>
+    public void GrantServicer() => SetServicers(ServicerSid);
+
+    /// <summary>
+    /// Sets the module's servicer entry in the section-access store, as an administrator editing it does: the groups
+    /// that may service a protected principal from now on, none when none is given.
+    /// </summary>
+    public void SetServicers(params string[] groups) =>
         _sections.SaveAll(new Dictionary<string, string[]>
         {
             ["ADAttributeEditor"] = [OperatorSid],
-            [ProtectedPrincipalServicerService.SectionKeyFor("ADAttributeEditor")] = [ServicerSid],
+            [ProtectedPrincipalServicerService.SectionKeyFor("ADAttributeEditor")] = groups,
         });
 
     /// <summary>

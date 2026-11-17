@@ -175,6 +175,71 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
             alreadyGone: [Authenticator], undeletable: [Undeletable], total: 4);
     }
 
+    // ---- a protected user, reset only by an operator who may service it ----------------------------
+
+    private const string ProtectedRefused = "This user is a protected principal. MFA reset is not permitted.";
+
+    // The grant that let the reset begin is the module's servicer entry in the section-access store, read at every
+    // evaluation. An administrator who removes it while the methods are read has withdrawn it: nothing is removed.
+    // The operator, and every policy they hold, are unchanged - only an ask that decides the grant again refuses.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheMethodsWereRead_RemovesNothing_AndRecordsTheProtectedRefusal()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Policy, ServicerGroup);
+        var page = PageWithMethodsListed();
+        WhenGraphIsSent(ListMethods, () => _h.SetServicers(Policy));
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        Assert.Equal("ProtectedPrincipalCheck", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Null(Text(row, "protectedPrincipalServiced"));
+        Assert.Equal(ProtectedRefused, Shown(page).Message);
+    }
+
+    // Removed between two deletes: the reset stops part-way, and the row carries the note of the grant under which
+    // the method that was removed was removed.
+    [Fact]
+    public async Task TheServicerEntryRemovedBetweenDeletes_StopsTheReset_AndTheRowNamesTheGrantTheRemovedMethodWentUnder()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Policy, ServicerGroup);
+        var page = PageWithMethodsListed();
+        WhenGraphIsSent(DeleteThePhone, () => _h.SetServicers(Policy));
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone], _h.Graph.Requests);
+        const string stopped =
+            "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed "
+            + "(This user is a protected principal. MFA reset is not permitted). "
+            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
+        Assert.Equal(ServicedBy(ServicerGroup), Text(Assert.Single(_h.AuditRows()), "protectedPrincipalServiced"));
+    }
+
+    // Still serviced at every delete, by another entry from the second on: the row names the grant of the last ask.
+    [Fact]
+    public async Task TheServicerEntryChangedBetweenDeletes_RemovesEveryMethod_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Policy, ServicerGroup);
+        var page = PageWithMethodsListed();
+        WhenGraphIsSent(DeleteThePhone, () => _h.SetServicers(Policy, OtherServicerGroup));
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(ServicedBy(OtherServicerGroup), Text(row, "protectedPrincipalServiced"));
+    }
+
     // ---- a reset that throws once deletes have been sent ---------------------------------------------
 
     // A delete that fails with no answer may have reached Graph. The reset stops there as a part-way result with the
@@ -300,7 +365,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         ListsThreeMethods();
         var service = new MfaResetService(NullLogger<MfaResetService>.Instance, _h.GraphClientsFor(Policy));
 
-        var result = await service.ResetAllMethodsAsync(Target, reauthorize: null);
+        var result = await service.ResetAllMethodsAsync(Target, authority: null);
 
         Assert.Equal([ListMethods], _h.Graph.Requests);
         Assert.False(result.Success);
