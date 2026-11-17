@@ -48,7 +48,12 @@ public interface ISectionAccessGroupDirectory
     /// exact collision this migration removes, so narrowing here - by picking the first, or the
     /// closest, or the local one - would preserve it silently. The caller decides, and its decision
     /// is to refuse.
+    ///
+    /// Stops with <paramref name="cancellationToken"/>: the running directory command is asked to stop and no
+    /// further one starts. A cancelled lookup throws <see cref="OperationCanceledException"/>, never
+    /// <see cref="DirectoryUnavailableException"/> - the caller went away, the directory did not fail.
     /// </remarks>
     /// <exception cref="DirectoryUnavailableException">The lookup could not be performed.</exception>
-    IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(string name, string? netBiosDomain);
+    IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(
+        string name, string? netBiosDomain, CancellationToken cancellationToken = default);
 }

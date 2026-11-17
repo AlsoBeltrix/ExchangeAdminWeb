@@ -22,9 +22,10 @@ namespace ExchangeAdminWeb.Tests;
 #pragma warning disable BL0006 // the minimal handler renderer below, the EventLogUndoRefusalTests pattern
 
 /// <summary>
-/// The unblock permission is asked again after the protected-principal gate, as the last thing awaited before the
-/// write: an operator whose permission is withdrawn while the gate runs sends no unblock and is refused as an
-/// operator without the permission is.
+/// The unblock permission is asked again after the protected-principal gate, and by the service itself with its
+/// pooled connection held, as the last thing awaited before the command - and again when the pool retries on a fresh
+/// connection. An operator whose permission is withdrawn while the gate runs, or while the service waits for its
+/// connection, sends no unblock and is refused as an operator without the permission is.
 /// </summary>
 /// <remarks>
 /// The compiled page's ConfirmUnblock, driven by reflection with its services set. The gate is the real
@@ -40,13 +41,19 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
 
     private readonly MigrationStubExchange _exchange = new();
     private readonly HandlerRenderer _renderer = new();
+    private readonly EmailService _email = Substitute.For<EmailService>(new ConfigurationBuilder().Build(), NullLogger<EmailService>.Instance);
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "eaw-recheck-" + Guid.NewGuid().ToString("N"));
 
     private const string UnblockPolicy = "BlockedSendersUnblock";
 
-    /// <summary>What the handler asked, in the order it asked: the policy of each permission check, and "protection".</summary>
+    private const string PrecheckFailure = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+
+    /// <summary>What the handler asked, in the order it asked: the policy of each permission check, "protection", and "connect".</summary>
     private readonly List<string> _asked = [];
     private bool _mayUnblock = true;
+
+    /// <summary>The operator the circuit holds now: the signed-in operator, until the circuit is revoked.</summary>
+    private ClaimsPrincipal _operator = new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"));
 
     public BlockedSendersRecheckBeforeWriteTests() => Directory.CreateDirectory(_directory);
 
@@ -57,40 +64,108 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    [Fact]
-    public async Task PermissionWithdrawnWhileTheProtectionGateRan_SendsNoUnblock_AndRecordsTheRefusal()
+    /// <summary>
+    /// The operator stops being allowed, one of the two ways it happens: the permission is taken away, or the circuit is
+    /// revoked - its authentication state replaced with an anonymous principal, the permission itself untouched - which
+    /// only an ask that reads the operator afresh can see.
+    /// </summary>
+    private void Withdraw(bool byRevokingTheCircuit)
+    {
+        if (byRevokingTheCircuit)
+            _operator = new ClaimsPrincipal(new ClaimsIdentity());
+        else
+            _mayUnblock = false;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheProtectionGateRan_SendsNoUnblock_AndRecordsTheRefusal(bool byRevokingTheCircuit)
     {
         using var progress = new ActivityProgressService();
-        var page = UnblockPage(progress, duringTheProtectionCheck: () => _mayUnblock = false);
+        var page = UnblockPage(progress, duringTheProtectionCheck: () => Withdraw(byRevokingTheCircuit));
 
         await ConfirmUnblock(page);
 
         Assert.False(UnblockWasSent(), "an operator whose permission was withdrawn during the protection check unblocked the sender");
         Assert.Equal([UnblockPolicy, "protection", UnblockPolicy], _asked);
+        AssertThePermissionRefusal(page, progress);
+    }
 
-        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders");
-        Assert.Equal("UnblockSender_Denied", Text(row, "action"));
-        Assert.Equal("Failed", Text(row, "result"));
-        Assert.Equal(Sender, Text(row, "target"));
-        Assert.Equal(Ticket, Text(row, "ticket"));
-        Assert.Equal("Authorization denied (BlockedSendersUnblock).", Text(row, "error"));
+    // The service's own ask. The page's two asks have passed; the permission goes while the service waits for its
+    // Exchange Online connection, which is opened here as the service borrows it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheServiceWaitedForItsConnection_SendsNoUnblock_AndRecordsTheRefusal(bool byRevokingTheCircuit)
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress, whileConnecting: _ => Withdraw(byRevokingTheCircuit));
 
-        var shown = (PermissionResult)typeof(Page).GetField("result", PrivateInstance)!.GetValue(page)!;
-        Assert.False(shown.Success);
-        Assert.Equal("Authorization denied. You do not have permission to unblock senders.", shown.Message);
-        Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
-        Assert.Empty(progress.Active);
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "an operator whose permission was withdrawn while the connection was opened unblocked the sender");
+        Assert.Equal([UnblockPolicy, "protection", UnblockPolicy, "connect", UnblockPolicy], _asked);
+        AssertThePermissionRefusal(page, progress);
+    }
+
+    // The pool finds the connection it lent dead before the command ran, discards it and runs the call once more on a
+    // fresh one. The permission is asked again there: gone meanwhile, the second attempt sends nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnBeforeThePoolsRetry_IsAskedAgainOnTheFreshConnection_AndSendsNoSecondUnblock(bool byRevokingTheCircuit)
+    {
+        using var progress = new ActivityProgressService();
+        _exchange.Failures["Remove-BlockedSenderAddress"] = PrecheckFailure;
+        var page = UnblockPage(progress, whileConnecting: connect =>
+        {
+            if (connect != 2)
+                return;
+
+            // The retry's connection: it would answer, and the operator may no longer ask.
+            _exchange.Failures.Remove("Remove-BlockedSenderAddress");
+            Withdraw(byRevokingTheCircuit);
+        });
+
+        await ConfirmUnblock(page);
+
+        // One command, the first attempt's, which the dead session refused before it ran.
+        Assert.Equal(1, UnblocksSent());
+        Assert.Equal([UnblockPolicy, "protection", UnblockPolicy, "connect", UnblockPolicy, "connect", UnblockPolicy], _asked);
+        AssertThePermissionRefusal(page, progress);
     }
 
     [Fact]
-    public async Task PermissionHeldThroughTheProtectionGate_IsAskedAgainAfterIt_AndTheUnblockIsSent()
+    public async Task PermissionHeldThroughThePoolsRetry_IsAskedAgainOnTheFreshConnection_AndTheUnblockIsSent()
+    {
+        using var progress = new ActivityProgressService();
+        _exchange.Failures["Remove-BlockedSenderAddress"] = PrecheckFailure;
+        var page = UnblockPage(progress, whileConnecting: connect =>
+        {
+            if (connect == 2)
+                _exchange.Failures.Remove("Remove-BlockedSenderAddress");
+        });
+
+        await ConfirmUnblock(page);
+
+        Assert.Equal(2, UnblocksSent());
+        Assert.Equal([UnblockPolicy, "protection", UnblockPolicy, "connect", UnblockPolicy, "connect", UnblockPolicy], _asked);
+        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders" && Text(r, "action") != "ListBlockedSenders");
+        Assert.Equal("UnblockSender", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+    }
+
+    // The order is the rule: the connection is held before the last ask, and only the command follows it.
+    [Fact]
+    public async Task PermissionHeldThroughout_IsAskedLastWithTheConnectionHeld_AndTheUnblockIsSent()
     {
         using var progress = new ActivityProgressService();
         var page = UnblockPage(progress);
 
         await ConfirmUnblock(page);
 
-        Assert.Equal([UnblockPolicy, "protection", UnblockPolicy], _asked);
+        Assert.Equal([UnblockPolicy, "protection", UnblockPolicy, "connect", UnblockPolicy], _asked);
         Assert.True(UnblockWasSent(), "an operator who kept the permission did not unblock the sender");
 
         var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders" && Text(r, "action") != "ListBlockedSenders");
@@ -103,7 +178,7 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
     public async Task APermissionThatCannotBeReadBeforeTheWrite_SendsNoUnblock_AndRecordsTheRefusal()
     {
         using var progress = new ActivityProgressService();
-        var page = UnblockPage(progress, secondAskThrows: true);
+        var page = UnblockPage(progress, askThatThrows: 2);
 
         await ConfirmUnblock(page);
 
@@ -115,8 +190,74 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
     }
 
-    private bool UnblockWasSent() =>
-        _exchange.CallList().Any(call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal));
+    // The service's ask is the shared re-check: a permission that cannot be read there refuses, in its words.
+    [Fact]
+    public async Task APermissionThatCannotBeReadAtTheServicesAsk_SendsNoUnblock_AndRecordsTheRefusal()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress, askThatThrows: 3);
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "an unblock was sent although the permission could not be read with the connection held");
+        AssertThePermissionRefusal(page, progress,
+            shown: AuthorizationRecheck.UnreadableNothingWritten, recorded: AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // The service on its own: the re-check is its last step, and refused, withheld or failing it sends nothing. The
+    // connection it held goes back to the pool as it came, and the next unblock uses it.
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("none")]
+    [InlineData("throws")]
+    public async Task AnUnblockWhoseRecheckDoesNotAllowIt_SendsNothing_ThrowsTheRefusal_AndGivesItsConnectionBack(string recheck)
+    {
+        var connects = 0;
+        var service = new BlockedSenderService(_exchange.Pool(beforeConnect: () => Interlocked.Increment(ref connects)), null!,
+            NullLogger<BlockedSenderService>.Instance, _exchange.Trace);
+        Func<Task<string?>>? reauthorize = recheck switch
+        {
+            "refused" => () => Task.FromResult<string?>("Authorization denied."),
+            "throws" => () => throw new InvalidOperationException("the permission could not be read"),
+            _ => null,
+        };
+
+        var refused = await Assert.ThrowsAsync<BlockedSenderUnblockRefusedException>(
+            () => service.UnblockSenderAsync(Sender, "", reauthorize, TestContext.Current.CancellationToken));
+
+        Assert.False(UnblockWasSent(), "an unblock was sent although its re-check did not allow it");
+        Assert.Equal(recheck == "refused" ? "Authorization denied." : AuthorizationRecheck.UnreadableNothingWritten, refused.Refusal);
+        Assert.Equal(Sender, refused.Address);
+
+        var next = await service.UnblockSenderAsync(Sender, "", () => Task.FromResult<string?>(null), TestContext.Current.CancellationToken);
+        Assert.True(next.Success, next.Message);
+        Assert.Equal(1, connects);
+    }
+
+    /// <summary>Nothing was sent: the refusal an operator without the permission gets - one row, the banner, the page free again.</summary>
+    private void AssertThePermissionRefusal(Page page, ActivityProgressService progress,
+        string shown = "Authorization denied. You do not have permission to unblock senders.",
+        string recorded = "Authorization denied (BlockedSendersUnblock).")
+    {
+        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders");
+        Assert.Equal("UnblockSender_Denied", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(Sender, Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+        Assert.Equal(recorded, Text(row, "error"));
+
+        var result = (PermissionResult)typeof(Page).GetField("result", PrivateInstance)!.GetValue(page)!;
+        Assert.False(result.Success);
+        Assert.Equal(shown, result.Message);
+        Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
+        Assert.Empty(progress.Active);
+        Assert.Empty(_email.ReceivedCalls());
+    }
+
+    private bool UnblockWasSent() => UnblocksSent() > 0;
+
+    private int UnblocksSent() =>
+        _exchange.CallList().Count(call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal));
 
     private static string? Text(JsonElement row, string name) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -197,25 +338,42 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
 
     /// <summary>The page with its confirm row open for <see cref="Sender"/>, its services set by hand.</summary>
     /// <param name="duringTheProtectionCheck">Run while the gate asks about the sender: where a test withdraws the permission.</param>
-    /// <param name="secondAskThrows">The permission cannot be read the second time it is asked.</param>
-    private Page UnblockPage(ActivityProgressService progress, Action? duringTheProtectionCheck = null, bool secondAskThrows = false)
+    /// <param name="askThatThrows">Which ask of the permission, counted from one, cannot be read.</param>
+    /// <param name="whileConnecting">
+    /// Run as the pool opens each Exchange Online connection, with its number counted from one: the service is waiting
+    /// for its connection then, its command not yet built.
+    /// </param>
+    private Page UnblockPage(ActivityProgressService progress, Action? duringTheProtectionCheck = null, int? askThatThrows = null,
+        Action<int>? whileConnecting = null)
     {
         var page = new QuietPage();
         _renderer.Dispatcher.InvokeAsync(() => _renderer.Attach(page)).GetAwaiter().GetResult();
+
+        // The circuit's operator as it stands at each read, and an authorization service that answers for the principal
+        // it is handed: a check made on a principal captured before the circuit was revoked would still pass here.
         var auth = Substitute.For<AuthenticationStateProvider>();
-        auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"))));
+        auth.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(call =>
             {
-                _asked.Add(call.ArgAt<string>(2));
-                if (secondAskThrows && _asked.Count(a => a == UnblockPolicy) == 2)
+                lock (_asked)
+                    _asked.Add(call.ArgAt<string>(2));
+                if (_asked.Count(a => a == UnblockPolicy) == askThatThrows)
                     throw new InvalidOperationException("the section access store could not be read");
-                return Task.FromResult(_mayUnblock ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+                var holds = _mayUnblock && call.ArgAt<ClaimsPrincipal>(0).Identity?.IsAuthenticated == true;
+                return Task.FromResult(holds ? AuthorizationResult.Success() : AuthorizationResult.Failed());
             });
 
-        Set(page, "BlockedSenderSvc", new BlockedSenderService(_exchange.Pool(), null!, NullLogger<BlockedSenderService>.Instance, _exchange.Trace));
+        var connects = 0;
+        var pool = _exchange.Pool(beforeConnect: () =>
+        {
+            lock (_asked)
+                _asked.Add("connect");
+            whileConnecting?.Invoke(Interlocked.Increment(ref connects));
+        });
+        Set(page, "BlockedSenderSvc", new BlockedSenderService(pool, null!, NullLogger<BlockedSenderService>.Instance, _exchange.Trace));
+        Set(page, "Email", _email);
         Set(page, "Progress", progress);
         Set(page, "ProtectionGate", Gate(() =>
         {
@@ -228,7 +386,6 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "OperationTrace", _exchange.Trace);
         Set(page, "Logger", NullLogger<Page>.Instance);
-        // Email stays unset: the page's admin notification is caught and logged when it cannot be sent.
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "confirmAddress", Sender);

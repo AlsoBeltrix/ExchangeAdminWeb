@@ -52,9 +52,19 @@ public abstract class ExchangeServiceBase
     /// there. An operation that writes looks at its own token immediately before its first write command (kd-73, kd-75), and
     /// nothing after that point does. None, the default - every caller before kd-58 - changes nothing.
     /// </param>
-    protected Task<PermissionResult> RunAsync(Action<PowerShell, ConnectionErrorTracker> operation, Func<(string message, string? detail)>? successFormatter = null, bool allowRetry = false, CancellationToken cancellationToken = default)
+    /// <param name="beforeFirstCommand">
+    /// A caller's last check before its write. Awaited with the connection held and before <paramref name="operation"/>
+    /// runs, on every attempt - so a retry on a fresh connection asks again. Null lets the operation run; anything else
+    /// is a refusal, and the call ends as a failed result carrying it: nothing ran on the connection, which goes back to
+    /// the pool as it came. It must not throw. None, the default, changes nothing.
+    /// </param>
+    protected Task<PermissionResult> RunAsync(Action<PowerShell, ConnectionErrorTracker> operation, Func<(string message, string? detail)>? successFormatter = null, bool allowRetry = false, CancellationToken cancellationToken = default, Func<Task<string?>>? beforeFirstCommand = null)
     {
-        return _exoPool.RunWithRetryAsync(pooled => Task.Run(() =>
+        Func<PooledRunspace, Task<PooledOutcome<PermissionResult>>> run =
+            beforeFirstCommand is null ? Run : pooled => AfterTheCheckAsync(beforeFirstCommand, pooled, Run);
+        return _exoPool.RunWithRetryAsync(run, allowRetry, PoolFailurePolicy.Return, cancellationToken);
+
+        Task<PooledOutcome<PermissionResult>> Run(PooledRunspace pooled) => Task.Run(() =>
         {
             var tracker = new ConnectionErrorTracker();
             var ps = pooled.PowerShell;
@@ -109,8 +119,17 @@ public abstract class ExchangeServiceBase
             // pool can discard and (if eligible) retry. The base helper already cleared the
             // pipeline in Invoke, so a non-connection failure leaves the connection returnable.
             return new PooledOutcome<PermissionResult>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError);
-        }), allowRetry, PoolFailurePolicy.Return, cancellationToken);
+        });
     }
+
+    // The pooled run of a call that has a last check to make: the check with the connection held, then the operation only
+    // when it allowed it. A refusal is an ordinary failed result and not a connection failure - nothing was sent on the
+    // session, which says nothing about it.
+    private static async Task<PooledOutcome<PermissionResult>> AfterTheCheckAsync(
+        Func<Task<string?>> check, PooledRunspace pooled, Func<PooledRunspace, Task<PooledOutcome<PermissionResult>>> run) =>
+        await check() is { } refusal
+            ? new PooledOutcome<PermissionResult>(PermissionResult.Fail(refusal), ConnectionFailure: false)
+            : await run(pooled);
 
     /// <param name="allowRetry">
     /// True only for read-only or single-write queries. See <see cref="RunAsync"/>. Defaults to

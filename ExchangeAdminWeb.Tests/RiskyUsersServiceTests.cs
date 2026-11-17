@@ -59,6 +59,9 @@ public class RiskyUsersServiceTests
 
     private static readonly RiskyUserFilter NoFilter = new(null, null, null);
 
+    /// <summary>The write's authorization re-check, answering that the operator may still act.</summary>
+    private static Task<string?> StillAuthorized() => Task.FromResult<string?>(null);
+
     // Rule 1 (S2): a failed request must never render as "no risky users." 403/404/429/500 must
     // all throw, never collapse into an empty success.
     [Theory]
@@ -277,7 +280,7 @@ public class RiskyUsersServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var result = await service.ApplyActionAsync("user-1", action);
+        var result = await service.ApplyActionAsync("user-1", action, StillAuthorized);
 
         Assert.True(result.Success);
         Assert.Equal("user-1", result.UserId);
@@ -294,7 +297,7 @@ public class RiskyUsersServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.BadRequest);
 
-        var result = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss);
+        var result = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss, StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Equal("user-1", result.UserId);
@@ -306,7 +309,44 @@ public class RiskyUsersServiceTests
     {
         var service = new RiskyUsersService(() => Task.FromResult<GraphTokenClient?>(null));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss, StillAuthorized));
+    }
+
+    // The re-check is the service's own last step: refused, withheld or failing, it sends nothing and says so.
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("none")]
+    [InlineData("throws")]
+    public async Task ApplyActionAsync_ARecheckThatDoesNotAllowTheWrite_SendsNothing_AndReturnsTheRefusal(string recheck)
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
+        Func<Task<string?>>? reauthorize = recheck switch
+        {
+            "refused" => () => Task.FromResult<string?>("Authorization denied."),
+            "throws" => () => throw new InvalidOperationException("the permission could not be read"),
+            _ => null,
+        };
+
+        var result = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss, reauthorize);
+
+        Assert.Empty(handler.GraphRequests);
+        Assert.False(result.Success);
+        var expected = recheck == "refused" ? "Authorization denied." : AuthorizationRecheck.UnreadableNothingWritten;
+        Assert.Equal(expected, result.RecheckRefusal);
+        Assert.Equal(expected, result.Message);
+    }
+
+    [Fact]
+    public async Task ApplyActionAsync_ARequestThatWasSent_CarriesNoRecheckRefusal()
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.BadRequest);
+
+        var result = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss, StillAuthorized);
+
+        Assert.Single(handler.GraphRequests);
+        Assert.Null(result.RecheckRefusal);
     }
 
     // Known Failure Class 2 (aggregation): a refusal on one user's call must not flip another
@@ -320,9 +360,9 @@ public class RiskyUsersServiceTests
                 ? new HttpResponseMessage(HttpStatusCode.BadRequest)
                 : new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var r1 = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss);
-        var r2 = await service.ApplyActionAsync("user-2", RiskyUserAction.Dismiss);
-        var r3 = await service.ApplyActionAsync("user-3", RiskyUserAction.Dismiss);
+        var r1 = await service.ApplyActionAsync("user-1", RiskyUserAction.Dismiss, StillAuthorized);
+        var r2 = await service.ApplyActionAsync("user-2", RiskyUserAction.Dismiss, StillAuthorized);
+        var r3 = await service.ApplyActionAsync("user-3", RiskyUserAction.Dismiss, StillAuthorized);
 
         Assert.True(r1.Success);
         Assert.False(r2.Success);
