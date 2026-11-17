@@ -649,3 +649,30 @@ Sent to three agents: the lost-answer agent (B1-B10, new worktree `lost2`, inclu
 ordinary flows under the recorded shape - the rule "no normal path may depend on a refusal being recognised"),
 the Migration agent (the name collision, G9), the Conference Rooms agent (R1 sharpened). Not part of the
 like-for-like tally.
+
+## Deploy pre-mirror backup, branch at 92c52f8a - third pre-merge review, same-family only
+
+Two codereview passes, Claude Opus (blind, read-only, same-family), 2026-11-17: a general defect hunt over
+11202f59..92c52f8a and a narrow pass tracing sequences of runs. Still NOT MERGED. Both: the dev deploy handles
+every interruption, crash point and record state traced; no delete, sweep, restore or mirror can act on the
+wrong folder on one host; the first dev deploy and first promotion after the merge are not blocked on a host
+with only old-style state; 5.1 and ASCII clean. Findings, triaged by the supervisor from the quoted code:
+
+- SAFETY OF THE TEST SUITE (general pass, listed under tests; raised to the first item by the supervisor): a
+  Pester test creates a junction to the DRIVE ROOT inside `TestDrive:` and relies on `rmdir` in a `finally`;
+  a failed removal followed by a recursive cleanup that follows junctions (Windows PowerShell 5.1 does) would
+  recurse into the drive root of the production host. No incident occurred. The agent is told to fix this
+  before any further Pester run and to report any junction left on disk.
+- HIGH (narrow; the general pass has it LOW, unconfirmed): Ctrl+C during a promotion's mirror skips `catch`
+  and `trap`, the restart decision reads "no failure recorded" as Complete and STARTS prod on a partial
+  mirror, bypassing the held rule. The dev deploy keys on proof of success and gets it right.
+- MEDIUM: a re-run with another backup root after a failed rollback records the mix as known-good (narrow);
+  a pool left stopped may be started again by IIS at boot if `autoStart` stays true (narrow, unconfirmed);
+  on a backup root shared by several hosts one host takes another's records, backups and locks as its own
+  (general).
+- LOW: the `trap` runs before the module is imported and replaces the real error; a Ctrl+C run keeps the lock
+  until its console closes; a backup the re-run will reject is still offered as the way back (a loop); an
+  unreadable pool state is said as "was not running" and a pool the run stopped is left down; several message
+  and ordering items; a warning about unrecorded older backups on every run.
+
+Sent back to the agent as round 4 (Z, Q1-Q18; P0 still held for the owner). Not part of the like-for-like tally.

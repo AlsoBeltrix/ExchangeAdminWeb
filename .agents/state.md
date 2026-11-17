@@ -648,7 +648,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged. Second pair of blind reviews
   (2026-11-16): the dev deploy is clean of the earlier HIGH; the PROMOTION has the same class (a re-run after a failed
   promotion restores a mix and starts prod) and still starts prod after a failed rollback; MEDIUM and LOW items -
-  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 sent, the agent resumed; a third review before any merge.
+  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 done at 92c52f8a (842 Pester, agent-reported). Third pair of
+  blind reviews (2026-11-17): the dev deploy holds; one HIGH on the promotion (Ctrl+C mid-mirror starts prod on a
+  partial mirror); and a SAFETY HAZARD IN THE BRANCH'S OWN TESTS - a Pester test makes a junction to the drive root
+  inside `TestDrive:`, which a failed cleanup under Windows PowerShell 5.1 could recurse into on this production
+  host (no incident; DO NOT run that branch's Pester suite until round 4's item Z is done). Round 4 sent (Z, Q1-Q18),
+  the agent resumed; a fourth review before any merge.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
@@ -656,7 +661,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
-  domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
+  domain controller; route lookups cancellable (owner ruling 2026-11-13). The first agent wrote the plan record
+  (2a10b81b, `docs/SessionRecheckDcRetry-Plan.md`) and then STALLED from 2026-11-16 19:36 with no process running
+  (the weekend's pattern; the owner was notified); the supervisor stopped it at 00:45 on 2026-11-17, committed its
+  uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
+  to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
   code (master is 2.37.20). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
