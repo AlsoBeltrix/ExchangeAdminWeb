@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Management.Automation;
-using System.Management.Automation.Remoting;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
@@ -626,12 +625,17 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
     }
 
-    // The command went out and its answer never came back: the write may have taken. Unknown, by the shared rule for a
-    // lost answer - not a failed change - and the command is not sent a second time.
-    [Fact]
-    public async Task ACloudWriteWhoseAnswerIsLostOnceSent_IsAnUnknownOutcome_AndIsNotSentAgain()
+    // The command went out and nothing shows Exchange answered it - a request that timed out, or an error that shows
+    // neither an answer nor a failed transport: the write may have taken. Unknown, by the shared rule that reads a
+    // failure by its structure - not a failed change - and the command is not sent a second time.
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("an error that shows no answer")]
+    public async Task ACloudWriteWhoseAnswerIsLostOnceSent_IsAnUnknownOutcome_AndIsNotSentAgain(string how)
     {
-        _h.Failures["Set-MailboxAutoReplyConfiguration"] = new PSRemotingTransportException("Processing data from remote server stand-in failed.");
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = how == "a timeout"
+            ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.")
+            : "The operation could not be completed.";
 
         var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
 
@@ -643,17 +647,21 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
     }
 
-    [Fact]
-    public async Task ACloudWriteExchangeRefuses_IsAFailedChange_ThatWasSent()
+    // Exchange Online answered the command with an error - its own refusal, whatever its words: a failed change that
+    // was sent, never an unknown outcome.
+    [Theory]
+    [InlineData("The auto-reply could not be saved.")]
+    [InlineData("The connection to the server could not be completed, and the session has ended.")]
+    public async Task ACloudWriteExchangeRefuses_IsAFailedChange_ThatWasSent(string refusal)
     {
-        _h.Failures["Set-MailboxAutoReplyConfiguration"] = "The auto-reply could not be saved.";
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.Refused(refusal);
 
         var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
 
         Assert.False(write.Result.Success);
-        Assert.False(write.Result.Unconfirmed);
+        Assert.False(write.Result.Unconfirmed, write.Result.Message);
         Assert.True(write.Sent);
-        Assert.Contains("The auto-reply could not be saved", write.Result.Message, StringComparison.Ordinal);
+        Assert.Contains(refusal.TrimEnd('.'), write.Result.Message, StringComparison.Ordinal);
     }
 
     // On the page: the pool hands the location read and the read of the state before their connections and refuses
@@ -685,7 +693,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     public async Task ACloudChangeWhoseAnswerIsLostOnceSent_IsFiledUndetermined_AndOnlyTheAdministratorsAreMailed()
     {
         var (page, email, _) = BuildPage(CloudAddress, Cloud);
-        _h.Failures["Set-MailboxAutoReplyConfiguration"] = new PSRemotingTransportException("Processing data from remote server stand-in failed.");
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] =
+            new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
 
         await SetOof(page);
 
