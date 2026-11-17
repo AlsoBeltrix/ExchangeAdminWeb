@@ -961,7 +961,7 @@ public class MigrationService : ExchangeServiceBase
     {
         // A throw before New-MigrationBatch is sent - the target databases, the protection check, a connection the pool
         // could not hand out - leaves as a PermissionWriteNotSubmittedException, as every other Migration write's does:
-        // nothing was written, and the page records it as that (CreateThrowRecord).
+        // nothing was written, and the page records it as that (CreateNeverSentRecord).
         var submission = new PermissionWriteSubmission();
         return submission.TrackAsync(() => CreateMigrationBatchAsync(direction, eligibleEmails, batchName, autoStart, autoComplete, actingUser, submission));
     }
@@ -1375,27 +1375,45 @@ https://admin.exchange.microsoft.com/#/migration";
     }
 
     /// <summary>
-    /// What the record and the mail say of a create whose call threw, where a batch or mailbox action's throw is recorded
-    /// by the page's AuditedIfItThrows: nothing was written, when the service says nothing was sent
-    /// (<see cref="PermissionWriteNotSubmittedException"/>); otherwise whether the batch was created is not known. The
-    /// cause in its own words, looked for inside the not-sent wrapper.
+    /// What the record and the mail say of a create whose call threw before anything was sent
+    /// (<see cref="PermissionWriteNotSubmittedException"/>), where a batch or mailbox action's throw is recorded by the
+    /// page's AuditedIfItThrows: nothing was written. The cause in its own words, looked for inside the not-sent wrapper.
     /// </summary>
-    internal static (string Error, bool NeverSent) CreateThrowRecord(Exception ex)
-    {
-        var neverSent = ex is PermissionWriteNotSubmittedException;
-        var cause = ResolveFailure(ex is PermissionWriteNotSubmittedException { InnerException: { } wrapped } ? wrapped : ex).primary.Trim().TrimEnd('.');
-        return (neverSent
-            ? $"Nothing was written: the create failed before anything was sent to Exchange: {cause}."
-            : $"Whether the batch was created could not be confirmed: {cause}.", neverSent);
-    }
+    internal static string CreateNeverSentRecord(PermissionWriteNotSubmittedException ex) =>
+        $"Nothing was written: the create failed before anything was sent to Exchange: {ResolveFailure(ex.InnerException ?? ex).primary.Trim().TrimEnd('.')}.";
 
     /// <summary>
-    /// What the record of a create whose call threw carries beside its result: that no mutation was attempted, when
-    /// nothing was sent; otherwise that it is undetermined, filed as that (<see cref="CreateAuditExtra"/>'s move).
+    /// The result of a create whose call threw once its first write may have been sent. The throw came from outside the
+    /// writes themselves - each of those is settled where it is made (<see cref="CreateStep"/>) - so nothing says how far
+    /// the create got: the batch, and each option that was ticked, is unconfirmed. An undetermined result like any
+    /// other, so the page shows, records and mails it as one, with what was asked for and what is not known of it;
+    /// never the plain failure of a create that made nothing.
     /// </summary>
-    internal static Dictionary<string, object?> CreateThrowExtra(bool neverSent) => neverSent
-        ? new() { ["mutationAttempted"] = false }
-        : new() { ["result"] = "Undetermined", ["outcome"] = nameof(BatchCreateOutcome.Undetermined), ["batchCreated"] = "NOT confirmed created" };
+    internal static PermissionResult CreateThrewOnceSent(Exception ex, string batchName, bool autoStart, bool autoComplete)
+    {
+        var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
+        var askedFor = (autoStart, autoComplete) switch
+        {
+            (true, true) => " - started, and set to complete by itself -",
+            (true, false) => " - started -",
+            (false, true) => " - set to complete by itself -",
+            _ => "",
+        };
+        var unconfirmed = new List<string> { nameof(BatchCreateStep.Created) };
+        if (autoStart)
+            unconfirmed.Add(nameof(BatchCreateStep.Started));
+        if (autoComplete)
+            unconfirmed.Add(nameof(BatchCreateStep.AutoCompleteSet));
+
+        return new PermissionResult
+        {
+            Success = false,
+            Message = $"Whether migration batch '{batchName}' was created, and how far the create got, could not be confirmed: {cause}. "
+                + $"Look for it in Migration Status before creating it again: if it is listed, check it against what was asked for{askedFor} and put right what is missing, or delete it.",
+            AppliedRights = [],
+            UnconfirmedRights = unconfirmed,
+        };
+    }
 
     /// <summary>
     /// The administrators' mail's action for a create: marked partial or unconfirmed when it is, as Mailbox Permissions

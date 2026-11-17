@@ -507,18 +507,94 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal((false, cause), Assert.Single(progress.Handles).Outcome);
     }
 
-    // A throw once a write may have been sent is not "nothing was written": whether the batch was created is not known.
-    [Fact]
-    public void AThrowOnceAWriteMayHaveBeenSent_IsRecordedAsUndetermined_AndOneBeforeIt_AsNothingWritten()
-    {
-        var sent = MigrationService.CreateThrowRecord(new InvalidOperationException("the pipeline was torn down."));
-        Assert.Equal(("Whether the batch was created could not be confirmed: the pipeline was torn down.", false), sent);
-        var filed = MigrationService.CreateThrowExtra(neverSent: false);
-        Assert.Equal(("Undetermined", "Undetermined", "NOT confirmed created"), (filed["result"], filed["outcome"], filed["batchCreated"]));
+    // ---- a create that throws once a write may have been sent ------------------------------------
 
-        var notSent = MigrationService.CreateThrowRecord(new PermissionWriteNotSubmittedException(new InvalidOperationException("no connection could be had.")));
-        Assert.Equal(("Nothing was written: the create failed before anything was sent to Exchange: no connection could be had.", true), notSent);
-        Assert.Equal(false, MigrationService.CreateThrowExtra(neverSent: true)["mutationAttempted"]);
+    // A log that fails when an error is written to it. The service's own writes never throw out of it - each failure
+    // is made a result where it happens - so this is what does: the write fails, the service logs that, the log fails.
+    private sealed class FailingLog : Microsoft.Extensions.Logging.ILogger<MigrationService>
+    {
+        public const string Failure = "the log could not be written";
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Error)
+                throw new InvalidOperationException(Failure + ".");
+        }
+    }
+
+    // The create's call throws AFTER New-MigrationBatch was sent. The handler's catch used to show a plain red failure
+    // while the record was filed Undetermined. The page now says what the record says: a warning, that the outcome is
+    // not known, with what was ticked and that none of it is confirmed - in the banner, the record and the mail.
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ACreateThatThrowsOnceAWriteMayHaveBeenSent_IsShownRecordedAndMailedAsUndetermined(string handler)
+    {
+        _exchange.Failures["New-MigrationBatch"] = Refused(Refusal);
+        var (page, email, progress) = Page(handler, autoStart: true, logger: new FailingLog());
+
+        await Call(page, handler);
+
+        // The write was sent, and the throw is the log's: nothing was sent after it.
+        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+
+        var result = Result(page, handler);
+        const string message = $"Whether migration batch '{BatchName}' was created, and how far the create got, could not be confirmed: {FailingLog.Failure}. "
+            + "Look for it in Migration Status before creating it again: if it is listed, check it against what was asked for - started - and put right what is missing, or delete it.";
+        Assert.False(result.Success);
+        Assert.Equal(message, result.Message);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.Contains($"{Warned} {message}", page.RenderText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(RefusedMark, page.RenderText(), StringComparison.Ordinal);
+
+        var row = BatchRow();
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal("Undetermined", row.GetProperty("outcome").GetString());
+        Assert.Equal(message, row.GetProperty("error").GetString());
+        Assert.Empty(row.GetProperty("stepsDone").EnumerateArray());
+        Assert.Equal(["Created", "Started"], row.GetProperty("stepsUnconfirmed").EnumerateArray().Select(step => step.GetString()));
+        Assert.Equal(("NOT confirmed created", "requested, NOT confirmed", "not requested"),
+            (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud_UNCONFIRMED", false, Ticket, message), (mail.Action, mail.Success, mail.Ticket, mail.Error));
+        const string applied = "Applied=Batch: NOT confirmed created; AutoStart: requested, NOT confirmed; AutoComplete: not requested";
+        Assert.Equal(handler == "CreateSingleMigrationBatch"
+            ? [$"Batch={BatchName}", $"Mailbox={First}", "Options requested=AutoStart:True AutoComplete:False", applied]
+            : new[] { $"Batch={BatchName}", "Mailboxes=1 users, in a batch whose creation is not confirmed", "Options requested=AutoStart:True AutoComplete:False", applied },
+            mail.Rows);
+
+        Assert.Equal((false, message), Assert.Single(progress.Handles).Outcome);
+    }
+
+    // What is asked to be checked is what was ticked, and each ticked option is unconfirmed beside the batch itself.
+    [Theory]
+    [InlineData(true, true, " - started, and set to complete by itself -", new[] { "Created", "Started", "AutoCompleteSet" })]
+    [InlineData(false, true, " - set to complete by itself -", new[] { "Created", "AutoCompleteSet" })]
+    [InlineData(false, false, "", new[] { "Created" })]
+    public void AThrowOnceAWriteMayHaveBeenSent_LeavesTheBatchAndEachTickedOptionUnconfirmed(bool autoStart, bool autoComplete, string askedFor, string[] unconfirmed)
+    {
+        var result = MigrationService.CreateThrewOnceSent(new InvalidOperationException("the pipeline was torn down."), BatchName, autoStart, autoComplete);
+
+        Assert.Equal($"Whether migration batch '{BatchName}' was created, and how far the create got, could not be confirmed: the pipeline was torn down. "
+            + $"Look for it in Migration Status before creating it again: if it is listed, check it against what was asked for{askedFor} and put right what is missing, or delete it.", result.Message);
+        Assert.Empty(result.AppliedRights!);
+        Assert.Equal(unconfirmed, result.UnconfirmedRights);
+    }
+
+    // A throw before anything was sent is "nothing was written", in the cause's own words.
+    [Fact]
+    public void AThrowBeforeAnythingWasSent_IsRecordedAsNothingWritten()
+    {
+        var notSent = MigrationService.CreateNeverSentRecord(new PermissionWriteNotSubmittedException(new InvalidOperationException("no connection could be had.")));
+
+        Assert.Equal("Nothing was written: the create failed before anything was sent to Exchange: no connection could be had.", notSent);
     }
 
     // The service says which it is: a throw before New-MigrationBatch is sent leaves as "not submitted".
@@ -538,11 +614,12 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.IsType<PermissionResult>(Field(handler == "CreateSingleMigrationBatch" ? "singleCreateResult" : "createResult").GetValue(page));
 
     // The page with one eligible mailbox checked, on the tab the handler belongs to, its options set.
-    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false, bool connects = true)
+    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false, bool connects = true,
+        Microsoft.Extensions.Logging.ILogger<MigrationService>? logger = null)
     {
         var email = _exchange.Email();
         var progress = new RecordingProgress();
-        var page = _exchange.Page(_exchange.Service(connects));
+        var page = _exchange.Page(_exchange.Service(connects, logger));
         Set(page, "Email", email);
         Set(page, "Progress", progress);
         var eligible = new MigrationEligibilityResult { EmailAddress = First, Status = MigrationStatus.Eligible };

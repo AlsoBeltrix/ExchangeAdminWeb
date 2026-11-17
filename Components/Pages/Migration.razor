@@ -2179,11 +2179,13 @@
     private const string AutoCompleteTip = "If the batch is created but auto-complete cannot be set, the result says Partial and names the batch, which will not complete by itself.";
 
     // A create whose call throws is recorded and mailed too, as a batch or mailbox action's throw is recorded
-    // (AuditedIfItThrows). The pool that cannot sign in, a protection check or a database lookup that throws: the throw
-    // reached the handler's catch, which shows it, and left no record of an attempted create and no mail. Filed Failed,
-    // "Nothing was written", when the service says nothing was sent; Undetermined otherwise, since the batch may have
-    // been created (MigrationService.CreateThrowRecord). Neither the record nor the mail can fail the other, and the
-    // throw then goes on to the handler's catch, as before.
+    // (AuditedIfItThrows). Before anything was sent - the pool that cannot sign in, a protection check or a database
+    // lookup that throws: the throw reached the handler's catch, which shows it, and left no record of an attempted
+    // create and no mail. It is filed Failed, "Nothing was written" (MigrationService.CreateNeverSentRecord); neither the
+    // record nor the mail can fail the other, and the throw then goes on to the handler's catch, as before. Once a write
+    // may have been sent, the throw is not a failure anybody can vouch for: it is handed back as the undetermined result
+    // it is (MigrationService.CreateThrewOnceSent), so the handler shows, records and mails it as it does any other
+    // undetermined create - the page says what the record says.
     private async Task<PermissionResult> CreateRecordedIfItThrows(Func<Task<PermissionResult>> create, MigrationDirection direction, string batchName,
         string holdsRow, string holds, int mailboxes, bool autoStart, bool autoComplete, string ticket)
     {
@@ -2191,13 +2193,18 @@
         {
             return await create();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not PermissionWriteNotSubmittedException)
         {
-            var (error, neverSent) = MigrationService.CreateThrowRecord(ex);
+            Logger.LogError(ex, "The create of {Batch} threw once a write may have been sent; its outcome is not known", batchName);
+            return MigrationService.CreateThrewOnceSent(ex, batchName, autoStart, autoComplete);
+        }
+        catch (PermissionWriteNotSubmittedException ex)
+        {
+            var error = MigrationService.CreateNeverSentRecord(ex);
             try
             {
                 Audit.LogMigrationBatch(currentUser, clientIpAddress, batchName, direction.ToString(), mailboxes, autoStart, autoComplete, ticket,
-                    false, error, MigrationService.CreateThrowExtra(neverSent));
+                    false, error, new Dictionary<string, object?> { ["mutationAttempted"] = false });
             }
             catch (Exception auditEx)
             {
@@ -2207,13 +2214,13 @@
             try
             {
                 await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}{(neverSent ? "" : PermissionChangeNotifier.UnconfirmedSuffix)}", false, ticket,
+                    currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}", false, ticket,
                     new Dictionary<string, string>
                     {
                         ["Batch"] = batchName,
                         [holdsRow] = holds,
                         ["Options requested"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}",
-                        ["Applied"] = neverSent ? "Nothing: nothing was sent to Exchange" : "Not confirmed: whether the batch was created is not known",
+                        ["Applied"] = "Nothing: nothing was sent to Exchange",
                     },
                     error);
             }

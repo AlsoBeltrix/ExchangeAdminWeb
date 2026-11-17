@@ -113,7 +113,10 @@ Check migration eligibility and create move batches between Exchange Online and 
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
     Exchange: ..." and `mutationAttempted` false, and a mail saying nothing was applied. The page shows the cause in
-    its own words, as it did. A throw once a write may have been sent is filed `Undetermined`
+    its own words, as it did. A throw once a write may have been sent is not a failure anybody can vouch for: the page
+    shows it as a warning - "Whether migration batch ... was created, and how far the create got, could not be
+    confirmed", with what was asked for to check it against - and the record and the mail are an undetermined create's,
+    the batch and each ticked option not confirmed
   - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
     ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
     option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
