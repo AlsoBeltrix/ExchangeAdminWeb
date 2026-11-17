@@ -261,11 +261,18 @@ public sealed record ModulePermission(
     string PolicyAlias,
     string Description,
     bool FailClosed = false,
-    string? DisplayName = null);
+    string? DisplayName = null,
+    bool RequiredByJobs = false);
 ```
 
 `DisplayName` is the optional heading the permission has on the Module Config Access
 tab; without one the heading is the alias.
+
+`RequiredByJobs` marks a granular permission whose work the module's background jobs
+do: the job runner then re-checks a queued job against it as well as the main
+permission, and the page that queues the job saves the submitter's decision for it
+with `JobAuthorizationSnapshot.WithGranular`. See `docs/AdminModuleSpec.md`
+(Permission Model).
 
 `Description` is required and has no default. It is the sentence rendered under the
 permission's heading on the Module Config Access tab, so it must say what a member of

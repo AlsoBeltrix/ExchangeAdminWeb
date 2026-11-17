@@ -302,19 +302,20 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.16",
+            Version = "1.9.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
                 "MessageTrace",
-                "Open the module, analyse message headers AND search message traces - NOT YET SPLIT: until Search below is enforced this also grants trace search, so do not grant it to anyone limited to header analysis.",
+                "Open the module and analyse message headers pasted in or uploaded as a file; the analysis runs in the app and reads nothing from Exchange. Searching message traces needs Trace Search below as well.",
                 FailClosed: true,
                 DisplayName: "Header Analysis"),
             GranularPermissions = [
                 new("Search", "MessageTraceSearch",
-                    "Will grant message trace search (any user's senders, recipients, subjects, delivery status and IP addresses, and their exports) - NOT YET ENFORCED: today it gives and withholds nothing, so grant it now to the groups that should keep trace search.",
+                    "Search message traces: read any user's senders, recipients, subjects, delivery status and IP addresses across Exchange Online and the on-premises transport logs, each message's delivery trail, and every operator's detail exports. Works only for members who also hold Header Analysis above.",
                     FailClosed: true,
-                    DisplayName: "Trace Search")
+                    DisplayName: "Trace Search",
+                    RequiredByJobs: true)
             ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by message tracking", Required: false)

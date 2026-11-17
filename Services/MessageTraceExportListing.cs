@@ -21,7 +21,13 @@ public enum MessageTraceExportState
     Failed,
 
     /// <summary>The job did not reach its completion step (cancelled or interrupted), so no export was produced.</summary>
-    NotProduced
+    NotProduced,
+
+    /// <summary>
+    /// The job was refused when it ran - its submitter's trace search access was gone or could not be
+    /// confirmed, or Message Analysis was disabled - so no export was written.
+    /// </summary>
+    Denied
 }
 
 /// <summary>One row of the Downloadable Reports page.</summary>
@@ -102,8 +108,8 @@ public class MessageTraceExportListing
 
     /// <summary>
     /// Marker on a job the runner refused because Message Analysis was disabled or the submitter's
-    /// access was gone: its completion step writes no export. Written and read as
-    /// <see cref="SaveFailedMarker"/> is.
+    /// access was gone: its completion step writes no export, and the page lists it as
+    /// <see cref="MessageTraceExportState.Denied"/>. Written and read as <see cref="SaveFailedMarker"/> is.
     /// </summary>
     public const string RefusedMarker = "export refused";
 
@@ -223,6 +229,7 @@ public class MessageTraceExportListing
         MessageTraceExportState.Available => "Available",
         MessageTraceExportState.Expired => "Expired - the file has passed its retention window and been removed.",
         MessageTraceExportState.Failed => "Failed - the export could not be saved, so no file exists. Re-run the trace.",
+        MessageTraceExportState.Denied => "Denied - the job was refused when it ran, because its submitter's Trace Search access was gone or could not be confirmed, or Message Analysis was disabled, so no export was written.",
         _ => "Not produced - the job did not finish, so no export was written."
     };
 
@@ -232,6 +239,7 @@ public class MessageTraceExportListing
         MessageTraceExportState.Available => "Available",
         MessageTraceExportState.Expired => "Expired",
         MessageTraceExportState.Failed => "Failed",
+        MessageTraceExportState.Denied => "Denied",
         _ => "Not produced"
     };
 
@@ -255,9 +263,9 @@ public class MessageTraceExportListing
     }
 
     /// <summary>
-    /// Available / Expired / Failed / NotProduced. Expired means the file was written and is now
-    /// gone; Failed means it never existed. Collapsing the two would let a disk-full or permissions
-    /// fault masquerade as ordinary retention (openreview F1).
+    /// Available / Expired / Failed / NotProduced / Denied. Expired means the file was written and is
+    /// now gone; Failed means it never existed. Collapsing the two would let a disk-full or permissions
+    /// fault masquerade as ordinary retention (openreview F1). Denied is a job the runner refused.
     /// </summary>
     internal MessageTraceExportState ClassifyState(BulkJob job, out string? fullPath)
     {
@@ -281,11 +289,14 @@ public class MessageTraceExportListing
         if (job.Status is BulkJobStatus.Queued or BulkJobStatus.Running)
             return MessageTraceExportState.NotProduced;
 
+        // A refused job wrote nothing, and is said as its own state before anything else is looked at:
+        // Not produced would say the job did not finish and Expired that its file aged out, and a file
+        // found at its path is not served either.
+        if (job.Message is not null && job.Message.Contains(RefusedMarker, StringComparison.OrdinalIgnoreCase))
+            return MessageTraceExportState.Denied;
+
         if (SaveFailed(job))
             return MessageTraceExportState.Failed;
-
-        if (job.Message is not null && job.Message.Contains(RefusedMarker, StringComparison.OrdinalIgnoreCase))
-            return MessageTraceExportState.NotProduced;
 
         // An invalid job id is a caller bug, not an expired export. The store throws for it, and
         // this page must not convert that into a misleading "expired" row; GetExports drops the row.

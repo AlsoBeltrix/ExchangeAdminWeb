@@ -93,6 +93,53 @@ public class JobAuthorizationSnapshotTests
         Assert.True(restored.IsStillAuthorized([ConfRoomAdminsSid]));
     }
 
+    [Fact]
+    public void WithGranular_RecordsTheGroupsSatisfiedForTheGranularPermission_BesideTheMainDecision()
+    {
+        // The user carries one group that opens the module and none that grants the granular
+        // permission: the two decisions are captured apart, each against its own allowed groups.
+        var user = PrincipalWithRoles(ConfRoomAdminsSid);
+
+        var snap = JobAuthorizationSnapshot.Capture(user, "MessageTrace", [ConfRoomAdminsSid, AdminsSid])
+            .WithGranular(user, "MessageTraceSearch", [AdminsSid]);
+
+        Assert.Equal("MessageTrace", snap.Section);
+        Assert.Equal([ConfRoomAdminsSid], snap.AuthorizedGroups);
+        Assert.Empty(Assert.Single(snap.Granular!, entry => entry.Key == "MessageTraceSearch").Value);
+
+        var both = PrincipalWithRoles(ConfRoomAdminsSid, AdminsSid);
+        var held = JobAuthorizationSnapshot.Capture(both, "MessageTrace", [ConfRoomAdminsSid])
+            .WithGranular(both, "MessageTraceSearch", [AdminsSid, OtherGroupSid]);
+
+        Assert.Equal([ConfRoomAdminsSid], held.AuthorizedGroups);
+        Assert.Equal([AdminsSid], Assert.Single(held.Granular!).Value);
+    }
+
+    [Fact]
+    public void JsonRoundTrip_PreservesTheGranularDecision()
+    {
+        var user = PrincipalWithRoles(ConfRoomAdminsSid, AdminsSid);
+        var original = JobAuthorizationSnapshot.Capture(user, "MessageTrace", [ConfRoomAdminsSid])
+            .WithGranular(user, "MessageTraceSearch", [AdminsSid]);
+
+        var restored = JobAuthorizationSnapshot.FromJson(original.ToJson());
+
+        Assert.NotNull(restored);
+        Assert.Equal([ConfRoomAdminsSid], restored!.AuthorizedGroups);
+        Assert.Equal([AdminsSid], Assert.Single(restored.Granular!, entry => entry.Key == "MessageTraceSearch").Value);
+    }
+
+    [Fact]
+    public void ASnapshotWithNoGranularDecision_IsSavedAndReadBackAsItWasBeforeThereWasOne()
+    {
+        // Every job already in the database, and every job of a module whose jobs need its main
+        // permission only, has this shape: no Granular property at all.
+        var json = JobAuthorizationSnapshot.Capture(PrincipalWithRoles(ConfRoomAdminsSid), "ConferenceRooms", [ConfRoomAdminsSid]).ToJson();
+
+        Assert.DoesNotContain("Granular", json, StringComparison.Ordinal);
+        Assert.Null(JobAuthorizationSnapshot.FromJson(json)!.Granular);
+    }
+
     // A principal that returns IsInRole(true) only for one specific role, with no role claims.
     private sealed class IsInRolePrincipal : ClaimsPrincipal
     {

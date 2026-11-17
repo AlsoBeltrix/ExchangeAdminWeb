@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using ExchangeAdminWeb.Authorization;
 
 namespace ExchangeAdminWeb.Services.Jobs;
@@ -42,6 +43,15 @@ public sealed class JobAuthorizationSnapshot
     public required IReadOnlyList<string> AuthorizedGroups { get; init; }
 
     /// <summary>
+    /// The granular permissions the job needs beside <see cref="Section"/>: under each one's policy
+    /// alias, the groups allowed for it that the submitter satisfied at submit time, decided as
+    /// <see cref="AuthorizedGroups"/> is. Null, and left out of the saved JSON, on a job that needs
+    /// its module's main permission only.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Granular { get; init; }
+
+    /// <summary>
     /// Captures the authorization decision from a live principal at submit time: evaluates each of
     /// <paramref name="allowedGroupsForSection"/> with the full check (claims + IsInRole) and records
     /// the groups the user satisfied. Must be called on the circuit, where the principal is live.
@@ -79,17 +89,46 @@ public sealed class JobAuthorizationSnapshot
     }
 
     /// <summary>
+    /// This snapshot with the decision for the granular permission <paramref name="granularSection"/>
+    /// added: the groups of <paramref name="allowedGroupsForGranular"/> the submitter satisfies,
+    /// decided as <see cref="Capture"/> decides the main one. For a job whose module's jobs need that
+    /// permission as well as the main one. Must be called on the circuit, where the principal is live.
+    /// </summary>
+    public JobAuthorizationSnapshot WithGranular(ClaimsPrincipal user, string granularSection, IReadOnlyList<string> allowedGroupsForGranular)
+    {
+        var granular = Granular is null
+            ? new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+            : new Dictionary<string, IReadOnlyList<string>>(Granular, StringComparer.Ordinal);
+        granular[granularSection] = Capture(user, granularSection, allowedGroupsForGranular).AuthorizedGroups;
+
+        return new JobAuthorizationSnapshot { Section = Section, RoleClaims = RoleClaims, AuthorizedGroups = AuthorizedGroups, Granular = granular };
+    }
+
+    /// <summary>
     /// Re-evaluates the captured decision against the section's CURRENT allowed-group set: still
     /// authorized only if a group that authorized the submitter at submit time is still allowed now.
     /// Fails closed when nothing was captured or the authorizing group was removed from config. This
     /// is the per-row gate the runner applies before any write.
     /// </summary>
-    public bool IsStillAuthorized(IReadOnlyList<string> allowedGroupsForSection)
+    public bool IsStillAuthorized(IReadOnlyList<string> allowedGroupsForSection) =>
+        StillAllowed(AuthorizedGroups, allowedGroupsForSection);
+
+    /// <summary>
+    /// <see cref="IsStillAuthorized"/> for the granular permission <paramref name="granularSection"/>,
+    /// against the groups allowed for it now. Fails closed when the job captured no decision for that
+    /// permission - a job queued before its module's jobs needed it - or captured no group.
+    /// </summary>
+    public bool IsStillAuthorizedFor(string granularSection, IReadOnlyList<string> allowedGroupsForGranular) =>
+        Granular is not null
+        && Granular.TryGetValue(granularSection, out var captured)
+        && StillAllowed(captured, allowedGroupsForGranular);
+
+    private static bool StillAllowed(IReadOnlyList<string>? capturedGroups, IReadOnlyList<string>? allowedNow)
     {
-        if (AuthorizedGroups is null || AuthorizedGroups.Count == 0 || allowedGroupsForSection is null)
+        if (capturedGroups is null || capturedGroups.Count == 0 || allowedNow is null)
             return false;
-        return AuthorizedGroups.Any(captured =>
-            allowedGroupsForSection.Any(current => current.Equals(captured, StringComparison.OrdinalIgnoreCase)));
+        return capturedGroups.Any(captured =>
+            allowedNow.Any(current => current.Equals(captured, StringComparison.OrdinalIgnoreCase)));
     }
 
     public string ToJson() => JsonSerializer.Serialize(this);

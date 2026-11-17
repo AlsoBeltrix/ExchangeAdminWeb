@@ -454,6 +454,10 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
     private const string Disabled = "Message Analysis is currently disabled.";
     private const string Denied = "Authorization denied.";
 
+    // The export is trace search's work: the job runs only while a group that gave its submitter Trace Search
+    // is still allowed for it, beside the group that gave them the module.
+    private const string Search = "MessageTraceSearch";
+
     /// <summary>The real runner over the fixture's job store, its one processor the fixture's.</summary>
     private BulkJobService Runner(Fixture f, JobAuthorizationStores stores)
     {
@@ -507,16 +511,36 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
         var refused = $"{MessageTraceExportListing.RefusedMarker}: {reason}";
         Assert.Equal(refused, f.Repository.Get(job.Id)!.Message);
         Assert.Equal((false, $"3 message(s); {refused}"), ExportAudit());
+        AssertListedDenied(f, job);
+    }
+
+    /// <summary>Downloadable Reports lists the refused job as Denied, from its record alone, and serves nothing for it.</summary>
+    private void AssertListedDenied(Fixture f, BulkJob job)
+    {
+        var listing = new MessageTraceExportListing(
+            new BulkJobService(
+                _provider!.GetRequiredService<IServiceScopeFactory>(),
+                f.Repository,
+                new BulkJobProcessorRegistry(Array.Empty<KeyValuePair<string, Type>>()), new StubJobAuthorization(),
+                new ConfigurationBuilder().Build(),
+                NullLogger<BulkJobService>.Instance),
+            f.Store,
+            NullLogger<MessageTraceExportListing>.Instance);
+
+        var item = Assert.IsType<MessageTraceExportListItem>(listing.Resolve(job.Id));
+        Assert.Equal(MessageTraceExportState.Denied, item.State);
+        Assert.False(item.CanDownload);
     }
 
     [Theory]
     [InlineData("disabled", Disabled)]
     [InlineData("access-removed", Denied)]
+    [InlineData("search-removed", Denied)]
     [InlineData("unreadable-enablement", Disabled)]
     [InlineData("unreadable-sections", Denied)]
     public async Task Runner_AJobThatMayNoLongerRunAfterItsFirstRow_FetchesNoMore_AndDeliversNothing(string mode, string reason)
     {
-        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace");
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         var f = CreateFixture();
         var runner = Runner(f, stores);
         var job = QueuedJob(stores.Snapshot());
@@ -529,6 +553,7 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
             taken = true;
             if (mode == "disabled") stores.DisableModule();
             else if (mode == "access-removed") stores.RemoveAccess();
+            else if (mode == "search-removed") stores.RemoveGranularAccess();
             else stores.BreakStore(enablement: mode == "unreadable-enablement");
         };
 
@@ -542,13 +567,19 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
         await AssertNothingDelivered(f, job, reason);
     }
 
+    // The last three are jobs whose submitter the module's group authorized and nothing says Trace Search did:
+    // one queued before the export needed Trace Search, one whose submitter no Trace Search group authorized,
+    // and one carrying a decision for some other permission.
     [Theory]
     [InlineData(null)]
     [InlineData("{not-json")]
     [InlineData("{\"Section\":\"Migration\",\"RoleClaims\":[\"S-1-5-21-100-200-300-4001\"],\"AuthorizedGroups\":[\"S-1-5-21-100-200-300-4001\"]}")]
+    [InlineData("{\"Section\":\"MessageTrace\",\"RoleClaims\":[\"S-1-5-21-100-200-300-4001\"],\"AuthorizedGroups\":[\"S-1-5-21-100-200-300-4001\"]}")]
+    [InlineData("{\"Section\":\"MessageTrace\",\"RoleClaims\":[\"S-1-5-21-100-200-300-4001\"],\"AuthorizedGroups\":[\"S-1-5-21-100-200-300-4001\"],\"Granular\":{\"MessageTraceSearch\":[]}}")]
+    [InlineData("{\"Section\":\"MessageTrace\",\"RoleClaims\":[\"S-1-5-21-100-200-300-4001\"],\"AuthorizedGroups\":[\"S-1-5-21-100-200-300-4001\"],\"Granular\":{\"MigrationCreate\":[\"S-1-5-21-100-200-300-4001\"]}}")]
     public async Task Runner_AJobWithNoUsableSnapshot_IsRefusedOnEveryRow(string? snapshot)
     {
-        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace");
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         var f = CreateFixture();
         var runner = Runner(f, stores);
         var job = QueuedJob(snapshot);
@@ -566,7 +597,7 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
     [Fact]
     public async Task Runner_AnAllowedJob_FetchesEveryMessage_AndDeliversTheExport()
     {
-        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace");
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         var f = CreateFixture();
         var runner = Runner(f, stores);
         var job = QueuedJob(stores.Snapshot());
@@ -616,7 +647,7 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
     [InlineData(true)]
     public async Task Runner_AJobThatNeverRanARow_AndMayStillRun_DeliversItsNotProcessedExport(bool atStartUp)
     {
-        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace");
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         var f = CreateFixture();
         var runner = Runner(f, stores);
         var job = QueuedJob(stores.Snapshot());
@@ -641,18 +672,21 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
     [InlineData(false, "disabled", Disabled)]
     [InlineData(false, "access-removed", Denied)]
     [InlineData(false, "no-snapshot", Denied)]
+    [InlineData(false, "search-removed", Denied)]
     [InlineData(true, "disabled", Disabled)]
     [InlineData(true, "access-removed", Denied)]
     [InlineData(true, "no-snapshot", Denied)]
+    [InlineData(true, "search-removed", Denied)]
     public async Task Runner_AJobThatNeverRanARow_AndMayNoLongerRun_DeliversNothing(bool atStartUp, string mode, string reason)
     {
-        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace");
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         var f = CreateFixture();
         var runner = Runner(f, stores);
         var job = QueuedJob(mode == "no-snapshot" ? null : stores.Snapshot());
         f.Repository.Insert(job);
         if (mode == "disabled") stores.DisableModule();
         else if (mode == "access-removed") stores.RemoveAccess();
+        else if (mode == "search-removed") stores.RemoveGranularAccess();
 
         await EndWithoutRunningARow(runner, job, atStartUp);
 
@@ -665,12 +699,13 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
         var refused = $"{MessageTraceExportListing.RefusedMarker}: {reason}";
         Assert.Equal($"{(atStartUp ? InterruptedNote : CancelledNote)} {refused}", done.Message);
         Assert.Equal((false, $"3 message(s); {refused}"), ExportAudit());
+        AssertListedDenied(f, job);
     }
 
     [Fact]
     public async Task Runner_AJobAllowedAtEveryRow_AndRefusedAsItEnds_DeliversNothing()
     {
-        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace");
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         var f = CreateFixture();
         var runner = Runner(f, stores);
         var job = QueuedJob(stores.Snapshot());
@@ -688,6 +723,30 @@ public sealed class MessageTraceDetailJobProcessorTests : IDisposable
         Assert.Equal(["m1", "m2", "m3"], f.Details.Fetched);
         Assert.Equal((BulkJobStatus.Completed, 3, 3, 0), (done.Status, done.ProcessedRows, done.SuccessCount, done.FailedCount));
         await AssertNothingDelivered(f, job, Disabled);
+    }
+
+    [Fact]
+    public async Task Runner_AJobWhoseTraceSearchIsRemovedAfterItsLastRow_DeliversNothing()
+    {
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
+        var f = CreateFixture();
+        var runner = Runner(f, stores);
+        var job = QueuedJob(stores.Snapshot());
+        f.Repository.Insert(job);
+        // Every message was fetched while the submitter's group still held Trace Search; it is taken away once the
+        // last row has been recorded, before the job is finished. The module's own permission stays.
+        runner.JobChanged += id =>
+        {
+            if (f.Repository.Get(id)!.ProcessedRows == 3)
+                stores.RemoveGranularAccess();
+        };
+
+        await runner.DrainQueueAsync(TestContext.Current.CancellationToken);
+
+        var done = f.Repository.Get(job.Id)!;
+        Assert.Equal(["m1", "m2", "m3"], f.Details.Fetched);
+        Assert.Equal((BulkJobStatus.Completed, 3, 3, 0), (done.Status, done.ProcessedRows, done.SuccessCount, done.FailedCount));
+        await AssertNothingDelivered(f, job, Denied);
     }
 
     [Fact]
