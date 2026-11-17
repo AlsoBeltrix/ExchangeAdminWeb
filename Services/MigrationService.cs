@@ -1157,7 +1157,7 @@ https://admin.exchange.microsoft.com/#/migration";
         var started = progress.Done.Contains(BatchCreateStep.Started);
         var batch = $"migration batch '{batchName}' was created with {mailboxes} mailbox(es)";
         var theBatch = $"Migration batch '{batchName}' was created with {mailboxes} mailbox(es)";
-        var lostAnswer = "the connection to Exchange failed once the command was sent";
+        const string lostAnswer = AnswerNotReceived; // the shared wording: the answer, not the connection - a timeout is no failed connection
         const string notAgain = "Do not create it again.";
         var notSet = autoComplete ? " Auto-complete was not set, so it will not complete by itself." : "";
 
