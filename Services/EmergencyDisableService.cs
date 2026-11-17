@@ -436,6 +436,12 @@ public sealed record SignOutPlan(
     // Set when the cloud account was matched by its name and not by its sync anchor: what the run says of that.
     string? MatchedByName = null)
 {
+    /// <summary>
+    /// The distinguished name the on-premises account has now, when the assessment read it: the read is by
+    /// object GUID, so this is where the account is, whatever name it was looked up under.
+    /// </summary>
+    public string? CurrentDn { get; init; }
+
     public static SignOutPlan Refuse(SecondSignOutOutcome outcome, string step, string message) =>
         new(SignOutPlanKind.Refuse, null, outcome, step, message);
 }
@@ -457,7 +463,11 @@ public sealed record EmergencyDisableResult(
     string? CloudDetail = null,
     // The on-premises steps are done and a cloud account under the name was left untouched: not a success,
     // and not a failed step either. Error then says what was done, what was not, and what to do.
-    bool IncompleteInTheCloud = false);
+    bool IncompleteInTheCloud = false,
+    // The account as the run left it, for a run that got as far as its writes: the same account, under the
+    // distinguished name it has now. A lockdown move changes that name, and whoever holds the account for a
+    // later action - the page, for Sign out again - must hold it as it is.
+    ResolvedDirectoryPrincipal? Target = null);
 
 /// <summary>
 /// Outcome of the lockdown-OU move. Only <see cref="NotRequested"/>, <see cref="Moved"/> and
@@ -581,40 +591,23 @@ public class EmergencyDisableService
         steps.Add(new DisableStepResult("TicketValidation", "OK", null));
 
         // 1. Protected principal check (fail-closed)
-        var protectionResult = await _protectedPrincipalService.CheckAsync(target);
-        if (protectionResult.CheckFailed)
+        var protection = await JudgeProtectionAsync(target, actingUser);
+        if (protection.Refusal is { } protectionRefusal)
         {
-            var failMsg = $"Protected principal check failed: {protectionResult.Reason}";
-            _operationTrace.Step("ProtectedPrincipalCheck", "Failed", details: new Dictionary<string, object?> { ["reason"] = protectionResult.Reason });
-            steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", failMsg));
-            opScope.Complete(false, failMsg);
-            LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", failMsg);
-            return new EmergencyDisableResult(false, failMsg, null, steps);
+            _operationTrace.Step("ProtectedPrincipalCheck", protection.Trace, details: protection.TraceDetails);
+            steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", protectionRefusal));
+            opScope.Complete(false, protectionRefusal);
+            LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", protectionRefusal);
+            return new EmergencyDisableResult(false, protectionRefusal, null, steps);
         }
-        string? servicedNote = null;
-        if (protectionResult.IsProtected)
+        var servicedNote = protection.ServicedNote;
+        if (servicedNote is not null)
         {
-            // An authorised servicer may proceed. Protection is evaluated first and never
-            // weakened - this only decides whether THIS operator may act on a target already
-            // known to be protected.
-            servicedNote = ProtectedPrincipalServicing.NoteFor(
-                _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
-
-            if (servicedNote is null)
-            {
-                var blockedMsg = $"Target is a protected principal: {protectionResult.Reason}";
-                _operationTrace.Step("ProtectedPrincipalCheck", "Blocked", details: new Dictionary<string, object?> { ["matchedRules"] = protectionResult.MatchedRules });
-                steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", blockedMsg));
-                opScope.Complete(false, blockedMsg);
-                LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", blockedMsg);
-                return new EmergencyDisableResult(false, blockedMsg, null, steps);
-            }
-
             // A serviced override is a visible step rather than a silent OK. The step trail is
             // operator-facing and diagnostic, NOT the durable record - the note also goes to the
             // audit event via LogAudit below, which is the store that answers "who permitted
             // this?" later (pps-3: it was in the trail and missing from the audit).
-            _operationTrace.Step("ProtectedPrincipalCheck", "Serviced", details: new Dictionary<string, object?> { ["matchedRules"] = protectionResult.MatchedRules });
+            _operationTrace.Step("ProtectedPrincipalCheck", protection.Trace, details: protection.TraceDetails);
             steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "SERVICED", servicedNote));
         }
         else
@@ -650,11 +643,11 @@ public class EmergencyDisableService
         steps.Add(new DisableStepResult("GetGraphCredentials", "OK", null));
 
         // 4. Build pre-action snapshot
-        bool preAdEnabled;
+        OnPremisesState onPremises;
 
         try
         {
-            preAdEnabled = await ReadAdEnabledState(target, adCreds.Value);
+            onPremises = await ReadAdEnabledState(target, adCreds.Value);
         }
         catch (Exception ex)
         {
@@ -664,6 +657,32 @@ public class EmergencyDisableService
             opScope.Complete(false, msg);
             LogRefusal(target, performedBy, ip, ticket, "ReadADPreState", msg);
             return new EmergencyDisableResult(false, msg, null, steps);
+        }
+
+        var preAdEnabled = onPremises.Enabled;
+
+        // The account was read by its object GUID, and the directory said where it is now. Moved since it was
+        // looked up, it is this run's account under its present name from here on - every write names it by
+        // that - and the protection check, which reads group and OU rules from where an account is, is made
+        // again for where it is. One that now refuses stops the run before anything is written.
+        var whereItIsNow = WhereItIsNow(target, onPremises.DistinguishedName);
+        if (!ReferenceEquals(whereItIsNow, target))
+        {
+            target = whereItIsNow;
+            var again = await JudgeProtectionAsync(target, actingUser);
+            if (again.Refusal is { } refusedWhereItIs)
+            {
+                var msg = $"{refusedWhereItIs} {MovedSinceLookup(target.DistinguishedName)}";
+                _operationTrace.Step("ProtectedPrincipalCheck", again.Trace, details: again.TraceDetails);
+                steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", msg));
+                opScope.Complete(false, msg);
+                LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", msg);
+                return new EmergencyDisableResult(false, msg, null, steps);
+            }
+
+            servicedNote = again.ServicedNote;
+            steps.Add(new DisableStepResult("ProtectedPrincipalCheck", servicedNote is null ? "OK" : "SERVICED",
+                servicedNote is null ? MovedSinceLookup(target.DistinguishedName) : $"{servicedNote} {MovedSinceLookup(target.DistinguishedName)}"));
         }
 
         // The cloud side of this account: the object every cloud step of this run writes to, by its object
@@ -905,10 +924,14 @@ public class EmergencyDisableService
         if (notification != SecurityNotificationOutcome.Sent)
             LogNotificationGap(target, performedBy, ip, ticket, notification, "EmergencyDisable", disableNotice);
 
-        // 10. Return result
+        // 10. Return result. The account is handed back as the run left it: a lockdown move gave it a new
+        // distinguished name, and a later action on it - Sign out again - must not go by the old one.
+        var targetNow = lockdownOutcome == LockdownOutcome.Moved && MovedDn(target.DistinguishedName, lockdownOuDn!) is { } movedTo
+            ? target with { DistinguishedName = movedTo }
+            : target;
         opScope.Complete(overallSuccess, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome,
-            lookup.Kind, lookup.Detail, incompleteInTheCloud);
+            lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow);
     }
 
     /// <summary>
@@ -922,6 +945,46 @@ public class EmergencyDisableService
         CloudLookupKind.None => new DisableStepResult("CloudAccount", "NONE", lookup.Detail),
         _ => null,
     };
+
+    /// <summary>
+    /// What the protected-principal check came to for one account and one operator: a refusal, or leave to go
+    /// on - with the servicing note when the account is protected and this operator may service it.
+    /// <see cref="Trace"/> and <see cref="TraceDetails"/> are what the operation trace is told of it.
+    /// </summary>
+    private sealed record ProtectionVerdict(string? Refusal, string? ServicedNote, string Trace, Dictionary<string, object?>? TraceDetails);
+
+    /// <summary>
+    /// The protected-principal check (fail closed) and, for a protected account, the servicing decision. One
+    /// place for every time a run makes it - at its start, and again when a read shows the account is no
+    /// longer where it was looked up - so that the two cannot come apart.
+    /// </summary>
+    /// <remarks>
+    /// An authorised servicer may proceed. Protection is evaluated first and never weakened - servicing only
+    /// decides whether THIS operator may act on a target already known to be protected.
+    /// </remarks>
+    private async Task<ProtectionVerdict> JudgeProtectionAsync(
+        ResolvedDirectoryPrincipal target, System.Security.Claims.ClaimsPrincipal? actingUser)
+    {
+        var result = await _protectedPrincipalService.CheckAsync(target);
+        if (result.CheckFailed)
+        {
+            return new ProtectionVerdict($"Protected principal check failed: {result.Reason}", null, "Failed",
+                new Dictionary<string, object?> { ["reason"] = result.Reason });
+        }
+
+        if (!result.IsProtected)
+            return new ProtectionVerdict(null, null, "Success", null);
+
+        var servicedNote = ProtectedPrincipalServicing.NoteFor(_servicers, actingUser, ServicerModuleId, result.MatchedRules);
+        var matched = new Dictionary<string, object?> { ["matchedRules"] = result.MatchedRules };
+        return servicedNote is null
+            ? new ProtectionVerdict($"Target is a protected principal: {result.Reason}", null, "Blocked", matched)
+            : new ProtectionVerdict(null, servicedNote, "Serviced", matched);
+    }
+
+    /// <summary>What a run says of a protection check it made again because the account had moved since it was looked up.</summary>
+    internal static string MovedSinceLookup(string? currentDn) =>
+        $"The account has moved since it was looked up, so it was checked again where it is now: {currentDn}.";
 
     /// <summary>
     /// The session each of the four directory steps below opens (psl-8): the pre-state read, the disable, the lockdown
@@ -940,8 +1003,29 @@ public class EmergencyDisableService
         return DirectorySessionPool.DefaultRunspace();
     }
 
-    internal async Task<bool> ReadAdEnabledState(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds)
+    /// <summary>The on-premises account as the directory holds it at the time of a read: its state, and where it is.</summary>
+    internal sealed record OnPremisesState(bool Enabled, string? DistinguishedName);
+
+    /// <summary>What a read is told for an account that has no on-premises object to read.</summary>
+    internal const string NoOnPremisesObject =
+        "This account has no on-premises directory object: Emergency Disable disables accounts that exist on-premises.";
+
+    /// <summary>
+    /// Reads the validated on-premises account's state - enabled or not, and the distinguished name it has now.
+    /// </summary>
+    /// <remarks>
+    /// By its object GUID, which a move does not change: a distinguished name read at the lookup names nothing
+    /// once the account has been moved - by the lockdown step of this module's own disable, for one - and a read
+    /// by it would answer "no such object" for an account that is there. Only an account with no GUID on record
+    /// is read by the name it was resolved under. The answer carries the name the account has now, so the caller
+    /// can tell that it moved.
+    /// </remarks>
+    internal async Task<OnPremisesState> ReadAdEnabledState(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds)
     {
+        var identity = !string.IsNullOrWhiteSpace(target.ObjectGuid) ? target.ObjectGuid : target.DistinguishedName;
+        if (string.IsNullOrWhiteSpace(identity))
+            throw new InvalidOperationException(NoOnPremisesObject);
+
         if (!await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             throw new TimeoutException("AD throttle timeout while reading pre-state.");
 
@@ -959,7 +1043,7 @@ public class EmergencyDisableService
                 var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
                 ps.AddCommand("Get-ADUser")
-                  .AddParameter("Identity", target.DistinguishedName)
+                  .AddParameter("Identity", identity)
                   .AddParameter("Properties", new[] { "Enabled", "ObjectGUID" })
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
@@ -972,9 +1056,9 @@ public class EmergencyDisableService
                     throw new InvalidOperationException(err);
                 }
 
-                // The state read is the validated account's: the object now at the recorded DN must be the
-                // one that was validated, as every write re-checks. Sign out again decides on this read
-                // whether to revoke, so an object that took the DN since is not read in its place.
+                // The state read is the validated account's. Read by GUID it is that object by construction;
+                // the answer is still held to it, and it is what decides for an account read by name, where an
+                // object that took the name since must not be read in the validated account's place.
                 if (!string.IsNullOrEmpty(target.ObjectGuid))
                 {
                     var freshGuid = result[0].Properties["ObjectGUID"]?.Value?.ToString();
@@ -983,14 +1067,51 @@ public class EmergencyDisableService
                 }
 
                 // And an answer without the state is not "disabled".
-                return result[0].Properties["Enabled"]?.Value as bool?
+                var enabled = result[0].Properties["Enabled"]?.Value as bool?
                     ?? throw new InvalidOperationException("Active Directory did not report whether the account is enabled.");
+                return new OnPremisesState(enabled, result[0].Properties["DistinguishedName"]?.Value?.ToString());
             });
         }
         finally
         {
             _adThrottle.Release();
         }
+    }
+
+    /// <summary>
+    /// The account as it stands once a read has said where it is now: the same account, under the distinguished
+    /// name the directory gave, when that is not the one it was looked up under. Pure.
+    /// </summary>
+    internal static ResolvedDirectoryPrincipal WhereItIsNow(ResolvedDirectoryPrincipal target, string? currentDn) =>
+        string.IsNullOrWhiteSpace(currentDn) || string.Equals(currentDn, target.DistinguishedName, StringComparison.OrdinalIgnoreCase)
+            ? target
+            : target with { DistinguishedName = currentDn };
+
+    /// <summary>
+    /// The distinguished name an object has after a move into <paramref name="newParentDn"/>: its own relative
+    /// name - everything up to the first comma no backslash escapes - under the new parent. Null when the name
+    /// has no relative part to keep. Pure.
+    /// </summary>
+    internal static string? MovedDn(string? dn, string newParentDn)
+    {
+        if (string.IsNullOrWhiteSpace(dn)) return null;
+
+        var backslashes = 0;
+        for (var i = 0; i < dn.Length; i++)
+        {
+            if (dn[i] == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            if (dn[i] == ',' && backslashes % 2 == 0)
+                return i == 0 ? null : $"{dn[..i]},{newParentDn.Trim()}";
+
+            backslashes = 0;
+        }
+
+        return null;
     }
 
     /// <summary>What a run is told when Entra ID's answer does not say whether the account is synced.</summary>
@@ -1794,20 +1915,11 @@ public class EmergencyDisableService
                 return NotRevoked(SecondSignOutOutcome.Refused, "TicketValidation", SelfGrantRefusalRecord.TicketRefused(ticketRefusal));
 
             stage = "ProtectedPrincipalCheck";
-            var protectionResult = await _protectedPrincipalService.CheckAsync(target);
-            if (protectionResult.CheckFailed)
-                return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
-                    $"Protected principal check failed: {protectionResult.Reason}");
+            var protection = await JudgeProtectionAsync(target, actingUser);
+            if (protection.Refusal is { } protectionRefusal)
+                return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck", protectionRefusal);
 
-            string? servicedNote = null;
-            if (protectionResult.IsProtected)
-            {
-                servicedNote = ProtectedPrincipalServicing.NoteFor(
-                    _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
-                if (servicedNote is null)
-                    return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
-                        $"Target is a protected principal: {protectionResult.Reason}");
-            }
+            var servicedNote = protection.ServicedNote;
 
             stage = "GetGraphCredentials";
             GraphTokenClient? graphClient;
@@ -1826,6 +1938,25 @@ public class EmergencyDisableService
 
             stage = "ReadState";
             var plan = await AssessSignOutAsync(target, graphClient);
+
+            // The on-premises account was read by its object GUID, and the directory said where it is now. An
+            // account that has moved since it was looked up - into the lockdown OU by a disable, for one - is
+            // this run's account under its present name, and the protection check, which reads group and OU
+            // rules from where an account is, is made again for where it is before anything is sent.
+            var whereItIsNow = WhereItIsNow(target, plan.CurrentDn);
+            if (!ReferenceEquals(whereItIsNow, target))
+            {
+                stage = "ProtectedPrincipalCheck";
+                target = whereItIsNow;
+                var again = await JudgeProtectionAsync(target, actingUser);
+                if (again.Refusal is { } refusedWhereItIs)
+                    return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
+                        $"{refusedWhereItIs} {MovedSinceLookup(target.DistinguishedName)} Nothing was sent.");
+
+                servicedNote = again.ServicedNote;
+                stage = "ReadState";
+            }
+
             if (plan.Cloud is not { } cloud)
                 return NotRevoked(plan.RefusalOutcome, plan.Step, plan.Text, servicedNote);
 
@@ -1967,7 +2098,7 @@ public class EmergencyDisableService
 
         // Still enabled in the cloud. Whether there is a disable to follow is the on-premises account's state;
         // an account with no on-premises half has none, and no sync concerns it.
-        if (string.IsNullOrWhiteSpace(target.DistinguishedName))
+        if (!HasOnPremisesHalf(target))
         {
             return cloud.IsSynced
                 ? SignOutPlan.Refuse(SecondSignOutOutcome.OnPremisesStateUnreadable, "ReadADState", SecondSignOutText.StillOwed(
@@ -1975,7 +2106,7 @@ public class EmergencyDisableService
                 : SignOutPlan.Refuse(SecondSignOutOutcome.AccountNotDisabled, "ReadEntraState", SecondSignOutText.NotDisabledCloudOnly(upn));
         }
 
-        bool enabledOnPremises;
+        OnPremisesState onPremises;
         try
         {
             var adCreds = await _moduleCredentials.GetCredentialsAsync("EmergencyDisable", "sign out again");
@@ -1985,7 +2116,7 @@ public class EmergencyDisableService
                     $"The cloud still shows {upn} enabled, and its on-premises state could not be read: {AdCredentialsUnavailable()}"));
             }
 
-            enabledOnPremises = await ReadAdEnabledState(target, adCreds.Value);
+            onPremises = await ReadAdEnabledState(target, adCreds.Value);
         }
         catch (Exception ex)
         {
@@ -1994,11 +2125,16 @@ public class EmergencyDisableService
                 $"The cloud still shows {upn} enabled, and its on-premises state could not be read: {ex.Message}"));
         }
 
-        return enabledOnPremises
+        var plan = onPremises.Enabled
             ? SignOutPlan.Refuse(SecondSignOutOutcome.AccountNotDisabled, "ReadADState", SecondSignOutText.NotDisabled(upn))
             : new SignOutPlan(SignOutPlanKind.SignOutNowStillOwed, cloud, SecondSignOutOutcome.SignedOutNowStillOwed, "RevokeEntraSessions",
                 WillDo(SignOutPlanKind.SignOutNowStillOwed), matchedByName);
+        return plan with { CurrentDn = onPremises.DistinguishedName };
     }
+
+    /// <summary>Whether the account has an on-premises object the directory can be asked about: one it names by GUID or by distinguished name.</summary>
+    private static bool HasOnPremisesHalf(ResolvedDirectoryPrincipal target) =>
+        !string.IsNullOrWhiteSpace(target.ObjectGuid) || !string.IsNullOrWhiteSpace(target.DistinguishedName);
 
     /// <summary>A sentence, with what the run says of how the cloud account was matched after it, when it says anything.</summary>
     private static string Said(string sentence, string? ofTheMatch) =>

@@ -564,6 +564,13 @@
 
             handedToTheService = true;
             disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, moveToLockdown);
+
+            // The account as the run left it. A lockdown move gives it a new distinguished name, and what the
+            // page holds is what Sign out again is run on - its protection check reads group and OU rules from
+            // where the account is. Only while the page still holds the account this run was started on.
+            if (disableResult.Target is { } asItIsNow && ReferenceEquals(resolvedPrincipal, principal))
+                resolvedPrincipal = asItIsNow;
+
             var owed = disableResult.SecondSignOut != SecondSignOutState.NotNeeded;
             activity.Complete(disableResult.Success,
                 disableResult.Error ?? (owed ? "Disabled on-premises; a second sign-out is owed." : null));

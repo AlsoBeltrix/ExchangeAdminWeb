@@ -927,6 +927,13 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
   that the security team is not notified; the administrators are. A notice that is not sent leaves a gap row of its
   own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it was
+- **A moved account is followed.** The on-premises account is read by its object GUID, never by a distinguished
+  name a move can change. A disable that moved the account to the lockdown OU hands it back under its new name, the
+  page holds it as that, and Sign out again reads it where it is. The protected-principal check reads group and OU
+  rules from where an account is, so it is made for where the account is now - and made again, before anything is
+  written or sent, when the read shows the account has moved since it was looked up. One consequence: if the
+  lockdown OU is itself covered by a protected OU rule, Sign out again after the move needs an operator who may
+  service protected accounts
 - **Lockdown OU** (`LockdownOuDn`, optional): the OU a disabled account is moved into, where delegation does not allow routine re-enablement; blank makes the step unavailable.
   The field offers the OU browser. **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A6,
   slice V4) checks it as the step does, with `Get-ADOrganizationalUnit`: an OU is **verified**; nothing there, or a

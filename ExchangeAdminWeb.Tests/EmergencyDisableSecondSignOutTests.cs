@@ -99,6 +99,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // and whether the directory answers a read at all.
     private bool _enabledOnPremises = true;
     private bool _directoryCannotBeRead;
+
+    // The lockdown OU a test configures, and the name the account has once it is moved there. And where the directory
+    // holds the account when that is no longer where it was looked up: moved, by someone else, before the run.
+    private const string LockdownOu = "OU=Lockdown,DC=example,DC=test";
+    private const string InTheLockdownOu = "CN=Alex Doe," + LockdownOu;
+    private string? _movedElsewhereTo;
+
+    // The distinguished names the protection check was asked about, in order, and the ones it answers "protected" for.
+    private readonly List<string?> _protectionAskedAt = [];
+    private readonly HashSet<string> _protectedAt = new(StringComparer.OrdinalIgnoreCase);
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
 
     // The protection check does not answer at all: it throws this.
@@ -442,6 +452,202 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
         Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
         Assert.Empty(Mails());
+    }
+
+    // ---- the account is read by its object GUID, and followed where a move takes it --------------------
+
+    private void ConfigureTheLockdownOu() =>
+        _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
+        {
+            ["DelineaSecretId"] = "7",
+            ["GraphDelineaSecretId"] = "42",
+            ["NotifySecurityTeam"] = SecurityTeam,
+            ["LockdownOuDn"] = LockdownOu,
+        });
+
+    [Fact]
+    public void AfterADisableThatMovedTheAccountToTheLockdownOu_SignOutAgain_ReadsItWhereItIsNow_AndSignsItOut()
+    {
+        // The disable moves the account, and its own revoke is refused: a sign-out is owed now.
+        ConfigureTheLockdownOu();
+        _revokeAnswers = false;
+        var page = PageFor();
+        SetField(page, "moveToLockdownOu", true);
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var disable = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, disable.SecondSignOut);
+        var move = _directoryCalls.IndexOf($"Move-ADObject|{Account.DistinguishedName}|{LockdownOu}");
+        Assert.True(move >= 0, "The account was not moved.");
+
+        // The run hands the account back under the name it has now, and that is what the page holds from here on.
+        Assert.Equal(InTheLockdownOu, disable.Target!.DistinguishedName);
+        Assert.Equal(InTheLockdownOu, Field<ResolvedDirectoryPrincipal>(page, "resolvedPrincipal")!.DistinguishedName);
+        Assert.Equal(Account.ObjectGuid, Field<ResolvedDirectoryPrincipal>(page, "resolvedPrincipal")!.ObjectGuid);
+
+        // In the window - the cloud still shows the account enabled - Sign out again, now answered.
+        _revokeAnswers = true;
+        _protectionAskedAt.Clear();
+        var before = _directoryCalls.Count;
+        SignOutAgainOn(page);
+
+        // The check and the confirmed run each read the account once, by its object GUID.
+        Assert.Equal(
+            [$"Get-ADUser|{Account.ObjectGuid}", $"Get-ADUser|{Account.ObjectGuid}"],
+            _directoryCalls.Skip(before).Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
+
+        // The on-premises state was read, by the object GUID, and found disabled: the sessions are revoked.
+        var said = Field<string>(page, "secondSignOutNotice")!;
+        Assert.StartsWith(SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced: true), said, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be read", said, StringComparison.Ordinal);
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
+
+        // Nothing after the move names the account by the name the move took from it.
+        Assert.DoesNotContain(_directoryCalls.Skip(move + 1), call => call.EndsWith($"|{Account.DistinguishedName}", StringComparison.Ordinal));
+
+        // And the protection check - for the check and for the confirmed run - was asked about the account where it is.
+        Assert.Equal([InTheLockdownOu, InTheLockdownOu], _protectionAskedAt);
+        Assert.Contains(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SignOutNow");
+    }
+
+    [Fact]
+    public async Task ADisableThatMovesTheAccount_HandsItBackUnderTheNameItHasNow_AndOneThatDoesNotMoveIt_AsItWas()
+    {
+        ConfigureTheLockdownOu();
+
+        var moved = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: true);
+
+        Assert.Equal(Account with { DistinguishedName = InTheLockdownOu }, moved.Target);
+
+        var again = await Service().DisableAsync(moved.Target!, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.Equal(moved.Target, again.Target);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ThePage_HoldsTheAccountAsTheDisableLeftIt_UnlessALookupReplacedItWhileTheDisableRan(bool lookupLandsMeanwhile)
+    {
+        ConfigureTheLockdownOu();
+        var page = PageFor();
+        SetField(page, "moveToLockdownOu", true);
+        var lookedUpMeanwhile = Account with { UserPrincipalName = "another.person@example.test" };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () =>
+        {
+            if (lookupLandsMeanwhile)
+                SetField(page, "resolvedPrincipal", lookedUpMeanwhile);
+        });
+
+        Assert.Contains($"Move-ADObject|{Account.DistinguishedName}|{LockdownOu}", _directoryCalls);
+        Assert.Equal(
+            lookupLandsMeanwhile ? lookedUpMeanwhile : Account with { DistinguishedName = InTheLockdownOu },
+            Field<ResolvedDirectoryPrincipal>(page, "resolvedPrincipal"));
+    }
+
+    [Fact]
+    public async Task AnAccountMovedSinceItWasLookedUp_IsDisabledWhereItIsNow_AndItsProtectionIsCheckedAgainForThere()
+    {
+        // Moved by someone else between the lookup and the click: the name the page holds names nothing now.
+        const string elsewhere = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
+        _movedElsewhereTo = elsewhere;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", _directoryCalls.First(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
+        Assert.Contains($"Set-ADUser|{elsewhere}", _directoryCalls);
+        Assert.Contains($"Set-ADAccountPassword|{elsewhere}", _directoryCalls);
+        Assert.DoesNotContain(_directoryCalls, call => call.EndsWith($"|{Account.DistinguishedName}", StringComparison.Ordinal));
+
+        // Checked where it was looked up, and again where it is; the second check is a row that says why it was made.
+        Assert.Equal([Account.DistinguishedName, elsewhere], _protectionAskedAt);
+        Assert.Equal(
+            [new DisableStepResult("ProtectedPrincipalCheck", "OK", null),
+                new DisableStepResult("ProtectedPrincipalCheck", "OK", EmergencyDisableService.MovedSinceLookup(elsewhere))],
+            result.Steps.Where(step => step.Step == "ProtectedPrincipalCheck"));
+        Assert.Equal(
+            $"The account has moved since it was looked up, so it was checked again where it is now: {elsewhere}.",
+            EmergencyDisableService.MovedSinceLookup(elsewhere));
+        Assert.Equal(elsewhere, result.Target!.DistinguishedName);
+    }
+
+    [Fact]
+    public async Task AnAccountThatHasMovedToWhereItIsProtected_IsRefusedByTheDisable_BeforeAnythingIsWritten()
+    {
+        // Where it was looked up no rule covers it; where it is now, one does. A check on the name the page holds passes.
+        const string elsewhere = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
+        _movedElsewhereTo = elsewhere;
+        _protectedAt.Add(elsewhere);
+        _enabledOnPremises = false;
+        var moved = EmergencyDisableService.MovedSinceLookup(elsewhere);
+
+        var disable = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(disable.Success);
+        Assert.Equal($"Target is a protected principal: it is in a protected OU {moved}", disable.Error);
+        Assert.Equal(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", disable.Error), disable.Steps[^1]);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        Assert.Empty(_graphRequests);
+        var refused = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(refused, "action"));
+        Assert.Equal("ProtectedPrincipalCheck", Text(refused, "refusedAt"));
+    }
+
+    [Fact]
+    public async Task SignOutAgain_ForAnAccountThatHasMovedToWhereItIsProtected_IsRefused_BeforeAnythingIsSent()
+    {
+        const string elsewhere = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
+        _movedElsewhereTo = elsewhere;
+        _protectedAt.Add(elsewhere);
+        _enabledOnPremises = false;
+        var moved = EmergencyDisableService.MovedSinceLookup(elsewhere);
+
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal([Account.DistinguishedName, elsewhere], _protectionAskedAt);
+        Assert.Equal(SecondSignOutOutcome.Refused, signOut.Outcome);
+        Assert.Equal($"Target is a protected principal: it is in a protected OU {moved} Nothing was sent.", signOut.Message);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        var row = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable_SecondSignOut_Refused");
+        Assert.Equal("ProtectedPrincipalCheck", Text(row, "refusedAt"));
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoGuidOnRecord_IsReadByTheNameItWasLookedUpUnder()
+    {
+        _enabledOnPremises = false;
+        var withoutAGuid = Account with { ObjectGuid = null };
+
+        var signOut = await Service().SignOutAgainAsync(withoutAGuid, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
+        Assert.Equal([$"Get-ADUser|{Account.DistinguishedName}"], _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("CN=Alex Doe,OU=Staff,DC=example,DC=test", "CN=Alex Doe,OU=Lockdown,DC=example,DC=test")]
+    [InlineData(@"CN=Doe\, Alex,OU=Staff,DC=example,DC=test", @"CN=Doe\, Alex,OU=Lockdown,DC=example,DC=test")]
+    [InlineData("CN=Alex Doe", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void TheNameOfAMovedAccount_IsItsOwnRelativeNameUnderTheNewParent(string? dn, string? moved)
+    {
+        Assert.Equal(moved, EmergencyDisableService.MovedDn(dn, " OU=Lockdown,DC=example,DC=test "));
+    }
+
+    [Fact]
+    public void TheAccountWhereItIsNow_IsTheSameAccount_UnderTheNameTheDirectoryGave_OrItselfWhenThatIsItsName()
+    {
+        Assert.Same(Account, EmergencyDisableService.WhereItIsNow(Account, Account.DistinguishedName!.ToUpperInvariant()));
+        Assert.Same(Account, EmergencyDisableService.WhereItIsNow(Account, null));
+        Assert.Equal(
+            Account with { DistinguishedName = InTheLockdownOu },
+            EmergencyDisableService.WhereItIsNow(Account, InTheLockdownOu));
     }
 
     // ---- a cloud state that cannot be read at all: the one rule -----------------------------------------
@@ -958,7 +1164,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // The on-premises state is read from the validated account, at the time of the run; then the revoke goes to the bound object.
         Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
         Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
-        Assert.Contains($"Get-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains($"Get-ADUser|{Account.ObjectGuid}", _directoryCalls);
 
         // A revoke that was made, filed under its own action; and what is still owed, in a row of its own.
         var rows = AuditRows(_h.Root);
@@ -2174,12 +2380,19 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         (string Name, string Body)[] directory =
         [
             .. DirectoryModuleImportTests.DisableDirectory.Where(command => command.Name is not ("Get-ADUser" or "Set-ADUser")),
+            // The account is where a directory would hold it: under the name it was looked up by until it is moved - by
+            // this test's own lockdown move, or already, by someone else - and under its new name after. It answers to
+            // its object GUID wherever it is, and to a distinguished name only while that is its name.
             ("Get-ADUser", $$"""
                 [CmdletBinding()] param($Identity, $Properties, $Credential)
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
-                $enabled = ${{(_enabledOnPremises ? "true" : "false")}} -and -not ($global:DirectoryCalls -contains 'Set-ADUser|{{Account.DistinguishedName}}')
-                [pscustomobject]@{ DistinguishedName = '{{Account.DistinguishedName}}'; ObjectGUID = [guid]'{{DirectoryModuleImportTests.Target.ObjectGuid}}'; Enabled = $enabled; info = $null }
+                $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
+                $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
+                if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
+                $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
+                $enabled = ${{(_enabledOnPremises ? "true" : "false")}} -and -not $disabled
+                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $null }
                 """),
             ("Set-ADUser", _directoryRefusesTheDisable
                 ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'"
@@ -2193,7 +2406,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             () => DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory),
             new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
-            new FixedProtection(_h, () => _protectionThrows is { } failure ? throw failure : _protection),
+            new FixedProtection(_h, target =>
+            {
+                _protectionAskedAt.Add(target.DistinguishedName);
+                if (_protectionThrows is { } failure)
+                    throw failure;
+                return _protectedAt.Contains(target.DistinguishedName ?? "")
+                    ? ProtectedPrincipalResult.Protected("it is in a protected OU", "ou:protected")
+                    : _protection;
+            }),
             new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),
             _h.Trace, new AuditService(_h.Log, _h.Trace), _email, _h.Factory, _h.Config);
     }
@@ -2282,11 +2503,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         internal override System.Management.Automation.Runspaces.Runspace CreateDirectoryRunspace() => open();
     }
 
-    /// <summary>The protection check answers what the test says; no directory is read.</summary>
-    private sealed class FixedProtection(GraphVaultHarness h, Func<ProtectedPrincipalResult> answer)
+    /// <summary>The protection check answers what the test says for the account as it was handed it; no directory is read.</summary>
+    private sealed class FixedProtection(GraphVaultHarness h, Func<ResolvedDirectoryPrincipal, ProtectedPrincipalResult> answer)
         : ProtectedPrincipalService(h.Environment, h.Config, h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(h.Root), h.Delinea,
             NullLogger<ProtectedPrincipalService>.Instance)
     {
-        public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) => Task.FromResult(answer());
+        public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) => Task.FromResult(answer(target));
     }
 }
