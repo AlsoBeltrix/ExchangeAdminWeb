@@ -1683,8 +1683,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 : new ModuleNoticeState("SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW"), mail.State);
             Assert.Equal(what, mail.Details["What to do"]);
         }
+        // The headline says "NOT signed out" only when that is known: a revoke that was not answered is not confirmed.
         Assert.Equal(
-            $"Account {Account.DisplayName} is disabled, and NOT signed out: {what}",
+            revoke == "refused"
+                ? $"Account {Account.DisplayName} is disabled on-premises, and it is NOT signed out: {what}"
+                : $"Account {Account.DisplayName} is disabled on-premises, and whether it was signed out is NOT confirmed: {what}",
             SecondSignOutText.Headline(Account.DisplayName, result.SecondSignOut, result.Revoke));
 
         // And Sign out again, used now as the texts say, is not refused until the sync: it revokes at once.
@@ -2685,6 +2688,60 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Assert.Equal("One or more steps failed. Manual follow-up required.", mail.Error);
             Assert.Contains(SecondSignOutText.Control, mail.Details["What to do"], StringComparison.Ordinal);
         });
+    }
+
+    [Theory]
+    // disabled on-premises, what is owed, the run's own revoke -> how the headline opens
+    [InlineData(true, SecondSignOutState.Owed, RevokeOutcome.Revoked, "Account Alex Doe is disabled on-premises. NOT COMPLETE in the cloud: ")]
+    [InlineData(true, SecondSignOutState.OwedNow, RevokeOutcome.Refused, "Account Alex Doe is disabled on-premises, and it is NOT signed out: ")]
+    [InlineData(true, SecondSignOutState.OwedNow, RevokeOutcome.Undetermined, "Account Alex Doe is disabled on-premises, and whether it was signed out is NOT confirmed: ")]
+    [InlineData(false, SecondSignOutState.OwedNow, RevokeOutcome.Refused, "Account Alex Doe is NOT disabled on-premises - its cloud account is disabled, and it is NOT signed out: ")]
+    [InlineData(false, SecondSignOutState.OwedNow, RevokeOutcome.Undetermined, "Account Alex Doe is NOT disabled on-premises - its cloud account is disabled, and whether it was signed out is NOT confirmed: ")]
+    public void TheHeadlineOfADisableThatLeavesASignOutOwed_SaysDisabledOnlyOfTheSideThatIs_AndNotSignedOutOnlyWhenThatIsKnown(
+        bool disabledOnPremises, SecondSignOutState owed, RevokeOutcome revoke, string opens)
+    {
+        Assert.Equal(
+            opens + SecondSignOutText.For(owed, revoke),
+            SecondSignOutText.Headline("Alex Doe", owed, revoke, synced: true, disabledOnPremises));
+    }
+
+    [Fact]
+    public async Task ThePage_WhoseOnPremisesDisableFailedAndWhoseCloudDisableWasMade_DoesNotSayTheAccountIsDisabledOnPremises()
+    {
+        // Not synced: the cloud account is disabled by the run, the on-premises disable is refused, the revoke is refused.
+        _synced = false;
+        _directoryRefusesTheDisable = true;
+        _revokeAnswers = false;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var notice = Field<string>(page, "secondSignOutNotice")!;
+        Assert.StartsWith("Account Alex Doe is NOT disabled on-premises - its cloud account is disabled, and it is NOT signed out: ", notice, StringComparison.Ordinal);
+
+        // And the header promises a notice only for a run that writes: a refusal mails nobody.
+        var html = await Drawn(page);
+        Assert.Contains("The security team and the administrators are notified of every run that writes.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("notified immediately", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheClosingRow_CarriesWhereTheAccountWas_AndTheUnconfirmedRevokeDoesNotSayEveryOtherStepWasMade()
+    {
+        ConfigureTheLockdownOu();
+        _revokeConnectionDrops = true;
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        // The location the account came from is in the audit row, as the stamp's fallback text says it is.
+        var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal(Account.DistinguishedName, Text(closing, "targetDn"));
+
+        Assert.Equal(
+            "Whether the sign-in sessions were revoked could not be confirmed, and no step that the run's result depends on failed. "
+            + "Review the step details for what each step did, and use Sign out again.",
+            result.Error);
+        Assert.DoesNotContain("every other step was made", result.Error, StringComparison.Ordinal);
     }
 
     [Fact]

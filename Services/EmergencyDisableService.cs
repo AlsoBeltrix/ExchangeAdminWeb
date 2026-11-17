@@ -223,11 +223,22 @@ public static class SecondSignOutText
     public static bool OwedHere(SecondSignOutState state) =>
         state is SecondSignOutState.Owed or SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync;
 
-    /// <summary>The page's headline for a disable that leaves a sign-out owed: what is done, then what is not.</summary>
-    public static string Headline(string displayName, SecondSignOutState state, RevokeOutcome revoke, bool synced = true) =>
-        state == SecondSignOutState.Owed
-            ? $"Account {displayName} is disabled on-premises. NOT COMPLETE in the cloud: {For(state, revoke, synced)}"
-            : $"Account {displayName} is disabled, and NOT signed out: {For(state, revoke, synced)}";
+    /// <summary>
+    /// The page's headline for a disable that leaves a sign-out owed, built from what the run's steps came to:
+    /// where the account is disabled, then what became of its sign-out - made, not made, or not confirmed.
+    /// It says "disabled" only of the side that is, and "NOT signed out" only when that is known.
+    /// </summary>
+    public static string Headline(
+        string displayName, SecondSignOutState state, RevokeOutcome revoke, bool synced = true, bool disabledOnPremises = true)
+    {
+        var where = disabledOnPremises
+            ? $"Account {displayName} is disabled on-premises"
+            : $"Account {displayName} is NOT disabled on-premises - its cloud account is disabled";
+        var signOut = state == SecondSignOutState.Owed ? ". NOT COMPLETE in the cloud"
+            : revoke == RevokeOutcome.Undetermined ? ", and whether it was signed out is NOT confirmed"
+            : ", and it is NOT signed out";
+        return $"{where}{signOut}: {For(state, revoke, synced)}";
+    }
 
     public static string OwedFor(string upn, SecondSignOutState state, RevokeOutcome revoke, bool synced = true) =>
         $"{(state == SecondSignOutState.Owed ? "Second sign-out" : "Sign-out")} owed for {upn}. {For(state, revoke, synced)}";
@@ -1956,7 +1967,7 @@ public class EmergencyDisableService
     /// </summary>
     /// <summary>What a disable says when every step was made and only the revoke's answer is missing.</summary>
     internal const string RevokeUnconfirmedError =
-        "Whether the sign-in sessions were revoked could not be confirmed; every other step was made. Review step details and use Sign out again.";
+        "Whether the sign-in sessions were revoked could not be confirmed, and no step that the run's result depends on failed. Review the step details for what each step did, and use Sign out again.";
 
     internal static bool IsOverallSuccess(string disableAdStatus, string resetPwStatus, string revokeStatus, string disableEntraStatus, LockdownOutcome lockdown) =>
         disableAdStatus == "OK" &&
@@ -3115,6 +3126,9 @@ public class EmergencyDisableService
         extra["cloudAccount"] = cloud.ToString();
         // The operation this row closes: the row that the run was begun carries the same id.
         extra["operationId"] = operationId;
+        // Where the account was when the run began: after a lockdown move it is the location the account
+        // came from, which the stamp on the account may not hold.
+        extra["targetDn"] = target.DistinguishedName;
         // A cloud account matched by its name only was written because the operator, shown it, included it:
         // the row names that operator and the time, and this says the match was theirs to make.
         if (cloud == CloudLookupKind.MatchedByName && NameOnlyMatches == NameOnlyMatchRule.Offered)

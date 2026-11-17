@@ -1126,7 +1126,8 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   sign-out is an operator's action
 - **A begun disable is on record.** Before its first write a disable writes an `EmergencyDisable_Begun` row - who,
   which account, which ticket, what it is about to do - and its closing `EmergencyDisable` row, written after its
-  last write, carries the same `operationId`. A Begun row with no closing row for the same operation is a run
+  last write, carries the same `operationId` - and `targetDn`, where the account was when the run began, which
+  after a lockdown move is the location it came from. A Begun row with no closing row for the same operation is a run
   that was cut off among its writes (the process ended): the account may be disabled, moved or neither, so check
   it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
   holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. Nothing
