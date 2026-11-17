@@ -1203,7 +1203,7 @@ public class EmergencyDisableService
             // next sync, so skip the doomed write and record it as not-applicable rather than failed.
             if (ShouldSkipEntraDisable(isSynced))
             {
-                const string skipReason = "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. Disabled via AD, propagates to Entra on next directory sync.";
+                var skipReason = SyncedCloudDisableSkipped(disabledOnPremises);
                 _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
                 disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
             }
@@ -2997,7 +2997,10 @@ public class EmergencyDisableService
                 // Stated outright rather than left to be inferred from the step rows: the
                 // reader of this mail needs to know whether the account can be re-enabled by
                 // routine helpdesk rights.
-                ["Lockdown"] = LockdownSummary(lockdownRequested, lockdownOutcome, lockdownStampOutcome),
+                // It says DISABLED only for an account whose on-premises disable was made: the line is the one
+                // the security team reads, and must not contradict the DisableAD row beside it.
+                ["Lockdown"] = LockdownSummary(lockdownRequested, lockdownOutcome, lockdownStampOutcome,
+                    steps.Any(step => step is { Step: "DisableAD", Status: "OK" })),
             };
 
             foreach (var step in steps.Where(s => IsReportedStep(s.Step)))
@@ -3253,11 +3256,31 @@ public class EmergencyDisableService
     }
 
     /// <summary>
-    /// One unambiguous line for the security team: was the account locked down or not. Pure.
+    /// What the skipped cloud disable of a synced account says: Entra ID takes that state from the directory,
+    /// so the row says what the directory was left in - disabled, and the sync will carry it, or NOT disabled,
+    /// and no sync will. Pure.
     /// </summary>
+    internal static string SyncedCloudDisableSkipped(bool disabledOnPremises) => disabledOnPremises
+        ? "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. Disabled via AD, propagates to Entra on next directory sync."
+        : "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. The on-premises disable was NOT made, so the account is NOT disabled and no directory sync will disable it in Entra.";
+
+    /// <summary>
+    /// One unambiguous line for the security team: was the account disabled, and was it locked down. Pure.
+    /// </summary>
+    /// <param name="disabledOnPremises">
+    /// Whether this run's on-premises disable was made. The line opens DISABLED only when it was: with the
+    /// disable failed it says NOT DISABLED, as the DisableAD row and the subject do.
+    /// </param>
     internal static string LockdownSummary(
-        bool requested, LockdownOutcome outcome, LockdownStampOutcome stamp)
+        bool requested, LockdownOutcome outcome, LockdownStampOutcome stamp, bool disabledOnPremises = true)
     {
+        if (!disabledOnPremises)
+        {
+            return requested
+                ? "NOT DISABLED ON-PREMISES - the on-premises disable FAILED, and the account was not moved to the lockdown OU. Manual follow-up required."
+                : "NOT DISABLED ON-PREMISES - the on-premises disable FAILED. The operator did not request the lockdown move. Manual follow-up required.";
+        }
+
         var line = outcome switch
         {
             LockdownOutcome.Moved => "DISABLED AND LOCKED DOWN - the account was moved to the lockdown OU.",

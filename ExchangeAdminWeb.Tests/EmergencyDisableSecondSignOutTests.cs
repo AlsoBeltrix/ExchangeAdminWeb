@@ -461,6 +461,43 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ADisableWhoseOnPremisesDisableFailed_IsNowhereSaidToHaveDisabledTheAccount()
+    {
+        _directoryRefusesTheDisable = true;
+
+        var result = await DisableAsShown(Account);
+
+        // The skipped cloud disable does not say "Disabled via AD", and the line the security team reads does not
+        // open DISABLED, beside a DisableAD row that says FAILED.
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        var skipped = Assert.Single(result.Steps, step => step.Step == "DisableEntra");
+        Assert.Equal(
+            "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. The on-premises disable was NOT made, so the "
+            + "account is NOT disabled and no directory sync will disable it in Entra.",
+            skipped.Detail);
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal(
+                "NOT DISABLED ON-PREMISES - the on-premises disable FAILED. The operator did not request the lockdown move. Manual follow-up required.",
+                mail.Details["Lockdown"]);
+            Assert.StartsWith("FAILED", mail.Details["DisableAD"], StringComparison.Ordinal);
+            Assert.DoesNotContain(mail.Details.Values, said => said.Contains("Disabled via AD", StringComparison.Ordinal));
+        });
+    }
+
+    [Theory]
+    [InlineData(true, true, LockdownOutcome.Moved, "DISABLED AND LOCKED DOWN - the account was moved to the lockdown OU.")]
+    [InlineData(true, false, LockdownOutcome.NotRequested, "DISABLED WITHOUT LOCKDOWN - the operator did not request the lockdown move.")]
+    [InlineData(false, false, LockdownOutcome.NotRequested, "NOT DISABLED ON-PREMISES - the on-premises disable FAILED. The operator did not request the lockdown move. Manual follow-up required.")]
+    [InlineData(false, true, LockdownOutcome.Skipped, "NOT DISABLED ON-PREMISES - the on-premises disable FAILED, and the account was not moved to the lockdown OU. Manual follow-up required.")]
+    public void TheLineTheSecurityTeamReads_SaysDisabledOnlyWhenTheOnPremisesDisableWasMade(
+        bool disabledOnPremises, bool requested, LockdownOutcome outcome, string line)
+    {
+        Assert.Equal(line, EmergencyDisableService.LockdownSummary(requested, outcome, LockdownStampOutcome.NotAttempted, disabledOnPremises));
+        Assert.Equal(disabledOnPremises, EmergencyDisableService.SyncedCloudDisableSkipped(disabledOnPremises).Contains("Disabled via AD", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("absent")]
     [InlineData("yes")]

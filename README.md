@@ -1123,7 +1123,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   to the administrators (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list
   may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
   that the security team is not notified; the administrators are. A notice that is not sent leaves a gap row of its
-  own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it was
+  own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it was. The
+  disable notice's Lockdown line opens DISABLED only when the on-premises disable was made: with it failed the
+  line says NOT DISABLED ON-PREMISES, and the skipped cloud disable of a synced account says that no sync will
+  disable it
 - **A moved account is followed.** The on-premises account is read by its object GUID, never by a distinguished
   name a move can change. A disable that moved the account to the lockdown OU hands it back under its new name, the
   page holds it as that, and Sign out again reads it where it is. The protected-principal check reads group and OU
