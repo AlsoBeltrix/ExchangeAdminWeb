@@ -1432,6 +1432,9 @@ public class CircuitRevalidationTests
     {
         // The directory also has a constructor without a log, which Program.cs uses before there is a container. Built
         // by the container it takes the one with a log: that is where a failed attempt names its domain controller.
+        // The app's own container exists only inside Program, whose registrations run with the rest of start-up - the
+        // config database, the directory migration, the warm-up - so it cannot be built here without starting the app.
+        // The registration is therefore read from Program's source, and made again below exactly as it is written.
         Assert.Contains(
             "AddSingleton<IOperatorMembershipDirectory, OperatorMembershipDirectory>()", Squash(ProgramCode()), StringComparison.Ordinal);
 
