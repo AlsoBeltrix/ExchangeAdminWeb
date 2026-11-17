@@ -351,18 +351,37 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.True(CalendarPermissionService.NamesNoPermissionEntry(new RuntimeException("wrapped", null, byDetails)));
     }
 
-    [Fact]
-    public async Task ACloudCalendarSet_WhoseSessionDrops_IsNeverFollowedByAnAdd_WhateverItsWords()
+    [Theory]
+    [InlineData("by its words")] // the text names no entry, and a dead session beside it
+    [InlineData("by its type")]  // the text names no entry, and the failure is a request that failed in transit
+    public async Task ACloudCalendarSet_WhoseSessionDrops_IsNeverFollowedByAnAdd_WhateverItsWords(string dropped)
     {
-        // A lost answer is read first, from the failure's type: one that shows no answer came back stops the write even when
-        // its words also name no entry - whether the Set took is unknown, and an Add would be sent on a session that failed.
-        _h.Failures["Set-MailboxFolderPermission"] = new HttpRequestException($"{NoEntry} {SessionLost}");
+        // The session's failure is read first: one whose words say its session was lost, or whose type shows no answer
+        // came back, stops the write even when its words also name no entry - whether the Set took is unknown, and an Add
+        // would be sent on a session that failed.
+        _h.Failures["Set-MailboxFolderPermission"] = dropped == "by its words"
+            ? $"{NoEntry} {SessionLost}"
+            : (object)new HttpRequestException($"{NoEntry} The request could not be sent.");
 
         var result = await Cloud("SetCalendarPermission", _h.Pool);
 
         Assert.False(result.Success);
         Assert.True(result.Unconfirmed, result.Message);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Fact]
+    public async Task ACloudCalendarSet_RefusedForNoEntry_ByTheCmdletsOwnAnswer_AddsOne_ThoughItsWordsNameASession()
+    {
+        // Structure first: the error names a refusal by the cmdlet, so its words - which name no entry, and speak of a
+        // session too - do not hold the Add back.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused($"{NoEntry} No session holds the folder open.");
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
     [Theory]

@@ -281,15 +281,25 @@ public class CalendarPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// Whether a failed Set is Exchange's answer that the user holds no entry, so an Add may follow: it names that
-    /// refusal (<see cref="NamesNoPermissionEntry"/>) - which only an Exchange that processed the Set says, so it is an
-    /// answer whatever else the error shows - and nothing in it shows the answer was lost. Not the pre-flight error either,
-    /// which proves no cmdlet ran.
+    /// Whether a failed Set is Exchange's answer that the user holds no entry, so an Add may follow. It names that
+    /// refusal (<see cref="NamesNoPermissionEntry"/>), which only an Exchange that processed the Set says; nothing in the
+    /// failure's structure shows its answer was lost; and either its structure shows a refusal by the cmdlet, or - when
+    /// only its words say so - nothing says the Set's session failed: no word of a dead session, no broken transport, not
+    /// the pre-flight error. Words may hold the Add back; they never send it past a session that failed.
     /// </summary>
-    private static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set) =>
-        NamesNoPermissionEntry(setFailure)
-        && !set.HasRetriablePrecheckError
-        && ReadFailure(setFailure, set) != FailureReading.AnswerLost;
+    /// <remarks>
+    /// A Set that names no entry beside a session that failed is followed by nothing: whether it took is unknown, and an
+    /// Add would go out on that session.
+    /// </remarks>
+    private static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set)
+    {
+        if (!NamesNoPermissionEntry(setFailure))
+            return false;
+
+        var reading = ReadFailure(setFailure, set);
+        return reading != FailureReading.AnswerLost
+            && (reading == FailureReading.Answered || !(set.HasConnectionError || IsConnectionError(setFailure)));
+    }
 
     private static readonly string[] NoPermissionEntryMarks =
         ["UserNotFoundInPermissionEntry", "no existing permission entry", "no permission entry"];
