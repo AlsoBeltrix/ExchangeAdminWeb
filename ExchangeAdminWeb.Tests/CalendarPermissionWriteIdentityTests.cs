@@ -39,9 +39,14 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     private CalendarPermissionService Service() =>
         new(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace);
 
+    /// <summary>The trustee holds an entry on each calendar, as Exchange requires of a permission that is set by itself or removed.</summary>
+    private void TheTrusteeHoldsAnEntry() => _h.FolderPermissionUsers.Add(Trustee);
+
     [Fact]
     public async Task ASet_WritesTheValidatedMailboxsCalendar_NotTheStringTyped()
     {
+        TheTrusteeHoldsAnEntry();
+
         var result = await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
@@ -67,6 +72,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public async Task ARemove_WritesTheValidatedMailboxsCalendar_NotTheStringTyped()
     {
+        TheTrusteeHoldsAnEntry();
+
         var result = await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
@@ -124,6 +131,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public async Task AnOnPremSet_SendsTheValidatedMailbox_AndWritesItsCalendar()
     {
+        TheTrusteeHoldsAnEntry();
+
         var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
@@ -140,6 +149,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public async Task AnOnPremRemove_SendsTheValidatedMailbox_AndWritesItsCalendar()
     {
+        TheTrusteeHoldsAnEntry();
+
         var result = await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
@@ -206,6 +217,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [InlineData(false)]
     public async Task AnOnPremWriteOnALocalizedCalendar_WritesThatFolder_NotBackslashCalendar(bool set)
     {
+        TheTrusteeHoldsAnEntry();
         var service = new OnPremService(_h);
         var result = set
             ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Vip), Trustee, "Reviewer", TestContext.Current.CancellationToken)

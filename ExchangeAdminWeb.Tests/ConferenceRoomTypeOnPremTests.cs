@@ -673,10 +673,22 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     private List<string> PermissionCommands => _h.Commands.Where(c => c is "Add-MailboxFolderPermission" or "Set-MailboxFolderPermission").ToList();
 
+    /// <summary>
+    /// The room was set up as Standard before: each group a Standard room's permissions name holds an entry on its
+    /// calendar folder, but <paramref name="without"/>.
+    /// </summary>
+    private void TheStandardGroupsHoldEntries(params string[] without)
+    {
+        foreach (var group in new[] { Arbiter, ExecAdmins, ExecVps, Coordinators }.Except(without))
+            _h.FolderPermissionUsers.Add(group);
+    }
+
     [Fact]
     public async Task APermissionThatExists_IsSetAlone_AndNoAddIsSent()
     {
         // Every entry exists, as Default and Anonymous always do: nothing is refused, so nothing rests on how a refusal is read.
+        TheStandardGroupsHoldEntries();
+
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
@@ -689,43 +701,135 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         });
     }
 
-    [Theory]
-    [InlineData(RoomType.Standard, false)]
-    [InlineData(RoomType.Video, false)]
-    [InlineData(RoomType.Restricted, false)]
-    [InlineData(RoomType.Exception, false)]
-    [InlineData(RoomType.Executive, false)]
-    [InlineData(RoomType.CEO, false)]
-    [InlineData(RoomType.CEO, true)]
-    [InlineData(RoomType.Standard, true)]
-    public async Task AnOrdinaryApplyOfEveryType_Completes_WhateverAnAddForAnExistingEntryWouldAnswer(RoomType type, bool synced)
-    {
-        // Every entry exists, and Exchange Online would refuse an Add for each in the one shape recorded from it - a
-        // shape that names no refusal. No Add is sent, so nothing rests on how that refusal reads: the apply completes,
-        // a CEO conversion included - the existing permissions removed and the type's own set.
-        _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.ServiceError("An existing permission entry was found for user: the user asked for.");
+    // ---- every type, from every starting point, on a folder that answers as Exchange's does ----
 
-        var result = await Apply(new Service(_h), synced ? Synced() : CloudOnly(), type);
+    private const string Arbiter = "defaultarbitergroup@contoso.test";
+    private const string ExecAdmins = "confexecadminsgroup@contoso.test";
+    private const string ExecVps = "confexecvpsgroup@contoso.test";
+    private const string ConfAdmins = "confadminsgroup@contoso.test";
+    private const string Ceo = "confceogroup@contoso.test";
+    private const string PreviousEditor = "previous.editor@contoso.test";
+    private const string GrantedByAdd = "Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder.";
+
+    /// <summary>The calendar permissions each type gives, in the order they are sent: written out here, not read from the service.</summary>
+    private static (string User, string Rights)[] PermissionsOf(RoomType type) => type switch
+    {
+        RoomType.Standard or RoomType.Video =>
+            [("Anonymous", "AvailabilityOnly"), ("Default", "LimitedDetails"), (Arbiter, "Editor"), (ExecAdmins, "Reviewer"), (ExecVps, "Editor"), (Coordinators, "Editor")],
+        RoomType.Restricted =>
+            [("Anonymous", "AvailabilityOnly"), ("Default", "AvailabilityOnly"), (ExecAdmins, "Editor"), (ExecVps, "Editor"), (Arbiter, "Editor"), (Coordinators, "Editor")],
+        RoomType.Exception => [("Anonymous", "Reviewer"), ("Default", "Reviewer"), (ConfAdmins, "Editor"), (Coordinators, "Editor")],
+        RoomType.CEO => [("Anonymous", "None"), ("Default", "None"), (Ceo, "Editor")],
+        RoomType.Executive =>
+            [("Anonymous", "AvailabilityOnly"), ("Default", "AvailabilityOnly"), (ExecAdmins, "Editor"), (ExecVps, "Editor"), (Coordinators, "Editor")],
+        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+    };
+
+    private static bool AlwaysThere(string user) => user is "Default" or "Anonymous";
+
+    /// <summary>
+    /// What Exchange requires of an apply of <paramref name="type"/> to a folder whose entries are <paramref name="held"/>,
+    /// each write as "verb user": a CEO room's other entries removed; then each permission set where the user holds an
+    /// entry, and set - to be answered that there is none - and added where the user holds none. Leaves
+    /// <paramref name="held"/> as the folder is afterwards.
+    /// </summary>
+    private static List<string> WritesExchangeRequires(RoomType type, List<string> held)
+    {
+        var writes = new List<string>();
+        if (type == RoomType.CEO)
+        {
+            writes.AddRange(held.Where(user => !AlwaysThere(user)).Select(user => $"Remove {user}"));
+            held.RemoveAll(user => !AlwaysThere(user));
+        }
+        foreach (var (user, _) in PermissionsOf(type))
+        {
+            writes.Add($"Set {user}");
+            if (held.Contains(user))
+                continue;
+            writes.Add($"Add {user}");
+            held.Add(user);
+        }
+        return writes;
+    }
+
+    /// <summary>A Standard apply's writes on a folder where every group but the coordinators' holds an entry: each Set, and the one Add.</summary>
+    private static List<string> SetsThenTheCoordinatorsAdd =>
+        [.. PermissionsOf(RoomType.Standard).Select(p => $"Set {p.User}"), $"Add {Coordinators}"];
+
+    /// <summary>The folder permission writes recorded from call <paramref name="from"/> on, each as "verb user".</summary>
+    private List<string> FolderWrites(int from = 0) => AllCalls.Skip(from)
+        .Where(c => (string)c["__Command"]! is "Remove-MailboxFolderPermission" or "Set-MailboxFolderPermission" or "Add-MailboxFolderPermission")
+        .Select(c => $"{((string)c["__Command"]!).Split('-')[0]} {Text(ExchangeWriteHarness.Bound(c, "User"))}")
+        .ToList();
+
+    /// <summary>The users who hold an entry on the room's calendar folder, and the rights each holds.</summary>
+    private Dictionary<string, string> Folder => _h.FolderPermissionEntries().ToDictionary(entry => entry.User, entry => entry.Rights);
+
+    public static TheoryData<RoomType?, RoomType> EveryStartingPoint()
+    {
+        var rows = new TheoryData<RoomType?, RoomType>();
+        foreach (var to in Enum.GetValues<RoomType>())
+        {
+            rows.Add(null, to);
+            foreach (var from in Enum.GetValues<RoomType>())
+                rows.Add(from, to);
+        }
+        return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryStartingPoint))]
+    public async Task AnApplyOfEveryType_ToAFreshRoom_ToARoomOfThatType_AndToARoomOfEachOtherType_SendsWhatExchangeRequires_AndCompletes(RoomType? from, RoomType to)
+    {
+        // A fresh room's calendar folder holds Default and Anonymous and nothing else. The folder answers as Exchange
+        // does: a Set for a user who holds no entry is answered that there is none, an Add for a user who holds one that
+        // it exists, a Remove for a user who holds none that there is none - each in the one shape recorded from production.
+        _h.FolderPermissionUsers.Remove(PreviousEditor);
+        var held = new List<string> { "Default", "Anonymous" };
+        if (from is { } before)
+        {
+            var first = await Apply(new Service(_h), CloudOnly(), before);
+            Assert.True(first.Success, first.Message);
+            WritesExchangeRequires(before, held);
+        }
+        var sentBefore = _h.Calls.Count;
+        var heldBefore = to == RoomType.CEO ? held.Where(AlwaysThere).ToList() : held.ToList();
+
+        var result = await Apply(new Service(_h), CloudOnly(), to);
 
         Assert.True(result.Success, result.Message);
         Assert.False(result.Partial);
         Assert.False(result.Undetermined);
-        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
-        var steps = PermissionSteps(result);
-        Assert.NotEmpty(steps);
-        Assert.All(steps, step => Assert.True(step.Success, $"{step.Stage}: {step.Error}"));
-        Assert.Equal(steps.Count, _h.CallsTo("Set-MailboxFolderPermission").Count);
-        if (type == RoomType.CEO)
-        {
-            Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
-            Assert.Contains(steps, step => step.Stage == "Permission: confceogroup@contoso.test -> Editor");
-        }
+        // The writes, in order: nothing Exchange would refuse but the one Set the Add follows.
+        Assert.Equal(WritesExchangeRequires(to, held), FolderWrites(sentBefore));
+        // Each permission's step: done, and saying which command granted it where the user held no entry.
+        Assert.Equal(
+            PermissionsOf(to).Select(p => ($"Permission: {p.User} -> {p.Rights}", true, heldBefore.Contains(p.User) ? null : GrantedByAdd)),
+            PermissionSteps(result).Select(s => (s.Stage, s.Success, s.Error)));
+        // The folder afterwards: the entries it held and the type's own - a CEO room's, the type's alone - at the type's rights.
+        var folder = Folder;
+        Assert.Equal(held.Order(), folder.Keys.Order());
+        Assert.All(PermissionsOf(to), p => Assert.Equal(p.Rights, folder[p.User]));
+    }
+
+    [Theory]
+    [InlineData(RoomType.Standard)]
+    [InlineData(RoomType.CEO)]
+    public async Task AFirstApplyToASyncedRoom_GrantsTheTypesPermissions_AndWritesTheTag(RoomType type)
+    {
+        _h.FolderPermissionUsers.Remove(PreviousEditor);
+
+        var result = await Apply(new Service(_h), Synced(), type);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(WritesExchangeRequires(type, ["Default", "Anonymous"]), FolderWrites());
+        Assert.Equal($"RoomType:{type}", Text(RoomObject[Tag]));
     }
 
     [Fact]
     public async Task APermissionWithNoEntry_IsAddedOnceTheSetAnsweredThatThereIsNone_AndTheStepSaysWhichCommandGrantedIt()
     {
-        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        TheStandardGroupsHoldEntries(without: Coordinators);
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -756,14 +860,14 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // response's ids alone. It is recognised by what only an Exchange that processed the Set says, so the Add
         // follows all the same, and the apply completes.
         const string NoEntry = "There is no existing permission entry found for user: the user asked for.";
-        _h.Failures["Set-MailboxFolderPermission"] = inTheShapeRecordedFromExchangeOnline ? ExchangeWriteHarness.ServiceError(NoEntry) : NoEntry;
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FolderPermissionRefusals[$"Set-MailboxFolderPermission|{Coordinators}"] =
+            inTheShapeRecordedFromExchangeOnline ? ExchangeWriteHarness.ServiceError(NoEntry) : new RuntimeException(NoEntry);
 
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
-        var sent = PermissionCommands;
-        Assert.Equal(12, sent.Count);
-        Assert.All(sent.Chunk(2), pair => Assert.Equal(["Set-MailboxFolderPermission", "Add-MailboxFolderPermission"], pair));
+        Assert.Equal(SetsThenTheCoordinatorsAdd, FolderWrites());
         Assert.All(PermissionSteps(result), step => Assert.True(step.Success));
     }
 
@@ -776,15 +880,15 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [InlineData("session.desk@contoso.test")]
     public async Task ANoEntryAnswer_InTheShapeRecordedFromProduction_IsFollowedByTheAdd_WhateverTheUserIsCalled(string named)
     {
-        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {named}.");
+        // The folder's own answer to a Set for a user who holds no entry, quoting the user by this name.
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FolderPermissionDisplayNames[Coordinators] = named;
 
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
-        var sent = PermissionCommands;
-        Assert.Equal(12, sent.Count);
-        Assert.All(sent.Chunk(2), pair => Assert.Equal(["Set-MailboxFolderPermission", "Add-MailboxFolderPermission"], pair));
-        Assert.All(PermissionSteps(result), step => Assert.True(step.Success));
+        Assert.Equal(SetsThenTheCoordinatorsAdd, FolderWrites());
+        Assert.Equal(GrantedByAdd, PermissionSteps(result)[^1].Error);
     }
 
     [Fact]
@@ -830,7 +934,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [InlineData(true)]
     public async Task APermissionWhoseAnswerWasNotReceived_ButThatTheReadShowsInPlace_IsDone_AndTheApplyCarriesOnToItsEnd(bool synced)
     {
-        // Exchange Online applies every Set, and the answer to each is lost on the way back.
+        // Every entry exists; Exchange Online applies every Set, and the answer to each is lost on the way back.
+        TheStandardGroupsHoldEntries();
         _h.FailsAfterApplying["Set-MailboxFolderPermission"] = AnswerLost();
 
         var result = await Apply(new Service(_h), synced ? Synced() : CloudOnly());
@@ -864,7 +969,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnAddWhoseAnswerWasNotReceived_ButThatTheReadShowsInPlace_IsDone()
     {
-        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        TheStandardGroupsHoldEntries(without: Coordinators);
         _h.FailsAfterApplying["Add-MailboxFolderPermission"] = AnswerLost();
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -894,7 +999,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnAddSentAndNotAnswered_LeavesThePermissionNotKnown_AndTheApplyStopsThere()
     {
-        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        TheStandardGroupsHoldEntries(without: Coordinators);
         _h.Failures["Add-MailboxFolderPermission"] = AnswerLost();
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -911,14 +1016,17 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(step.Success);
         Assert.Equal(
             "Whether the permission was added is not known: " + SessionBroke + " Read back afterwards, the user holds no entry on the folder."
-            + $" It followed Set-MailboxFolderPermission, which answered: There is no existing permission entry found for user: {Coordinators}.",
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
     }
+
+    /// <summary>Exchange Online's answer to a Set for a user who holds no entry, as a step quotes it: in the shape recorded from production.</summary>
+    private static string NoEntryFor(string user) => $"||There is no existing permission entry found for user: {user}.";
 
     [Fact]
     public async Task AnAddExchangeOnlineRefuses_AfterTheSetAnsweredNoEntry_IsNotWritten_AndTheApplyGoesOn()
     {
-        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        TheStandardGroupsHoldEntries(without: Coordinators);
         _h.FolderPermissionRefusals[$"Add-MailboxFolderPermission|{Coordinators}"] = "The group cannot be given calendar permissions.";
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -934,7 +1042,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // Both commands' words: the Add's refusal, and the Set's answer the Add followed.
         Assert.Equal(
             "Add-MailboxFolderPermission was refused: The group cannot be given calendar permissions."
-            + $" It followed Set-MailboxFolderPermission, which answered: There is no existing permission entry found for user: {Coordinators}.",
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
     }
     // ---- one rule for the status: partial when something was written and something was not, on either side ----

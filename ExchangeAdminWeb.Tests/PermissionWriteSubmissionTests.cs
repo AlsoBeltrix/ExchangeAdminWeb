@@ -30,6 +30,9 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
 
     public void Dispose() => _h.Dispose();
 
+    /// <summary>The trustee holds an entry on the calendar, as Exchange requires of a permission that is set by itself or removed.</summary>
+    private void TheTrusteeHoldsAnEntry() => _h.FolderPermissionUsers.Add(Trustee);
+
     // ---- the tracker ---------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -527,6 +530,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [InlineData("RemoveCalendarPermissionOnPrem", "Remove-MailboxFolderPermission")]
     public async Task AnOnPremCalendarWrite_WhoseSessionBreaksOnceSent_IsUnconfirmed(string write, string command)
     {
+        TheTrusteeHoldsAnEntry();
         _h.OnPremTransportFailures[command] = TransportFailure;
 
         var result = await OnPrem(write);
@@ -644,6 +648,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [Fact]
     public async Task ACloudCalendarRemoval_FlaggedWithNoErrorRecord_IsUnconfirmed_NotARefusal()
     {
+        TheTrusteeHoldsAnEntry();
         _h.Flagged["Remove-MailboxFolderPermission"] = true;
 
         var result = await Cloud("RemoveCalendarPermission", _h.Pool);
@@ -1028,6 +1033,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         // The row's write returns - made, or refused by Exchange - and the step after it throws: the record of the row
         // cannot be written and the logger its guard tells throws.
         const string refusal = "Access is denied for the stand-in.";
+        TheTrusteeHoldsAnEntry();
         if (!written)
             _h.Failures[mailbox ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused(refusal);
         var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
