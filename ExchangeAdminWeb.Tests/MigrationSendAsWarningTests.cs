@@ -186,7 +186,9 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     public static TheoryData<string, MigrationDirection> CancellationTypes()
     {
         var data = new TheoryData<string, MigrationDirection>();
-        foreach (var type in new[] { nameof(OperationCanceledException), nameof(TaskCanceledException), nameof(PipelineStoppedException) })
+        // The two a stand-in can raise as themselves. A PipelineStoppedException thrown from a stand-in does not arrive as
+        // one, so a case for it would pass whatever the catch did; the catch has no filter, which covers it.
+        foreach (var type in new[] { nameof(OperationCanceledException), nameof(TaskCanceledException) })
         {
             data.Add(type, MigrationDirection.ToOnPrem);
             data.Add(type, MigrationDirection.ToCloud);
@@ -194,12 +196,9 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         return data;
     }
 
-    private static Exception CancellationOf(string type) => type switch
-    {
-        nameof(OperationCanceledException) => new OperationCanceledException("the request was cancelled by the transport"),
-        nameof(TaskCanceledException) => new TaskCanceledException("the request timed out"),
-        _ => new PipelineStoppedException("the pipeline was stopped"),
-    };
+    private static Exception CancellationOf(string type) => type == nameof(TaskCanceledException)
+        ? new TaskCanceledException("the request timed out")
+        : new OperationCanceledException("the request was cancelled by the transport");
 
     private void TheSendAsReadRaises(Exception failure, MigrationDirection direction) =>
         _exchange.Behaviour[direction == MigrationDirection.ToCloud ? "OnPremSendAsReadThrows" : "SendAsReadThrows"] = failure;
