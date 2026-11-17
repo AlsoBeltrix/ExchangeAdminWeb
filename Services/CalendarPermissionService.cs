@@ -800,7 +800,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// <summary>What an on-premises calendar change writes, as a refusal for an unbound grantee names it.</summary>
     private const string CalendarPermissionSaid = "a calendar permission";
 
-    internal const string OnPremSetScript ="param($Folder, $User, $AccessRights) Set-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
+    internal const string OnPremSetScript = "param($Folder, $User, $AccessRights) Set-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremAddScript = "param($Folder, $User, $AccessRights) Add-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremRemoveScript = "param($Folder, $User) Remove-MailboxFolderPermission -Identity $Folder -User $User -Confirm:$false -ErrorAction Stop";
 
