@@ -477,7 +477,13 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   review). `AddOnPremWrite` moved to the Exchange base. Blind review plus narrow pass (two Opus passes): no CRITICAL
   or HIGH; MEDIUM: a message with a lone "<" makes an applied on-premises write read back as failed; a differing
   read-back is filed Failed though the auto-reply is on - `.agents/review/reviewer-comparison.md`. Repairs O1-O11
-  sent to the agent, resumed on the same branch (`h5`, fast-forwarded to cd713e62). OWNER DECISION ASKED 2026-11-16, not answered: no separate on-premises
+  merged 2026-11-16 (Out of Office 1.2.1, app 2.37.17; the agent merged master into its branch first; trial-merged and
+  gated by the supervisor: 10309 xUnit, 19 warnings, format, diff-check, ASCII clean; master's tree identical to the
+  gated tree; worktree and branch removed). They close on the agent's guard proofs (rule 2026-08-31: MEDIUM and LOW
+  repairs are not re-reviewed). Agent decisions told to the owner: messages stay HTML (text in angle brackets is
+  markup; the field help says so); no cloud read-back yet (needs a dev check of what Exchange Online returns for
+  schedule times); the external audience is reported, not set. Dev checks to add: "Back <3pm" and a message with
+  "&" read back as typed; the owner's notice arrives at the mailbox's primary address. OWNER DECISION ASKED 2026-11-16, not answered: no separate on-premises
   permission was added (the one Out of Office permission covers both sides, per ruling 2026-11-12 (1) and as
   Migration and Message Trace do); Mailbox and Calendar Permissions have a power-user gate. Owner setup for
   dev: an on-premises Exchange secret ID in Out of Office Module Config. Dev checks to add to section 2:
@@ -592,7 +598,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.16). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.17). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
