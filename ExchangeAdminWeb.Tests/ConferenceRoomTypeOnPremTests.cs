@@ -783,7 +783,10 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
         var step = PermissionSteps(result)[^1];
         Assert.False(step.Success);
-        Assert.Equal("Whether the permission was added is not known: " + SessionBroke, step.Error);
+        Assert.Equal(
+            "Whether the permission was added is not known: " + SessionBroke
+            + $" It followed Set-MailboxFolderPermission, which answered: There is no existing permission entry found for user: {Coordinators}.",
+            step.Error);
     }
 
     [Fact]
@@ -802,7 +805,11 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             + "Written in Exchange Online: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone, the working hours.",
             result.Message);
         var step = Assert.Single(PermissionSteps(result), s => !s.Success);
-        Assert.StartsWith("Add-MailboxFolderPermission was refused: The group cannot be given calendar permissions.", step.Error, StringComparison.Ordinal);
+        // Both commands' words: the Add's refusal, and the Set's answer the Add followed.
+        Assert.Equal(
+            "Add-MailboxFolderPermission was refused: The group cannot be given calendar permissions."
+            + $" It followed Set-MailboxFolderPermission, which answered: There is no existing permission entry found for user: {Coordinators}.",
+            step.Error);
     }
     // ---- one rule for the status: partial when something was written and something was not, on either side ----
 

@@ -2620,6 +2620,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
           .AddParameter("User", user)
           .AddParameter("ErrorAction", "Stop");
         var add = SendWrite(ps, tracker);
+        // An Add that did not grant the permission keeps both commands' words: its own, and the Set's answer it followed.
+        var followed = $" It followed Set-MailboxFolderPermission, which answered: {Sentence(set.Said)}";
         result.Steps.Add(new RoomOperationStep
         {
             Stage = stage,
@@ -2627,8 +2629,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             Error = add.Answer switch
             {
                 WriteAnswer.Taken => "Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder.",
-                WriteAnswer.Unanswered => $"Whether the permission was added is not known: {add.Said}",
-                _ => $"Add-MailboxFolderPermission was refused: {add.Said}",
+                WriteAnswer.Unanswered => $"Whether the permission was added is not known: {Sentence(add.Said)}{followed}",
+                _ => $"Add-MailboxFolderPermission was refused: {Sentence(add.Said)}{followed}",
             },
         });
         return new PermissionAnswer(add.Answer, add.Error);
