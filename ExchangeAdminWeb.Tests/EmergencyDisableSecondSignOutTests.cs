@@ -125,6 +125,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The row that a sign-out is owed cannot be written: writing it throws.
     private bool _owedRowCannotBeWritten;
 
+    // The module's Graph client cannot be built: fetching it throws this.
+    private Exception? _graphClientFetchThrows;
+
     // The group allowed to service protected accounts for this module; null allows nobody.
     private string? _servicerGroup;
 
@@ -1370,6 +1373,68 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Assert.Equal("DONE", mail.Details["Second sign-out"]);
             Assert.Equal("Disabled", mail.Details["On-premises account"]);
         }
+    }
+
+    // ---- a check or a fetch that throws in the disable is a refusal with its row, not an error with none ----
+
+    [Fact]
+    public async Task ADisableWhoseProtectionCheckThrows_IsARecordedRefusal_AndNothingIsWritten()
+    {
+        _protectionThrows = new InvalidOperationException("The protection store is locked.");
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        // Fail closed, and on record: the same refusal as a check that answered "could not be checked".
+        Assert.False(result.Success);
+        Assert.Equal("Protected principal check failed: The protection store is locked.", result.Error);
+        Assert.Equal(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", result.Error), result.Steps[^1]);
+        Assert.Empty(_directoryCalls);
+        Assert.Empty(_graphRequests);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(result.Error, Text(row, "error"));
+        Assert.Equal("ProtectedPrincipalCheck", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task ADisableWhoseGraphClientFetchThrows_IsARecordedRefusal_AndNothingIsWritten()
+    {
+        _graphClientFetchThrows = new InvalidOperationException("No HTTP client could be built.");
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        // The credential could not be had: the refusal a missing one gets, by the same rule, with its row.
+        Assert.False(result.Success);
+        Assert.Equal(
+            "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. "
+            + "Nothing was written: the on-premises account was NOT disabled by this run, and if it was enabled it still is.",
+            result.Error);
+        Assert.Equal(new DisableStepResult("GetGraphCredentials", "FAILED", result.Error), result.Steps[^1]);
+        Assert.Empty(_directoryCalls);
+        Assert.Empty(_graphRequests);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal("GetGraphCredentials", Text(row, "refusedAt"));
+        Assert.Equal(result.Error, Text(row, "error"));
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task SignOutAgain_WhoseGraphClientFetchThrows_IsARecordedRefusal_AsItWas()
+    {
+        _graphClientFetchThrows = new InvalidOperationException("No HTTP client could be built.");
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.Refused, result.Outcome);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("GetGraphCredentials", Text(row, "refusedAt"));
     }
 
     // ---- a row that cannot be written does not stop what follows it, and nothing is said of a notice before it is sent
@@ -2733,7 +2798,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                     : _protection;
             }),
             new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),
-            _h.Trace, new AuditService(_h.Log, _h.Trace), _email, _h.Factory, _h.Config);
+            _h.Trace, new AuditService(_h.Log, _h.Trace), _email,
+            _graphClientFetchThrows is { } fetchFailure
+                ? new GraphClientFactory(_h.ModuleConfig, _h.Delinea, new NoHttpClients(fetchFailure))
+                : _h.Factory,
+            _h.Config);
     }
 
     /// <summary>Whether the page holds a sign-out as owed: what decides that the result card offers its button.</summary>
@@ -2830,6 +2899,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 throw new IOException("The audit log could not be written.");
             base.LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text);
         }
+    }
+
+    /// <summary>An HTTP client factory that fails: the Graph client cannot be built, so fetching it throws.</summary>
+    private sealed class NoHttpClients(Exception failure) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => throw failure;
     }
 
     /// <summary>The protection check answers what the test says for the account as it was handed it; no directory is read.</summary>

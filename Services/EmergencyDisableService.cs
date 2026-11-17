@@ -686,7 +686,7 @@ public class EmergencyDisableService
         steps.Add(new DisableStepResult("TicketValidation", "OK", null));
 
         // 1. Protected principal check (fail-closed)
-        var protection = await JudgeProtectionAsync(target, actingUser);
+        var protection = await JudgeProtectionForDisableAsync(target, actingUser);
         if (protection.Refusal is { } protectionRefusal)
         {
             _operationTrace.Step("ProtectedPrincipalCheck", protection.Trace, details: protection.TraceDetails);
@@ -723,8 +723,19 @@ public class EmergencyDisableService
         }
         steps.Add(new DisableStepResult("GetADCredentials", "OK", null));
 
-        // 3. Get Graph credentials from Delinea
-        var graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
+        // 3. Get Graph credentials from Delinea. A fetch that throws is a credential that could not be had: the
+        // run is refused with its row, as for one that is missing, and not ended by an error that leaves none.
+        GraphTokenClient? graphClient;
+        try
+        {
+            graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The Graph credential for the disable of {Upn} could not be fetched", target.UserPrincipalName);
+            graphClient = null;
+        }
+
         if (graphClient == null)
         {
             // Without the credential the cloud cannot be read at all: CloudStateUnreadableRule.
@@ -764,7 +775,7 @@ public class EmergencyDisableService
         if (!ReferenceEquals(whereItIsNow, target))
         {
             target = whereItIsNow;
-            var again = await JudgeProtectionAsync(target, actingUser);
+            var again = await JudgeProtectionForDisableAsync(target, actingUser);
             if (again.Refusal is { } refusedWhereItIs)
             {
                 var msg = $"{refusedWhereItIs} {MovedSinceLookup(target.DistinguishedName)}";
@@ -1088,6 +1099,25 @@ public class EmergencyDisableService
         return servicedNote is null
             ? new ProtectionVerdict($"Target is a protected principal: {result.Reason}", null, "Blocked", matched)
             : new ProtectionVerdict(null, servicedNote, "Serviced", matched);
+    }
+
+    /// <summary>
+    /// The check as a disable makes it: one that throws is a check that failed - the run is refused, fail
+    /// closed, with the refusal's audit row - and not an error that ends the run with no row at all.
+    /// </summary>
+    private async Task<ProtectionVerdict> JudgeProtectionForDisableAsync(
+        ResolvedDirectoryPrincipal target, System.Security.Claims.ClaimsPrincipal? actingUser)
+    {
+        try
+        {
+            return await JudgeProtectionAsync(target, actingUser);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The protected-principal check for the disable of {Upn} threw", target.UserPrincipalName);
+            return new ProtectionVerdict($"Protected principal check failed: {ex.Message}", null, "Failed",
+                new Dictionary<string, object?> { ["reason"] = ex.Message });
+        }
     }
 
     /// <summary>What a run says of a protection check it made again because the account had moved since it was looked up.</summary>

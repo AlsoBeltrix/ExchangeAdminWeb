@@ -940,6 +940,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   error that stops the run. A run that sent a revoke is mailed. It runs under the module's permission,
   protected-principal check and secrets. Nothing runs it unattended: the app has no background worker, so the
   sign-out is an operator's action
+- **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
+  check, a credential that is missing, a state that could not be read - leaves an `EmergencyDisable_Refused` row
+  naming the step. A check or a Graph credential fetch that throws is that refusal too, not an error with no row
 - Notice on every disable and on every sign-out that sent a revoke, to the security team (`NotifySecurityTeam`) and
   to the administrators (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list
   may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
