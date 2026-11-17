@@ -484,12 +484,15 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     /// and what the Exchange Online module says of a request that got no answer, which shows neither an answer nor a
     /// failed transport. None has the words a dead session is read by.
     /// </summary>
-    public static TheoryData<string> AnswersNeverReceived => ["a timeout", "a dropped request", "no answer, as the module reports it"];
+    public static TheoryData<string> AnswersNeverReceived =>
+        ["a timeout", "a dropped request", "no answer, as the module reports it", "a timeout in the pre-flight error's words"];
 
     private static object LostAnswer(string how) => how switch
     {
         "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
         "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+        // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+        "a timeout in the pre-flight error's words" => new TaskCanceledException(PreFlight),
         _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
     };
 

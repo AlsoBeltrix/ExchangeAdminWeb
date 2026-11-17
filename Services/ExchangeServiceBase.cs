@@ -305,15 +305,23 @@ public abstract class ExchangeServiceBase
           .Where(m => !string.IsNullOrWhiteSpace(m))
           .ToList();
 
-    private static InvalidOperationException BuildPsException(string primary, IReadOnlyList<string> allErrors, Exception? inner = null)
+    private static InvalidOperationException BuildPsException(string primary, IReadOnlyList<string> allErrors, Exception? inner = null,
+        FailureReading reading = FailureReading.None)
     {
         var ex = inner is null
             ? new InvalidOperationException(primary)
             : new InvalidOperationException(primary, inner);
         if (allErrors.Count > 0)
             ex.Data[PsErrorsDataKey] = allErrors.ToArray();
+        if (reading == FailureReading.AnswerLost)
+            ex.Data[AnswerLostDataKey] = true;
         return ex;
     }
+
+    // Set on what an invoke helper throws when the failure it classified shows a lost answer. The error stream's records
+    // are cleared before the throw, so the exception's text and chain may no longer show it: with this it still does, to
+    // IsAnswerLost and so to the pool's retry gate, which reads a thrown exception alone.
+    internal const string AnswerLostDataKey = "AnswerLost";
 
     /// <summary>
     /// Recover the captured PowerShell error messages from an exception thrown by
@@ -385,7 +393,7 @@ public abstract class ExchangeServiceBase
             // Capture detail, then clear BOTH before throwing so the next step on this pooled
             // runspace starts clean (the pipeline is shared across steps in one operation).
             var psErrors = SnapshotErrorMessages(ps);
-            ClassifyConnectionError(tracker, ex, ps);
+            var reading = ClassifyConnectionError(tracker, ex, ps);
 
             // sweep-c item 13: Exchange's not-found for the mailbox GUID the command named is said as that - read off the
             // command before the pipeline is cleared, in Exchange's own words (an error under Stop is its ErrorRecord).
@@ -396,13 +404,13 @@ public abstract class ExchangeServiceBase
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
 
-            throw BuildPsException(primary, psErrors, ex);
+            throw BuildPsException(primary, psErrors, ex, reading);
         }
 
         if (ps.HadErrors)
         {
             var psErrors = SnapshotErrorMessages(ps);
-            ClassifyConnectionError(tracker, null, ps, flagged: true);
+            var reading = ClassifyConnectionError(tracker, null, ps, flagged: true);
 
             var primary = psErrors.FirstOrDefault() ?? ErrorNotSurfaced;
             if (MailboxGuidIdentityRefusal.Describe(ps, primary, psErrors) is { } described) // sweep-c item 13
@@ -411,7 +419,7 @@ public abstract class ExchangeServiceBase
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
 
-            throw BuildPsException(primary, psErrors);
+            throw BuildPsException(primary, psErrors, reading: reading);
         }
 
         ps.Commands.Clear();
@@ -479,7 +487,8 @@ public abstract class ExchangeServiceBase
             // Optional non-terminating errors are consumed, but a terminating failure must
             // retain its diagnostics for RunAsync after this shared pipeline is cleaned.
             var psErrors = SnapshotErrorMessages(ps);
-            ClassifyConnectionError(tracker, ex, ps);
+            if (ClassifyConnectionError(tracker, ex, ps) == FailureReading.AnswerLost)
+                ex.Data[AnswerLostDataKey] = true;
             if (psErrors.Count > 0)
                 ex.Data[PsErrorsDataKey] = psErrors.ToArray();
             throw;
@@ -1325,6 +1334,10 @@ public abstract class ExchangeServiceBase
     {
         foreach (var cause in Causes(ex))
         {
+            // What an invoke helper threw once it had read a lost answer in the error stream's records, now cleared.
+            if (cause.Data.Contains(AnswerLostDataKey))
+                return true;
+
             if (cause is OperationCanceledException cancellation)
             {
                 if (!ExoConnectionPool.IsCancellationOf(cancellation, callerCancellation))
@@ -1469,12 +1482,18 @@ public abstract class ExchangeServiceBase
     /// </param>
     protected internal static bool OutcomeUnknown(Exception ex, ConnectionErrorTracker tracker)
     {
-        if (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
-            return false;
         if (IsCallersCancellation(ex, tracker.ReadCancellation))
             return false;
 
-        return ReadFailure(ex, tracker) != FailureReading.Answered;
+        // A lost answer's structure first, whatever the failure's words: the pre-flight error's words beside a failed
+        // transport are a request that was in flight, not a cmdlet that never ran.
+        var reading = ReadFailure(ex, tracker);
+        if (reading == FailureReading.AnswerLost)
+            return true;
+        if (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
+            return false;
+
+        return reading != FailureReading.Answered;
     }
 
     /// <summary>
@@ -1502,16 +1521,13 @@ public abstract class ExchangeServiceBase
     /// (<see cref="ConnectionErrorTracker.Reading"/>): every error is read, and one that decides nothing leaves the whole
     /// undecided. <paramref name="flagged"/>: the call failed though it may have left no error at all.
     /// </summary>
-    private static void ClassifyConnectionError(ConnectionErrorTracker tracker, Exception? thrown, PowerShell ps, bool flagged = false)
+    private static FailureReading ClassifyConnectionError(ConnectionErrorTracker tracker, Exception? thrown, PowerShell ps, bool flagged = false)
     {
         // aud-a70 (14): and a remoting transport failure, whatever its words - the session to on-premises Exchange breaking.
         bool conn = (thrown != null && (IsConnectionError(thrown) || IsTransportFailure(thrown)))
             || ps.Streams.Error.Any(e => IsConnectionError(e.Exception) || IsTransportFailure(e.Exception));
         bool precheck = (thrown != null && ExoConnectionPool.IsRetriablePrecheckError(thrown))
             || ps.Streams.Error.Any(e => ExoConnectionPool.IsRetriablePrecheckError(e.Exception));
-
-        if (conn || precheck) tracker.HasConnectionError = true;
-        if (precheck) tracker.HasRetriablePrecheckError = true;
 
         var reading = thrown is null ? FailureReading.None : ReadingOf(thrown, tracker.ReadCancellation);
         foreach (var record in ps.Streams.Error)
@@ -1521,6 +1537,17 @@ public abstract class ExchangeServiceBase
                 reading = one;
         }
 
-        tracker.Note(reading == FailureReading.None && flagged ? FailureReading.Undecided : reading);
+        // The pre-flight error proves no cmdlet ran only when nothing in the whole failure shows a lost answer: its words on
+        // one error beside a failed transport on another are a request that was in flight, and it is not run again.
+        if (reading == FailureReading.AnswerLost)
+            precheck = false;
+
+        if (conn || precheck) tracker.HasConnectionError = true;
+        if (precheck) tracker.HasRetriablePrecheckError = true;
+
+        if (reading == FailureReading.None && flagged)
+            reading = FailureReading.Undecided;
+        tracker.Note(reading);
+        return reading;
     }
 }

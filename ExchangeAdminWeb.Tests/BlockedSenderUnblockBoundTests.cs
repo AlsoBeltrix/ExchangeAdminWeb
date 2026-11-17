@@ -409,11 +409,14 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
     [InlineData("a timeout")]
     [InlineData("a dropped request")]
     [InlineData("no answer, as the module reports it")]
+    [InlineData("a timeout in the pre-flight error's words")]
     public async Task AnUnblockWhoseAnswerNeverCameBack_IsNotSentAgainByThePool(string how)
     {
         _exchange.Failures["Remove-BlockedSenderAddress"] = how switch
         {
             "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+            // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+            "a timeout in the pre-flight error's words" => new TaskCanceledException("You must call Connect-ExchangeOnline before calling any other cmdlet."),
             "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
             _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
         };

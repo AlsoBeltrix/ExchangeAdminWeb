@@ -374,6 +374,39 @@ public class LostAnswerRuleTests
         Assert.False(ExchangeServiceBase.OutcomeUnknown(new InvalidOperationException(preFlight), new Tracker()));
     }
 
+    // The pre-flight error's words do not outrank a lost answer's structure: beside a failed transport they are a request
+    // that was in flight. It is unknown, and it is not the one failure the pool runs again.
+    [Theory]
+    [InlineData("thrown")]  // one exception: a timeout whose text is the pre-flight error's
+    [InlineData("written")] // two errors on the stream, which the invoke clears: the pre-flight text, then the transport failing
+    public void ThePreFlightErrorsWords_BesideALostAnswersStructure_AreUnknown_AndNeverRetriable(string how)
+    {
+        const string preFlight = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+        const string written = $$"""
+            function Send-Both {
+                [CmdletBinding()] param()
+                Write-Error -Message '{{preFlight}}'
+                $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.Remoting.PSRemotingTransportException]::new('Processing data from remote server stand-in failed.'),
+                    'JobFailure', 'OpenError', $null))
+            }
+            Send-Both
+            """;
+        var tracker = new Tracker();
+        var failure = Base.Failure(how == "thrown" ? $"throw [System.Threading.Tasks.TaskCanceledException]::new('{preFlight}')" : written, tracker);
+
+        Assert.Contains("Connect-ExchangeOnline", failure.Message, StringComparison.Ordinal); // the premise: the words are there
+        Assert.Equal(Reading.AnswerLost, tracker.Reading);
+        Assert.False(tracker.HasRetriablePrecheckError);
+        Assert.True(tracker.HasConnectionError); // still a suspect session: discarded, and not run again
+        Assert.False(ExoConnectionPool.IsRetriablePrecheckError(failure));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+
+        // The words alone are still the pre-flight error; a failed transport anywhere under them is not.
+        Assert.True(ExoConnectionPool.IsRetriablePrecheckError(new InvalidOperationException(preFlight)));
+        Assert.False(ExoConnectionPool.IsRetriablePrecheckError(new InvalidOperationException(preFlight, new TimeoutException("The operation has timed out."))));
+    }
+
     [Fact]
     public void TheCallersOwnCancellation_IsNeverALostAnswer_AnyOtherCancellationIs()
     {
@@ -432,17 +465,20 @@ public class LostAnswerRuleTests
         "no answer, as the module reports it" => new InvalidOperationException(NoAnswer),
         "a session that closed, by its words" => new InvalidOperationException("The remote session was unexpectedly closed: the connection was aborted."),
         "a remoting transport failure" => new RuntimeException("stopped", null, Record(new PSRemotingTransportException("Processing data from remote server stand-in failed."))),
+        "a timeout in the pre-flight error's words" => new TaskCanceledException("You must call Connect-ExchangeOnline before calling any other cmdlet."),
         _ => throw new ArgumentOutOfRangeException(nameof(how), how, null),
     };
 
     // Whatever this rule reads as a lost answer, the pool runs the delegate once: its only retry is the pre-flight
-    // error that proves no cmdlet ran. Every delegate here opts in to a retry, as the single-write callers do.
+    // error that proves no cmdlet ran - and not that error's words on a failure whose structure shows a lost answer.
+    // Every delegate here opts in to a retry, as the single-write callers do.
     [Theory]
     [InlineData("a timeout")]
     [InlineData("a dropped request")]
     [InlineData("no answer, as the module reports it")]
     [InlineData("a session that closed, by its words")]
     [InlineData("a remoting transport failure")]
+    [InlineData("a timeout in the pre-flight error's words")]
     public async Task ALostAnswer_IsNeverRunAgainByThePool_ThrownOrFlagged(string how)
     {
         var lost = Lost(how);
