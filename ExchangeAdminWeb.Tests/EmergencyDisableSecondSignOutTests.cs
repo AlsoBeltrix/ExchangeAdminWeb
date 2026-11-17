@@ -122,6 +122,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The protection check does not answer at all: it throws this.
     private Exception? _protectionThrows;
 
+    // The row that a sign-out is owed cannot be written: writing it throws.
+    private bool _owedRowCannotBeWritten;
+
     // The group allowed to service protected accounts for this module; null allows nobody.
     private string? _servicerGroup;
 
@@ -1367,6 +1370,42 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Assert.Equal("DONE", mail.Details["Second sign-out"]);
             Assert.Equal("Disabled", mail.Details["On-premises account"]);
         }
+    }
+
+    // ---- a row that cannot be written does not stop what follows it, and nothing is said of a notice before it is sent
+
+    [Fact]
+    public async Task SignOutAgain_WhoseOwedRowCannotBeWritten_StillSendsItsNotice_AndSaysWhatBecameOfIt()
+    {
+        _enabledOnPremises = false;
+        _owedRowCannotBeWritten = true;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        // The answer stands, the notice was sent after the row failed, and its outcome is what its dispatch came to -
+        // not a "failed" set before any notice was attempted.
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, result.Outcome);
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
+        Assert.Equal(["EmergencyDisable_SignOutNow"], AuditRows(_h.Root).Select(row => Text(row, "action")));
+    }
+
+    [Fact]
+    public async Task ADisableWhoseOwedRowCannotBeWritten_StillReturnsItsResult_AndSendsItsNotice()
+    {
+        _owedRowCannotBeWritten = true;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
+
+        // The disable's own row is there, and says what is owed in its extra.
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable", Text(row, "action"));
+        Assert.Equal("Owed", Text(row, "secondSignOut"));
     }
 
     // ---- the cloud showing the account disabled is not the whole answer: the on-premises account is read -----
@@ -2681,6 +2720,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         return new StandInDirectoryDisable(
             () => DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory),
+            () => _owedRowCannotBeWritten,
             new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
             new FixedProtection(_h, target =>
@@ -2768,9 +2808,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private static readonly System.Text.RegularExpressions.Regex DisableButton =
         new(@"<button[^>]*>\s*Disable Account Now\s*</button>");
 
-    /// <summary>The service with only its directory session replaced by a local one.</summary>
+    /// <summary>
+    /// The service with only its directory session replaced by a local one - and, when a test says so, with the row
+    /// that a sign-out is owed failing to be written.
+    /// </summary>
     private sealed class StandInDirectoryDisable(
-        Func<System.Management.Automation.Runspaces.Runspace> open,
+        Func<System.Management.Automation.Runspaces.Runspace> open, Func<bool> owedRowCannotBeWritten,
         ModuleCredentialService credentials, ModuleConfigService moduleConfig, ProtectedPrincipalService protection,
         ProtectedPrincipalServicerService servicers, OperationTraceService trace, AuditService audit, EmailService email,
         GraphClientFactory graphClients, IConfiguration config)
@@ -2778,6 +2821,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             NullLogger<EmergencyDisableService>.Instance)
     {
         internal override System.Management.Automation.Runspaces.Runspace CreateDirectoryRunspace() => open();
+
+        internal override void LogSecondSignOutOwed(
+            ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
+            SecondSignOutState state, RevokeOutcome revoke, string text)
+        {
+            if (owedRowCannotBeWritten())
+                throw new IOException("The audit log could not be written.");
+            base.LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text);
+        }
     }
 
     /// <summary>The protection check answers what the test says for the account as it was handed it; no directory is read.</summary>

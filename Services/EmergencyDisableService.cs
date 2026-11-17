@@ -1012,8 +1012,10 @@ public class EmergencyDisableService
 
         // The owed second sign-out is a durable record of its own: the row above is the disable's, and
         // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
+        // A row that cannot be written is logged and does not stop the notice below, which carries what is
+        // owed too; the disable's own row already says it in its extra.
         if (secondSignOut != SecondSignOutState.NotNeeded)
-            LogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
+            TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
                 SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome));
 
         // 9. Send security team notification. One notice: for a run that leaves a sign-out owed, or whose
@@ -2109,13 +2111,15 @@ public class EmergencyDisableService
                 matchedByName: plan.MatchedByName is not null);
 
             // The run's own row is written. Whatever fails from here - the owed row, the mail, its gap row -
-            // does not unmake it: the answer stands, with the notice as not sent until it is known to be.
-            settled = new SecondSignOutResult(outcome, message, SecurityNotificationOutcome.Failed);
+            // does not unmake it: the answer stands. Its notice is "not attempted" until one has been: nothing
+            // is said of a notice before the step that sends it.
+            settled = new SecondSignOutResult(outcome, message);
 
             // Signed out, and more is owed - after the sync, or because the account is enabled on-premises and has
-            // to be disabled again: what is still owed is its own durable row, as after a disable.
+            // to be disabled again: what is still owed is its own durable row, as after a disable. A row that
+            // cannot be written is logged and does not stop the notice, which carries what is owed too.
             if (outcome is SecondSignOutOutcome.SignedOutNowStillOwed or SecondSignOutOutcome.SignedOutEnabledOnPremises)
-                LogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message);
+                TryLogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message);
 
             var details = new Dictionary<string, string>
             {
@@ -2138,6 +2142,7 @@ public class EmergencyDisableService
             var notification = await DispatchNoticeAsync(
                 target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message,
                 SignOutNoticeState(outcome));
+            // Only now is there something to say of the notice: what its dispatch came to.
             settled = settled with { Notification = notification };
             if (notification != SecurityNotificationOutcome.Sent)
                 LogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
@@ -2739,6 +2744,24 @@ public class EmergencyDisableService
         }
     }
 
+    /// <summary>
+    /// Writes the row that a sign-out is owed. One that cannot be written is logged and stops nothing after it:
+    /// the run's own row is already written, and the notice that follows carries what is owed.
+    /// </summary>
+    private void TryLogSecondSignOutOwed(
+        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
+        SecondSignOutState state, RevokeOutcome revoke, string text)
+    {
+        try
+        {
+            LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The row recording that a sign-out is owed for {Upn} could not be written", target.UserPrincipalName);
+        }
+    }
+
     /// <summary>The audit action of the record that a sign-out is owed.</summary>
     internal const string SecondSignOutOwedAction = "EmergencyDisable_SecondSignOutOwed";
 
@@ -2753,7 +2776,8 @@ public class EmergencyDisableService
     /// or both - <paramref name="state"/> and <paramref name="revoke"/> say which, and <paramref name="text"/>
     /// says it in words. A row of its own, not successful: something is still to be done for this account.
     /// </summary>
-    private void LogSecondSignOutOwed(
+    /// <remarks>Internal virtual as a test seam, as <see cref="CreateDirectoryRunspace"/> is: a test makes this one row fail.</remarks>
+    internal virtual void LogSecondSignOutOwed(
         ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
         SecondSignOutState state, RevokeOutcome revoke, string text)
     {
