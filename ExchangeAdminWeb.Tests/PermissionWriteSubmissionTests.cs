@@ -632,26 +632,33 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Equal(PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later), PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later, null));
     }
 
-    /// <summary>
-    /// A logger whose first warning that a row's record could not be written throws: the one step of a row, past its
-    /// write, that a test can make throw - every other one is a guard of its own or cannot fail.
-    /// </summary>
-    private sealed class LoggerThatThrowsOnce<T> : ILogger<T>
+    /// <summary>A logger that throws for every warning it is given: a sink that is gone.</summary>
+    private sealed class LoggerThatThrows<T> : ILogger<T>
     {
-        private int _thrown;
-
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (logLevel == LogLevel.Warning && formatter(state, exception).StartsWith("Failed to write audit for ", StringComparison.Ordinal)
-                && Interlocked.Exchange(ref _thrown, 1) == 0)
-            {
+            if (logLevel == LogLevel.Warning)
                 throw new InvalidOperationException("the log sink is gone");
-            }
         }
+    }
+
+    [Fact]
+    public void TheGuardRoundARecord_WhoseLoggerThrows_StillAnswersThatTheRowWasNotWritten_AndLetsNothingOut()
+    {
+        var logger = new LoggerThatThrows<MailboxPermissionService>();
+        JsonlWriteOutcome Throws() => throw new InvalidOperationException("the disk is full");
+
+        var recorded = SelfGrantRefusalRecord.Recorded(Throws, logger, Typed, MailboxPermissionService.BulkRowRecord);
+        var suffix = SelfGrantRefusalRecord.NotRecordedSuffix(Throws, logger, Typed, MailboxPermissionService.BulkRowRecord);
+        var banner = SelfGrantRefusalRecord.Banner("Refused.", Throws, logger, Typed);
+
+        Assert.False(recorded);
+        Assert.Equal(" The audit row could not be written.", suffix);
+        Assert.Equal("Refused. The audit row could not be written.", banner);
     }
 
     [Theory]
@@ -659,10 +666,11 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task ABulkRowWhoseLaterStepThrows_OnceItsWriteHasReturned_KeepsItsOwnResult_AndIsNeverUnconfirmed(bool mailbox, bool written)
+    public async Task ABulkRowWhoseRecordCannotBeWritten_AndWhoseLoggerThrows_KeepsItsOwnResult_AndTheRunGoesOn(bool mailbox, bool written)
     {
-        // The row's write returns - made, or refused by Exchange - and the step after it throws: the record of the row
-        // cannot be written and the logger its guard tells throws.
+        // The guard round a row's record tells a logger when the record throws. A logger that throws there is the one
+        // thing that could leave the guard once the row's write has returned - and again from the catch it would land
+        // in, ending the run. The guard lets neither out: each row is the row its write returned.
         const string refusal = "Access is denied for the stand-in.";
         if (!written)
             _h.Failures[mailbox ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
@@ -673,43 +681,28 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         AuditService throws = null!; // every record throws a NullReferenceException where it is written
 
         var bulk = mailbox
-            ? await new MailboxLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrowsOnce<MailboxPermissionService>()).ProcessMailboxPermissionsCsvAsync(
-                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
+            ? await new MailboxLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrows<MailboxPermissionService>()).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
                 ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
-            : await new CalendarLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrowsOnce<CalendarPermissionService>()).ProcessCalendarPermissionsCsvAsync(
-                Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
+            : await new CalendarLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrows<CalendarPermissionService>()).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
                 ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
 
         const string notWritten = " The audit row could not be written.";
-        Assert.Single(_h.Writes); // the write was sent once, and returned
-        var entry = Assert.Single(bulk.Entries);
-        Assert.False(entry.Unconfirmed);
+        Assert.Equal(2, _h.Writes.Count); // both rows' writes were sent, and returned
+        Assert.Equal(2, bulk.Entries.Count);
         Assert.False(bulk.AnyUnconfirmed);
-        Assert.Equal(mailbox ? "FullAccess" : "Reviewer", entry.Permission);
-        Assert.DoesNotContain("UNCONFIRMED", bulk.AdminMailDetail(), StringComparison.Ordinal);
-
-        if (written)
+        Assert.All(bulk.Entries, entry =>
         {
-            // A row that was written stays a success; its entry adds the step that failed after it.
-            Assert.Equal("SUCCESS", entry.Status);
-            Assert.Equal((1, 0), (bulk.SuccessCount, bulk.FailedCount));
-            Assert.Empty(bulk.Errors);
-            Assert.Equal("The change was written, but a step after the write failed: the log sink is gone. Check the permissions to confirm the result." + notWritten, entry.Message);
-            Assert.True(entry.AuditRowNotWritten); // neither the row's own record nor the later step's is in the audit log
-            Assert.Contains($"NOT RECORDED - data row 1: {Typed} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
-        }
-        else
-        {
-            // A row Exchange refused stays a failed row in the refusal's own words: nothing is said to have been written.
-            Assert.Equal("FAILED", entry.Status);
-            Assert.Equal((0, 1), (bulk.SuccessCount, bulk.FailedCount));
-            Assert.DoesNotContain("The change was written", entry.Message, StringComparison.Ordinal);
-            Assert.Contains(refusal.TrimEnd('.'), entry.Message, StringComparison.Ordinal);
-            Assert.EndsWith(". A later step also failed: the log sink is gone." + notWritten, entry.Message, StringComparison.Ordinal);
-            Assert.Equal($"{Typed}/{Trustee}: {entry.Message}", Assert.Single(bulk.Errors));
-            Assert.False(entry.AuditRowNotWritten);
-            Assert.Contains($"FAILED - data row 1: {Typed} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
-        }
+            Assert.Equal(written ? "SUCCESS" : "FAILED", entry.Status);
+            Assert.Equal(mailbox ? "FullAccess" : "Reviewer", entry.Permission);
+            Assert.EndsWith(notWritten, entry.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("step", entry.Message, StringComparison.Ordinal); // no step of the row failed: its record was not written, and that is said
+            Assert.Equal(written, entry.AuditRowNotWritten);
+            if (!written)
+                Assert.Contains(refusal.TrimEnd('.'), entry.Message, StringComparison.Ordinal);
+        });
+        Assert.Equal(written ? (2, 0) : (0, 2), (bulk.SuccessCount, bulk.FailedCount));
     }
 
     [Theory]
