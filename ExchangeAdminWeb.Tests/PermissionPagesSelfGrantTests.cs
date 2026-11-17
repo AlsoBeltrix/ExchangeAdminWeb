@@ -1828,7 +1828,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // thing that leaves a notice's guard: a logger that throws once the administrators' notification has failed.
         const string refusal = "Access is denied for the stand-in.";
         if (!written)
-            _h.Failures[TheWrite(page)] = refusal;
+            _h.Failures[TheWrite(page)] = ExchangeWriteHarness.RefusedOnPrem(refusal);
         var email = EmailWhere("admin");
         email.UserNotificationsEnabled.Returns(true);
 

@@ -151,7 +151,7 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
     {
         _h.AddRecipient(Trustee, TrusteeRecipient, aliases: "jdoe");
         if (refusedByExchange)
-            _h.Failures["Add-MailboxPermission"] = "Access is denied by the stand-in.";
+            _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.Refused("Access is denied by the stand-in.");
 
         var result = await Service().AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), "jdoe", fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
 

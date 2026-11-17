@@ -175,7 +175,9 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     {
         var recipient = Guid.Parse("7c7c7c7c-1111-4222-8333-444444444444");
         _h.AddRecipient(Trustee, recipient);
-        _h.Failures["Remove-MailboxFolderPermission"] = "Access is denied by the stand-in.";
+        _h.Failures["Remove-MailboxFolderPermission"] = onPrem
+            ? ExchangeWriteHarness.RefusedOnPrem("Access is denied by the stand-in.")
+            : ExchangeWriteHarness.Refused("Access is denied by the stand-in.");
 
         var result = onPrem
             ? await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee)
