@@ -1107,7 +1107,7 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details()) is { } shortfall)
+        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details(), result.Detail) is { } shortfall)
             result = shortfall;
 
         // Every serviced override in the batch, one line each, so the audit names which targets
@@ -1183,7 +1183,13 @@ https://admin.exchange.microsoft.com/#/migration";
     /// <see cref="PermissionResult.AppliedRights"/> and <see cref="PermissionResult.UnconfirmedRights"/>, by step name;
     /// <see cref="CreateOutcomeOf"/> reads them back.
     /// </remarks>
-    internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoStart, bool autoComplete, BatchCreateProgress progress, string? detail)
+    /// <param name="detail">The batch and the mailboxes in it, as a create's Detail lists them.</param>
+    /// <param name="exchangeAlsoReported">
+    /// The failed write's further error lines, which the plain failure carried as its Detail: they are kept, after the
+    /// batch's own lines, so the result this one replaces loses nothing Exchange said.
+    /// </param>
+    internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoStart, bool autoComplete, BatchCreateProgress progress, string? detail,
+        string? exchangeAlsoReported = null)
     {
         if (progress.FailedAt is not { } failedAt)
             return null;
@@ -1239,7 +1245,7 @@ https://admin.exchange.microsoft.com/#/migration";
         {
             Success = false,
             Message = message,
-            Detail = detail,
+            Detail = string.IsNullOrWhiteSpace(exchangeAlsoReported) ? detail : $"{detail}\n\nExchange also reported:\n{exchangeAlsoReported.Trim()}",
             AppliedRights = progress.Done.Select(step => step.ToString()).ToList(),
             UnconfirmedRights = progress.OutcomeUnknown ? [failedAt.ToString()] : null,
         };

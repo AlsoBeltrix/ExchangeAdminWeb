@@ -800,7 +800,8 @@ internal sealed class MigrationStubExchange : IDisposable
     // Logs the step, then fails as the table says - a string thrown, a factory's record written - or answers. aud-a23o: the
     // step is logged under its label when it has one ("OnPrem Get-Mailbox"). kd-58: Behaviour["Cancel <step>"], a
     // CancellationTokenSource, is cancelled as the step runs - the operator's cancel arriving while that command is in flight,
-    // which then runs to its end.
+    // which then runs to its end. A failure that is an array of strings is a command that wrote each as an error of its own
+    // and then failed: the first is what it failed with, the rest the further lines Exchange wrote.
     private static string Stub(string name, string parameters, string answer, string? label = null) => $$"""
         [CmdletBinding()]
         param({{parameters}})
@@ -811,6 +812,7 @@ internal sealed class MigrationStubExchange : IDisposable
         $failure = $Failures["$step $Identity"]
         if ($null -eq $failure) { $failure = $Failures[$step] }
         if ($null -ne $failure) {
+            if ($failure -is [array]) { foreach ($line in $failure) { Write-Error ([string]$line) -ErrorAction Continue }; throw [string]$failure[0] }
             if ($failure -is [string]) { throw $failure; return }
             $PSCmdlet.WriteError($failure.Invoke([string]$Identity)); return
         }

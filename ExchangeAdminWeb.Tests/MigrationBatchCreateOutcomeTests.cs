@@ -164,6 +164,22 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
     }
 
+    // The plain failure carried the failed write's further error lines as its Detail. The result that replaces it keeps
+    // them, after the batch's own lines.
+    [Fact]
+    public async Task APartialCreate_KeepsTheFurtherLinesExchangeWrote()
+    {
+        const string further = "the endpoint's certificate expired last week";
+        _exchange.Failures["Start-MigrationBatch"] = new object[] { Refusal, further };
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Partial, MigrationService.CreateOutcomeOf(result));
+        Assert.Contains($"but NOT started: {Refusal}.", result.Message, StringComparison.Ordinal);
+        Assert.Contains($"Batch Name: {BatchName}", result.Detail, StringComparison.Ordinal);
+        Assert.EndsWith($"\n\nExchange also reported:\n{further}", result.Detail, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ACreateWhoseEveryWriteWasAccepted_IsTheSuccessItWas()
     {
