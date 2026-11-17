@@ -2248,9 +2248,8 @@
         return rows;
     }
 
-    // A create that left a batch behind, or whose answer never came back, is a warning, not the red of "nothing was
-    // created": the batch is there to be dealt with. One Exchange refused, and one stopped before anything was sent,
-    // made nothing: red.
+    // A create that left a batch behind, or whose answer never came back, is a warning: the batch is there, or may be,
+    // to be dealt with. One Exchange answered with a refusal, and one stopped before anything was sent, is red.
     private static string CreateAlertClass(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
     {
         MigrationService.BatchCreateOutcome.Created => "alert-success",

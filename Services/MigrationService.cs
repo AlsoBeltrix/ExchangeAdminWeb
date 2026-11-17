@@ -1626,7 +1626,7 @@ https://admin.exchange.microsoft.com/#/migration";
 
     /// <summary>
     /// A create's result read as one of five: created; partial - a batch exists and a later write was refused;
-    /// undetermined - a write's answer never came back; failed - Exchange was sent the create and nothing was created;
+    /// undetermined - a write's answer never came back; failed - Exchange was sent the create and answered with a refusal;
     /// not sent - a check stopped it before any write (<see cref="PermissionResult.RefusedBeforeWrite"/>).
     /// </summary>
     internal static BatchCreateOutcome CreateOutcomeOf(PermissionResult result) =>
@@ -1697,7 +1697,7 @@ https://admin.exchange.microsoft.com/#/migration";
     /// was asked for is unconfirmed. With nothing recorded (<paramref name="progress"/> null - the page's own catch,
     /// which has none) the batch and each ticked option are unconfirmed. An undetermined result like any other, so the
     /// page shows, records and mails it as one, with what was asked for and what is not known of it; never the plain
-    /// failure of a create that made nothing. When every step asked for was recorded as accepted, the batch is as
+    /// failure of a create Exchange refused. When every step asked for was recorded as accepted, the batch is as
     /// requested and the result is the success it was, saying that the call then failed.
     /// </summary>
     /// <param name="mailboxes">How many mailboxes the create was sent with; null when the caller cannot say.</param>

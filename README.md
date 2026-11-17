@@ -127,9 +127,12 @@ Check migration eligibility and create move batches between Exchange Online and 
   gives to the minute in UTC, and holds the mailboxes of this attempt; one that was already there is not this one
   and must not be started or deleted on the message's say-so. The page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
-  `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create that was sent
-  and that Exchange refused outright, with no batch made, is the plain failure; one stopped before anything was sent
-  is recorded as that (the name check, below). The hover tips on the two options say the same in one line each
+  `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. The plain failure is a create
+  that was sent and that Exchange answered with a refusal: the result is Exchange's own words, and it says what
+  Exchange answered, not that no batch exists - the module can send a request again by itself, so a refusal such as
+  "already exists" can follow a create its own first try made. A create stopped before anything was sent - a name
+  a batch already goes by, a name read that found the session dead - is not that failure: it is recorded as a refusal
+  before any write (the name check, below). The hover tips on the two options say the same in one line each
   - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
     whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
     the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
