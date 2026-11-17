@@ -689,7 +689,7 @@ public class PageRequestRevalidationTests
     }
 
     [Fact(Timeout = 30000)]
-    public async Task AFirstControllerThatHangs_NoLongerCostsTheCheckItsSecondController()
+    public async Task AFirstControllerThatHangs_IsGivenUpHalfTheBoundIn_AndTheSecondControllerAnswersTheCheck()
     {
         // The re-check's own bound is far away: what moves the read on is the first attempt's bound.
         var (h, domain, dc1, _, readClock) = TwoControllers(SlowReadLookupTimeout);
