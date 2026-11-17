@@ -162,14 +162,6 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 ? Json("""{"access_token":"graph-token","expires_in":1}""")
                 : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         };
-        _h.Network.GraphToken = () =>
-        {
-            if (_tokensBeforeTheEndpointRefuses is not { } answered)
-                return null;
-            return _tokenRequests++ < answered
-                ? Json("""{"access_token":"graph-token","expires_in":1}""")
-                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-        };
 
         // Both shapes of the notice - a plain success or failure, and a stated outcome - are taken or refused alike.
         _email.AdminRecipients.Returns([Administrators]);
