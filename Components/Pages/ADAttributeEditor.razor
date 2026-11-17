@@ -562,14 +562,27 @@
             }
 
             activity.Step("checking your permission");
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "ADAttributeEditor");
-            if (!authCheck.Succeeded)
+
+            // The operator's permission to edit, read afresh each time it is asked: the operator while it
+            // holds, null when it does not. Asked here first, so an operator without it is refused before
+            // the save looks the account up on their behalf and tells them whether it is protected; and
+            // handed to SaveAsync, which asks it again once the account has been re-read and verified, as
+            // the last thing awaited before the write.
+            async Task<System.Security.Claims.ClaimsPrincipal?> EditingOperatorAsync()
             {
-                operationResult = (false, "Authorization denied.");
-                // aud-a28g. The re-check stays here because the page holds the principal, so the
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "ADAttributeEditor");
+                return authCheck.Succeeded ? authState.User : null;
+            }
+
+            const string notAuthorized = "Authorization denied.";
+
+            if (await EditingOperatorAsync() is not { } editingOperator)
+            {
+                operationResult = (false, notAuthorized);
+                // aud-a28g. This first check stays here because the page holds the principal, so the
                 // page records its refusal: SaveAsync is never reached.
-                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, "Authorization", operationResult.Value.message);
+                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, "Authorization", notAuthorized);
                 return;
             }
 
@@ -584,9 +597,13 @@
 
             // aud-a26b: SaveAsync announces its own result - a write, a refusal or a failed write -
             // so neither branch below sends a notice. Only the catch does, for an exception
-            // SaveAsync never returns.
+            // SaveAsync never returns. The one result it does not announce is its own refusal of the
+            // permission re-check, which it records as the refusal above is recorded.
             activity.Step("writing the attributes to Active Directory and notifying administrators");
-            var result = await EditorService.SaveAsync(target, proposedValues, currentUser, clientIpAddress, ticket, actingUser: authState.User, maxLevel: saveMaxLevel);
+            var result = await EditorService.SaveAsync(target, proposedValues, currentUser, clientIpAddress, ticket,
+                actingUser: editingOperator,
+                reauthorize: async () => await EditingOperatorAsync() is null ? notAuthorized : null,
+                maxLevel: saveMaxLevel);
 
             if (result.Success)
             {

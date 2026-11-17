@@ -170,7 +170,10 @@ public class ADAttributeEditorUndoService : IUndoableModule
         string ticket,
         // REQUIRED: undo reverses a change to a principal that may since have become protected,
         // so it needs the same servicer decision as a forward edit. Null refuses.
-        System.Security.Claims.ClaimsPrincipal? actingUser)
+        System.Security.Claims.ClaimsPrincipal? actingUser,
+        // REQUIRED: the event log's own authorization re-check, handed on to the save, which asks it as the
+        // last thing awaited before the reversal is written. Null, or one that throws, refuses.
+        Func<Task<string?>>? reauthorize)
     {
         var target = GetString(auditEvent, "target");
         var originalOperationId = GetString(auditEvent, "operationId");
@@ -310,13 +313,17 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 ip,
                 ticket,
                 actingUser,
+                reauthorize,
                 maxLevel,
                 reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
 
             if (!saveResult.Success)
             {
-                // The SaveAsync already audits failure internally, but we also need the undo-specific audit
-                LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error, servicedNote);
+                // The SaveAsync already audits failure internally, but we also need the undo-specific audit. A save
+                // the authorization re-check refused sent nothing, so its undo record is the refused one the event
+                // log writes for its own authorization refusal.
+                LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error, servicedNote,
+                    refusedAt: saveResult.ReauthorizationRefused ? "Authorization" : null);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }

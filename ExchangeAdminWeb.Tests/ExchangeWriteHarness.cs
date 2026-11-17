@@ -118,6 +118,32 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The error id a refusal carries: what Exchange puts on an error it answers a command with - the server, request id
+    /// and time stamp of its response. It is how the services tell Exchange's refusal from a command that got no answer:
+    /// by the error's structure, whatever its words. A failure thrown through <see cref="Failures"/> carries none.
+    /// </summary>
+    public const string AnsweredErrorId = "[Server=STANDIN,RequestId=00000000-0000-0000-0000-000000000001,TimeStamp=stand-in]";
+
+    /// <summary>
+    /// A failure for <see cref="Failures"/> that is Exchange's own answer to the command - a refusal - thrown as it is,
+    /// <paramref name="message"/> its words: it holds the server's exception, as the exception the Exchange Online module
+    /// builds from an error response does. A bare string in <see cref="Failures"/> holds nothing of the kind: thrown, it
+    /// is a failure that does not say what became of the command.
+    /// </summary>
+    public static Exception Refused(string message)
+    {
+        var refusal = new Exception(message);
+        refusal.Data[ExchangeServiceBase.ServerExceptionDataKey] = message;
+        return refusal;
+    }
+
+    /// <summary>
+    /// <see cref="Refused"/> for a command run in the on-premises session: on-premises Exchange's own answer, as remoting
+    /// hands back an error of the far end - a <see cref="RemoteException"/>, <paramref name="message"/> its words.
+    /// </summary>
+    public static Exception RefusedOnPrem(string message) => new RemoteException(message);
+
+    /// <summary>
     /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
     /// and suppresses an error of a cmdlet it runs in its own body, so the call is flagged as having errors whatever the
     /// caller's <c>-ErrorAction</c>, with nothing thrown and no record left. In its own body because that is where
@@ -167,6 +193,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// read-back can see - a write Exchange accepted that did not take.
     /// </summary>
     public Hashtable LostWrites { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The auto-reply each mailbox holds once a stand-in <c>Set-MailboxAutoReplyConfiguration</c> has run, by the mailbox's
+    /// GUID: what a read after it shows, each message as the HTML document Exchange keeps it as. A mailbox not
+    /// listed reads Disabled. A test seeds one, with <see cref="LostWrites"/> for that command, to stand for a write that
+    /// was accepted and reads back as something else.
+    /// </summary>
+    public Hashtable AutoReplies { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Read command name (<c>Get-RecipientPermission</c>, <c>Get-ADPermission</c>) to a count: that many of its next reads
@@ -775,10 +809,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// Secret ID is stored here, and the validator's secret fetch is a stand-in that gives <see cref="DirectoryReadAccount"/>
     /// for it and counts each fetch - no secret store is reached - unless <see cref="WithholdDirectoryReadCredential"/> says
     /// otherwise. <paramref name="protectedPrincipalsConfig"/>, when given, is the module config the protected-principal
-    /// service reads that setting from (a store that cannot be read, for one).
+    /// service reads that setting from (a store that cannot be read, for one). With <paramref name="bindsInTheForest"/>, the
+    /// protected-principal service's own directory reads - the binding of a grantee by the forest lookup - run in a
+    /// session of <see cref="Forest"/> under the stand-in secret store's credential, as <see cref="ProtectedValidator"/>'s
+    /// do; without it they have no credential to read with and answer as a lookup that could not be made.
     /// </remarks>
-    public PermissionValidator NothingProtectedValidator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig = null)
-        => Validator(resolver, protectedPrincipalsConfig, protection: null);
+    public PermissionValidator NothingProtectedValidator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig = null,
+        bool bindsInTheForest = false)
+        => Validator(resolver, protectedPrincipalsConfig, protection: null, bindsInTheForest: bindsInTheForest);
 
     /// <summary>
     /// kd-88. A real <see cref="PermissionValidator"/> with <paramref name="protection"/> configured, so the protected-principal
@@ -904,7 +942,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     private PermissionValidator Validator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig,
         ProtectedPrincipalConfig? protection, ADDirectorySearchService? directorySearch = null,
-        Microsoft.Extensions.Logging.ILogger<ProtectedPrincipalService>? protectedPrincipalsLogger = null, Microsoft.Extensions.Logging.ILogger<PermissionValidator>? validatorLogger = null)
+        Microsoft.Extensions.Logging.ILogger<ProtectedPrincipalService>? protectedPrincipalsLogger = null, Microsoft.Extensions.Logging.ILogger<PermissionValidator>? validatorLogger = null,
+        bool bindsInTheForest = false)
     {
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(Dir);
@@ -941,6 +980,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
             protectedPrincipals.SaveConfig(protection);
             Forest.DefaultDomainDn ??= SelfGrantDirectoryStandIn.DomainDn;
             ProtectedPrincipals = protectedPrincipals;
+        }
+        else if (bindsInTheForest)
+        {
+            // Both or neither: a credential with no stand-in session would read a real directory.
+            protectedPrincipals.DirectoryReadSecretFetch = DirectoryReadSecret;
+            protectedPrincipals.DirectoryRunspace = Forest.Open;
         }
         var servicers = new ProtectedPrincipalServicerService(
             new SectionAccessService(Config, NullLogger<SectionAccessService>.Instance, env, new ModuleCatalog(),
@@ -1081,10 +1126,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("DirectoryObjects", DirectoryObjects);
         rs.SessionStateProxy.SetVariable("Failures", Failures);
         rs.SessionStateProxy.SetVariable("Refusals", Refusals);
+        rs.SessionStateProxy.SetVariable("AnsweredErrorId", AnsweredErrorId);
         rs.SessionStateProxy.SetVariable("Flagged", Flagged);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
         rs.SessionStateProxy.SetVariable("LostWrites", LostWrites);
+        rs.SessionStateProxy.SetVariable("AutoReplies", AutoReplies);
         rs.SessionStateProxy.SetVariable("SendAsDenies", SendAsDenies);
         rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
         rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
@@ -1165,7 +1212,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
             # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
             $refusal = $global:Refusals[$Command]
-            if ($refusal) { Write-Error "$refusal" }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }
@@ -1266,12 +1313,36 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity)
             Write-StandInCall 'Get-MailboxAutoReplyConfiguration' $PSBoundParameters
             if ($null -ne (Find-StandInMailbox $Identity)) {
-                [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null }
+                $held = $global:AutoReplies[(Get-StandInAutoReplyKey $Identity)]
+                if ($null -ne $held) { New-Object psobject -Property $held }
+                else { [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null } }
             }
         }
+        # A read after the write shows what it sent, each message inside the HTML document Exchange keeps it as, and
+        # keeps what it did not send. A lost write is accepted and changes nothing a read sees.
         function global:Set-MailboxAutoReplyConfiguration {
             [CmdletBinding()] param($Identity, $AutoReplyState, $InternalMessage, $ExternalMessage, $StartTime, $EndTime)
             Write-StandInCall 'Set-MailboxAutoReplyConfiguration' $PSBoundParameters
+            if ($null -eq (Find-StandInMailbox $Identity)) { return }
+            if ($global:LostWrites['Set-MailboxAutoReplyConfiguration']) { return }
+            $held = @{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null }
+            $key = Get-StandInAutoReplyKey $Identity
+            $before = $global:AutoReplies[$key]
+            if ($null -ne $before) { foreach ($key in @($before.Keys)) { $held[$key] = $before[$key] } }
+            $held['AutoReplyState'] = "$AutoReplyState"
+            foreach ($message in 'InternalMessage', 'ExternalMessage') {
+                if ($PSBoundParameters.ContainsKey($message)) { $held[$message] = "<html>`n<body>`n$($PSBoundParameters[$message])`n</body>`n</html>" }
+            }
+            foreach ($time in 'StartTime', 'EndTime') {
+                if ($PSBoundParameters.ContainsKey($time)) { $held[$time] = $PSBoundParameters[$time] }
+            }
+            $global:AutoReplies[$key] = $held
+        }
+        # One auto-reply per mailbox, whichever of its identities names it: its GUID when the stand-in holds the mailbox.
+        function global:Get-StandInAutoReplyKey($Identity) {
+            $entry = $global:Mailboxes["$Identity"]
+            if ($null -eq $entry -and $global:OnPremSide) { $entry = $global:OnPremMailboxes["$Identity"] }
+            if ($null -ne $entry -and $null -ne $entry['ExchangeGuid']) { "$($entry['ExchangeGuid'])" } else { "$Identity" }
         }
         function global:Get-Place {
             [CmdletBinding()] param($Identity)
@@ -1460,12 +1531,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
             }
         }
         # The account an on-premises write is bound to, by its objectGUID: a remote mailbox's user object, which the
-        # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet.
+        # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet - Exchange's
+        # own answer, under the id an answered error carries: a write piped from it was refused, not left unknown.
         function global:Get-User {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-User' $PSBoundParameters
             $entry = $global:OnPremAccounts["$Identity"]
-            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId; return }
             New-Object psobject -Property $entry
         }
         # As on-premises Exchange answers: the right is written 'Send As' and read back 'Send-As'.

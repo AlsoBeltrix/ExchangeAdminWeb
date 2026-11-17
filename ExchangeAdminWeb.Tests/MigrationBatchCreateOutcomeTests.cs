@@ -81,7 +81,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.True(result.Unconfirmed);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
         Assert.Equal($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: "
-            + $"the connection to Exchange failed once the command was sent ({Dropped}). The batch exists. "
+            + $"Exchange's answer to the command was not received ({Dropped}). The batch exists. "
             + "Check its status in Migration Status and start it there with Resume if it has not started. Do not create it again.", result.Message);
         Assert.Equal(["Created"], result.AppliedRights);
         Assert.Equal(["Started"], result.UnconfirmedRights);
@@ -172,7 +172,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
-        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: the connection to Exchange failed once the command was sent ({Dropped}).{neverSent} "
+        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: Exchange's answer to the command was not received ({Dropped}).{neverSent} "
             + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}", result.Message);
         if (!autoStart)
             Assert.DoesNotContain("start it", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -181,12 +181,12 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     }
 
     // The plain failure carried the failed write's further error lines as its Detail. The result that replaces it keeps
-    // them, after the batch's own lines.
+    // them, after the batch's own lines. Exchange REFUSED the start, in two error records of its own.
     [Fact]
     public async Task APartialCreate_KeepsTheFurtherLinesExchangeWrote()
     {
         const string further = "the endpoint's certificate expired last week";
-        _exchange.Failures["Start-MigrationBatch"] = new object[] { Refusal, further };
+        _exchange.Failures["Start-MigrationBatch"] = new object[] { Refused(Refusal), Refused(further) };
 
         var result = await Create(autoStart: true);
 
@@ -194,6 +194,83 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Contains($"but NOT started: {Refusal}.", result.Message, StringComparison.Ordinal);
         Assert.Contains($"Batch Name: {BatchName}", result.Detail, StringComparison.Ordinal);
         Assert.EndsWith($"\n\nExchange also reported:\n{further}", result.Detail, StringComparison.Ordinal);
+    }
+
+    // An answer that never came back, as it does in REST mode: the HTTP client's own timeout, a request dropped in
+    // transit, and what the module says of a request that got no answer. None speaks of a connection or a session.
+    private static object LostAnswer(string how) => how switch
+    {
+        "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+        "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+        _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
+    };
+
+    [Theory]
+    [InlineData("a timeout", "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing")]
+    [InlineData("a dropped request", "An error occurred while sending the request")]
+    [InlineData("no answer, as the module reports it", "A server side error has occurred because of which the operation could not be completed. Please try again after some time")]
+    public async Task ACreateWhoseAnswerWasLost_WithNoWordOfAConnection_IsUndetermined_SaysToLookFirst_AndIsNotSentAgain(string how, string reason)
+    {
+        _exchange.Failures["New-MigrationBatch"] = LostAnswer(how);
+
+        var result = await Create(autoStart: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        // Auto-start was ticked and auto-complete was not: the message says the one that was never sent, and what to do.
+        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: Exchange's answer to the command was not received ({reason}). "
+            + "Auto-start was never sent, so a batch that was created has not started. "
+            + "Look for it in Migration Status before creating it again: if it is listed, start it there with Resume, or delete it.", result.Message);
+        Assert.Equal(["Created"], result.UnconfirmedRights);
+        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+    }
+
+    [Theory]
+    [InlineData("a timeout")]
+    [InlineData("a dropped request")]
+    [InlineData("no answer, as the module reports it")]
+    public async Task AStartWhoseAnswerWasLost_WithNoWordOfAConnection_IsUndetermined_AndTheBatchIsSaidToExist(string how)
+    {
+        _exchange.Failures["Start-MigrationBatch"] = LostAnswer(how);
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.StartsWith($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: Exchange's answer to the command was not received (",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(["Created"], result.AppliedRights);
+        Assert.Equal(["Started"], result.UnconfirmedRights);
+        // Neither sent again nor followed by the next write.
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+    }
+
+    // Exchange's refusal of a request it processed, in words a dead session is read by: still a refusal.
+    [Fact]
+    public async Task ACreateExchangeRefused_InWordsThatNameAConnection_IsAPlainFailure_NotUndetermined()
+    {
+        const string refusal = "The connection to the server could not be completed, and the session has ended";
+        _exchange.Failures["New-MigrationBatch"] = Refused(refusal);
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal(refusal, result.Message);
+        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+    }
+
+    [Fact]
+    public async Task AStartExchangeRefused_InWordsThatNameAConnection_IsPartial_NotUndetermined()
+    {
+        _exchange.Failures["Start-MigrationBatch"] = Refused("The connection to the server could not be completed, and the session has ended");
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Partial, MigrationService.CreateOutcomeOf(result));
+        Assert.False(result.Unconfirmed);
+        Assert.StartsWith($"Partial: migration batch '{BatchName}' was created with 2 mailbox(es) but NOT started: The connection to the server could not be completed, and the session has ended. ",
+            result.Message, StringComparison.Ordinal);
     }
 
     [Fact]

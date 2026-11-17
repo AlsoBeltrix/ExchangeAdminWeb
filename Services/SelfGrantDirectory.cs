@@ -150,9 +150,13 @@ internal sealed class SelfGrantDirectory : IDisposable
             || (!string.IsNullOrWhiteSpace(canonicalAddress) && found.CarriesAddress(canonicalAddress));
     }
 
-    // The DNS name of the forest's domain a DOMAIN\name identity names, or null when the forest holds none such; read in
-    // this session, and a read that fails throws the session away as a failed search does.
-    private string? DomainDnsRoot(string domain, PSCredential credential)
+    /// <summary>
+    /// The DNS name of the forest's domain a <c>DOMAIN\name</c> identity names, by NetBIOS or DNS name, or null when the
+    /// forest holds none such; read in this session under <paramref name="credential"/>, and a read that fails throws
+    /// the session away as a failed search does. The one reading of a domain half: the grantee lookup's
+    /// (<see cref="FindNamedBy"/>), and the check's own when a grantee carries the operator's account name.
+    /// </summary>
+    internal string? DomainDnsRoot(string domain, PSCredential credential)
     {
         try
         {

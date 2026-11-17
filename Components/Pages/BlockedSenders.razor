@@ -332,7 +332,7 @@
         // forced rather than chosen: ConfirmUnblock_HasNoFinally refuses a finally on this method
         // because it would move the isLoading clear past the trailing refresh and turn that
         // refresh into a silent no-op. So the single Complete sits on the straight-line path
-        // after the email, and the three early refusal returns above it end the activity by
+        // after the email, and the early refusal returns above it end the activity by
         // disposing the using - which ActivityProgressService documents as always ending it.
         //
         // The OperationTrace scope opened further down is NOT this. The trace is the diagnostic
@@ -397,14 +397,18 @@
             }
 
 
-            // Re-check authorization immediately before the write: a user removed from the
-            // section group (or whose module was disabled) mid-session must not keep mutating.
-            // The unblock write requires the granular BlockedSendersUnblock policy; viewing
-            // the list only requires the main BlockedSenders policy.
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "BlockedSendersUnblock");
-            if (!authCheck.Succeeded)
+            // The operator's permission to unblock: a user removed from the section group (or whose
+            // module was disabled) mid-session must not keep mutating. The unblock write requires the
+            // granular BlockedSendersUnblock policy; viewing the list only requires the main
+            // BlockedSenders policy. Each ask reads the operator afresh and answers with them, or with
+            // null once the refusal has been recorded and shown.
+            async Task<System.Security.Claims.ClaimsPrincipal?> UnblockingOperatorAsync()
             {
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "BlockedSendersUnblock");
+                if (authCheck.Succeeded)
+                    return authState.User;
+
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",
@@ -417,12 +421,17 @@
                 }
                 result = PermissionResult.Fail("Authorization denied. You do not have permission to unblock senders.");
                 isLoading = false;
-                return;
+                return null;
             }
+
+            // Asked here first, so an operator who may not unblock is refused before the protection
+            // gate looks the sender up on their behalf and tells them whether it is protected.
+            if (await UnblockingOperatorAsync() is not { } unblockingOperator)
+                return;
 
             // Protected-principal gate. Unblocking changes a principal's mail-flow state, so it is a
             // mutating operation on a target and must be gated like every other one - this module was
-            // missing it entirely, which the authorization re-check above does NOT cover: that checks
+            // missing it entirely, which the authorization check above does NOT cover: that checks
             // the OPERATOR, this checks the TARGET.
             //
             // A dedicated gate, NOT PermissionValidator.ValidateTargetMailboxAsync: that helper skips
@@ -430,9 +439,9 @@
             // would let an alias-addressed protected principal through, and it denies every
             // unresolvable address - wrong here, where external and decommissioned senders are exactly
             // what needs clearing. See BlockedSenderProtectionGate for the full reasoning.
-            // authState was resolved just above for the authorization re-check; reuse it rather than
-            // letting the gate reach for ambient state.
-            gate = await ProtectionGate.EvaluateAsync(address, authState.User);
+            // The operator is the one the authorization check just read; the gate is handed them rather
+            // than left to reach for ambient state.
+            gate = await ProtectionGate.EvaluateAsync(address, unblockingOperator);
             if (gate.Denied)
             {
                 var protectedError = gate.Reason;
@@ -450,6 +459,12 @@
                 isLoading = false;
                 return;
             }
+
+            // Asked again, as the last thing awaited before the write: the gate above is an Exchange
+            // round trip, and an operator whose permission went while it ran must not unblock. Nothing
+            // between here and the unblock call waits on anything.
+            if (await UnblockingOperatorAsync() is null)
+                return;
 
             scope = OperationTrace.BeginOperation("BlockedSenders", "UnblockSender",
                 currentUser, clientIpAddress, target: address, ticket: ticket);

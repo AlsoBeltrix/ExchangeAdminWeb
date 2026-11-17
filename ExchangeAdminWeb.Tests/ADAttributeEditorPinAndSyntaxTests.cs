@@ -48,7 +48,7 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
 
     private Task<AttributeSaveResult> Save(LocalAd.User user, Dictionary<string, string?> values) =>
         _h.Service.SaveAsync(AttributeEditorHarness.PrincipalFor(user), values, "EXAMPLE\\operator", "10.0.0.5", "CHG0100",
-            AttributeEditorHarness.Operator(), null);
+            AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized, null);
 
     private static string Text(JsonElement record, string property) =>
         record.TryGetProperty(property, out var value) ? value.GetString() ?? "" : "";

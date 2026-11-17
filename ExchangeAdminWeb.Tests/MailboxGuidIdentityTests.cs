@@ -64,7 +64,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
     public async Task AWriteRefusedForTheGuid_SaysSo_ForThatRight()
     {
         // The read-back takes the GUID; the write's cmdlet does not.
-        _h.Failures["Add-RecipientPermission"] = NotFound(Guid_);
+        _h.Failures["Add-RecipientPermission"] = ExchangeWriteHarness.Refused(NotFound(Guid_));
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
             fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken);
@@ -78,7 +78,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
     [Fact]
     public async Task ATrusteeNotFound_IsExchangesOwnWords_NotTheGuidRefusal()
     {
-        _h.Failures["Add-MailboxPermission"] = NotFound(Trustee);
+        _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.Refused(NotFound(Trustee));
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
             fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
@@ -181,7 +181,11 @@ public sealed class MailboxGuidIdentityTests : IDisposable
         { "CalendarPermissionService.cs", "OnPremCalendarFolder(ps, session, mailbox.Identity, ", 2 },
         { "CalendarPermissionService.cs", "CalendarFolderIdentity.Build(identity, path)", 1 },
         { "CalendarPermissionService.cs", "GetCalendarFolderName(ps, mailbox.Identity)", 2 },
-        { "OutOfOfficeService.cs", "GetOutOfOfficeAsync(mailbox.Identity)", 1 },
+        // The auto-reply read of a validated mailbox goes to the side its location read found, by its GUID; the
+        // on-premises write sends that GUID as the script's first argument and reads it back by it.
+        { "OutOfOfficeService.cs", "ReadAsync(mailbox.Identity, mailbox.Identity, location)", 1 },
+        { "OutOfOfficeService.cs", "[mailbox.Identity, .. parameters.Select(parameter => parameter.Value)]", 1 },
+        { "OutOfOfficeService.cs", "ReadOnPrem(ps, session, mailbox.Identity, readBack)", 1 },
         { "ConferenceRoomService.cs", "ReadRoomDetails(ps, tracker, ReadValidatedMailbox(ps, tracker, room), room.Identity)", 1 },
         { "ExchangeServiceBase.cs", "GetMailboxLocationAsync(mailbox.Identity", 1 },
     };

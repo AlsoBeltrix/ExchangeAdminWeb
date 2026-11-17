@@ -31,14 +31,13 @@ internal static class PermissionChangeFailure
     /// </summary>
     internal const string TheConnection = "the connection to Exchange";
 
-    /// <summary>After the write returned: it was made as it reported.</summary>
+    /// <summary>After the write returned: its result is known, and it was made, refused or failed as it reported.</summary>
     internal const string AfterTheWrite = "a step after the write";
 
     /// <summary>The banner, and the record's detail, for a throw at <paramref name="step"/>.</summary>
     internal static string Banner(string step, Exception ex)
     {
-        // aud-a76: a write never sent is told in its cause's words - the exception the service wrapped, not the wrapper.
-        var cause = OneLine(ExchangeServiceBase.ResolveFailure(ex is PermissionWriteNotSubmittedException { InnerException: { } wrapped } ? wrapped : ex).primary).TrimEnd('.');
+        var cause = Cause(ex);
         return step switch
         {
             BeforeTheWrite => $"The change was not made: {step} failed: {cause}. Nothing was written.",
@@ -47,6 +46,22 @@ internal static class PermissionChangeFailure
             _ => $"The change was written, but {step} failed: {cause}. Check the permissions to confirm the result.",
         };
     }
+
+    /// <summary>
+    /// <see cref="Banner(string, Exception)"/> for a change whose write had returned <paramref name="written"/> when the
+    /// throw came - null while it had not. A result in hand stands: a throw after it changes nothing of what is said
+    /// about the write. A change that was made is said as written, in the same words; one that was refused or failed,
+    /// or whose outcome the write itself left unknown, is said in its own words, with nothing claimed as written, and
+    /// the failure of the later step is added to them.
+    /// </summary>
+    internal static string Banner(string step, Exception ex, PermissionResult? written) =>
+        step == AfterTheWrite && written is { Success: false }
+            ? $"{written.Message.Trim().TrimEnd('.')}. A later step also failed: {Cause(ex)}."
+            : Banner(step, ex);
+
+    // A write never sent is told in its cause's words - the exception the service wrapped, not the wrapper.
+    private static string Cause(Exception ex) =>
+        OneLine(ExchangeServiceBase.ResolveFailure(ex is PermissionWriteNotSubmittedException { InnerException: { } wrapped } ? wrapped : ex).primary).TrimEnd('.');
 
     /// <summary>
     /// aud-a76. The stage a throw at <paramref name="step"/> came from, as the exception tells it: at <see cref="TheWrite"/>, a
@@ -112,16 +127,28 @@ internal static class PermissionChangeFailure
     /// <summary>
     /// What a CSV row is said and filed as when a step of it threw at <paramref name="step"/>, read as the single change
     /// reads a throw (<see cref="StageOf"/>). Before the write, and for a write the service says was never sent, nothing
-    /// was written: the row failed, in the throw's own words. From the write on, the change was sent and the row's entry
-    /// does not carry its result: the row's outcome is unknown, said with <see cref="Banner"/>, filed Undetermined and
-    /// flagged unconfirmed for the run's administrator mail.
+    /// was written: the row failed, in the throw's own words. A throw during the write - sent, and not returned - leaves
+    /// the row's outcome unknown: said with <see cref="Banner(string, Exception)"/>, filed Undetermined and flagged
+    /// unconfirmed for the run's administrator mail.
     /// </summary>
-    internal static (string Said, AuditResult? FiledAs, bool Sent) BulkRowThrow(string step, Exception ex)
+    /// <remarks>
+    /// Once the write has returned, <paramref name="written"/> is the row's result and a throw changes nothing of it
+    /// (<see cref="Banner(string, Exception, PermissionResult)"/>): a row that was written stays a success and one that
+    /// was refused or failed stays that, with nothing claimed as written; it is unconfirmed only when the write itself
+    /// left it so; and its record, beside the row's own, is the Failed row of the step that failed after it, as the
+    /// single change's is (<see cref="AuditResultOf"/>).
+    /// </remarks>
+    /// <param name="written">The row's result once its write has returned; null while it has not.</param>
+    internal static (string Said, AuditResult? FiledAs, bool Unconfirmed, string Status) BulkRowThrow(string step, Exception ex,
+        PermissionResult? written = null)
     {
+        if (written is not null)
+            return (Banner(AfterTheWrite, ex, written), null, written.Unconfirmed, written.Success ? "SUCCESS" : "FAILED");
+
         var stage = StageOf(step, ex);
         return stage is TheWrite or AfterTheWrite
-            ? (Banner(stage, ex), AuditResult.Undetermined, true)
-            : (ex.Message, null, false);
+            ? (Banner(stage, ex), AuditResult.Undetermined, true, "ERROR")
+            : (ex.Message, null, false, "ERROR");
     }
 
     // aud-a70 (17). The banner is one line, and so is the record's error it becomes: a cause's line breaks and runs of white

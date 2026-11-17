@@ -75,7 +75,11 @@ internal sealed class MigrationStubExchange : IDisposable
 
     public AuditService Audit { get; }
 
-    /// <summary>How a step fails instead of answering, keyed "step identity" or "step": a string, or a factory.</summary>
+    /// <summary>
+    /// How a step fails instead of answering, keyed "step identity" or "step": a string or an exception, thrown - a failure
+    /// with nothing in it that says Exchange answered; or a factory, whose record is written - <see cref="Refused"/> is
+    /// Exchange's own answer.
+    /// </summary>
     public Hashtable Failures { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Get-MigrationUser -Identity answers these.</summary>
@@ -205,9 +209,12 @@ internal sealed class MigrationStubExchange : IDisposable
 
     // ---- the shapes of an error ------------------------------------------------------------------
 
-    /// <summary>A refusal: no category, an identifier that names nothing.</summary>
+    /// <summary>
+    /// A refusal, Exchange's answer to a command it processed: no category, and the error id of the server and request its
+    /// answered errors carry (<see cref="ExchangeWriteHarness.AnsweredErrorId"/>), which names no exception type.
+    /// </summary>
     public static Func<string, ErrorRecord> Refused(string message) => identity =>
-        new ErrorRecord(new InvalidOperationException(message), "StubRefused", ErrorCategory.NotSpecified, identity);
+        new ErrorRecord(new InvalidOperationException(message), ExchangeWriteHarness.AnsweredErrorId, ErrorCategory.NotSpecified, identity);
 
     /// <summary>PowerShell's own "not found": the ObjectNotFound category.</summary>
     public static ErrorRecord NotFoundByCategory(string identity) =>
@@ -800,8 +807,8 @@ internal sealed class MigrationStubExchange : IDisposable
     // Logs the step, then fails as the table says - a string thrown, a factory's record written - or answers. aud-a23o: the
     // step is logged under its label when it has one ("OnPrem Get-Mailbox"). kd-58: Behaviour["Cancel <step>"], a
     // CancellationTokenSource, is cancelled as the step runs - the operator's cancel arriving while that command is in flight,
-    // which then runs to its end. A failure that is an array of strings is a command that wrote each as an error of its own
-    // and then failed: the first is what it failed with, the rest the further lines Exchange wrote.
+    // which then runs to its end. A failure that is an array of factories is a command that wrote each one's record as an
+    // error of its own and then failed with the first: the rest are the further lines Exchange wrote.
     private static string Stub(string name, string parameters, string answer, string? label = null) => $$"""
         [CmdletBinding()]
         param({{parameters}})
@@ -812,8 +819,8 @@ internal sealed class MigrationStubExchange : IDisposable
         $failure = $Failures["$step $Identity"]
         if ($null -eq $failure) { $failure = $Failures[$step] }
         if ($null -ne $failure) {
-            if ($failure -is [array]) { foreach ($line in $failure) { Write-Error ([string]$line) -ErrorAction Continue }; throw [string]$failure[0] }
-            if ($failure -is [string]) { throw $failure; return }
+            if ($failure -is [array]) { foreach ($entry in $failure) { Write-Error -ErrorRecord ($entry.Invoke([string]$Identity)) -ErrorAction Continue }; $PSCmdlet.WriteError($failure[0].Invoke([string]$Identity)); return }
+            if ($failure -is [string] -or $failure -is [System.Exception]) { throw $failure; return }
             $PSCmdlet.WriteError($failure.Invoke([string]$Identity)); return
         }
         {{answer}}
