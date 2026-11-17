@@ -661,7 +661,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
-  domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
+  domain controller; route lookups cancellable (owner ruling 2026-11-13). The first agent wrote the plan record
+  (2a10b81b, `docs/SessionRecheckDcRetry-Plan.md`) and then STALLED from 2026-11-16 19:36 with no process running
+  (the weekend's pattern; the owner was notified); the supervisor stopped it at 00:45 on 2026-11-17, committed its
+  uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
+  to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
   code (master is 2.37.20). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
