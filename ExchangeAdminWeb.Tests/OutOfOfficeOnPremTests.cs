@@ -362,7 +362,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Null(checkedStatus.Error);
         Assert.True(checkedStatus.OnPrem);
         Assert.Equal("Enabled", checkedStatus.State);
-        Assert.Equal("Away until Friday", OutOfOfficeService.StripHtml(checkedStatus.InternalMessage));
+        Assert.Equal("Away until Friday", OutOfOfficeService.VisibleText(checkedStatus.InternalMessage));
     }
 
     // Exchange accepted the write and a read of the mailbox afterwards does not show it: not a success.
@@ -435,6 +435,113 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal($"{Typed} is an on-premises mailbox, and its auto-reply was not changed: Failed to connect to on-prem Exchange at the stand-in after 3 attempts. Nothing was written.",
             write.Result.Message);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    // ---- a state Exchange did not report -----------------------------------------------------------
+
+    /// <summary>What the stand-in read answers for a mailbox seeded with it: an auto-reply configuration with no state.</summary>
+    private static Hashtable NoState() => new()
+    {
+        ["AutoReplyState"] = null, ["InternalMessage"] = null, ["ExternalMessage"] = null, ["StartTime"] = null, ["EndTime"] = null,
+    };
+
+    // A read-back that carries no state says nothing about the state: a Disable is not confirmed by it.
+    [Fact]
+    public async Task ADisableWhoseReadBackCarriesNoState_IsAnUnknownOutcome_NotADisableConfirmed()
+    {
+        _h.AutoReplies[OnPrem.ToString("D")] = NoState();
+        _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Disabled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed);
+        Assert.True(write.Sent);
+        Assert.Contains("could not be read back to confirm it: " + OutOfOfficeService.StateNotReported(Typed).TrimEnd('.'), write.Result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStatusCheckWhoseAnswerCarriesNoState_SaysTheAutoReplyIsNotKnown_NotThatItIsDisabled(bool onPrem)
+    {
+        var (address, mailbox) = onPrem ? (OnPremAddress, OnPrem) : (CloudAddress, Cloud);
+        _h.AutoReplies[mailbox.ToString("D")] = NoState();
+
+        var result = await new Service(_h).GetOutOfOfficeAsync(address);
+
+        Assert.Equal("Unknown", result.State);
+        Assert.Contains(OutOfOfficeService.StateNotReported(address).TrimEnd('.'), result.Error, StringComparison.Ordinal);
+    }
+
+    // ---- the text a recipient reads ---------------------------------------------------------------
+
+    // Exchange takes a message as HTML and keeps it as an HTML document. What is compared, shown and required is the
+    // text a recipient reads: the body's text with real markup out and entities decoded afterwards. A bracket that
+    // opens no tag is text, and is never paired with the closing bracket of a tag further on.
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("Away until Friday", "Away until Friday")]
+    [InlineData("<html>\n<body>\nAway until Friday\n</body>\n</html>\n", "Away until Friday")]
+    [InlineData("<html><head><style>p { margin: 0 }</style><title>Auto</title></head><body><p>Away</p><p>until Friday</p></body></html>", "Away until Friday")]
+    [InlineData("Back <3pm", "Back <3pm")]
+    [InlineData("<html>\n<body>\nBack <3pm\n</body>\n</html>", "Back <3pm")]
+    [InlineData("<html><body>Back &lt;3pm</body></html>", "Back <3pm")]
+    [InlineData("x < y, and replies take >24h", "x < y, and replies take >24h")]
+    [InlineData("<html><body>x &lt; y, and replies take &gt;24h</body></html>", "x < y, and replies take >24h")]
+    [InlineData("Back   on\r\n3 May", "Back on 3 May")]
+    [InlineData("Back on 3May", "Back on 3May")]
+    [InlineData("<b>Away</b> until <i>Friday</i>", "Away until Friday")]
+    [InlineData("Away<br>until Friday", "Away until Friday")]
+    [InlineData("R&amp;D is away &lt;b&gt;", "R&D is away <b>")]
+    [InlineData("<!-- a note -->Away", "Away")]
+    [InlineData("<br>", "")]
+    [InlineData("&nbsp; ", "")]
+    [InlineData("<Away until Monday>", "")]
+    public void TheVisibleTextOfAMessage_IsWhatARecipientReads(string? html, string expected)
+    {
+        Assert.Equal(expected, OutOfOfficeService.VisibleText(html));
+    }
+
+    [Fact]
+    public void TheVisibleTextShownOnCheckStatus_KeepsItsLines()
+    {
+        var stored = "<html>\n<body>\nLine one<br>Line   two\n\n\n\nLine &lt;three\n</body>\n</html>";
+
+        Assert.Equal("Line one\nLine two\n\nLine <three", OutOfOfficeService.VisibleText(stored, keepLineBreaks: true));
+    }
+
+    // A message with a lone "<" is in place exactly as asked; the read-back must say so. Compared with every tag
+    // stripped, the "<" was paired with the ">" of the document's closing tag and the text between them lost.
+    [Fact]
+    public async Task AnOnPremWriteWhoseMessageHasALoneAngleBracket_SucceedsOnItsReadBack()
+    {
+        var request = OutOfOfficeRequest.FromForm(Typed, "Enabled", "Back <3pm", "x < y, and replies take >24h",
+            DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.True(write.Result.Success, write.Result.Message);
+        var stored = (Hashtable)_h.AutoReplies[OnPrem.ToString("D")]!;
+        Assert.Equal("<html>\n<body>\nBack <3pm\n</body>\n</html>", stored["InternalMessage"]);
+    }
+
+    // White space separates words: a stored message that runs two words together is not the message sent.
+    [Fact]
+    public async Task AnOnPremReadBackWhoseMessageRunsTwoWordsTogether_IsNotTheMessageSent()
+    {
+        var request = OutOfOfficeRequest.FromForm(Typed, "Enabled", "Back on 3 May", "", DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
+        _h.AutoReplies[OnPrem.ToString("D")] = new Hashtable
+        {
+            ["AutoReplyState"] = "Enabled", ["InternalMessage"] = "<html><body>Back on 3May</body></html>", ["ExternalMessage"] = null, ["StartTime"] = null, ["EndTime"] = null,
+        };
+        _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.Contains("internal message", write.Result.Message, StringComparison.Ordinal);
     }
 
     // ---- what a read-back is compared with ----------------------------------------------------------

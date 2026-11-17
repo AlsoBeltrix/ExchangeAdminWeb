@@ -550,9 +550,9 @@ public class OutOfOfficeService : ExchangeServiceBase
         {
             switch (name)
             {
-                case "InternalMessage" when ComparableText(readBack.InternalMessage) != ComparableText((string)value):
+                case "InternalMessage" when VisibleText(readBack.InternalMessage) != VisibleText((string)value):
                     return ("shows a different internal message", false);
-                case "ExternalMessage" when ComparableText(readBack.ExternalMessage) != ComparableText((string)value):
+                case "ExternalMessage" when VisibleText(readBack.ExternalMessage) != VisibleText((string)value):
                     return ("shows a different external message", false);
                 case "StartTime" when TimeDifference("start", (DateTime)value, readBack.StartTime) is { } start:
                     return start;
@@ -581,17 +581,59 @@ public class OutOfOfficeService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// An auto-reply message with its markup taken out. Exchange keeps a message as HTML, so the Check Status tab shows
-    /// it through this, and a read-back is compared through it.
+    /// The text of an auto-reply message as a recipient reads it. Exchange takes a message as HTML and keeps it as an
+    /// HTML document, so both what was sent and what is stored are reduced the same way: the document's body, without
+    /// what is never shown (comments, the head, styles, scripts), its markup taken out, and only then its entities
+    /// decoded - so an entity that spells a bracket stays text. Runs of white space become one space, or, for the Check
+    /// Status tab, lines are kept (<paramref name="keepLineBreaks"/>).
     /// </summary>
-    public static string StripHtml(string? html)
+    /// <remarks>
+    /// Markup is what HTML reads as markup: an angle bracket followed by a letter (or a slash and a letter) up to the
+    /// next closing bracket, with no opening bracket in between. A bracket followed by anything else - "&lt;3pm",
+    /// "x &lt; y" - is text and is never paired with a later closing bracket. Formatting is not text: bold and plain
+    /// read the same here.
+    /// </remarks>
+    public static string VisibleText(string? html, bool keepLineBreaks = false)
     {
-        if (string.IsNullOrEmpty(html)) return "";
-        return Regex.Replace(html, "<[^>]+>", "").Trim();
+        if (string.IsNullOrEmpty(html))
+            return "";
+
+        var text = NeverShown.Replace(BodyContent(html), " ");
+        text = Markup.Replace(text, tag => !BreakingTags.Contains(tag.Groups[1].Value) ? "" : keepLineBreaks ? "\n" : " ");
+        text = WebUtility.HtmlDecode(text);
+
+        if (!keepLineBreaks)
+            return Regex.Replace(text, @"\s+", " ").Trim();
+
+        text = Regex.Replace(text.Replace("\r\n", "\n").Replace('\r', '\n'), @"[^\S\n]+", " ");
+        return Regex.Replace(Regex.Replace(text, @" ?\n ?", "\n"), @"\n{3,}", "\n\n").Trim();
     }
 
-    // A message as it is compared: entities decoded, markup out, and no white space - Exchange wraps the text in a
-    // document and may lay it out differently, which is not a different message.
-    private static string ComparableText(string? message) =>
-        Regex.Replace(StripHtml(WebUtility.HtmlDecode(message ?? "")), @"\s+", "");
+    // What lies between the document's body tags, or all of it when it has none - a message as typed has none.
+    private static string BodyContent(string html)
+    {
+        var open = BodyOpen.Match(html);
+        if (!open.Success)
+            return html;
+
+        var start = open.Index + open.Length;
+        var close = BodyClose.Match(html);
+        return close.Success && close.Index >= start ? html[start..close.Index] : html[start..];
+    }
+
+    private static readonly Regex BodyOpen = new(@"<body\b[^<>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex BodyClose = new(@"</body\s*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.RightToLeft);
+
+    private static readonly Regex NeverShown = new(@"<!--.*?-->|<(head|style|script|title)\b[^<>]*>.*?</\1\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Markup = new(@"</?([A-Za-z][A-Za-z0-9]*)\b[^<>]*>|<[!?][^<>]*>", RegexOptions.CultureInvariant);
+
+    // The tags that end a line or a block: where one stood, the words on either side are apart.
+    private static readonly HashSet<string> BreakingTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "br", "p", "div", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6",
+        "hr", "blockquote", "pre", "section", "article", "header", "footer", "html", "body",
+    };
 }
