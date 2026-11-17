@@ -113,6 +113,18 @@ public interface ICancellableDirectoryCommands : ISectionAccessDirectoryCommands
 public static class DirectoryCommandInvocation
 {
     /// <summary>
+    /// Has a cancel of <paramref name="cancellationToken"/> ask the session to stop the command it is running, where
+    /// the session can be stopped. The caller disposes what this returns before it disposes the session.
+    /// </summary>
+    public static CancellationTokenRegistration StopWhenCancelled(
+        this ISectionAccessDirectoryCommands commands, CancellationToken cancellationToken) =>
+        cancellationToken.Register(() =>
+        {
+            if (commands is ICancellableDirectoryCommands cancellable)
+                cancellable.RequestStop();
+        });
+
+    /// <summary>
     /// Runs <paramref name="command"/> under the caller's token: through the cancellable overload where the session
     /// has one, so a cancel stops the running command, with a look at the token before and after either way - no
     /// command starts after a cancel, and none a cancel overtook is read as an answer.

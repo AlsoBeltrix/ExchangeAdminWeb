@@ -56,11 +56,7 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
 
             // The caller's cancel stops the command that is running; the session is disposed as this method
             // unwinds, so a lookup nobody is waiting for leaves no runspace behind.
-            using var registration = cancellationToken.Register(() =>
-            {
-                if (commands is ICancellableDirectoryCommands cancellable)
-                    cancellable.RequestStop();
-            });
+            using var registration = commands.StopWhenCancelled(cancellationToken);
             var server = netBiosDomain is null ? null : ResolveDomainServer(commands, netBiosDomain, cancellationToken);
             return QueryGroups(commands, name, server, netBiosDomain, cancellationToken);
         }

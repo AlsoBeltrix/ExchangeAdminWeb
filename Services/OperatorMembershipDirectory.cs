@@ -289,11 +289,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         try
         {
             using var commands = _commandsFactory();
-            using var registration = cancellationToken.Register(() =>
-            {
-                if (commands is ICancellableDirectoryCommands cancellable)
-                    cancellable.RequestStop();
-            });
+            using var registration = commands.StopWhenCancelled(cancellationToken);
 
             string? domain = null;
             if (netBiosDomain is not null && !_domainServers.TryGetValue(netBiosDomain, out domain))

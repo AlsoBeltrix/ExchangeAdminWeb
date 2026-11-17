@@ -61,11 +61,7 @@ public sealed class AdSiteDirectory
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var commands = _commandsFactory();
-                using var registration = cancellationToken.Register(() =>
-                {
-                    if (commands is ICancellableDirectoryCommands cancellable)
-                        cancellable.RequestStop();
-                });
+                using var registration = commands.StopWhenCancelled(cancellationToken);
                 return ReadSubnets(commands, cancellationToken);
             }
             finally
