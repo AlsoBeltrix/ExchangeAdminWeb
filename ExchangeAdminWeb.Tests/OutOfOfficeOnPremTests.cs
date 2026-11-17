@@ -544,6 +544,59 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Contains("internal message", write.Result.Message, StringComparison.Ordinal);
     }
 
+    // ---- a message with no visible text ----------------------------------------------------------
+
+    /// <summary>Messages that pass a not-blank check and would reply with nothing a recipient can read.</summary>
+    public static TheoryData<string> NothingVisible => ["<br>", "&nbsp;", "<Away until Monday>", " <p> </p> "];
+
+    [Theory]
+    [MemberData(nameof(NothingVisible))]
+    public async Task AMessageWithNoVisibleText_IsRefusedAtTheWrite_BeforeAnythingIsSent(string message)
+    {
+        var service = new Service(_h);
+        var request = OutOfOfficeRequest.FromForm(Typed, "Enabled", message, "", DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
+
+        var write = await service.SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Sent);
+        Assert.StartsWith("The internal message has no visible text", write.Result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(ExchangeServiceBase.NothingWritten, write.Result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.Connects);
+        Assert.Equal(0, _h.Connects);
+    }
+
+    [Theory]
+    [MemberData(nameof(NothingVisible))]
+    public async Task AMessageWithNoVisibleText_IsRefusedOnThePage_BeforeAnythingIsReadRecordedOrMailed(string message)
+    {
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        SetField(page, "internalMessage", message);
+
+        await SetOof(page);
+
+        Assert.StartsWith("The internal message has no visible text", GetField<string>(page, "setValidationError"), StringComparison.Ordinal);
+        Assert.Null(GetField<PermissionResult?>(page, "setResult"));
+        Assert.Empty(_h.Calls);
+        Assert.Empty(_h.AuditRows());
+        Assert.Empty(email.ReceivedCalls());
+        Assert.Equal(0, service.Connects);
+        Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
+    }
+
+    [Fact]
+    public void TheMessagesAreRefused_ForAnExternalMessageWithNoVisibleText_AndForNoInternalMessage_ButNotForADisable()
+    {
+        static OutOfOfficeRequest Asked(string state, string internalMessage, string externalMessage) =>
+            OutOfOfficeRequest.FromForm(Typed, state, internalMessage, externalMessage, DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
+
+        Assert.StartsWith("The external message has no visible text", OutOfOfficeService.MessageRefusal(Asked("Enabled", "Away", "<br>")), StringComparison.Ordinal);
+        Assert.Equal("An internal message is required to turn the auto-reply on. Nothing was written.", OutOfOfficeService.MessageRefusal(Asked("Scheduled", "  ", "")));
+        Assert.Null(OutOfOfficeService.MessageRefusal(Asked("Enabled", "Back <3pm", "")));
+        Assert.Null(OutOfOfficeService.MessageRefusal(Asked("Disabled", "", "")));
+    }
+
     // ---- what a read-back is compared with ----------------------------------------------------------
 
     private static readonly DateTime StartUtc = new(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);

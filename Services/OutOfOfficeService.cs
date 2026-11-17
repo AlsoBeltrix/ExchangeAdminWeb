@@ -381,6 +381,9 @@ public class OutOfOfficeService : ExchangeServiceBase
         if (location?.Side is not { } side)
             return NotSent(location?.Refusal ?? LocationNotRead(emailAddress, NothingWritten));
 
+        if (MessageRefusal(request) is { } messageRefusal)
+            return NotSent(messageRefusal);
+
         // aud-a7e. The schedule is wall-clock time in the zone it was entered in, and Exchange is handed
         // the instant that names, as a DateTime of Kind Utc. It used to be handed the unzoned value,
         // which left the moment to however the Exchange session reads one (assumed, never verified
@@ -608,6 +611,32 @@ public class OutOfOfficeService : ExchangeServiceBase
         text = Regex.Replace(text.Replace("\r\n", "\n").Replace('\r', '\n'), @"[^\S\n]+", " ");
         return Regex.Replace(Regex.Replace(text, @" ?\n ?", "\n"), @"\n{3,}", "\n\n").Trim();
     }
+
+    /// <summary>
+    /// Why a request's messages may not be sent, or null when they may. Turning the auto-reply on needs an internal
+    /// message a recipient can read, and an external message that was typed must be one too: Exchange takes a message as
+    /// HTML, so one that is only markup, entities or white space would reply with nothing visible. The page asks before
+    /// anything is read, and the write asks again.
+    /// </summary>
+    internal static string? MessageRefusal(OutOfOfficeRequest request)
+    {
+        if (request.State == "Disabled")
+            return null;
+
+        if (VisibleText(request.InternalMessage).Length == 0)
+        {
+            return string.IsNullOrWhiteSpace(request.InternalMessage)
+                ? $"An internal message is required to turn the auto-reply on. {NothingWritten}"
+                : NoVisibleText("internal");
+        }
+
+        return !string.IsNullOrWhiteSpace(request.ExternalMessage) && VisibleText(request.ExternalMessage).Length == 0
+            ? NoVisibleText("external")
+            : null;
+    }
+
+    private static string NoVisibleText(string which) =>
+        $"The {which} message has no visible text: Exchange takes a message as HTML, and this one is only markup, entities or white space, so the reply would be blank. {NothingWritten}";
 
     // What lies between the document's body tags, or all of it when it has none - a message as typed has none.
     private static string BodyContent(string html)
