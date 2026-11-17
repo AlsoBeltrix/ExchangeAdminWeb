@@ -580,3 +580,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 DC retry repairs (D1-D6): the same Fable agent, 166,187 tokens this round, 247 tool calls; merged 3d1b5c02, app 2.37.28; one blind review dispatched. Third permissions round handed back again at 76e6db7b (784,265 tokens, 199 tool calls); trial merge being gated.
 - 2026-11-17 third permissions round repairs merged d9b5a43e, app 2.37.29, after a supervisor-run trial merge (11183 xUnit); blind review and narrow pass dispatched (scope includes Migration N6 and N8).
 - 2026-11-17 DC retry repairs review: one Opus pass, 257,545 tokens, 45 tool calls. No CRITICAL or HIGH; two MEDIUM (both from the 30-second abandonment the supervisor asked for); third round sent (worktree `dc3`).
+- 2026-11-17 permissions round reviews: narrow pass 341,859 tokens, 67 tool calls (no HIGH, three MEDIUM); general pass (no HIGH, no gate bypass, two MEDIUM). Fourth round sent (worktree `r4`).

@@ -847,7 +847,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   ASCII clean. MERGED d9b5a43e, app 2.37.29 at 0dae2c5c by the supervisor (2026-11-17); master's code after the
   merge is identical to the gated tree (verified by diff); worktree and branch removed. Branch commits:
   `git log --first-parent --no-merges 481e1bf0..76e6db7b` (17). A blind review and the narrow misreport pass
-  dispatched 2026-11-17; their scope includes the Migration round's N6 (f6d3abce) and N8 (834d3656). TWO CONSEQUENCES of commands now sending GUIDs, found by the
+  (Opus, 2026-11-17; scope included the Migration round's N6 and N8): BOTH no CRITICAL and no HIGH, and NO path
+  where the self-grant or protection gates examine one object and the write names another. MEDIUM - the
+  on-premises Send As read-back ignores a Deny that carries Send As without naming it (full control, all
+  extended rights) and so confirms a grant Windows denies; an orphaned calendar entry on-premises can no longer
+  be removed; the half-owed mail says "NOT completed ... run the change again" for an unknown or unconfirmed
+  side; an Exchange Online Send As accepted but unconfirmed is filed Failed; a removal mails "removed" while an
+  inherited entry still grants it; LOW items (well-known principals no longer removable on-premises; binding
+  refusals recorded without the refused-before-write mark; page notes that grow past 350 characters with a long
+  address) - `.agents/review/reviewer-comparison.md`. FOURTH ROUND sent 2026-11-17 (the agent resumed in
+  worktree `r4`, branch `fix/hybrid-review-repairs-4`; scratchpad `brief-r4.md`), ending with the queued shared
+  repair for commands that send GUIDs. It changes what is confirmed and what is filed, so it is reviewed once
+  more after merge. TWO CONSEQUENCES of commands now sending GUIDs, found by the
   agent and QUEUED as one shared repair (the names a sent identity stands for are handed to the rule): a
   refusal that names the grantee by a name now reads "could not be confirmed" where it read Failed (matters
   on-premises; the one recorded Exchange Online refusal carries no mark either way); and a calendar first
