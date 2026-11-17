@@ -961,8 +961,19 @@ public class EmergencyDisableService
             steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "OK", null));
         }
 
-        // 2. Get AD credentials from Delinea
-        var adCreds = await _moduleCredentials.GetCredentialsAsync("EmergencyDisable", "disable compromised account");
+        // 2. Get AD credentials from Delinea. A fetch that throws is a credential that could not be had: the
+        // run is refused with its row, as for one that is missing, and not ended by an error that leaves none.
+        (string username, string password, string domain)? adCreds;
+        try
+        {
+            adCreds = await _moduleCredentials.GetCredentialsAsync("EmergencyDisable", "disable compromised account");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The directory credential for the disable of {Upn} could not be fetched", target.UserPrincipalName);
+            adCreds = null;
+        }
+
         if (adCreds == null)
         {
             var msg = AdCredentialsUnavailable();
@@ -1117,137 +1128,174 @@ public class EmergencyDisableService
         // with no closing row for the same operation is how that is seen.
         LogBegun(target, performedBy, ip, ticket, opScope.OperationId, moveToLockdownOu, lookup);
 
-        // 6. Execute disable steps
-        DisableStepResult disableAdResult;
-        DisableStepResult resetPwResult;
-        LockdownOutcome lockdownOutcome;
+        // 6. Execute disable steps. From here on the run writes, and nothing may end it without its closing
+        // row, its owed decision and its notice. Every step reports its own failure; an error that no step
+        // caught is caught below, said as a step of its own, and the run closes with what it did. Each result
+        // starts as "not reached", which is what it is until its step has run.
+        var disableAdResult = NotReached("DisableAD");
+        var resetPwResult = NotReached("ResetPassword");
+        var lockdownOutcome = moveToLockdownOu ? LockdownOutcome.Skipped : LockdownOutcome.NotRequested;
         var lockdownStampOutcome = LockdownStampOutcome.NotAttempted;
+        var revokeResult = NotReached("RevokeEntraSessions");
+        var revokeOutcome = RevokeOutcome.NotAttempted;
+        var disableEntraResult = NotReached("DisableEntra");
+        var secondSignOut = SecondSignOutState.NotNeeded;
+        var disabledOnPremises = false;
+        string? stoppedOn = null;
         var lockdownOuDn = _moduleConfig.GetValue("EmergencyDisable", "LockdownOuDn");
 
-        if (!await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
+        try
         {
-            disableAdResult = new DisableStepResult("DisableAD", "FAILED", "AD throttle timeout.");
-            resetPwResult = new DisableStepResult("ResetPassword", "FAILED", "AD throttle timeout.");
-            steps.Add(disableAdResult);
-            steps.Add(resetPwResult);
-
-            // The disable did not happen, so the move must not either - the same rule as any
-            // other failed disable, reached by the same decision function.
-            var throttledDecision = DecideLockdown(moveToLockdownOu, false, lockdownOuDn, target.DistinguishedName);
-            lockdownOutcome = throttledDecision.Outcome;
-            steps.Add(LockdownStep(throttledDecision));
-        }
-        else
-        {
-            try
+            if (!await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             {
-                // 6a/6b/6c. Hold the AD slot across every AD mutation so another emergency op cannot interleave between disable, reset and the lockdown move.
-                disableAdResult = await ExecuteDisableAD(target, adCreds.Value, adSlotHeld: true);
+                disableAdResult = new DisableStepResult("DisableAD", "FAILED", "AD throttle timeout.");
+                resetPwResult = new DisableStepResult("ResetPassword", "FAILED", "AD throttle timeout.");
                 steps.Add(disableAdResult);
-
-                resetPwResult = await ExecuteResetPassword(target, adCreds.Value, adSlotHeld: true);
                 steps.Add(resetPwResult);
 
-                // The move is gated on the AD disable only. A failed password reset or Entra
-                // step does not make the move wrong, but moving a still-enabled account into a
-                // lockdown OU produces an object that lies to whoever reads it next.
-                var lockdownDecision = DecideLockdown(
-                    moveToLockdownOu, disableAdResult.Status == "OK", lockdownOuDn, target.DistinguishedName);
-
-                if (lockdownDecision.Proceed)
-                {
-                    var (lockdownSteps, outcome, stampOutcome) = await ExecuteMoveToLockdownOu(
-                        target, adCreds.Value, lockdownOuDn!.Trim(), adSlotHeld: true);
-                    steps.AddRange(lockdownSteps);
-                    lockdownOutcome = outcome;
-                    lockdownStampOutcome = stampOutcome;
-                }
-                else
-                {
-                    lockdownOutcome = lockdownDecision.Outcome;
-                    steps.Add(LockdownStep(lockdownDecision));
-                }
-            }
-            finally
-            {
-                _adThrottle.Release();
-            }
-        }
-
-        DisableStepResult revokeResult;
-        RevokeOutcome revokeOutcome;
-        DisableStepResult disableEntraResult;
-        var secondSignOut = SecondSignOutState.NotNeeded;
-        var disabledOnPremises = disableAdResult.Status == "OK";
-
-        if (cloud is null)
-        {
-            // No cloud write: there is no cloud account of this one to write. The two cloud steps are rows
-            // all the same, each saying it was not made and why, so no reader takes their absence for success.
-            var noCloudWrite = CloudLookupText.NotMade(lookup);
-            revokeOutcome = RevokeOutcome.NotAttempted;
-            revokeResult = new DisableStepResult("RevokeEntraSessions", "SKIPPED", noCloudWrite);
-            disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", noCloudWrite);
-            steps.Add(revokeResult);
-            steps.Add(disableEntraResult);
-
-            // Nothing written is not always nothing owed: accounts under this account's own SID keep their
-            // sessions, which is owed by hand, and an account not shown to be this one's leaves it not known.
-            secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises);
-            if (secondSignOut == SecondSignOutState.OwedByHand)
-                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.OwedByHand));
-        }
-        else
-        {
-            // Whether a synced account's window is open is read BEFORE the revoke, after the on-premises disable.
-            // The window is shut only if the cloud already showed the account disabled when the revoke was
-            // made: no sign-in can then follow it. Read after the revoke, a sync landing between the two
-            // would read as "no window" for a run whose revoke was made while sign-in was still possible -
-            // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
-            var cloudEnabledAtTheRevoke = isSynced && disabledOnPremises
-                ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
-                : preEntraEnabled;
-
-            // 6c. Revoke Entra sign-in sessions
-            (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
-            steps.Add(revokeResult);
-
-            // 6d. Disable Entra account. For synced users accountEnabled is on-prem mastered and
-            // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
-            // next sync, so skip the doomed write and record it as not-applicable rather than failed.
-            if (ShouldSkipEntraDisable(isSynced))
-            {
-                var skipReason = SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName);
-                _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
-                disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
+                // The disable did not happen, so the move must not either - the same rule as any
+                // other failed disable, reached by the same decision function.
+                var throttledDecision = DecideLockdown(moveToLockdownOu, false, lockdownOuDn, target.DistinguishedName);
+                lockdownOutcome = throttledDecision.Outcome;
+                steps.Add(LockdownStep(throttledDecision));
             }
             else
             {
-                disableEntraResult = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
-            }
-            steps.Add(disableEntraResult);
+                try
+                {
+                    // 6a/6b/6c. Hold the AD slot across every AD mutation so another emergency op cannot interleave between disable, reset and the lockdown move.
+                    disableAdResult = await ExecuteDisableAD(target, adCreds.Value, adSlotHeld: true);
+                    steps.Add(disableAdResult);
 
-            // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
-            // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
-            // its own, never folded into the green steps above it. Decided on the cloud state as the revoke
-            // found it - read after the on-premises disable and before the revoke, not the read taken before
-            // the disable, which is stale by every step since - and, for an account that is not synced, on
-            // what this run's own cloud disable came to.
-            // And on whether this run's own sign-out was made: one that was not leaves the sessions the account
-            // already had, which no sync ends, so a sign-out is owed now and the row says so.
-            var cloudEnabledNow = isSynced
-                ? cloudEnabledAtTheRevoke
-                : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
-            secondSignOut = DecideSecondSignOut(disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
-            if (secondSignOut != SecondSignOutState.NotNeeded)
-            {
-                _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName,
-                    details: new Dictionary<string, object?> { ["owed"] = secondSignOut.ToString(), ["revoke"] = revokeOutcome.ToString() });
-                // For a synced account matched by name only, "after the sync" is said with what is not known of it.
-                steps.Add(new DisableStepResult("SecondSignOut", "OWED",
-                    SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)
-                    + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")));
+                    BetweenSteps("ResetPassword");
+                    resetPwResult = await ExecuteResetPassword(target, adCreds.Value, adSlotHeld: true);
+                    steps.Add(resetPwResult);
+                    BetweenSteps("LockdownMove");
+
+                    // The move is gated on the AD disable only. A failed password reset or Entra
+                    // step does not make the move wrong, but moving a still-enabled account into a
+                    // lockdown OU produces an object that lies to whoever reads it next.
+                    var lockdownDecision = DecideLockdown(
+                        moveToLockdownOu, disableAdResult.Status == "OK", lockdownOuDn, target.DistinguishedName);
+
+                    if (lockdownDecision.Proceed)
+                    {
+                        var (lockdownSteps, outcome, stampOutcome) = await ExecuteMoveToLockdownOu(
+                            target, adCreds.Value, lockdownOuDn!.Trim(), adSlotHeld: true);
+                        steps.AddRange(lockdownSteps);
+                        lockdownOutcome = outcome;
+                        lockdownStampOutcome = stampOutcome;
+                    }
+                    else
+                    {
+                        lockdownOutcome = lockdownDecision.Outcome;
+                        steps.Add(LockdownStep(lockdownDecision));
+                    }
+                }
+                finally
+                {
+                    _adThrottle.Release();
+                }
             }
+
+            disabledOnPremises = disableAdResult.Status == "OK";
+
+            if (cloud is null)
+            {
+                // No cloud write: there is no cloud account of this one to write. The two cloud steps are rows
+                // all the same, each saying it was not made and why, so no reader takes their absence for success.
+                var noCloudWrite = CloudLookupText.NotMade(lookup);
+                revokeOutcome = RevokeOutcome.NotAttempted;
+                revokeResult = new DisableStepResult("RevokeEntraSessions", "SKIPPED", noCloudWrite);
+                disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", noCloudWrite);
+                steps.Add(revokeResult);
+                steps.Add(disableEntraResult);
+
+                // Nothing written is not always nothing owed: accounts under this account's own SID keep their
+                // sessions, which is owed by hand, and an account not shown to be this one's leaves it not known.
+                secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises);
+                if (secondSignOut == SecondSignOutState.OwedByHand)
+                    steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.OwedByHand));
+            }
+            else
+            {
+                // Whether a synced account's window is open is read BEFORE the revoke, after the on-premises disable.
+                // The window is shut only if the cloud already showed the account disabled when the revoke was
+                // made: no sign-in can then follow it. Read after the revoke, a sync landing between the two
+                // would read as "no window" for a run whose revoke was made while sign-in was still possible -
+                // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
+                BetweenSteps("CloudStateBeforeTheRevoke");
+                var cloudEnabledAtTheRevoke = isSynced && disabledOnPremises
+                    ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
+                    : preEntraEnabled;
+
+                // 6c. Revoke Entra sign-in sessions
+                BetweenSteps("RevokeEntraSessions");
+                (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
+                steps.Add(revokeResult);
+                BetweenSteps("DisableEntra");
+
+                // 6d. Disable Entra account. For synced users accountEnabled is on-prem mastered and
+                // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
+                // next sync, so skip the doomed write and record it as not-applicable rather than failed.
+                if (ShouldSkipEntraDisable(isSynced))
+                {
+                    var skipReason = SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName);
+                    _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
+                    disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
+                }
+                else
+                {
+                    disableEntraResult = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
+                }
+                steps.Add(disableEntraResult);
+
+                // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
+                // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
+                // its own, never folded into the green steps above it. Decided on the cloud state as the revoke
+                // found it - read after the on-premises disable and before the revoke, not the read taken before
+                // the disable, which is stale by every step since - and, for an account that is not synced, on
+                // what this run's own cloud disable came to.
+                // And on whether this run's own sign-out was made: one that was not leaves the sessions the account
+                // already had, which no sync ends, so a sign-out is owed now and the row says so.
+                var cloudEnabledNow = isSynced
+                    ? cloudEnabledAtTheRevoke
+                    : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
+                secondSignOut = DecideSecondSignOut(disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
+                if (secondSignOut != SecondSignOutState.NotNeeded)
+                {
+                    _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName,
+                        details: new Dictionary<string, object?> { ["owed"] = secondSignOut.ToString(), ["revoke"] = revokeOutcome.ToString() });
+                    // For a synced account matched by name only, "after the sync" is said with what is not known of it.
+                    steps.Add(new DisableStepResult("SecondSignOut", "OWED",
+                        SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)
+                        + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // An error no step caught, somewhere among the writes. What was done stays done, and is not left
+            // without its record: the error is a step of its own, and the run goes on to its closing row, its
+            // owed decision and its notice with the steps it has.
+            _logger.LogError(ex, "The disable of {Upn} stopped on an unexpected error among its writes", target.UserPrincipalName);
+            _operationTrace.Step("UnexpectedError", "Failed", exception: ex);
+            stoppedOn = ex.Message;
+            steps.Add(new DisableStepResult("UnexpectedError", "FAILED",
+                $"The run stopped on an error it did not expect: {ex.Message.Trim().TrimEnd('.')}. The steps above are what it did; a step that is not listed was not reached."));
+        }
+
+        if (stoppedOn is not null)
+        {
+            // What is owed for a run that stopped is decided on the cautious reading: the cloud account it was
+            // to sign out is taken as still enabled unless this run disabled it, and its sign-out as made only
+            // if the revoke was answered.
+            disabledOnPremises = disableAdResult.Status == "OK";
+            secondSignOut = cloud is null
+                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises)
+                : DecideSecondSignOut(disabledOnPremises, disableEntraResult.Status != "OK", revokeOutcome == RevokeOutcome.Revoked);
+            if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
+                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)));
         }
 
         // 7. Update snapshot with step results
@@ -1268,21 +1316,23 @@ public class EmergencyDisableService
         var onPremisesDone = IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, "OK", "SKIPPED", lockdownOutcome);
         var cloudLeftUntouched = lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded
             or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid;
-        var allMutationsSucceeded = cloud is null
+        // A run that stopped on an error it did not expect is not a success, whatever its steps had done by then.
+        var allMutationsSucceeded = stoppedOn is null && (cloud is null
             ? onPremisesDone && !cloudLeftUntouched
-            : IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, revokeResult.Status, disableEntraResult.Status, lockdownOutcome);
+            : IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, revokeResult.Status, disableEntraResult.Status, lockdownOutcome));
 
         // A revoke that was sent and not answered is not a failed step. When it is the only thing in doubt
         // the run's outcome is unknown, and it is said and filed as that rather than as a failure.
-        var revokeUnconfirmedOnly = revokeOutcome == RevokeOutcome.Undetermined && IsOverallSuccess(
+        var revokeUnconfirmedOnly = stoppedOn is null && revokeOutcome == RevokeOutcome.Undetermined && IsOverallSuccess(
             disableAdResult.Status, resetPwResult.Status, "OK", disableEntraResult.Status, lockdownOutcome);
 
         // On-premises done and the cloud account under the name left alone: not a failed step either, and
         // not a success - the run says what it did, what it did not touch, and what is to be done about it.
-        var incompleteInTheCloud = cloudLeftUntouched && onPremisesDone;
+        var incompleteInTheCloud = stoppedOn is null && cloudLeftUntouched && onPremisesDone;
 
         var overallSuccess = allMutationsSucceeded;
         var overallError = allMutationsSucceeded ? null
+            : stoppedOn is not null ? StoppedAmongItsWrites(stoppedOn)
             : incompleteInTheCloud ? CloudLookupText.Incomplete(lookup.Detail!, lookup.Kind)
             : revokeUnconfirmedOnly ? RevokeUnconfirmedError
             : "One or more steps failed. Review step details and escalate for manual follow-up.";
@@ -1324,6 +1374,23 @@ public class EmergencyDisableService
         opScope.Complete(overallSuccess, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome,
             lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow, cloud is null || isSynced);
+    }
+
+    /// <summary>A step's result before the step has run: a run that stops early says so of every step it did not reach.</summary>
+    private static DisableStepResult NotReached(string step) => new(step, "NOT REACHED", null);
+
+    /// <summary>What a disable says when an error no step caught stopped it among its writes.</summary>
+    internal static string StoppedAmongItsWrites(string error) =>
+        $"The run stopped on an error it did not expect ({error.Trim().TrimEnd('.')}). What its steps did before that stands: "
+        + "review the step details, check the account, and run the disable again for what is missing.";
+
+    /// <summary>
+    /// A point between two steps of a disable's writes. Production does nothing here. It is a test seam, as
+    /// <see cref="CreateDirectoryRunspace"/> is: a test stops a run at one, to show that a run stopped among
+    /// its writes still closes with its audit row, its owed decision and its notice.
+    /// </summary>
+    internal virtual void BetweenSteps(string next)
+    {
     }
 
     /// <summary>
@@ -1580,6 +1647,11 @@ public class EmergencyDisableService
         using (doc)
         {
             var root = doc.RootElement;
+
+            // An answer that is not an object has none of what the run needs, and asking it for a property
+            // throws: it is a state that could not be read, said as that.
+            if (root.ValueKind != JsonValueKind.Object)
+                return CloudObjectRead.Unreadable("Graph API answered the read of the account with something that is not an account.");
 
             var id = root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String ? idProp.GetString() : null;
             if (string.IsNullOrWhiteSpace(id))
@@ -3104,7 +3176,7 @@ public class EmergencyDisableService
     /// </summary>
     private static bool IsReportedStep(string step) =>
         step is "CloudAccount" or "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove"
-            or "LockdownStamp" or "SecondSignOut";
+            or "LockdownStamp" or "SecondSignOut" or "UnexpectedError";
 
     /// <summary>
     /// What the disable's notice states in place of SUCCESS or FAILED, or null when one of those is the truth.

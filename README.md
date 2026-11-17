@@ -1128,6 +1128,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
   holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. Nothing
   recovers such a run; running the disable again is safe
+- **A disable that has written always closes.** Every step reports its own failure, and an error that no step
+  caught among the writes is itself a step (`UnexpectedError`): the run still writes its closing row, decides what
+  is owed on the cautious reading (the cloud account taken as still enabled, the sign-out as made only if the
+  revoke was answered) and sends its notice, saying where it stopped
 - **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
   check, a credential that is missing, a state that could not be read - leaves an `EmergencyDisable_Refused` row
   naming the step. A check or a Graph credential fetch that throws is that refusal too, not an error with no row

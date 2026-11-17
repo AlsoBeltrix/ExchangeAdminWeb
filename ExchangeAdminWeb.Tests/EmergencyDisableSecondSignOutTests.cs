@@ -139,6 +139,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The row that a sign-out is owed cannot be written: writing it throws.
     private bool _owedRowCannotBeWritten;
 
+    // The step a run is stopped before, by an error no step of it catches; and the read of the cloud account, counted
+    // within a run, from which Graph answers 200 with something that is not an account.
+    private string? _stopBefore;
+    private int? _notAnAccountFromRead;
+
+    // The module's directory credential cannot be fetched: fetching it throws.
+    private bool _directoryCredentialFetchThrows;
+
     // For each directory session a run opened, whether the audit log already held the row that the run was begun.
     private readonly List<bool> _begunAtEachDirectorySession = [];
 
@@ -1870,6 +1878,96 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
     }
 
+    // ---- once it has written, a disable cannot end without its closing row, its owed decision and its notice ----
+
+    [Theory]
+    // where the run is stopped by an error no step caught -> what is owed, decided on the cautious reading
+    [InlineData("ResetPassword", SecondSignOutState.OwedNowAndAfterSync)]
+    [InlineData("LockdownMove", SecondSignOutState.OwedNowAndAfterSync)]
+    [InlineData("CloudStateBeforeTheRevoke", SecondSignOutState.OwedNowAndAfterSync)]
+    [InlineData("RevokeEntraSessions", SecondSignOutState.OwedNowAndAfterSync)]
+    [InlineData("DisableEntra", SecondSignOutState.Owed)]
+    public async Task ADisableStoppedByAnErrorAmongItsWrites_StillFilesWhatItDid_ItsOwedDecision_AndItsNotice(
+        string stoppedBefore, SecondSignOutState owed)
+    {
+        _stopBefore = stoppedBefore;
+
+        var result = await DisableAsShown(Account);
+
+        // The account is disabled - that write was made - and the run says where it stopped and that it is not done.
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.False(result.Success);
+        Assert.Equal(EmergencyDisableService.StoppedAmongItsWrites($"Stopped before {stoppedBefore}."), result.Error);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        var stopped = Assert.Single(result.Steps, step => step.Step == "UnexpectedError");
+        Assert.Equal("FAILED", stopped.Status);
+        Assert.Contains($"Stopped before {stoppedBefore}.", stopped.Detail, StringComparison.Ordinal);
+
+        // Its closing row, the owed decision with its row, and the notice are all there.
+        var rows = AuditRows(_h.Root);
+        var closing = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal("Failed", Text(closing, "result"));
+        Assert.Equal(result.Error, Text(closing, "error"));
+        Assert.Equal(owed, result.SecondSignOut);
+        Assert.Equal(owed.ToString(), Text(closing, "secondSignOut"));
+        Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal("OWED", Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Status);
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        Assert.All(mails, mail =>
+        {
+            Assert.StartsWith("FAILED - The run stopped on an error it did not expect", mail.Details["UnexpectedError"], StringComparison.Ordinal);
+            Assert.Contains("What to do", mail.Details.Keys);
+        });
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+    }
+
+    [Fact]
+    public async Task AnAnswerThatIsNotAnAccount_ToTheReadBeforeTheRevoke_IsAReadThatFailed_AndTheRunGoesOn()
+    {
+        // The second read of the run - after the on-premises disable, before the revoke - is answered 200 with a list.
+        _notAnAccountFromRead = 2;
+
+        var result = await DisableAsShown(Account);
+
+        // Not an error that ends the run after its writes: a read that could not be made, which leaves the sign-out owed.
+        Assert.True(result.Success);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+        Assert.NotEmpty(Mails());
+    }
+
+    [Fact]
+    public async Task AnAnswerThatIsNotAnAccount_ToTheFirstRead_IsACloudStateThatCouldNotBeRead()
+    {
+        _notAnAccountFromRead = 1;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.False(result.Success);
+        Assert.StartsWith(
+            "Failed to read Entra pre-state: Graph API answered the read of the account with something that is not an account. Nothing was written:",
+            result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ADisableWhoseDirectoryCredentialFetchThrows_IsARecordedRefusal_AndNothingIsWritten()
+    {
+        _directoryCredentialFetchThrows = true;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.False(result.Success);
+        Assert.Equal("AD credentials unavailable from Delinea. Configure EmergencyDisable module's DelineaSecretId.", result.Error);
+        Assert.Equal(new DisableStepResult("GetADCredentials", "FAILED", result.Error), result.Steps[^1]);
+        Assert.Empty(_directoryCalls);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal("GetADCredentials", Text(row, "refusedAt"));
+    }
+
     // ---- a disable is on record before its first write ----------------------------------------------------
 
     [Fact]
@@ -3276,6 +3374,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         _graphCalls.Add("GET user");
         if (!_cloudExists || _notFoundAt.Contains(Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..])))
             return new HttpResponseMessage(HttpStatusCode.NotFound);
+        if (_notAnAccountFromRead is { } from && _cloudReads + 1 >= from)
+        {
+            _cloudReads++;
+            return Json("[]");
+        }
         var answered = _cloudEnabledByRead is { } byRead ? byRead[Math.Min(_cloudReads, byRead.Length - 1)] : _cloudEnabled;
         _cloudReads++;
         if (answered is not { } enabled)
@@ -3357,7 +3460,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 return DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory);
             },
             () => _owedRowCannotBeWritten,
-            new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
+            () => _stopBefore,
+            new ModuleCredentialService(
+                _h.ModuleConfig, _directoryCredentialFetchThrows ? null! : _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
             new FixedProtection(_h, target =>
             {
@@ -3505,7 +3610,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     /// that a sign-out is owed failing to be written.
     /// </summary>
     private sealed class StandInDirectoryDisable(
-        Func<System.Management.Automation.Runspaces.Runspace> open, Func<bool> owedRowCannotBeWritten,
+        Func<System.Management.Automation.Runspaces.Runspace> open, Func<bool> owedRowCannotBeWritten, Func<string?> stopBefore,
         ModuleCredentialService credentials, ModuleConfigService moduleConfig, ProtectedPrincipalService protection,
         ProtectedPrincipalServicerService servicers, OperationTraceService trace, AuditService audit, EmailService email,
         GraphClientFactory graphClients, IConfiguration config)
@@ -3513,6 +3618,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             NullLogger<EmergencyDisableService>.Instance)
     {
         internal override System.Management.Automation.Runspaces.Runspace CreateDirectoryRunspace() => open();
+
+        internal override void BetweenSteps(string next)
+        {
+            if (next == stopBefore())
+                throw new InvalidOperationException($"Stopped before {next}.");
+        }
 
         internal override void LogSecondSignOutOwed(
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
