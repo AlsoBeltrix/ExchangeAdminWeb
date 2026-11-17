@@ -420,6 +420,38 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.DoesNotContain("could not be confirmed", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
     }
+
+    // The sentence quotes the user, by whatever name Exchange chooses: a dead session's words inside that name are a
+    // name. Bare text and the recorded shape alike.
+    [Theory]
+    [InlineData("session.host@contoso.test", true)]
+    [InlineData("Connection Team", true)]
+    [InlineData("runspace-admins@contoso.test", false)]
+    [InlineData("Connection Team", false)]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_ForAUserWhoseNameHoldsADeadSessionsWord_StillAddsOne(string named, bool recorded)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = recorded
+            ? RecordedNoEntry(named)
+            : $"There is no existing permission entry found for user: {named}.";
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Fact]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_WithADeadSessionsWordsAfterTheSentence_IsStillNotFollowedByAnAdd()
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry("Connection Team. The session was closed by the remote host");
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
     [Theory]
     [InlineData(SessionLost, true)]
     [InlineData(PreFlight, false)]
