@@ -1121,6 +1121,13 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   error that stops the run. A run that sent a revoke is mailed. It runs under the module's permission,
   protected-principal check and secrets. Nothing runs it unattended: the app has no background worker, so the
   sign-out is an operator's action
+- **A begun disable is on record.** Before its first write a disable writes an `EmergencyDisable_Begun` row - who,
+  which account, which ticket, what it is about to do - and its closing `EmergencyDisable` row, written after its
+  last write, carries the same `operationId`. A Begun row with no closing row for the same operation is a run
+  that was cut off among its writes (the process ended): the account may be disabled, moved or neither, so check
+  it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
+  holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. Nothing
+  recovers such a run; running the disable again is safe
 - **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
   check, a credential that is missing, a state that could not be read - leaves an `EmergencyDisable_Refused` row
   naming the step. A check or a Graph credential fetch that throws is that refusal too, not an error with no row

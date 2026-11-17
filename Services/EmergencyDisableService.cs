@@ -1112,6 +1112,11 @@ public class EmergencyDisableService
         }
         steps.Add(new DisableStepResult("PersistSnapshot", "OK", null));
 
+        // The run is on record before its first write. Its closing row is written after every write, so a run
+        // the process ends in the middle of would otherwise leave nothing in the audit log at all: a begun row
+        // with no closing row for the same operation is how that is seen.
+        LogBegun(target, performedBy, ip, ticket, opScope.OperationId, moveToLockdownOu, lookup);
+
         // 6. Execute disable steps
         DisableStepResult disableAdResult;
         DisableStepResult resetPwResult;
@@ -1285,7 +1290,7 @@ public class EmergencyDisableService
         // 8. Audit the operation
         LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
             moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
-            revokeUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind);
+            revokeUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
 
         // The owed second sign-out is a durable record of its own: the row above is the disable's, and
         // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
@@ -2901,6 +2906,51 @@ public class EmergencyDisableService
             SelfGrantRefusalRecord.RefusalExtra(step));
     }
 
+    /// <summary>The audit action of the row written when a disable is about to make its first write.</summary>
+    internal const string BegunAction = "EmergencyDisable_Begun";
+
+    /// <summary>
+    /// Records that a disable is about to write: who, for which account, under which ticket, and what it is
+    /// about to do. Written after every refusal has been passed and before the first write.
+    /// </summary>
+    /// <remarks>
+    /// The run's closing row (<see cref="LogAudit"/>) is written after its last write, and both carry the
+    /// operation's id. A begun row with no closing row for the same id is a run that was cut off - the process
+    /// ended - somewhere among its writes: the account may be disabled, moved or neither, and the snapshot
+    /// written just before (<c>snapshots/&lt;operation id&gt;.json</c> under the audit log root) holds what it
+    /// was before. Nothing recovers such a run; running the disable again is safe. A row that cannot be written
+    /// is logged and does not stop a disable that every check has passed.
+    /// </remarks>
+    private void LogBegun(
+        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, string operationId,
+        bool lockdownRequested, CloudLookup cloud)
+    {
+        try
+        {
+            _audit.LogModuleAction(
+                performedBy,
+                ip,
+                BegunAction,
+                "EmergencyDisable",
+                target.UserPrincipalName,
+                true,
+                ticket,
+                null,
+                new Dictionary<string, object?>
+                {
+                    ["operationId"] = operationId,
+                    ["aboutTo"] = "Disable the on-premises account and reset its password"
+                        + (lockdownRequested ? ", move it to the lockdown OU" : "")
+                        + (cloud.Account is null ? "; write nothing in the cloud" : "; revoke the sign-in sessions of its cloud account"),
+                    ["cloudAccount"] = cloud.Kind.ToString(),
+                });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The row recording that the disable of {Upn} was begun could not be written", target.UserPrincipalName);
+        }
+    }
+
     /// <summary>The step a page's own authorization re-check refuses at, in the refusal rows below.</summary>
     public const string AuthorizationStep = "Authorization";
 
@@ -2933,7 +2983,8 @@ public class EmergencyDisableService
         SecondSignOutState secondSignOut,
         RevokeOutcome revoke,
         AuditResult? filedAs,
-        CloudLookupKind cloud)
+        CloudLookupKind cloud,
+        string operationId)
     {
         var stepSummary = steps
             .Where(s => IsReportedStep(s.Step))
@@ -2958,6 +3009,8 @@ public class EmergencyDisableService
         // How the cloud side stood: bound by its sync anchor, matched by name, left untouched, or none. A
         // successful row has a null error, so a cloud account matched by name reaches the row here.
         extra["cloudAccount"] = cloud.ToString();
+        // The operation this row closes: the row that the run was begun carries the same id.
+        extra["operationId"] = operationId;
         // A cloud account matched by its name only was written because the operator, shown it, included it:
         // the row names that operator and the time, and this says the match was theirs to make.
         if (cloud == CloudLookupKind.MatchedByName && NameOnlyMatches == NameOnlyMatchRule.Offered)

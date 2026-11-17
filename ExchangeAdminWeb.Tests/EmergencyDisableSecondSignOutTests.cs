@@ -139,6 +139,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The row that a sign-out is owed cannot be written: writing it throws.
     private bool _owedRowCannotBeWritten;
 
+    // For each directory session a run opened, whether the audit log already held the row that the run was begun.
+    private readonly List<bool> _begunAtEachDirectorySession = [];
+
+    /// <summary>
+    /// The rows a run closes with, which is what these tests count. The row that a disable was begun is written
+    /// before its first write and has tests of its own; it is left out here.
+    /// </summary>
+    private static List<JsonElement> AuditRows(string logRoot) =>
+        SubmittedValueHarness.AuditRows(logRoot).Where(row => Text(row, "action") != "EmergencyDisable_Begun").ToList();
+
     // The module's Graph client cannot be built: fetching it throws this.
     private Exception? _graphClientFetchThrows;
 
@@ -1860,6 +1870,49 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
     }
 
+    // ---- a disable is on record before its first write ----------------------------------------------------
+
+    [Fact]
+    public async Task ADisableIsOnRecordBeforeItsFirstWrite_AndItsClosingRowCarriesTheSameOperation()
+    {
+        ConfigureTheLockdownOu();
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        // Not yet when the run read the account's state, and already when it opened the session of its first write.
+        Assert.False(_begunAtEachDirectorySession[0]);
+        Assert.True(_begunAtEachDirectorySession.Count >= 4, "the read, the disable, the reset and the move each open a session");
+        Assert.All(_begunAtEachDirectorySession.Skip(1), onRecord => Assert.True(onRecord));
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+
+        // One row, saying who, for which account, under which ticket, and what was about to be done.
+        var rows = SubmittedValueHarness.AuditRows(_h.Root);
+        var begun = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable_Begun");
+        Assert.Equal("Success", Text(begun, "result"));
+        Assert.Equal(Account.UserPrincipalName, Text(begun, "target"));
+        Assert.Equal(Ticket, Text(begun, "ticket"));
+        Assert.Equal(
+            "Disable the on-premises account and reset its password, move it to the lockdown OU; revoke the sign-in sessions of its cloud account",
+            Text(begun, "aboutTo"));
+        Assert.Equal("Bound", Text(begun, "cloudAccount"));
+
+        // The closing row carries the same operation, so a begun row with no closing one is a run that was cut off.
+        var closing = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal(result.Snapshot!.OperationId, Text(begun, "operationId"));
+        Assert.Equal(result.Snapshot.OperationId, Text(closing, "operationId"));
+        Assert.Equal(["EmergencyDisable_Begun", "EmergencyDisable"], rows.Select(row => Text(row, "action")).Where(action => action is "EmergencyDisable_Begun" or "EmergencyDisable"));
+    }
+
+    [Fact]
+    public async Task ARefusedDisable_WritesNothing_AndLeavesNoRowThatItWasBegun()
+    {
+        _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
+
+        await DisableAsShown(Account);
+
+        Assert.Equal(["EmergencyDisable_Refused"], SubmittedValueHarness.AuditRows(_h.Root).Select(row => Text(row, "action")));
+    }
+
     // ---- a check or a fetch that throws in the disable is a refusal with its row, not an error with none ----
 
     [Fact]
@@ -3296,7 +3349,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         ];
 
         return new StandInDirectoryDisable(
-            () => DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory),
+            () =>
+            {
+                // Whether the run was on record, each time it opened a directory session: the read before its writes, then the writes.
+                _begunAtEachDirectorySession.Add(
+                    SubmittedValueHarness.AuditRows(_h.Root).Any(row => Text(row, "action") == "EmergencyDisable_Begun"));
+                return DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory);
+            },
             () => _owedRowCannotBeWritten,
             new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
