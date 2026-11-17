@@ -46,6 +46,12 @@ public enum RoomMailTipAction
 
     /// <summary>The type has no mail tip, and the room's own was not reported: nothing is cleared.</summary>
     NotRead,
+
+    /// <summary>
+    /// The room's mail tip could not be read on the side it is written on - on-premises Exchange could not be asked for
+    /// a synced room's: nothing is sent, and whether a mail tip was to be set, replaced or cleared is not known.
+    /// </summary>
+    NotChecked,
 }
 
 /// <summary>Whether the mail tip write a Room Type apply planned was made.</summary>
@@ -57,7 +63,10 @@ public enum RoomMailTipOutcome
     /// <summary>It was refused, withheld or never sent: the room's mail tip is as it was.</summary>
     NotMade,
 
-    /// <summary>It was sent, and whether it was made could not be told.</summary>
+    /// <summary>
+    /// It was sent, and whether it was made could not be told; or the room's mail tip could not be read where it is
+    /// written (<see cref="RoomMailTipAction.NotChecked"/>), so whether a change was due is not known.
+    /// </summary>
     NotKnown,
 }
 
@@ -83,6 +92,7 @@ public sealed record RoomMailTipChange(RoomMailTipAction Action, string? Previou
         RoomMailTipAction.Clear => $"Cleared: '{Previous}'",
         RoomMailTipAction.Leave => $"Left in place: '{Previous}' (does not match a mail tip the current room-type settings produce)",
         RoomMailTipAction.NotRead => "Not cleared: the room's mail tip was not reported",
+        RoomMailTipAction.NotChecked => "Not checked: the room's mail tip could not be read where it is written",
         _ => "None: the type has no mail tip and the room holds none",
     };
 }
@@ -299,18 +309,22 @@ public class RoomOperationResult
 
     // The mail tip of a Room Type apply on a room synchronized from on-premises: what became of it on the room's
     // on-premises Exchange recipient, where it is written - Exchange Online refuses it for a synced room. Null for a room
-    // that is not synced, for an apply refused before any write, and for an apply with no mail tip to write or clear
-    // there. The audit gives it a row of its own, beside the tag's.
+    // that is not synced, for an apply refused before any write, and for an apply that read the room's mail tip there
+    // and had none to write or clear. Not read when on-premises Exchange could not be asked for the room. The audit
+    // gives it a row of its own, beside the tag's.
     public RoomTypeOnPremOutcome? OnPremMailTip { get; set; }
 
     // What a Room Type apply decided to do with the room's mail tip, and the text the room held, on whichever side the
-    // tip is written. Null for an apply refused, or failed, before the room's mail tip was read. Whether the write it
-    // names was made is the result's to say; the audit records the text it takes away as the old value.
+    // tip is written. Null for an apply refused, or failed, before the room's mail tip was read; not checked, with no
+    // text, when a synced room's could not be read on-premises. Whether the write it names was made is the result's
+    // to say; the audit records the text it takes away as the old value.
     public RoomMailTipChange? MailTip { get; set; }
 
     // Whether the mail tip write MailTip names was made, for an apply that planned one: made when it is in place, not
     // made when it was refused, withheld or never sent, not known when it was sent and its outcome could not be told.
-    // Null when the apply planned no mail tip write. The audit records it beside the planned old and new values.
+    // Not known, too, for an apply that could not read a synced room's mail tip on-premises: whether a change was due
+    // is not known. Null when the mail tip was read and the apply planned no write. The audit records it beside the
+    // planned old and new values.
     public RoomMailTipOutcome? MailTipOutcome { get; set; }
 
     // The objectGUID of the Active Directory object a synced room's mail tip was written on, when the read-back showed
@@ -349,6 +363,12 @@ public enum RoomTypeOnPremState
 
     /// <summary>Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed.</summary>
     NotAttempted,
+
+    /// <summary>
+    /// Not read: the value could not be read on-premises, so nothing was sent and whether a change was due there is not
+    /// known. The mail tip's, when on-premises Exchange could not be asked for the room.
+    /// </summary>
+    NotRead,
 }
 
 /// <summary>
