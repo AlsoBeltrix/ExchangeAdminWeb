@@ -1792,10 +1792,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>Exchange Online took it.</summary>
         Taken,
 
-        /// <summary>Exchange Online answered that it would not: nothing was written by it.</summary>
+        /// <summary>Exchange Online answered that it would not, or the pre-flight error proves no cmdlet ran: nothing was written by it.</summary>
         Refused,
 
-        /// <summary>It was sent and no answer came back: whether it was written is not known.</summary>
+        /// <summary>
+        /// It was sent and its failure is not Exchange Online's answer - no answer came back, or nothing in the failure
+        /// says which: whether it was written is not known.
+        /// </summary>
         Unanswered,
     }
 
@@ -1814,8 +1817,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// pool reads to discard the connection.
     /// </summary>
     /// <remarks>
-    /// A failure is Exchange Online's answer - the write refused, nothing written by it - unless it says no answer came
-    /// back (<see cref="AnswerNotReceived"/>): then the write was sent and whether it was written is not known.
+    /// What a failure shows of the write's answer is the base's to read, by the one rule every Exchange write is read by
+    /// (<see cref="ExchangeServiceBase.OutcomeUnknown"/>): refused when Exchange Online answered with an error, or when
+    /// the pre-flight error proves no cmdlet ran - nothing was written by it; otherwise sent, with whether it was
+    /// written not known. Nothing here reads the failure's words.
     /// </remarks>
     private static SentWrite SendWrite(PowerShell ps, ConnectionErrorTracker apply)
     {
@@ -1823,44 +1828,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         try
         {
             Invoke(ps, own);
-            // A pipeline stopped under the command ends its invoke without a throw and without an answer.
-            return PipelineStopped(ps)
-                ? new SentWrite(WriteAnswer.Unanswered, "The command's pipeline was stopped before its answer came back.", null)
-                : new SentWrite(WriteAnswer.Taken, null, null);
+            return new SentWrite(WriteAnswer.Taken, null, null);
         }
         catch (Exception ex)
         {
             var (primary, detail) = ResolveFailure(ex);
-            return new SentWrite(PipelineStopped(ps) || AnswerNotReceived(ex, own) ? WriteAnswer.Unanswered : WriteAnswer.Refused, primary, detail);
+            return new SentWrite(OutcomeUnknown(ex, own) ? WriteAnswer.Unanswered : WriteAnswer.Refused, primary, detail);
         }
         finally
         {
             apply.HasConnectionError |= own.HasConnectionError;
             apply.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
         }
-    }
-
-    private static bool PipelineStopped(PowerShell ps) =>
-        ps.InvocationStateInfo.State is PSInvocationState.Stopping or PSInvocationState.Stopped;
-
-    /// <summary>
-    /// Whether a write's failure carries no answer from Exchange Online: its session failed once the command was sent
-    /// (<see cref="ExchangeServiceBase.OutcomeUnknown"/>, the rule the permission modules read an unconfirmed right by -
-    /// never the pre-flight error, which proves no cmdlet ran), its pipeline was stopped under it, or it timed out.
-    /// </summary>
-    private static bool AnswerNotReceived(Exception ex, ConnectionErrorTracker sent)
-    {
-        if (OutcomeUnknown(ex, sent))
-            return true;
-        if (sent.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
-            return false;
-
-        for (var (cause, depth) = ((Exception?)ex, 0); cause is not null && depth < 16; cause = cause.InnerException, depth++)
-        {
-            if (cause is TimeoutException or OperationCanceledException or PipelineStoppedException)
-                return true;
-        }
-        return false;
     }
 
     /// <summary>The step a room whose sync state was not read is refused at (<see cref="RoomOperationResult.RefusedBeforeWrite"/>).</summary>

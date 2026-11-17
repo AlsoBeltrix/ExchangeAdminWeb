@@ -101,6 +101,8 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
         var effects = new List<string>();
         runspace.SessionStateProxy.SetVariable("calls", calls);
         runspace.SessionStateProxy.SetVariable("effects", effects);
+        // The first Add's failure is Exchange's own answer - a refusal, told by what it holds and not by its words.
+        runspace.SessionStateProxy.SetVariable("refusal", ExchangeWriteHarness.Refused("first add failed after its effect"));
         // Plain ErrorAction parameters keep this injected throw terminating at the SDK boundary;
         // an advanced function would let SilentlyContinue consume it as a cmdlet error instead.
         ps.AddScript("""
@@ -111,7 +113,7 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
                 $global:effects.Add($User)
                 if (-not $global:failedOnce) {
                     $global:failedOnce = $true
-                    throw 'first add failed after its effect'
+                    throw $global:refusal
                 }
             }
             function global:Set-MailboxFolderPermission {

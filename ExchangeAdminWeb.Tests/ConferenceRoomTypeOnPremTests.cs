@@ -321,30 +321,41 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.StartsWith($"Partially configured as {type}. 1 step(s) failed: {stage}.", result.Message, StringComparison.Ordinal);
     }
 
+    // A write PowerShell flagged as failed, with no error record: the flag carries no answer from Exchange Online and no
+    // failed transport either, so nothing says what became of the write. It is a failed step and an outcome that is not
+    // known - never a step counted as done, and never a refusal - and the apply stops there.
+
     [Fact]
-    public async Task ATagAndMailTipWriteExchangeOnlineFlagsWithoutAnError_IsAFailedStep()
+    public async Task ATagAndMailTipWriteExchangeOnlineFlagsWithoutAnError_IsAFailedStep_WhoseOutcomeIsNotKnown()
     {
         _h.Flagged["Set-Mailbox"] = true;
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
 
         Assert.False(result.Success);
+        Assert.True(result.Undetermined);
         var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
         Assert.False(step.Success);
-        Assert.Equal("The room type tag (CustomAttribute9) and the mail tip were not set: " + ExchangeServiceBase.ErrorNotSurfaced, step.Error);
+        Assert.Equal("Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: " + ExchangeServiceBase.ErrorNotSurfaced, step.Error);
+        Assert.Contains(" Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: the calendar permissions, the time zone, the working hours.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal("Set-Mailbox", _h.Writes[^1]);
     }
 
     [Fact]
-    public async Task ARemovalOfAnExistingPermissionExchangeOnlineFlagsWithoutAnError_IsAFailedStep()
+    public async Task ARemovalOfAnExistingPermissionExchangeOnlineFlagsWithoutAnError_IsAFailedStep_WhoseOutcomeIsNotKnown()
     {
         _h.Flagged["Remove-MailboxFolderPermission"] = true;
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
 
         Assert.False(result.Success);
+        Assert.True(result.Undetermined);
         var step = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
         Assert.False(step.Success);
         Assert.Equal($"previous.editor@contoso.test: {ExchangeServiceBase.ErrorNotSurfaced}", step.Error);
+        Assert.Contains(" Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test.", result.Message, StringComparison.Ordinal);
+        Assert.Equal("Remove-MailboxFolderPermission", _h.Writes[^1]);
     }
 
     // ---- an apply that stops after Exchange Online took earlier writes is partial, and says what was and was not written ----
@@ -352,7 +363,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsAtTheTimeZone_OnARoomThatIsNotSynced_IsPartial_NamingWhatWasWrittenAndWhatWasNot()
     {
-        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
 
@@ -373,7 +384,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsAtTheWorkingHours_OnASyncedRoom_IsPartial_AndTheOnPremisesSideIsNotStarted()
     {
-        _h.Failures["Set-MailboxCalendarConfiguration"] = "The calendar settings are locked.";
+        _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
 
         var result = await Apply(new Service(_h), Synced());
 
@@ -392,7 +403,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsAtTheBookingPolicy_AfterRemovingExistingPermissions_IsPartial_AndSaysTheyWereRemoved()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
 
@@ -415,7 +426,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // and stops at the time zone, so the result lists what was written and what was not.
         _h.FolderPermissionUsers.Add("second.editor@contoso.test");
         _h.FolderPermissionRefusals["Remove-MailboxFolderPermission|second.editor@contoso.test"] = "The permission could not be removed.";
-        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
 
@@ -440,7 +451,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // goes on, and stops at the working hours.
         _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
         _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
-        _h.Failures["Set-MailboxCalendarConfiguration"] = "The calendar settings are locked.";
+        _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -475,7 +486,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnApplyThatStopsBeforeExchangeOnlineTookAnything_IsAFailure_NotPartial()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -487,8 +498,14 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     // ---- an Exchange Online write that was sent and not answered is told as outcome unknown, never as not written ----
 
-    /// <summary>A failure of the session once the command was sent: no answer from Exchange Online came back.</summary>
+    /// <summary>What a request that failed once the command was sent says.</summary>
     private const string SessionBroke = "The session was closed before the command completed.";
+
+    /// <summary>
+    /// A failure that carries no answer from Exchange Online: the request itself failed in transit, once the command was
+    /// sent. It is told from a refusal by what it is, not by its words.
+    /// </summary>
+    private static Exception AnswerLost() => new HttpRequestException(SessionBroke);
 
     private const string CheckTheRoom = " Check the room in Exchange Online before re-running.";
 
@@ -520,7 +537,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     public async Task AnExchangeOnlineWriteSentAndNotAnswered_IsListedAsOutcomeNotKnown_TheApplyUndetermined_AndNothingIsSentAfterIt(
         string unanswered, RoomType type, bool somethingWritten, string said)
     {
-        _h.Failures[unanswered] = SessionBroke;
+        _h.Failures[unanswered] = AnswerLost();
         // The permission exists already, so its Add is refused and its Set is the write that decides it.
         _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
 
@@ -545,7 +562,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // The apply stops at its first write, so everything after it is listed as not written: the plan itself. A room
         // read as holding no mail tip has no clearing to send, and none is listed for it.
         RoomMailbox["MailTip"] = held;
-        _h.Failures["Set-CalendarProcessing"] = SessionBroke;
+        _h.Failures["Set-CalendarProcessing"] = AnswerLost();
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -558,7 +575,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task WhenTheOnlyWritesSendThrew_TheApplyIsUndetermined_NotFailed()
     {
-        _h.Failures["Set-CalendarProcessing"] = SessionBroke;
+        _h.Failures["Set-CalendarProcessing"] = AnswerLost();
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -596,12 +613,27 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
     }
 
-    [Theory]
-    [InlineData("The regional settings could not be saved.")]
-    [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.")]
-    public async Task AWriteExchangeOnlineRefused_OrThatProvablyNeverRan_IsNotWritten_AndTheApplyIsNotUndetermined(string answer)
+    [Fact]
+    public async Task AFailureThatShowsNeitherAnAnswerNorAFailedTransport_IsNotARefusal_TheOutcomeIsNotKnown()
     {
-        _h.Failures["Set-MailboxRegionalConfiguration"] = answer;
+        // Bare text, thrown: nothing in it says Exchange Online answered, and nothing that the request failed.
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "Something went wrong.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the time zone. Not written: the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
+    }
+
+    [Theory]
+    [InlineData("The regional settings could not be saved.", true)]
+    [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.", false)]
+    public async Task AWriteExchangeOnlineRefused_OrThatProvablyNeverRan_IsNotWritten_AndTheApplyIsNotUndetermined(string answer, bool answeredByExchange)
+    {
+        // Exchange Online's own refusal carries its answer; the pre-flight error is the module's, raised before any cmdlet
+        // ran, and carries none - it is known not to have written all the same.
+        _h.Failures["Set-MailboxRegionalConfiguration"] = answeredByExchange ? ExchangeWriteHarness.Refused(answer) : answer;
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -616,7 +648,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnUnansweredExchangeOnlineWrite_OnASyncedRoom_LeavesTheOnPremisesSideNotStarted_AndItsRowSaysNothingWasSent()
     {
-        _h.Failures["Set-MailboxCalendarConfiguration"] = SessionBroke;
+        _h.Failures["Set-MailboxCalendarConfiguration"] = AnswerLost();
         var room = Synced();
 
         var result = await Apply(new Service(_h), room);
@@ -646,7 +678,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task APermissionTheAddGranted_IsWritten_ThoughTheSetThatFollowedItWasRefused()
     {
-        _h.Failures["Set-MailboxFolderPermission"] = "Exchange Online refused the change.";
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -685,7 +717,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     public async Task APermissionThatExists_WhoseSetIsRefused_IsNotWritten()
     {
         _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
-        _h.Failures["Set-MailboxFolderPermission"] = "Exchange Online refused the change.";
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -703,7 +735,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task APermissionTheAddGranted_WhoseSetWasNotAnswered_IsWritten_AndTheApplyStopsThere_WithNoOutcomeUnknown()
     {
-        _h.Failures["Set-MailboxFolderPermission"] = SessionBroke;
+        _h.Failures["Set-MailboxFolderPermission"] = AnswerLost();
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -725,7 +757,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnAddSentAndNotAnswered_LeavesThePermissionNotKnown_AndNoSetFollowsIt()
     {
-        _h.Failures["Add-MailboxFolderPermission"] = SessionBroke;
+        _h.Failures["Add-MailboxFolderPermission"] = AnswerLost();
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -762,7 +794,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     public async Task WhenAnExchangeOnlineStepFails_TheTagIsNotWrittenOnPremises_AndTheApplyIsPartial(
         string failing, RoomType type, string written)
     {
-        _h.Failures[failing] = "Exchange Online refused the change.";
+        _h.Failures[failing] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
         // Each permission exists already, so its Add is refused and its Set is the write that decides it.
         _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
         var room = Synced();
@@ -959,7 +991,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     public async Task AnApplyThatStopsAfterTheMailTipWasReplaced_StillNamesTheReplacement()
     {
         RoomMailbox["MailTip"] = HandWritten;
-        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
 
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
 
@@ -1063,7 +1095,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         _h.AtCall = command =>
         {
             if (command == "Set-Mailbox" && _h.CallsTo("Set-Mailbox").Count == 2)
-                throw new InvalidOperationException("The mail tip could not be cleared.");
+                throw ExchangeWriteHarness.Refused("The mail tip could not be cleared.");
         };
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -1418,7 +1450,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task WhenTheExchangeOnlineChangesDoNotComplete_TheOnPremisesSideIsNotStarted_AndTheMessageSaysSo()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
 
         var result = await Apply(new Service(_h), Synced());
 
@@ -1496,7 +1528,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task TheOnPremisesRow_OfASideNeverStarted_SaysNothingWasSent()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
         var room = Synced();
         var row = OnPremRow(await Apply(new Service(_h), room), room);
 

@@ -1472,10 +1472,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -ne $entry) { [pscustomobject]@{ FolderPath = '\' + $entry.CalendarFolder; FolderType = 'Calendar'; Name = $entry.CalendarFolder } }
         }
         # A folder permission command refused for one user (FolderPermissionRefusals, '<command>|<user>'): a
-        # non-terminating error, as Refusals is for the whole command.
+        # non-terminating error carrying the id of an error Exchange answers with, as Refusals is for the whole command.
         function global:Write-StandInFolderPermissionRefusal([string] $Command, $User) {
             $refusal = $global:FolderPermissionRefusals["$Command|$User"]
-            if ($refusal) { Write-Error "$refusal" }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
         }
         function global:Get-MailboxFolderPermission {
             [CmdletBinding()] param($Identity)

@@ -110,7 +110,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
     [Fact]
     public async Task AnExchangeOnlineWriteSentAndNotAnswered_FilesTheApplysRowUndetermined_AndTheOnPremisesSideAsNotSent()
     {
-        _h.Failures["Set-MailboxCalendarConfiguration"] = "The session was closed before the command completed.";
+        _h.Failures["Set-MailboxCalendarConfiguration"] = new HttpRequestException("The session was closed before the command completed.");
 
         var banner = await Apply(new Service(_h));
 

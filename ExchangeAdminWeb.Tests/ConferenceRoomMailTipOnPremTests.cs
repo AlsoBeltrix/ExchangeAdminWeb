@@ -531,7 +531,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     [Fact]
     public async Task WhenTheExchangeOnlineChangesDoNotComplete_NeitherTheMailTipNorTheTagIsWrittenOnPremises_AndEachRowSaysNothingWasSent()
     {
-        _h.Failures["Set-CalendarProcessing"] = "The calendar settings could not be saved.";
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
         var service = new Service(_h);
         var room = Synced();
 
@@ -564,7 +564,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         // Every permission exists already and Exchange Online refuses each Set: the booking policy is in place, the
         // configuration is not complete.
         _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
-        _h.Failures["Set-MailboxFolderPermission"] = "Exchange Online refused the change.";
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
 
         var result = await Apply(new Service(_h), Synced());
 

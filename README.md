@@ -837,11 +837,12 @@ Room mailbox metadata configuration and booking policy management.
     steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
     Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
     <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
-  - *An Exchange Online write that was sent and not answered* - its session failed once the command was sent, its
-    pipeline was stopped, or it timed out - is listed apart, "Outcome not known: ...", never under "Not written". The
-    apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed, and ends "Check the room in
-    Exchange Online before re-running." A refusal Exchange Online answered, and the pre-flight error that proves no
-    cmdlet ran, stay "Not written".
+  - *An Exchange Online write that was sent and whose failure is not Exchange Online's answer* - the request timed out,
+    failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
+    app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
+    under "Not written". The apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed,
+    and ends "Check the room in Exchange Online before re-running." A refusal Exchange Online answered, and the
+    pre-flight error that proves no cmdlet ran, stay "Not written".
   - *A calendar permission* is sent as `Add-MailboxFolderPermission`, then `Set-MailboxFolderPermission`, and each
     command's answer is read. A permission the Add granted is in place whatever the Set then answers (its step says
     what the Set answered); one that already existed refuses the Add and is decided by the Set.
@@ -1867,15 +1868,16 @@ Null fields are omitted. `error` appears on every result but `Success`.
 |---|---|
 | `Success` | The operation succeeded. |
 | `Failed` | The operation failed or was refused. A refusal is a `Failed` row too; see the conventions below to tell one from a write that failed. |
-| `Undetermined` | Whether the change was made could not be confirmed - the command was sent and no answer to it was received from Exchange or the directory (Mailbox and Calendar Permissions, an on-premises Out of Office change, Migration actions, a stalled Blocked Senders unblock), or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
+| `Undetermined` | Whether the change was made could not be confirmed - the command was sent and no answer to it was received from Exchange or the directory (Mailbox and Calendar Permissions, an on-premises Out of Office change, Migration actions, a stalled Blocked Senders unblock, a Conference Rooms Room Type apply), or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
 | `Cancelled` | The operator cancelled - a change stopped before its write was sent (nothing written; a Conference Rooms bulk job's row stopped by the job's cancel included), or a read cancelled (Message Analysis, Recipient Lookup). |
 | `Ineligible` | Migration eligibility checks only (`CheckMigrationEligibility`): the check found the mailbox not eligible. |
 
 A search for `result="Failed"` therefore misses changes filed `Undetermined` that may have landed, and cancels. Search
 `result!="Success"` for everything that did not plainly succeed. `error` carries the reason on every value but `Success`.
 
-**What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an on-premises Out of Office change
-and a Migration batch create tell a write whose outcome is unknown from one that failed. A write command that fails
+**What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an on-premises Out of Office change,
+a Migration batch create and the Exchange Online steps of a Conference Rooms Room Type apply tell a write whose outcome
+is unknown from one that failed. A write command that fails
 once it was sent is read by what the failure is, never by the words in its error text:
 
 - **No answer came back** - the request timed out, was dropped in transit or was cancelled by something other than the
@@ -1898,8 +1900,8 @@ neither, is read back once - the requested state showing, or a read that cannot 
 it is `Failed`.
 
 The other Exchange Online writes do not make this distinction: a Blocked Senders unblock that fails inside its time
-bound, a cloud Out of Office change, the Migration batch and user actions and a Conference Rooms Exchange Online step
-report a command that failed as failed, whatever became of it.
+bound, a cloud Out of Office change, the Migration batch and user actions and a Conference Rooms Room Finder step in
+Exchange Online report a command that failed as failed, whatever became of it.
 
 **How a refusal is recorded - the current conventions.** A refusal (the operation was stopped before its write) is
 filed `Failed`, but its shape differs by page. The shapes in use today:
