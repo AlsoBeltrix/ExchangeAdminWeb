@@ -245,8 +245,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers a Deny entry for the grantee. No write changes it.
+    /// The Deny is one written on the object itself, unless the value is <see cref="InheritedDeny"/>.
     /// </summary>
     public Hashtable SendAsDenies { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The value of a <see cref="SendAsDenies"/> key whose Deny entry is one the object inherits.</summary>
+    public const string InheritedDeny = "inherited";
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers an inherited allowing entry for the grantee -
@@ -1564,7 +1568,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $false }
             }
             if ($global:SendAsDenies["EXO|$Identity|$Trustee"]) {
-                [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Deny'; AccessRights = @('SendAs'); IsInherited = $false }
+                [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Deny'; AccessRights = @('SendAs'); IsInherited = ("$($global:SendAsDenies["EXO|$Identity|$Trustee"])" -eq 'inherited') }
             }
             if ($global:SendAsInherited["EXO|$Identity|$Trustee"]) {
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $true }
@@ -1895,7 +1899,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsDenies["AD|$Identity|$User"]) {
-                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = $false; ExtendedRights = @('Send-As') }
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = ("$($global:SendAsDenies["AD|$Identity|$User"])" -eq 'inherited'); ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }

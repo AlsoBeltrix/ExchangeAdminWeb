@@ -530,6 +530,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             {
                 return RightOutcome.Unanswered("SendAs", !granted
                     ? $"{undecided}, and reading it back still shows the entry.{otherSide}"
+                    : last.Doubt is { } inDoubt
+                        ? $"{undecided}, and reading it back leaves Send As in doubt: {inDoubt}.{otherSide}"
                     : last.Denies
                         ? $"{undecided}, and reading it back shows a Deny entry for the grantee, which overrides a grant.{otherSide}"
                         : $"{undecided}, and reading it back does not show Send As in place.{otherSide}");
@@ -541,6 +543,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
             return RightOutcome.Failed("SendAs", !granted
                 ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online"
+                : last.Doubt is { } doubt
+                    ? $"Exchange Online accepted the grant, but reading it back leaves it in doubt ({doubt}), so Send As is NOT confirmed in Exchange Online"
                 : last.Denies
                     ? "Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online"
                     : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online");
@@ -579,42 +583,35 @@ public class MailboxPermissionService : ExchangeServiceBase
     private const string NothingWrittenOnPremises = " Nothing was written on-premises.";
 
     /// <summary>
-    /// What one read of a side's Send As entries for the grantee shows: an allowing entry of the grantee's own, an
-    /// inherited allowing entry, a Deny entry. A Deny overrides every allow, so a grant is in effect only without one.
+    /// What one read of a side's Send As entries for the grantee shows, weighed as every trustee's entries are
+    /// (<see cref="SendAsWeighing"/>, which the listing of a mailbox's holders reads too): a grant is in effect when an
+    /// allowing entry names the grantee, no Deny written on the object does, and nothing puts it in doubt.
     /// </summary>
-    internal readonly record struct SendAsReading(bool Allows, bool InheritedAllows, bool Denies)
+    internal readonly record struct SendAsReading(SendAsWeighing Weighed)
     {
-        /// <summary>Whether the grantee can send as the mailbox on this side: an allowing entry, and no Deny.</summary>
-        public bool Grants => (Allows || InheritedAllows) && !Denies;
+        /// <summary>An allowing entry of the grantee's own: written on the object, or one whose row does not say it is inherited.</summary>
+        public bool Allows => Weighed.OwnAllow || Weighed.UnplacedAllow;
 
-        /// <summary>The reading of the rows that name Send As (<paramref name="namesSendAs"/>), each judged allow or deny.</summary>
-        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs)
-        {
-            bool allows = false, inherited = false, denies = false;
-            foreach (var row in rows.Where(namesSendAs))
-            {
-                switch (KindOf(row, isDeny))
-                {
-                    case SendAsEntryKind.Deny: denies = true; break;
-                    case SendAsEntryKind.InheritedAllow: inherited = true; break;
-                    default: allows = true; break;
-                }
-            }
-            return new SendAsReading(allows, inherited, denies);
-        }
+        /// <summary>An allowing entry the object inherits.</summary>
+        public bool InheritedAllows => Weighed.InheritedAllow;
+
+        /// <summary>
+        /// A Deny for the grantee that no allow is known to beat: written on the object itself, or one whose row does
+        /// not say it is inherited. Neither goes away by waiting. An inherited Deny is not one: an allow written on
+        /// the object comes before it.
+        /// </summary>
+        public bool Denies => Weighed.OwnDeny || Weighed.UnplacedDeny;
+
+        /// <summary>Whether the grantee can send as the mailbox on this side (<see cref="SendAsWeighing.Holds"/>).</summary>
+        public bool Grants => Weighed.Holds;
+
+        /// <summary>Why a grant the entries allow is not known to be in effect (<see cref="SendAsWeighing.Doubt"/>), or null.</summary>
+        public string? Doubt => Weighed.Doubt;
+
+        /// <summary>The reading of the rows that name Send As (<paramref name="namesSendAs"/>), each weighed as an allow or a Deny and by where it is written.</summary>
+        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs) =>
+            new(rows.Where(namesSendAs).Aggregate(default(SendAsWeighing), (weighed, row) => weighed.With(isDeny(row), InheritanceOf(row))));
     }
-
-    /// <summary>What one Send As entry is: an allow written on the object itself, an allow it inherits, or a Deny.</summary>
-    internal enum SendAsEntryKind { OwnAllow, InheritedAllow, Deny }
-
-    /// <summary>One Send As entry judged, by the row's own Deny mark and its own <c>IsInherited</c>: the one judgement every reading here makes.</summary>
-    internal static SendAsEntryKind KindOf(PSObject row, Func<PSObject, bool> isDeny) =>
-        isDeny(row) ? SendAsEntryKind.Deny
-        : IsInherited(row) ? SendAsEntryKind.InheritedAllow
-        : SendAsEntryKind.OwnAllow;
-
-    /// <summary>Whether one entry, an allow or a Deny, is one the object inherits: the row's own <c>IsInherited</c>.</summary>
-    private static bool IsInherited(PSObject row) => IsTrue(row.Properties["IsInherited"]?.Value);
 
     /// <summary>
     /// Where one entry, an allow or a Deny, is written, as the row's own <c>IsInherited</c> says: true - inherited from a
@@ -1372,7 +1369,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
             return ReadBackShows(true, Granted, pause, hopeless: () => last.Denies)
                 ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
-                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed, last.Denies
+                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed, last.Doubt is { } doubt
+                    ? $"on-premises Exchange accepted the write, but reading the account's Send As entries back leaves it in doubt: {doubt}"
+                    : last.Denies
                     ? "on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it"
                     : "on-premises Exchange accepted the write, but reading the account's Send As entries back does not show it");
         }

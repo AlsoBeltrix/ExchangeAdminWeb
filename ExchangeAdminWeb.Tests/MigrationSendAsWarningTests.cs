@@ -647,6 +647,45 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Empty(OnPremHolders([OnPremEntryOfUnreportedInheritance("CONTOSO\\frank"), OnPremEntry("CONTOSO\\frank", deny: true)]));
     }
 
+    // Mailbox Permissions' read-back of a grant and this listing read the same rows the same way: one weighing. For one
+    // trustee's allow and Deny, each written on the mailbox, inherited or of unreported inheritance - the read-back
+    // says the grant is in effect exactly when the listing names the trustee without a doubt, both say the same doubt,
+    // and the listing drops the trustee only for a Deny written on the mailbox.
+    [Theory]
+    [InlineData(false, "none")]
+    [InlineData(true, "none")]
+    [InlineData(null, "none")]
+    [InlineData(false, "written on the mailbox")]
+    [InlineData(true, "written on the mailbox")]
+    [InlineData(null, "written on the mailbox")]
+    [InlineData(false, "inherited")]
+    [InlineData(true, "inherited")]
+    [InlineData(null, "inherited")]
+    [InlineData(false, "not reported")]
+    [InlineData(true, "not reported")]
+    [InlineData(null, "not reported")]
+    public void TheReadBackOfAGrant_AndTheListingOfHolders_ReadTheSameRowsTheSameWay(bool? allowInherited, string deny)
+    {
+        const string trustee = "CONTOSO\\frank";
+        var rows = new List<PSObject>
+        {
+            allowInherited is { } inherited ? OnPremEntry(trustee, inherited: inherited) : OnPremEntryOfUnreportedInheritance(trustee),
+        };
+        if (deny != "none")
+            rows.Add(deny == "not reported" ? OnPremEntryOfUnreportedInheritance(trustee, deny: true) : OnPremEntry(trustee, inherited: deny == "inherited", deny: true));
+
+        var reading = MailboxPermissionService.OnPremReading(rows);
+        var listed = MailboxPermissionService.OnPremSendAsHolders(rows).SingleOrDefault();
+
+        Assert.Equal(reading.Grants, listed is { Doubt: null });
+        Assert.Equal(reading.Doubt, listed?.Doubt);
+        Assert.Equal(deny == "written on the mailbox", listed is null);
+
+        // And the order itself: only an allow written on the mailbox beats an inherited Deny.
+        if (deny == "inherited")
+            Assert.Equal(allowInherited == false, reading.Grants);
+    }
+
     // The record's word for whether anyone holds Send As by name is "yes" only for a holder listed without a doubt:
     // when every holder by name may be overridden by a Deny, nobody is known to hold it, and the record says so.
     [Fact]

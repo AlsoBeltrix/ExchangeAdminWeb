@@ -464,8 +464,14 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
-  Send As entries on-premises). A Deny entry for the grantee overrides a grant, so a grant with one is not
-  confirmed and the message names it. A read that does not yet show the write is repeated, up to three reads about two
+  Send As entries on-premises). The grantee's entries are weighed in the order Windows weighs an object's - a Deny
+  written on the object, an allow written on it, an inherited Deny, an inherited allow - by the one weighing Mailbox
+  Migrations' listing of a mailbox's Send As holders reads too. So a Deny written on the mailbox or account itself
+  overrides a grant: a grant with one is not confirmed, the message names it, and it is not read again. A grant
+  whose own entry stands beside an inherited Deny is confirmed - "deny on the container, allow the exception on the
+  mailbox". Where every allowing entry shown is inherited beside an inherited Deny, or a Deny's row does not say
+  whether it is inherited, the grant is not confirmed and the message says the doubt ("an inherited Deny may
+  override it", "a Deny whose inheritance was not reported may override it"). A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
   the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
