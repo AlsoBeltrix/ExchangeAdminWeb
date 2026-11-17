@@ -590,7 +590,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
   failed reset. The page, the audit record and the administrators' mail say what became of every method, each group
   apart: removed, never attempted, refused by Graph (with Graph's status), already gone (Graph answered 404), and not
   deletable here. The audit record carries one field per group (`removedMethods`, `notAttemptedMethods`,
-  `refusedByGraphMethods`, `alreadyGoneMethods`, `undeletableMethods`)
+  `refusedByGraphMethods`, `alreadyGoneMethods`, `undeletableMethods`). Each method is named by its type, for a phone
+  the kind of phone as Graph gives it (mobile, alternate mobile, office), and its Graph method id; the phone number,
+  mail address or device name the page lists is never written to the audit record or the mail
 - **Requires:** Separate Graph app registration with `UserAuthenticationMethod.ReadWrite.All` application permission (per-module registration pattern)
 - Section access key: `MfaReset`
 

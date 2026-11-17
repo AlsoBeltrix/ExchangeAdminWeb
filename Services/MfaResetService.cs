@@ -47,7 +47,8 @@ public class MfaResetService
                 Id = id,
                 ODataType = type,
                 MethodType = ParseMethodType(type),
-                Detail = ExtractDetail(item, type)
+                Detail = ExtractDetail(item, type),
+                PhoneType = type.Contains("phone") && item.TryGetProperty("phoneType", out var phoneType) ? phoneType.GetString() ?? "" : ""
             };
 
             if (method.MethodType != "Password")
@@ -223,8 +224,13 @@ public class MfaResetService
         return string.Join(" ", said);
     }
 
-    /// <summary>What a method is called in a result, an audit row and a mail.</summary>
-    private static string NameOf(AuthMethod method) => method.MethodType;
+    /// <summary>
+    /// What a method is called in a result, an audit row and a mail: its type, for a phone the kind of phone as Graph
+    /// names it, and its Graph id. Never <see cref="AuthMethod.Detail"/> - a phone number, a mail address or a device
+    /// name stays on the page that listed it.
+    /// </summary>
+    internal static string NameOf(AuthMethod method) =>
+        method.PhoneType.Length == 0 ? $"{method.MethodType} (id {method.Id})" : $"{method.MethodType} ({method.PhoneType}, id {method.Id})";
 
     private static List<AuthMethod> OrderForRemoval(List<AuthMethod> methods)
     {
@@ -281,6 +287,9 @@ public class AuthMethod
     public string ODataType { get; set; } = "";
     public string MethodType { get; set; } = "";
     public string Detail { get; set; } = "";
+
+    /// <summary>For a phone method, the kind of phone as Graph names it (mobile, alternateMobile, office); otherwise empty.</summary>
+    public string PhoneType { get; set; } = "";
 }
 
 public class MfaResetResult
