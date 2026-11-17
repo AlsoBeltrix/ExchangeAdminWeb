@@ -94,10 +94,10 @@ internal sealed class MigrationStubExchange : IDisposable
     public Hashtable SendAsEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// On-premises Get-ADPermission answers these for whatever mailbox is piped to it: every permission entry of the
-    /// account, Send As or not.
+    /// On-premises Get-ADPermission answers these: the Identity of the mailbox piped to it to the list of that account's
+    /// permission entries, Send As or not; none for a mailbox it holds no entries for.
     /// </summary>
-    public ArrayList OnPremPermissionEntries { get; } = ArrayList.Synchronized(new ArrayList());
+    public Hashtable OnPremPermissionEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Switches: SetBatchChangesNothing - Set-MigrationBatch reports success and writes nothing; ReadBackRefused (a factory) -
@@ -508,9 +508,11 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($OnPremRemoteMailboxes.ContainsKey($Identity)) { return [pscustomobject]@{ RecipientType = 'MailUser'; RecipientTypeDetails = 'RemoteUserMailbox' } }
             {{Lookup}}
             """),
-        // Every permission entry of the mailbox piped in (OnPremPermissionEntries), as Get-Mailbox | Get-ADPermission reads them.
+        // The permission entries of the mailbox piped in, by its Identity (OnPremPermissionEntries), as
+        // Get-Mailbox | Get-ADPermission reads them: another mailbox's entries are never answered.
         ("Get-ADPermission", "[Parameter(ValueFromPipeline = $true)] $InputObject", """
-            foreach ($row in @($OnPremPermissionEntries)) { $row }
+            $account = [string]$InputObject.Identity
+            if ($account -and $OnPremPermissionEntries.ContainsKey($account)) { foreach ($row in @($OnPremPermissionEntries[$account])) { $row } }
             """),
     ];
 

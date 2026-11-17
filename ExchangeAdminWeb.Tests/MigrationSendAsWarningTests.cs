@@ -21,6 +21,7 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class MigrationSendAsWarningTests : IDisposable
 {
     private const string Address = "shared.box@contoso.test";
+    private const string Other = "other.box@contoso.test";
     private const string Ticket = "INC0001";
     private const string Refusal = "the account lacks the role that reads permissions";
 
@@ -145,7 +146,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     [Fact]
     public async Task AMoveToExchangeOnline_NamesWhoHoldsSendAsOnPremises_FromTheAccountsOwnEntries()
     {
-        _exchange.OnPremPermissionEntries.AddRange(new[]
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList
         {
             OnPremEntry("NT AUTHORITY\\SELF"),
             OnPremEntry("CONTOSO\\carol"),
@@ -156,7 +157,9 @@ public sealed class MigrationSendAsWarningTests : IDisposable
             OnPremEntry("CONTOSO\\henry", applies: "Descendents"),
             OnPremEntry("BUILTIN\\Administrators"),
             OnPremEntry("S-1-5-21-1-2-3-1104"),
-        });
+        };
+        // Another mailbox's entries, which the read of this one must not be answered with.
+        _exchange.OnPremPermissionEntries[Other] = new ArrayList { OnPremEntry("CONTOSO\\zed") };
 
         var result = await ToCloud();
 
@@ -166,6 +169,22 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
         Assert.Contains($"OnPrem Get-Mailbox {Address}", _exchange.CallList());
         Assert.Contains($"OnPrem Get-ADPermission {Address}", _exchange.CallList()); // the stand-in logs the mailbox the pipeline was asked for
+    }
+
+    // Two mailboxes in one file, each with entries of its own: each row is answered with its own, never the other's.
+    [Fact]
+    public async Task TwoMailboxesInOneFile_AreEachAnsweredWithTheirOwnEntries()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremMailboxes[Other] = Row(("Identity", Other));
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+        _exchange.OnPremPermissionEntries[Other] = new ArrayList { OnPremEntry("CONTOSO\\zed") };
+
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes($"EmailAddress\n{Address}\n{Other}\n"));
+        var checkedRows = await _exchange.Service().CheckBulkMigrationEligibilityAsync(csv, MigrationDirection.ToCloud);
+
+        Assert.Equal(["CONTOSO\\carol"], checkedRows.EligibilityResults[0].SendAs!.Holders);
+        Assert.Equal(["CONTOSO\\zed"], checkedRows.EligibilityResults[1].SendAs!.Holders);
     }
 
     [Theory]
