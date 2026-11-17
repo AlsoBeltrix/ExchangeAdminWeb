@@ -404,3 +404,276 @@ triaged by the supervisor from the reviewers' quoted code:
 
 Sent back to the slice's agent (O1-O11), resumed on the same branch. Overlap: the lone "<", the Failed filing
 of a differing read-back and the write-that-throws row by both. Not part of the like-for-like tally.
+
+## Re-check-before-the-write merge 6862b375 (first batch) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..5e42be17, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both found no production path in
+the six places that writes without the new check, no always-allow delegate outside tests, no answer inverted,
+ignored or cached; a null, throwing or cancelled delegate refuses; the AD save's halves close the session and
+release the throttle on every exit; refusals recorded and shown as refusals with nothing sent. Findings,
+triaged by the supervisor from the reviewers' quoted code:
+
+- MEDIUM (general): the Event Log undo's re-check asks only the Event Log's own permissions - the AD Attribute
+  Editor's permission, enablement and the attribute's level are decided once before minutes of waits; the
+  forward save's level and servicer grants likewise; Intune's Entra removal checks a principal captured before
+  the Intune write's awaits; "immediately before" is not met inside the services of Blocked Senders (a pool
+  borrow of up to two minutes and a connect after the last ask), Risky Users, Intune and each MFA delete (vault
+  and token fetches after the ask); the spec and guide now claim only three modules differ, which is false
+  (Cloud Password Reset and Group Management also do; more unverified).
+- MEDIUM (narrow) / LOW (general), older: an MFA reset that throws after some deletes loses the removed count.
+- LOW: "Not removed" mixes never-attempted, refused, already-gone and unknown; same-type methods
+  indistinguishable; a second ask that throws on three pages is filed and mailed as a failed action; the undo
+  refusal writes a row under the editor's category; MFA authorization refusal rows lack `refusedAt` /
+  `mutationAttempted`; the delegate has no time bound while a throttle slot is held; a transient store read
+  denies mid-reset indistinguishably; README's "in one operation"; no test proves the operator is read afresh,
+  and the tripwire reads page text only.
+
+Sent back to the batch's agent (K1-K15), resumed on the same branch, with a read-only survey of every mutating
+module's last ask as the second batch's work list. Overlap: the MFA throw mid-loop, the "Not removed" grouping
+and the throwing second ask by both. Not part of the like-for-like tally.
+
+## Third permissions round merge ec08796f - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..6f860029, 2026-11-16: a general
+defect hunt (told the self-grant check is security-sensitive) and the narrow write-path pass. No CRITICAL or
+HIGH from either. The narrow pass found no reachable path that misreports a write: every refusal of a Full
+Access-only change returns before a credential or session, the unknown Exchange Online side carries what its
+command named, every row adds one entry and one count. Findings, triaged by the supervisor from the reviewers'
+quoted code:
+
+- MEDIUM (general), security: the new self-grant pre-check can be skipped - its string gate does not trim
+  where the directory parser does (`corp\ jdoe`, or a trailing space in an untrimmed CSV cell), it compares
+  with the logon string rather than the account's real sAMAccountName, and a group the operator belongs to
+  under an unresolved domain is not covered. It bites on writes that hand the typed string to Exchange.
+- MEDIUM (general): Full Access alone on a synced on-premises mailbox can no longer be removed for a grantee
+  the host-forest lookup cannot find (an orphaned SID entry of a deleted account, a trusted-forest principal).
+- LOW (both): a written change followed by a later throw is a red failure on a single change and a SUCCESS row
+  in a CSV run - the write was made, so the CSV is the truthful one; both stay silent about the notices
+  skipped. The whole path needs the record guard's own logger to throw (latent).
+- LOW: the Full Access row does not name the bound account; the confirmation note exceeds 350 characters for
+  a long target and its test measures source text; the "audit row" note and NOT RECORDED flag in the CSV
+  catches can refer to the wrong record; one directory refusal no longer exercised by a test; a namesake grant
+  from an operator with no on-premises account is refused (not reachable today).
+
+Sent back to the round's agent (V1-V8), resumed on the same branch, with the root cause named: the write must
+name the object the self-grant check examined on every path. Not part of the like-for-like tally.
+
+## Deploy pre-mirror backup, branch at 11202f59 - second pre-merge review, same-family only
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..11202f59, 2026-11-16: a general
+defect hunt and a narrow pass told to trace SEQUENCES of runs. Still NOT MERGED. Both: the dev deploy is clean of
+the earlier HIGH (no path restarts the pool over a mix under a "previous build" verdict); no `Remove-Item`,
+sweep, restore or `/MIR` can act on a folder other than the publish folder or the backup it names; scripts
+ASCII and 5.1-compatible; tests stay in `TestDrive:`. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (narrow) / MEDIUM (general), older, deliberate and tested, no owner ruling found: the PROMOTION starts
+  prod after a rollback that failed or did not read back equal, and the verdict does not say prod is running
+  on that folder. Put to the owner 2026-11-16 (leave stopped, recommended, or start as today); held.
+- HIGH (narrow): the earlier dev defect's class on prod - the promotion backs up whatever prod holds as a
+  good copy, never reads prod's pool state, treats an already-stopped pool as one it stopped; a re-run after a
+  failed promotion restores the mix, starts prod and says it was restored from backup.
+- MEDIUM: the promotion never reads dev's incomplete-mirror record, so a dev mix can be promoted and read
+  back "equal" (both); a record that cannot be written is handled as a failed mirror, restoring over an
+  untouched folder and, when that fails too, leaving an intact build down under a "may hold a mix" verdict
+  (both); after a failed re-point the "re-run" advice can take an old `appsettings.json` in the new folder as
+  the site's own and open another config database (narrow); no lock against two runs at once (both).
+- LOW: a record outliving a verified mirror tells the operator to restore an older backup over a complete
+  build; folder identity is lexical (8.3 names, junctions); the record is looked for only under the run's own
+  backup root and an unreachable root reads as no records; a restore is checked against the backup as it is
+  now, not against its record; the refusal can loop when a backup's record was deleted; plan gaps; the
+  ACL-based prediction can be wrong; the printed robocopy commands hide the summary they tell the operator to
+  read; an unreadable record of another folder breaks record removal; a 32-bit hash in the record name; exact
+  file times fail on coarse file systems.
+
+Sent back to the agent (P1-P17; P0 held for the owner), resumed on the same branch; a third review before any
+merge. Not part of the like-for-like tally.
+
+## Lost-answer rule merge c110ca19 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 47885fe6..2d90126f plus 8e8e0797,
+2026-11-16: a general defect hunt and the narrow write-path pass. Both: no stale reading (every caller reads a
+tracker made for that one command); the pool is unchanged and never re-sends after a lost answer; the shared
+helpers behave as before for modules that do not ask the question; the calendar Set -> Add fallback never
+follows a typed lost answer. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (general, unconfirmed shape) / MEDIUM (narrow): the evidence for "Exchange answered" is the response
+  envelope (an error id carrying Server= / RequestId= / TimeStamp= / FailureCategory=, or any id beginning
+  with a bracket), which a 5xx after the back end committed, a proxy timeout or a throttling answer would
+  also carry - read Answered, reported Failed, the operator repeats the write. It also now overrides the
+  dead-session words. Invariant 7: an environment fact is verified or the code fails closed; this fails
+  toward "refused".
+- MEDIUM (both, confirmed by reading): Send As in Exchange Online judges an undecided error by ONE immediate
+  read-back; a committed grant that lags reads absent and is filed Failed (on a synced mailbox the on-premises
+  half is then skipped and nobody is told).
+- MEDIUM (both, unconfirmed shape): on-premises, any `RemoteException` / `RemotingErrorRecord` is a refusal
+  and the words fallback is gone, so on-premises Exchange reporting its own downstream timeout is Failed.
+- LOW: the pre-flight words outrank a lost answer's structure (a write with `allowRetry: true` could be
+  re-sent); a failure before the send, or a file-load exception, read as a lost answer; Migration's wording
+  says no answer was received and then quotes one; the test stand-ins do not match production shapes (the
+  rule is tested against itself); README inconsistencies.
+
+Sent back to the agent (A1-A8), resumed on the same branch. The dev check for this rule (provoke a refusal,
+a timeout and an on-premises refusal; see how each is reported) is required before prod. Not part of the
+like-for-like tally.
+
+## Message Analysis permission split merge c0b897c4 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over 3e0f11c9..37be77ca, 2026-11-16, one pass told the
+range is an authorization boundary: no CRITICAL or HIGH. No path lets an operator holding only the module
+permission read, show, export or queue trace data; the granular policy requires the main permission and
+module enablement; unknown policy names throw; jobs are refused for every snapshot state that should be;
+other modules' snapshots serialise and behave as before. MEDIUM: no base app version bump in the range (the
+supervisor's at merge - done, 2.37.16). LOW, queued as a Message Analysis follow-up slice: the refusal audit
+call on the main page is unguarded (a failing audit store ends the circuit); "This did not finish." in the
+status bar on every refusal; `RunTrace` reads its search values after the check's await; successful Export CSV
+and reports views write no audit row though the Constitution says all reads audit (older); a job refusal's
+row lacks `refusedAt`; the Denied text names Trace Search whatever the cause; jobs in flight at deploy are
+refused with no mail; a header-only operator still triggers the directory lookup and sees "Notifications will
+go to ..."; two-sentence permission descriptions; README's Background Jobs section does not mention
+job-required granulars; the drawing conditions are source assertions; an error is logged on every page open
+until Trace Search has a group. Not part of the like-for-like tally.
+
+## Hybrid slice 6 repair-round merge 02a6d2a0 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's 18 own commits in db91238f..e8912699,
+2026-11-16, one pass (the round fixed a HIGH and changed reading pieces Mailbox Permissions shares): no CRITICAL
+or HIGH. Mailbox Permissions regression check: every changed helper compared row shape by row shape - the
+read-back changes only toward the right answer (a remoted child-only inheritance no longer applies; a remoted
+Deny now reads Deny; remoted extended-right items now read by name); no shape gains a false allow or loses a
+real one. The shared on-premises session: no leak, no effect on sizes or verdicts. Findings, triaged by the
+supervisor from the quoted code:
+
+- MEDIUM, from the supervisor's repair instruction: any Deny, inherited or not, drops the trustee from the
+  holders list, though an explicit allow beats an inherited Deny - "deny on the container, allow the exception
+  on the mailbox" gives a false "no one". Mailbox Permissions' own `SendAsReading.Grants` has the same order
+  blindness (an explicit grant beside an inherited Deny is reported not confirmed when it works) - older, the
+  safe direction, a finding for its own slice.
+- LOW: merging a trustee's entries loses the "(inherited)" mark; "no one is granted by name" stated on an
+  incomplete list; the bulk mail says "not as requested" for an undetermined create; a throw after a write may
+  have been sent shows a plain failure on the page while the record is Undetermined (believed unreachable);
+  the Send As read runs and is waited on for mailboxes then found ineligible; the page note overclaims; the
+  full-control sentence on nearly every on-premises mailbox (put to the owner); no Mailbox Permissions version
+  bump for the changed reading.
+- Unverified assumptions about real `Get-ADPermission` / `Get-RecipientPermission` output, listed for the dev
+  check (eight).
+
+Sent back to the agent (G1-G7; G8 held for the owner). This second repair round closes on guard proofs and is
+not re-reviewed. Not part of the like-for-like tally.
+
+## Hybrid slice 7 repair round, branch at b095b213 - reviewed BEFORE merge, same-family only
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's 15 own commits in 6de95b05..b095b213,
+2026-11-16, one pass told to weigh failing to act as well as acting wrongly. NOT MERGED (trial merge passed:
+10459 xUnit on master before the Conference Rooms merge). No CRITICAL: every cloud write goes to the id that
+was bound, and an empty identifier never equals an empty one. Findings, triaged by the supervisor:
+
+- HIGH, a regression of the round's own binding (E9): the whole disable is refused before the on-premises
+  write when the cloud object cannot be bound by on-premises SID - an out-of-scope on-premises account with a
+  separately created same-named cloud account, a synced object reported with no SID, a SID of another object;
+  the code at 6de95b05 disabled these, and no other module can (`userAccountControl` is denied in the AD
+  Attribute Editor). Older and the same class: a definite 404 (no cloud account at all - on-premises-only and
+  service accounts) refuses the whole disable; a Graph 429/5xx on the first read does too (put to the owner).
+- HIGH: after a disable with the lockdown-OU move, "Sign out again" reads the on-premises state by the old
+  distinguished name and is refused on every retry, in the case the run says to sign out now.
+- MEDIUM: with the cloud showing disabled, "Sign out again" reports done without reading the on-premises
+  state; an account re-enabled on-premises before the sync comes back at the next sync.
+- LOW: an unknown revoke plus another failed step mails an amber notice with no FAILED; the owed read comes
+  after the revoke; the texts overclaim what a revoke ends and contradict the window sentence; revoke outcome
+  classes (a pre-send failure filed as sent, a 5xx filed Refused); a 404 by name read as "no sign-out owed";
+  a cloud-only enabled account told "disable it first" though the module cannot; the notice outcome set before
+  the owed row; stale page note; a throwing protection check leaves no row (older); tests hide the HIGH.
+
+Sent back to the agent (H1, H1b, H1c, H2, M1, L1-L10; the unreadable-cloud case held for the owner), resumed on
+the same branch; the branch is reviewed again before it merges. Not part of the like-for-like tally.
+
+## Conference Rooms mail tip merge f1e971d4 - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over the branch's 19 own commits in
+1dcf9ac6..f7bebb97, 2026-11-16: a general defect hunt and the narrow write-path pass. No CRITICAL. Both: no
+write goes to the wrong recipient or object, none to a global catalog, nothing on-premises for a room that is
+not synced; the ledger never lists a refused, undecided or unsent write as written; every unanswered write
+stops the apply; the controller is replaced only before any write; credential isolation holds; no injection;
+bulk counts come from stored rows. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (general, rests on an unverified shape): the permission step now sends `Add-MailboxFolderPermission
+  -ErrorAction Stop` first and lets its answer decide; `Anonymous` and `Default` always exist, so the Add is
+  refused on EVERY apply, and if that refusal is not recognised as answered every Room Type apply stops
+  Undetermined at "Permission: Anonymous" with earlier steps written. Calendar Permissions sends the Set first
+  and does not depend on the marks. ON MASTER NOW; repair sent.
+- MEDIUM (general): every synced apply is refused whole when on-premises Exchange is unset, unreachable or
+  holds no recipient, even with no mail tip to write - the tag used to be written through AD; a tip a type
+  set under an earlier setting is never cleared and the result says "not one a room type sets"; a room
+  account in another domain is probably refused by the on-premises Exchange lookup's scope, with wrong advice
+  (unconfirmed).
+- MEDIUM (narrow): the on-premises mail tip write and read-back name no controller, so an accepted write can
+  read back old and be filed "NOT written" rather than unknown (unconfirmed); administrator notices say FAILED
+  for Partial and Undetermined outcomes (Undetermined-as-FAILED is new).
+- LOW: the audit row's old/new tip values come from the plan whatever the outcome; a tip set on a room that
+  held none is not recorded; the main row can contradict itself about the written directory object; a clear's
+  read-back cannot tell no tip from tip not reported; an apply that is complete can stop as Partial; a Room
+  Finder row stopped at City/State/Country does not say what was skipped; the Add's own refusal reason is
+  dropped; the global-catalog fallback runs on any failure; the preview plans an unread sync state as not
+  synced; translated tips may survive a clear (unconfirmed); two tests assert on source text; a list of
+  unverified Exchange/AD shapes for the dev check.
+
+Sent back to the agent (R1-R13), resumed in a new worktree (`cr3`); the notice labels wait for the shared mail
+shape another branch adds. Not part of the like-for-like tally. Repairs merged bef471c5 (2026-11-17); one blind
+review of the repair commits dispatched, because the round fixes a HIGH - its result gets its own section.
+
+## Lost-answer repair-round merge d946a51e - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's own commits in 8e8e0797..06ee78a8,
+2026-11-17, one pass: no CRITICAL. It took as its premise the one Exchange Online refusal shape recorded from
+production (a rethrown RuntimeException, category NotSpecified, reason "Exception", an id of response ids and
+no type), which the tightened rule now reads Undecided. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH, ON MASTER until repaired, confirmed by two independent passes (this one and the Conference Rooms
+  review): the Conference Rooms room-type apply sends `Add-MailboxFolderPermission` first; Anonymous and
+  Default always exist; the Add's refusal reads Undecided; the apply stops at the first permission on every
+  run (a CEO conversion has by then removed the other editors). The tests pass only because the refusal
+  stand-ins were given `-Category InvalidArgument`, which production has never been seen to carry.
+- MEDIUM: a Migration create refused for a name that already exists is "could not be confirmed" and tells the
+  operator the batch listed under that name "is the batch that was asked for" - it is somebody else's;
+  "from the far end" is read from records the module's own proxy builds, so a local post-response failure
+  may pass as a refusal (unconfirmed); refusal marks are not tied to the write's own target, so a later step
+  of a multi-effect cmdlet failing can file a committed change as Failed (unconfirmed); Send As's ANSWERED
+  refusal path is still judged by one immediate read; nothing in the module suites drives the recorded shape.
+- LOW: the calendar Set -> Add fallback reads dead-session words in text that quotes the grantee, so a
+  grantee named with "session" or "connection" never gets an Add; the pool's retry is withheld for a READ
+  when a transport type appears in a pre-flight failure; stream records skip the throw-statement guard; a
+  stale pre-flight flag makes an undecided failure "known" (latent); a Send As confirmed by read-back drops
+  the error and mails an already-present state as new; four seconds of read-backs on every undecided Send As
+  error; README overstates in three places; the language-mode refusal is still matched by words.
+
+Sent to three agents: the lost-answer agent (B1-B10, new worktree `lost2`, including tests of every module's
+ordinary flows under the recorded shape - the rule "no normal path may depend on a refusal being recognised"),
+the Migration agent (the name collision, G9), the Conference Rooms agent (R1 sharpened). Not part of the
+like-for-like tally.
+
+## Deploy pre-mirror backup, branch at 92c52f8a - third pre-merge review, same-family only
+
+Two codereview passes, Claude Opus (blind, read-only, same-family), 2026-11-17: a general defect hunt over
+11202f59..92c52f8a and a narrow pass tracing sequences of runs. Still NOT MERGED. Both: the dev deploy handles
+every interruption, crash point and record state traced; no delete, sweep, restore or mirror can act on the
+wrong folder on one host; the first dev deploy and first promotion after the merge are not blocked on a host
+with only old-style state; 5.1 and ASCII clean. Findings, triaged by the supervisor from the quoted code:
+
+- SAFETY OF THE TEST SUITE (general pass, listed under tests; raised to the first item by the supervisor): a
+  Pester test creates a junction to the DRIVE ROOT inside `TestDrive:` and relies on `rmdir` in a `finally`;
+  a failed removal followed by a recursive cleanup that follows junctions (Windows PowerShell 5.1 does) would
+  recurse into the drive root of the production host. No incident occurred. The agent is told to fix this
+  before any further Pester run and to report any junction left on disk.
+- HIGH (narrow; the general pass has it LOW, unconfirmed): Ctrl+C during a promotion's mirror skips `catch`
+  and `trap`, the restart decision reads "no failure recorded" as Complete and STARTS prod on a partial
+  mirror, bypassing the held rule. The dev deploy keys on proof of success and gets it right.
+- MEDIUM: a re-run with another backup root after a failed rollback records the mix as known-good (narrow);
+  a pool left stopped may be started again by IIS at boot if `autoStart` stays true (narrow, unconfirmed);
+  on a backup root shared by several hosts one host takes another's records, backups and locks as its own
+  (general).
+- LOW: the `trap` runs before the module is imported and replaces the real error; a Ctrl+C run keeps the lock
+  until its console closes; a backup the re-run will reject is still offered as the way back (a loop); an
+  unreadable pool state is said as "was not running" and a pool the run stopped is left down; several message
+  and ordering items; a warning about unrecorded older backups on every run.
+
+Sent back to the agent as round 4 (Z, Q1-Q18; P0 still held for the owner). Not part of the like-for-like tally.

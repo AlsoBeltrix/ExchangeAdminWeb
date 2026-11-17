@@ -82,7 +82,7 @@ position follows from them.
 ### ModulePermission
 
 ```csharp
-public sealed record ModulePermission(string Name, string PolicyAlias, string Description, bool FailClosed = false, string? DisplayName = null);
+public sealed record ModulePermission(string Name, string PolicyAlias, string Description, bool FailClosed = false, string? DisplayName = null, bool RequiredByJobs = false);
 ```
 
 - **Name**: Logical permission name (e.g., "Access", "OnPrem", "Create", "Manage")
@@ -97,6 +97,7 @@ public sealed record ModulePermission(string Name, string PolicyAlias, string De
   `Security:AdminGroups` - say so plainly instead of inventing a capability.
 - **FailClosed**: If true, this permission denies all users when no section access is configured (instead of falling back to AllowedGroups)
 - **DisplayName**: Optional. The heading the permission has on the Module Config Access tab; the alias when it is not given.
+- **RequiredByJobs**: Set on a granular permission whose work the module's background jobs do. A queued job of the module is then re-checked against this permission as well as the main one, before every row and as it ends, and its enqueuer saves the submitter's decision for it on the job (`JobAuthorizationSnapshot.WithGranular`). A job that carries no decision for it is refused. Message Analysis sets it on `MessageTraceSearch`.
 
 ### Authorization Layering
 

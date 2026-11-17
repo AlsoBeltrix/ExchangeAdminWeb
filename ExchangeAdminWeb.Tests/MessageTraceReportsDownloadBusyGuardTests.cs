@@ -137,6 +137,7 @@ public sealed class MessageTraceReportsDownloadBusyGuardTests : IDisposable
     private Page PageFor()
     {
         var page = new Page();
+        PageAuthorizationStandIn.AllowEveryPolicy(page);
         Set(page, "Exports", _listing);
         Set(page, "Audit", _audit);
         Set(page, "Progress", _progress);

@@ -56,6 +56,7 @@ public sealed class MessageTraceWindowCancelTests : IDisposable
     private Page PageOver(RecordingProgress progress)
     {
         var page = new Page();
+        PageAuthorizationStandIn.AllowEveryPolicy(page);
         Set(page, "MsgTrace", Service());
         Set(page, "Audit", _exchange.Audit);
         Set(page, "Progress", progress);

@@ -423,7 +423,8 @@ public sealed class ConferenceRoomCancellationTests : IDisposable
     }
 
     // kd-57's rule, the other control: a cancellation the operator did not ask for - the activity's token is live - is not
-    // filed as theirs. It stays a row that failed, in its own words.
+    // filed as theirs. It stays a row that failed: thrown by the credential lookup, it is the preflight's refusal of a
+    // credential that could not be read, as any other throw of that lookup is.
     [Fact]
     public async Task ACancellationTheOperatorDidNotAskFor_IsStillARowThatFailed()
     {
@@ -439,7 +440,7 @@ public sealed class ConferenceRoomCancellationTests : IDisposable
 
         Assert.Empty(_h.Writes);
         var shown = Assert.IsType<RoomOperationResult>(GetField(page, "result"));
-        Assert.Equal("the directory read was cancelled", shown.Message);
+        Assert.Equal(ConferenceRoomService.DirectoryCredentialLookupFailed + ". City/State/Country could not be written. Nothing was written.", shown.Message);
         var row = Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == "ConferenceRooms_SetMetadata");
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal(shown.Message, row.GetProperty("error").GetString());

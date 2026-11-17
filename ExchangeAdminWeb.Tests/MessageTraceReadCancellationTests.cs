@@ -556,6 +556,7 @@ public sealed class MessageTraceReadCancellationTests : IDisposable
     private Page PageOver(MessageTraceService service, RecordingProgress progress)
     {
         var page = new Page();
+        PageAuthorizationStandIn.AllowEveryPolicy(page);
         Set(page, "MsgTrace", service);
         Set(page, "Audit", _h.Audit);
         Set(page, "Progress", progress);
