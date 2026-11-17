@@ -635,8 +635,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   built-in template; the on-premises mail tip read, write and read-back name the controller located for the
   account's domain; an accepted write not shown by its read-back is unknown, not "NOT written"; audit rows
   carry `mailTipChange` (Made / NotMade / NotKnown). Shared code: `ExchangeServiceBase` gained an `AddOnPremRead`
-  overload with arguments. One blind review of the repair commits dispatched 2026-11-17 (it fixed a HIGH);
-  the worktree `cr3` and its branch are kept until that review ends. Queued: administrator notices saying FAILED for Partial and Undetermined
+  overload with arguments. One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; one HIGH -
+  a FIRST grant (a group with no entry yet, the CEO group on every CEO apply) whose grantee's name carries
+  "session", "connection" or "runspace" stops Undetermined on every run, because the no-entry recogniser reads
+  those words in Exchange's sentence as a dead session (same in Calendar Permissions; the name case is
+  repaired on the lost-answer follow-up branch); MEDIUM - with on-premises Exchange unusable, "nothing to
+  clear" is decided from Exchange Online's copy and reported as a green success (the supervisor's brief asked
+  for it; wrong, the copy can be behind), and the test stand-in cannot produce a first grant; LOW items -
+  `.agents/review/reviewer-comparison.md`. FOURTH ROUND QUEUED until the lost-answer follow-ups merge (same
+  function): the mail tip step is "not checked" whenever the on-premises tip could not be read, whatever
+  Exchange Online shows; the stand-in folder behaves as Exchange does and first grants are tested under the
+  recorded shape; README says the Add rests on Exchange's sentence; the wording and audit LOWs. The worktree
+  `cr3` and its branch are removed (content verified on master by diff at the merge). Queued: administrator notices saying FAILED for Partial and Undetermined
   (after the shared mail shape in the slice 7 branch merges). Since 2.22.1 a synced room with no
   on-premises Exchange recipient, or a deployment with no on-premises Exchange server setting, gets its room
   type applied with the mail tip step failed (2.22.0 refused the whole apply; the owner had been told that). Agent-noticed: a tip setting stored empty is empty though its help
