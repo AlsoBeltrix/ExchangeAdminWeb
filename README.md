@@ -964,7 +964,12 @@ Room mailbox metadata configuration and booking policy management.
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
     Exchange did not report has a row saying none was cleared, with `mutationAttempted` false.
 - CSV bulk upload for multi-room setup
-- Room list management (add/remove rooms from room lists)
+- Room list management (add/remove rooms from room lists). A room list Exchange reports as synchronized from
+  on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written):
+  the add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
+  never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
+  Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
+  nothing on-prem.
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is
