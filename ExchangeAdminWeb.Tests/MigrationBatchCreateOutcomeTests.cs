@@ -219,7 +219,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     public async Task APartialCreate_IsShownRecordedAndMailedAsPartial(string handler)
     {
         _exchange.Failures["Start-MigrationBatch"] = Refused(Refusal);
-        var (page, email, progress) = Page(handler, autoStart: true);
+        var (page, email, progress) = Page(handler, autoStart: true, autoComplete: true);
 
         await Call(page, handler);
 
@@ -239,9 +239,38 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var mail = Assert.Single(email.Mails);
         Assert.Equal(("CreateMigrationBatch_ToCloud_PARTIAL", false, Ticket), (mail.Action, mail.Success, mail.Ticket));
         Assert.Equal(result.Message, mail.Error);
-        Assert.Contains($"Batch={BatchName}", mail.Rows);
+
+        // What was ticked and what became of it, in all three: the options as ticked, alone, would read as applied.
+        const string applied = "Batch: created; AutoStart: requested, NOT applied; AutoComplete: requested, NOT applied";
+        Assert.Equal(handler == "CreateSingleMigrationBatch"
+            ? [$"Batch={BatchName}", $"Mailbox={First}", "Options requested=AutoStart:True AutoComplete:True", $"Applied={applied}"]
+            : new[] { $"Batch={BatchName}", "Mailboxes=1 users, in a batch that exists and is not as requested", "Options requested=AutoStart:True AutoComplete:True", $"Applied={applied}" },
+            mail.Rows);
+        Assert.Equal((true, true), (row.GetProperty("autoStart").GetBoolean(), row.GetProperty("autoComplete").GetBoolean()));
+        Assert.Equal(("created", "requested, NOT applied", "requested, NOT applied"),
+            (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+        Assert.Contains("Batch: created\nAuto-Start: requested, NOT applied\nAuto-Complete: requested, NOT applied", result.Detail!.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Auto-Start: True", result.Detail, StringComparison.Ordinal);
 
         Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
+    }
+
+    // A create that succeeded says its options as it always did: they were applied.
+    [Fact]
+    public async Task ACreateThatSucceeded_SaysItsOptionsAsItAlwaysDid()
+    {
+        _exchange.Batches[BatchName] = Batch(BatchName);
+        var (page, email, _) = Page("CreateMigrationBatch", autoStart: true, autoComplete: true);
+
+        await Call(page, "CreateMigrationBatch");
+
+        var result = Result(page, "CreateMigrationBatch");
+        Assert.True(result.Success, result.Message);
+        Assert.Equal([$"Batch={BatchName}", "Mailboxes=1 users", "Options=AutoStart:True AutoComplete:True"], Assert.Single(email.Mails).Rows);
+        Assert.Contains("Auto-Start: True\nAuto-Complete: True", result.Detail!.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        var row = BatchRow();
+        Assert.False(row.TryGetProperty("autoStartOutcome", out _));
+        Assert.False(row.TryGetProperty("batchCreated", out _));
     }
 
     [Theory]
@@ -267,6 +296,11 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var mail = Assert.Single(email.Mails);
         Assert.Equal(("CreateMigrationBatch_ToCloud_UNCONFIRMED", false), (mail.Action, mail.Success));
         Assert.Equal(result.Message, mail.Error);
+        Assert.Contains("Options requested=AutoStart:True AutoComplete:False", mail.Rows);
+        Assert.Contains("Applied=Batch: created; AutoStart: requested, NOT confirmed; AutoComplete: not requested", mail.Rows);
+        Assert.Equal(("created", "requested, NOT confirmed", "not requested"),
+            (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+        Assert.Contains("Batch: created\nAuto-Start: requested, NOT confirmed\nAuto-Complete: not requested", result.Detail!.ReplaceLineEndings("\n"), StringComparison.Ordinal);
 
         Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
     }
@@ -295,7 +329,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.IsType<PermissionResult>(Field(handler == "CreateSingleMigrationBatch" ? "singleCreateResult" : "createResult").GetValue(page));
 
     // The page with one eligible mailbox checked, on the tab the handler belongs to, its options set.
-    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart)
+    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false)
     {
         var email = _exchange.Email();
         var progress = new RecordingProgress();
@@ -311,7 +345,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
             Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToCloud);
             Field("singleBatchName").SetValue(page, BatchName);
             Field("singleAutoStart").SetValue(page, autoStart);
-            Field("singleAutoComplete").SetValue(page, false);
+            Field("singleAutoComplete").SetValue(page, autoComplete);
         }
         else
         {
@@ -328,7 +362,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
             Field("migrationDirection").SetValue(page, MigrationDirection.ToCloud);
             Field("bulkBatchName").SetValue(page, BatchName);
             Field("bulkAutoStart").SetValue(page, autoStart);
-            Field("bulkAutoComplete").SetValue(page, false);
+            Field("bulkAutoComplete").SetValue(page, autoComplete);
         }
 
         return (page, email, progress);

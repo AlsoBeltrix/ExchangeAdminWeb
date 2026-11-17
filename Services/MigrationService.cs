@@ -1072,16 +1072,22 @@ public class MigrationService : ExchangeServiceBase
         });
 
         // The batch and every mailbox in it, for a create that succeeded and for one that left a batch behind alike:
-        // the mailboxes named are the ones in the batch that exists.
-        string Details()
+        // the mailboxes named are the ones in the batch that exists. A create that stopped part-way (stopped) says of
+        // the batch and of each option what was asked for AND what became of it: the options as ticked, alone, would
+        // read as applied.
+        string Details(PermissionResult? stopped = null)
         {
             var details = $@"Batch Name: {batchName}
 Direction: {direction}
 On-Prem Target Databases: {(targetDatabases == null || targetDatabases.Length == 0 ? "N/A" : string.Join(", ", targetDatabases))}
 Users: {string.Join(", ", allowedEmails)}
 Count: {allowedEmails.Count}
-Auto-Start: {autoStart}
-Auto-Complete: {autoComplete}";
+" + (stopped is null
+                ? $@"Auto-Start: {autoStart}
+Auto-Complete: {autoComplete}"
+                : $@"Batch: {BatchOutcome(stopped)}
+Auto-Start: {OptionOutcome(autoStart, BatchCreateStep.Started, stopped)}
+Auto-Complete: {OptionOutcome(autoComplete, BatchCreateStep.AutoCompleteSet, stopped)}");
 
             if (excludedTargets.Count > 0)
             {
@@ -1107,7 +1113,7 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details(), result.Detail) is { } shortfall)
+        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail) is { } shortfall)
             result = shortfall;
 
         // Every serviced override in the batch, one line each, so the audit names which targets
@@ -1183,13 +1189,16 @@ https://admin.exchange.microsoft.com/#/migration";
     /// <see cref="PermissionResult.AppliedRights"/> and <see cref="PermissionResult.UnconfirmedRights"/>, by step name;
     /// <see cref="CreateOutcomeOf"/> reads them back.
     /// </remarks>
-    /// <param name="detail">The batch and the mailboxes in it, as a create's Detail lists them.</param>
+    /// <param name="detailOf">
+    /// The batch and the mailboxes in it, as a create's Detail lists them, for the result built here - it is handed that
+    /// result, so its lines say what became of the batch and of each option (<see cref="OptionOutcome"/>).
+    /// </param>
     /// <param name="exchangeAlsoReported">
     /// The failed write's further error lines, which the plain failure carried as its Detail: they are kept, after the
     /// batch's own lines, so the result this one replaces loses nothing Exchange said.
     /// </param>
-    internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoStart, bool autoComplete, BatchCreateProgress progress, string? detail,
-        string? exchangeAlsoReported = null)
+    internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoStart, bool autoComplete, BatchCreateProgress progress,
+        Func<PermissionResult, string?>? detailOf = null, string? exchangeAlsoReported = null)
     {
         if (progress.FailedAt is not { } failedAt)
             return null;
@@ -1241,15 +1250,66 @@ https://admin.exchange.microsoft.com/#/migration";
                 + $"Check it in Migration Status and complete it there once it has synced if it does not complete by itself. {notAgain}",
         };
 
-        return new PermissionResult
+        var result = new PermissionResult
         {
             Success = false,
             Message = message,
-            Detail = string.IsNullOrWhiteSpace(exchangeAlsoReported) ? detail : $"{detail}\n\nExchange also reported:\n{exchangeAlsoReported.Trim()}",
             AppliedRights = progress.Done.Select(step => step.ToString()).ToList(),
             UnconfirmedRights = progress.OutcomeUnknown ? [failedAt.ToString()] : null,
         };
+        var detail = detailOf?.Invoke(result);
+        return WithDetail(result, string.IsNullOrWhiteSpace(exchangeAlsoReported) ? detail : $"{detail}\n\nExchange also reported:\n{exchangeAlsoReported.Trim()}");
     }
+
+    /// <summary>
+    /// What became of the batch itself at a create, for the Detail, the record and the mail: created; not confirmed
+    /// created - the create's own answer never came back; or not created.
+    /// </summary>
+    internal static string BatchOutcome(PermissionResult result) =>
+        result.Success || result.AppliedRights?.Contains(nameof(BatchCreateStep.Created)) == true ? "created"
+        : result.UnconfirmedRights?.Contains(nameof(BatchCreateStep.Created)) == true ? "NOT confirmed created"
+        : "NOT created";
+
+    /// <summary>
+    /// What became of one option the operator ticked at a create - auto-start, auto-complete - said beside the fact that
+    /// it was asked for: an option as ticked, alone, reads as applied. Not requested; requested and applied; requested
+    /// and not confirmed - its write's answer never came back; requested and not applied - Exchange refused it, or it
+    /// was never sent because a write before it failed.
+    /// </summary>
+    internal static string OptionOutcome(bool requested, BatchCreateStep step, PermissionResult result) =>
+        !requested ? "not requested"
+        : result.Success || result.AppliedRights?.Contains(step.ToString()) == true ? "requested and applied"
+        : result.UnconfirmedRights?.Contains(step.ToString()) == true ? "requested, NOT confirmed"
+        : "requested, NOT applied";
+
+    /// <summary>
+    /// The rows of a create's mail that say what was asked for and what was done. A create that succeeded, or made
+    /// nothing, has the one Options row it always had. A partial or undetermined one has two: the options requested, and
+    /// what was applied - of the batch and of each option.
+    /// </summary>
+    internal static IReadOnlyList<KeyValuePair<string, string>> CreateOptionRows(PermissionResult result, bool autoStart, bool autoComplete, string exclusionNote)
+    {
+        var ticked = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{exclusionNote}";
+        return CreateOutcomeOf(result) is BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined
+            ?
+            [
+                new("Options requested", ticked),
+                new("Applied", $"Batch: {BatchOutcome(result)}; AutoStart: {OptionOutcome(autoStart, BatchCreateStep.Started, result)}; AutoComplete: {OptionOutcome(autoComplete, BatchCreateStep.AutoCompleteSet, result)}"),
+            ]
+            : [new("Options", ticked)];
+    }
+
+    /// <summary>
+    /// How the bulk create's mail counts its mailboxes: a bare count reads as mailboxes being moved, so a partial or
+    /// undetermined create says what they are in.
+    /// </summary>
+    internal static string CreateMailboxesText(PermissionResult result, int mailboxes) => CreateOutcomeOf(result) switch
+    {
+        BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined when BatchOutcome(result) == "created" =>
+            $"{mailboxes} users, in a batch that exists and is not as requested",
+        BatchCreateOutcome.Undetermined => $"{mailboxes} users, in a batch whose creation is not confirmed",
+        _ => $"{mailboxes} users",
+    };
 
     /// <summary>What a create came to, for the page, the record and the mail.</summary>
     internal enum BatchCreateOutcome { Created, Partial, Undetermined, Failed }
@@ -1274,7 +1334,9 @@ https://admin.exchange.microsoft.com/#/migration";
     /// is merged last, so the result set here is the row's - the move the Blocked Senders page makes for its own. A
     /// partial create stays filed Failed, as a partial permission change is, its error beginning "Partial:".
     /// </remarks>
-    internal static Dictionary<string, object?>? CreateAuditExtra(PermissionResult result)
+    /// <param name="autoStart">Whether auto-start was ticked: the row's own autoStart, which says what was asked for.</param>
+    /// <param name="autoComplete">Whether auto-complete was ticked: the row's own autoComplete, likewise.</param>
+    internal static Dictionary<string, object?>? CreateAuditExtra(PermissionResult result, bool autoStart, bool autoComplete)
     {
         var extra = ProtectedPrincipalServicing.Extra(result.ServicedNote);
         var outcome = CreateOutcomeOf(result);
@@ -1283,6 +1345,11 @@ https://admin.exchange.microsoft.com/#/migration";
 
         extra = extra is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(extra);
         extra["outcome"] = outcome.ToString();
+        // The row's autoStart and autoComplete are what was ticked. What became of the batch and of each is said beside
+        // them, so the row is not read as a batch that started or will complete by itself when it did not.
+        extra["batchCreated"] = BatchOutcome(result);
+        extra["autoStartOutcome"] = OptionOutcome(autoStart, BatchCreateStep.Started, result);
+        extra["autoCompleteOutcome"] = OptionOutcome(autoComplete, BatchCreateStep.AutoCompleteSet, result);
         extra["stepsDone"] = (result.AppliedRights ?? []).ToArray();
         if (result.Unconfirmed)
         {

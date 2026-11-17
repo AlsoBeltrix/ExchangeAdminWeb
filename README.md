@@ -100,6 +100,14 @@ Check migration eligibility and create move batches between Exchange Online and 
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
   outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
+    ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
+    option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
+    before it failed); requested, NOT confirmed (its answer never came back). The result's Detail has `Batch:`,
+    `Auto-Start:` and `Auto-Complete:` lines in those words; the record has `batchCreated`, `autoStartOutcome` and
+    `autoCompleteOutcome`; the mail has an `Options requested` row and an `Applied` row in place of `Options`, and the
+    bulk mail's count says what the mailboxes are in (a batch that exists and is not as requested, or one whose
+    creation is not confirmed). The failed write's further error lines are kept at the end of the Detail
 - Move-back batches pass all configured databases from `OnPremTargetDatabases` in the Migration module config to Exchange for distribution
 - Built-in move-back database defaults match the approved 2019 database list; no DAG lookup or space balancing is performed
 - **Migration Status supports multi-select, with three bulk actions that have three different targets.** One ticket covers the run and each batch is audited individually. A selection that mixes statuses is never refused: the eligible batches are acted on and every skipped batch is named with the status that disqualified it

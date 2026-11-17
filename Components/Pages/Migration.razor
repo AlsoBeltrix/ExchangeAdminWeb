@@ -2129,7 +2129,7 @@
                 // came back is filed Undetermined (CreateAuditExtra): neither is the plain failure of a create that made nothing.
                 Audit.LogMigrationBatch(currentUser, ipAddress, finalBatchName, direction.ToString(),
                     singleCreatedCount, autoStart, autoComplete, ticket, singleCreateResult.Success, singleCreateResult.Message,
-                    MigrationService.CreateAuditExtra(singleCreateResult));
+                    MigrationService.CreateAuditExtra(singleCreateResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
                 foreach (var excluded in singleExcluded)
@@ -2152,7 +2152,7 @@
                 : "";
             try { await Email.SendAdminNotificationAsync(
                 currentUser, ipAddress, MigrationService.CreateMailAction(direction, singleCreateResult), singleCreateResult.Success, ticket,
-                new Dictionary<string, string> { ["Batch"] = finalBatchName, ["Mailbox"] = singleResult.EmailAddress, ["Options"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{singleExclusionNote}" },
+                CreateMailRows(finalBatchName, "Mailbox", singleResult.EmailAddress, singleCreateResult, autoStart, autoComplete, singleExclusionNote),
                 singleCreateResult.Success ? null : singleCreateResult.Message); }
             catch (Exception notifyEx)
             {
@@ -2175,6 +2175,17 @@
     // option's own step then fails.
     private const string AutoStartTip = "If the batch is created but cannot be started, the result says Partial and names the batch, which exists and has not started.";
     private const string AutoCompleteTip = "If the batch is created but auto-complete cannot be set, the result says Partial and names the batch, which will not complete by itself.";
+
+    // The rows of a create's mail: the batch, what it holds, and the options - as ticked and, when the create stopped
+    // part-way, as applied beside them (MigrationService.CreateOptionRows).
+    private static Dictionary<string, string> CreateMailRows(string batchName, string holdsRow, string holds, PermissionResult created,
+        bool autoStart, bool autoComplete, string exclusionNote)
+    {
+        var rows = new Dictionary<string, string> { ["Batch"] = batchName, [holdsRow] = holds };
+        foreach (var row in MigrationService.CreateOptionRows(created, autoStart, autoComplete, exclusionNote))
+            rows[row.Key] = row.Value;
+        return rows;
+    }
 
     // A create that left a batch behind, or whose answer never came back, is a warning, not the red of "nothing was
     // created": the batch is there to be dealt with.
@@ -2330,7 +2341,7 @@
                 // Partial and Undetermined recorded as in CreateSingleMigrationBatch.
                 Audit.LogMigrationBatch(currentUser, ipAddress, finalBatchName, direction.ToString(),
                     createdCount, autoStart, autoComplete, ticket, createResult.Success, createResult.Message,
-                    MigrationService.CreateAuditExtra(createResult));
+                    MigrationService.CreateAuditExtra(createResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
                 foreach (var excluded in bulkExcluded)
@@ -2353,7 +2364,7 @@
                 : "";
             try { await Email.SendAdminNotificationAsync(
                 currentUser, ipAddress, MigrationService.CreateMailAction(direction, createResult), createResult.Success, ticket,
-                new Dictionary<string, string> { ["Batch"] = finalBatchName, ["Mailboxes"] = $"{createdCount} users", ["Options"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{bulkExclusionNote}" },
+                CreateMailRows(finalBatchName, "Mailboxes", MigrationService.CreateMailboxesText(createResult, createdCount), createResult, autoStart, autoComplete, bulkExclusionNote),
                 createResult.Success ? null : createResult.Message); }
             catch (Exception notifyEx)
             {
