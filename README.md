@@ -1013,8 +1013,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   account's on-premises SID (a search of users filtered to `onPremisesSecurityIdentifier`, with the module's own
   Graph app - it needs `User.Read.All`, which its read of the account needs already), which finds the synced object
   whatever its cloud name is; and by the account's name only when that search answers in full that nothing is under
-  the SID. What it finds decides what is written in the cloud, by object id - never whether the on-premises steps
-  run: the disable, the password reset and the lockdown move do not wait on it
+  the SID. What it finds decides what is written in the cloud, by object id. Whatever it finds, the on-premises
+  steps - the disable, the password reset, the lockdown move - run; the one exception is a cloud state that cannot
+  be read at all, which refuses the whole run (last item below)
   - **shown before Confirm, and held to at the write.** The lookup is made when the account is looked up, and the
     page shows what it found before anything is confirmed: which cloud account a run will act on and how it was
     found, with its display name, user principal name, creation date, sync state and object id. The confirmation

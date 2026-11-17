@@ -390,7 +390,9 @@ public sealed record CloudConfirmation(CloudLookupKind Kind, string? ObjectId, b
 
 /// <summary>
 /// How the cloud side of an account stands for a run. It decides what is written in the cloud and what the
-/// run says of it - never whether the on-premises steps run: those do not wait on it.
+/// run says of it. Whatever it finds, the on-premises steps run - with the one exception of
+/// <see cref="Unreadable"/>: a cloud state that cannot be read at all refuses the whole run
+/// (<see cref="CloudStateUnreadableRule"/>).
 /// </summary>
 public enum CloudLookupKind
 {
