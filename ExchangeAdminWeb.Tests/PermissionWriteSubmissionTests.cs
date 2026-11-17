@@ -384,6 +384,42 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    // ---- no normal path depends on a refusal being recognised --------------------------------------------------------
+    // The flows Exchange refuses in ordinary use - a Set with no entry to set, a removal with no entry to remove - run
+    // with the refusal in the one shape recorded from production: nothing but its words says what was refused.
+
+    private static System.Management.Automation.ErrorRecord RecordedNoEntry(string named = Trustee) =>
+        ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {named}.");
+
+    [Theory]
+    [InlineData("SetCalendarPermission")]
+    [InlineData("SetCalendarPermissionOnPrem")]
+    public async Task ACalendarSet_AnsweredNoEntry_InTheRecordedShape_AddsOne_OnEitherSide(string write)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry();
+
+        var result = await (write.EndsWith("OnPrem", StringComparison.Ordinal) ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData("RemoveCalendarPermission")]
+    [InlineData("RemoveCalendarPermissionOnPrem")]
+    public async Task ACalendarRemoval_AnsweredNoEntry_InTheRecordedShape_IsThePlainFailureThatSaysSo_NeverUnconfirmed(string write)
+    {
+        _h.Failures["Remove-MailboxFolderPermission"] = RecordedNoEntry();
+
+        var result = await (write.EndsWith("OnPrem", StringComparison.Ordinal) ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains($"There is no existing permission entry found for user: {Trustee}", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be confirmed", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+    }
     [Theory]
     [InlineData(SessionLost, true)]
     [InlineData(PreFlight, false)]

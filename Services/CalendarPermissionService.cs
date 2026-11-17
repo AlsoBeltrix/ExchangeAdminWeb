@@ -228,7 +228,9 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     // Whether this attempt's command left its outcome unknown, for Unanswered: a retry's attempt replaces
                     // the first's, which the pool retries only on the pre-flight error. The failure goes on as it is.
-                    unanswered = OutcomeUnknown(removalFailure, tracker);
+                    // Exchange's answer that the user holds no entry is known whatever its shape: there is nothing of
+                    // theirs on the folder, and the removal is the plain failure that says so.
+                    unanswered = !AnsweredNoPermissionEntry(removalFailure, tracker) && OutcomeUnknown(removalFailure, tracker);
                     throw;
                 }
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,
@@ -839,7 +841,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     // aud-a70 (12), (14): as SetCalendarPermissionOnPremAsync's.
                     _logger.LogWarning(ex, "The on-premises calendar permission removal on {Target} failed", targetMailbox);
                     var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-                    return OutcomeUnknown(ex, sent)
+                    return OutcomeUnknown(ex, sent) && !AnsweredNoPermissionEntry(ex, sent) // no entry of theirs to remove is known, whatever its shape
                         ? NotConfirmed($"Whether the calendar permissions of {user} on {targetMailbox} (on-premises) were removed could not be confirmed: {cause}. Check the permissions before trying again.")
                         : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.");
                 }
