@@ -999,7 +999,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         var step = PermissionSteps(result)[^1];
         Assert.False(step.Success);
-        Assert.Equal("Whether the permission was set is not known: " + NotReceived +" Read back afterwards, the user holds no entry on the folder.", step.Error);
+        Assert.Equal("Whether the permission was set is not known: " + NotReceived + " Read back afterwards, the user holds no entry on the folder.", step.Error);
         // One read, of the user's own entry: Exchange Online's answer to it is recognised, so the folder is not listed.
         Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));
     }
@@ -1054,7 +1054,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Undetermined);
         var step = Assert.Single(PermissionSteps(result));
         Assert.False(step.Success);
-        Assert.Equal("Whether the permission was set is not known: " + NotReceived +" Reading the permission back failed too: The folder could not be opened.", step.Error);
+        Assert.Equal("Whether the permission was set is not known: " + NotReceived + " Reading the permission back failed too: The folder could not be opened.", step.Error);
         Assert.Equal(2, _h.CallsTo("Get-MailboxFolderPermission").Count);
     }
 
@@ -1118,7 +1118,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var step = Assert.Single(PermissionSteps(result));
         Assert.False(step.Success);
         // The permission was read back before it was given up: the read answered, and does not show the rights asked for.
-        Assert.Equal("Whether the permission was set is not known: " + NotReceived +" Read back afterwards, the user holds None on the folder, not AvailabilityOnly.", step.Error);
+        Assert.Equal("Whether the permission was set is not known: " + NotReceived + " Read back afterwards, the user holds None on the folder, not AvailabilityOnly.", step.Error);
         Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));
     }
 
@@ -1205,7 +1205,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Contains(" Outcome not known: the calendar permission of Anonymous.", result.Message, StringComparison.Ordinal);
         var step = Assert.Single(PermissionSteps(result));
         Assert.False(step.Success);
-        Assert.Equal("Whether the permission was set is not known: " + NotReceived +" Reading the permission back failed too: The read was not answered either.", step.Error);
+        Assert.Equal("Whether the permission was set is not known: " + NotReceived + " Reading the permission back failed too: The read was not answered either.", step.Error);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         // A read that was not answered at all is not followed by another: the folder is not listed.
         Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));
