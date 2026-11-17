@@ -440,8 +440,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   again"; no scheduler (the 2026-06-17 decision removed the app's only hosted service). Blind review plus narrow
   pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: a failed first revoke is never retried because "Sign out
   again" refused until the cloud showed disabled (the supervisor's brief); the disable's own mail says SUCCESS
-  for an incomplete run - `.agents/review/reviewer-comparison.md`. Repairs E1-E12 sent to the agent, resumed on
-  the same branch. Agent choices told to the owner 2026-11-16, no objection recorded and none asked for: a
+  for an incomplete run - `.agents/review/reviewer-comparison.md`. Repairs E1-E12 done at b095b213 (10404 xUnit merged with
+  master, agent-reported; supervisor trial merge 10459 before the Conference Rooms merge) - NOT MERGED: a blind
+  review of the repair round (Opus, 2026-11-16) found two HIGH, both failures to act: the new cloud binding refuses
+  the WHOLE disable, before the on-premises write, for accounts the earlier code disabled (and a definite 404 - no
+  cloud account - always did); after a lockdown-OU move "Sign out again" reads by the stale DN and is refused.
+  Second repair round sent (H1, H1b, H1c, H2, M1, L1-L10), the agent resumed (`h7`); reviewed again before it
+  merges. OWNER DECISION ASKED 2026-11-16, not answered: when the cloud state cannot be READ at all (429, 5xx, no
+  Graph credential) should the on-premises disable proceed with the cloud side recorded as not done (recommended)
+  or the whole disable be refused as today. Agent choices told to the owner 2026-11-16, no objection recorded and none asked for: a
   synced disable keeps audit result Success with `secondSignOut=Owed` plus a separate owed row; "Sign out again"
   is offered for any looked-up account; nothing is owed when the cloud already showed the account disabled.
   Noticed: `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...` failed once in a baseline run

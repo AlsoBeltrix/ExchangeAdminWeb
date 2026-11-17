@@ -549,3 +549,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 hybrid slice 6 repairs: the same agent resumed, 749,471 tokens in total, 466 tool calls; merged (Migration 1.27.14); one blind review of the repair commits dispatched.
 - 2026-11-16 hybrid slice 6 repair review: one Opus pass, 273,489 tokens, 53 tool calls. No CRITICAL or HIGH; one MEDIUM.
 - 2026-11-16 Conference Rooms mail tip plus review repairs: one Fable agent, 507,771 subagent tokens (after a context compaction), 608 tool calls; merged f1e971d4. Review dispatched. Slice 7 repairs: 841,386 tokens, 387 tool calls; handed back, trial merge and review in progress, not merged.
+- 2026-11-16 hybrid slice 7 repair review (pre-merge): one Opus pass, 304,703 tokens, 56 tool calls. Two HIGH (failures to act); not merged; second repair round sent.

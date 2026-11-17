@@ -560,3 +560,29 @@ supervisor from the quoted code:
 
 Sent back to the agent (G1-G7; G8 held for the owner). This second repair round closes on guard proofs and is
 not re-reviewed. Not part of the like-for-like tally.
+
+## Hybrid slice 7 repair round, branch at b095b213 - reviewed BEFORE merge, same-family only
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's 15 own commits in 6de95b05..b095b213,
+2026-11-16, one pass told to weigh failing to act as well as acting wrongly. NOT MERGED (trial merge passed:
+10459 xUnit on master before the Conference Rooms merge). No CRITICAL: every cloud write goes to the id that
+was bound, and an empty identifier never equals an empty one. Findings, triaged by the supervisor:
+
+- HIGH, a regression of the round's own binding (E9): the whole disable is refused before the on-premises
+  write when the cloud object cannot be bound by on-premises SID - an out-of-scope on-premises account with a
+  separately created same-named cloud account, a synced object reported with no SID, a SID of another object;
+  the code at 6de95b05 disabled these, and no other module can (`userAccountControl` is denied in the AD
+  Attribute Editor). Older and the same class: a definite 404 (no cloud account at all - on-premises-only and
+  service accounts) refuses the whole disable; a Graph 429/5xx on the first read does too (put to the owner).
+- HIGH: after a disable with the lockdown-OU move, "Sign out again" reads the on-premises state by the old
+  distinguished name and is refused on every retry, in the case the run says to sign out now.
+- MEDIUM: with the cloud showing disabled, "Sign out again" reports done without reading the on-premises
+  state; an account re-enabled on-premises before the sync comes back at the next sync.
+- LOW: an unknown revoke plus another failed step mails an amber notice with no FAILED; the owed read comes
+  after the revoke; the texts overclaim what a revoke ends and contradict the window sentence; revoke outcome
+  classes (a pre-send failure filed as sent, a 5xx filed Refused); a 404 by name read as "no sign-out owed";
+  a cloud-only enabled account told "disable it first" though the module cannot; the notice outcome set before
+  the owed row; stale page note; a throwing protection check leaves no row (older); tests hide the HIGH.
+
+Sent back to the agent (H1, H1b, H1c, H2, M1, L1-L10; the unreadable-cloud case held for the owner), resumed on
+the same branch; the branch is reviewed again before it merges. Not part of the like-for-like tally.
