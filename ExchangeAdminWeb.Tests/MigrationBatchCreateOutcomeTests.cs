@@ -353,6 +353,66 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         }
     }
 
+    // "No such batch" in the shapes Exchange's answer has: the stand-in's default (an id naming the not-found type),
+    // PowerShell's own category, and the one recorded from production - bare text, written and rethrown, that names no
+    // type. Each is about the name asked, so the name is free: the create goes on with no note, and one whose own
+    // outcome is then unknown says the name was free.
+    [Theory]
+    [InlineData("an id naming the type")]
+    [InlineData("the not-found category")]
+    [InlineData("the shape recorded from production")]
+    public async Task NoSuchBatch_AboutTheNameAsked_IsTheNameFree_InEveryShapeItHas(string shape)
+    {
+        _exchange.NotFound = shape switch
+        {
+            "the not-found category" => NotFoundByCategory,
+            "the shape recorded from production" => NotFoundAsBareText,
+            _ => NotFoundByIdentifier,
+        };
+        _exchange.Failures["New-MigrationBatch"] = ServiceError("the operation could not be completed");
+
+        var result = await Create(autoStart: false);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.Contains(" No batch of that name existed when it was checked just before the create was sent.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be checked", result.Message, StringComparison.Ordinal);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // A not-found that names something else - by its sentence, in the recorded shape, or by its target under the
+    // not-found category - says nothing of the name asked. It is not "free": the name was not checked, and the create
+    // that goes on says so and does not say the name was free.
+    [Theory]
+    [InlineData("its sentence names another object", "||The operation couldn't be performed because object 'Hybrid-Endpoint' couldn't be found on 'AB1PR01MB0001.PROD.OUTLOOK.COM'")]
+    [InlineData("its target is another object", "No object Hybrid-Endpoint exists")]
+    public async Task ANotFoundThatNamesSomethingElse_IsNotTheNameFree_AndTheNameIsNotChecked(string how, string why)
+    {
+        _exchange.NotFound = how == "its target is another object" ? _ => NotFoundByCategory("Hybrid-Endpoint") : NotFoundNaming("Hybrid-Endpoint");
+        _exchange.Failures["New-MigrationBatch"] = ServiceError("the operation could not be completed");
+
+        var result = await Create(autoStart: false);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.DoesNotContain("No batch of that name existed", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith($" Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: {why}.", result.Message, StringComparison.Ordinal);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // An error about something else, in the shape recorded from production: it names no refusal and shows no failed
+    // session, so the create goes on - and the name was not checked.
+    [Fact]
+    public async Task AReadRefusedInTheShapeRecordedFromProduction_IsNotTheNameFree_AndTheNameIsNotChecked()
+    {
+        _exchange.Failures[NameCheck] = RecordedRefusal("The migration service is busy with another request");
+
+        var result = await Create(autoStart: false);
+
+        Assert.True(result.Success, result.Message);
+        Assert.EndsWith($" Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: ||The migration service is busy with another request.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
     // Exchange returned a batch for the name asked that does not carry it - a wildcard, an identity it resolved to
     // something else. Nothing is known of the name: not taken, not free, but not checked, with that said.
     [Fact]

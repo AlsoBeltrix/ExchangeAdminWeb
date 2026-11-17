@@ -1303,8 +1303,8 @@ https://admin.exchange.microsoft.com/#/migration";
     }
 
     // The name check of a create: Get-MigrationBatch for exactly that name, on the create's own connection. Exchange's own
-    // "no such batch", read as every not-found here is (ReadUnlessNotFound), is the name being free. A batch that comes
-    // back is the name taken. Any other failure is the read not made - never "free". One that shows the session failed
+    // "no such batch" about that name (IsNotFoundOf) is the name being free. A batch that comes back carrying the name
+    // is the name taken. Any other failure is the read not made - never "free". One that shows the session failed
     // or the answer was lost stops the create, with nothing sent (ShowsTheSessionFailed). One Exchange answered on a
     // session that still answers lets the create go on, and its result says the name was not checked. Never throws;
     // what its invoke classified is carried to the operation's tracker.
@@ -1316,7 +1316,18 @@ https://admin.exchange.microsoft.com/#/migration";
           .AddParameter("ErrorAction", "Stop");
         try
         {
-            var found = ReadUnlessNotFound(ps, own);
+            // Free is Exchange's "no such object" about this name - the error names it, or names nothing - or an answer
+            // with no batch in it. A not-found that names something else says nothing of the name: the read not made.
+            Collection<PSObject> found;
+            try
+            {
+                found = InvokeOptional(ps, own);
+            }
+            catch (Exception ex) when (IsNotFoundOf(ex, batchName))
+            {
+                return default;
+            }
+
             if (found.Count == 0)
                 return default;
 

@@ -653,6 +653,17 @@ public abstract class ExchangeServiceBase
         return SaysNotFound(record, identity);
     }
 
+    /// <summary>
+    /// <see cref="IsNotFound"/>, for a caller that acts on the object being absent: Exchange's "no such object" counts
+    /// only when it is about the object asked - what the error names, its target and every name it quotes, includes
+    /// <paramref name="identity"/>, or it names nothing (<see cref="IsAboutTheCommand"/>, the one reading of what an
+    /// error is about). A not-found that names only something else says nothing of the object asked about.
+    /// </summary>
+    internal static bool IsNotFoundOf(Exception ex, string identity) =>
+        IsNotFound(ex, identity)
+        && (ex as IContainsErrorRecord ?? ex.InnerException as IContainsErrorRecord)?.ErrorRecord is { } record
+        && IsAboutTheCommand([identity.Trim()], record.CategoryInfo.TargetName, record.ErrorDetails?.Message, record.Exception?.Message);
+
     /// <summary>Exchange's own words for "no such object".</summary>
     internal const string NotFoundSentence = "couldn't be found";
 

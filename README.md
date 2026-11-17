@@ -136,8 +136,12 @@ Check migration eligibility and create move batches between Exchange Online and 
     does every refusal before a write: the `MigrationBatch` record is filed `Failed` with `mutationAttempted` false
     and `refusedAt` `BatchNameCheck`, the mail has an `Options requested` row and `Applied: Nothing: nothing was sent
     to Exchange`, single and bulk, and the banner is the refusal in red - never the record and mail of a create that
-    Exchange was sent and refused. Exchange's "no such batch" lets the create go on, and a
-    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read whose
+    Exchange was sent and refused. Taken is a returned batch that carries the name asked (its `Identity` or `Name`,
+    ignoring case); batches returned of which none carries it - a wildcard, an identity Exchange resolved to
+    something else - leave the name not checked. Exchange's "no such batch" lets the create go on, but only when it
+    is about the name asked: the error names that name, or names nothing. A not-found that names something else says
+    nothing of the name, which is then not checked. A create that went on after a "no such batch" and whose own
+    outcome is then unknown says no batch of that name existed when it was checked. A read whose
     failure shows that its session failed or that its answer never came back - a timeout, a request dropped in
     transit, the module's own word that the session is not connected, an error the shared reading marks as the
     session's - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
