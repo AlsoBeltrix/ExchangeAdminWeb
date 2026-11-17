@@ -195,9 +195,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("OWED", owed.Status);
         Assert.Equal(SecondSignOutText.Owed, owed.Detail);
         Assert.StartsWith(SecondSignOutText.Window, owed.Detail, StringComparison.Ordinal);
+        // The window sentence stands after a revoke that was made, so it says nothing of what the account already had.
         Assert.Equal(
-            "Until the next directory sync the cloud account stays enabled: its existing cloud sessions and tokens remain valid, and new sign-in may remain possible.",
+            "Until the next directory sync the cloud account stays enabled: new sign-in may remain possible, and a sign-out made before the sync does not cover a session started after it.",
             SecondSignOutText.Window);
+        Assert.DoesNotContain("remain valid", SecondSignOutText.Window, StringComparison.Ordinal);
         Assert.Equal("table-warning", EmergencyDisableService.RowClassFor(owed.Status));
 
         // Sessions were revoked once, and the cloud account was not written.
@@ -1093,9 +1095,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Theory]
-    [InlineData("refused", "This run's sign-out was NOT made, so existing sessions were NOT ended")]
-    [InlineData("not answered", "Whether this run's sign-out was made could not be confirmed, so existing sessions may NOT have been ended")]
-    public async Task ASyncedDisableWhoseOwnRevokeIsNotMade_SaysExistingSessionsWereNotEnded_AndToSignOutAgainNow(string revoke, string said)
+    [InlineData("refused", "This run's sign-out was NOT made, so the account's refresh tokens and session cookies are still valid")]
+    [InlineData("not answered", "Whether this run's sign-out was made could not be confirmed, so the account's refresh tokens and session cookies may still be valid")]
+    public async Task ASyncedDisableWhoseOwnRevokeIsNotMade_SaysItsTokensAndCookiesAreStillValid_AndToSignOutAgainNow(string revoke, string said)
     {
         var outcome = revoke == "refused" ? RevokeOutcome.Refused : RevokeOutcome.Undetermined;
         _revokeAnswers = revoke != "refused";
@@ -1155,7 +1157,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecondSignOutState.OwedNow, result.SecondSignOut);
         var what = SecondSignOutText.For(result.SecondSignOut, result.Revoke);
         Assert.Equal(
-            "This run's sign-out was NOT made, so existing sessions were NOT ended: look the account up on the Emergency Disable page and use Sign out again NOW.",
+            "This run's sign-out was NOT made, so the account's refresh tokens and session cookies are still valid: look the account up on the Emergency Disable page and use Sign out again NOW.",
             what);
         Assert.DoesNotContain("sync", what, StringComparison.Ordinal);
         Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", what), result.Steps[^1]);
@@ -1179,7 +1181,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // The cloud account that is not synced carries no on-premises identifier, and the run says it matched it by name.
         var matched = synced ? "" : $" {CloudLookupText.MatchedByName(Account.UserPrincipalName)}";
         Assert.Equal(SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced) + matched, result.Message);
-        Assert.Contains("Its sign-in sessions were revoked now, which ends every session issued before now.", result.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "Its sign-in sessions were revoked now: its refresh tokens and session cookies are invalidated; access already issued can remain usable until it expires.",
+            result.Message, StringComparison.Ordinal);
         Assert.Contains("STILL OWED", result.Message, StringComparison.Ordinal);
         Assert.Equal(synced, result.Message.Contains("until the next directory sync", StringComparison.Ordinal));
         Assert.DoesNotContain("is done", result.Message, StringComparison.Ordinal);
@@ -1313,7 +1317,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.True(result.Done);
         Assert.Equal(
-            $"The cloud shows {Account.UserPrincipalName} disabled and its sign-in sessions were revoked. The sign-out is done.",
+            $"The cloud shows {Account.UserPrincipalName} disabled and its sign-in sessions were revoked: its refresh tokens and session cookies "
+            + "are invalidated; access already issued can remain usable until it expires. The sign-out is done.",
             result.Message);
         Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
         Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
@@ -1359,8 +1364,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.Equal(
-            $"The cloud shows {upn} disabled, but the account is ENABLED on-premises: {means}. Confirm to revoke its sign-in sessions now; "
-            + $"that does not complete the sign-out - disable the account again, then sign it out again.{matched}",
+            $"The cloud shows {upn} disabled, but the account is ENABLED on-premises: {means}. Confirm to revoke its sign-in sessions now: "
+            + $"{SecondSignOutText.WhatARevokeDoes}. That does not complete the sign-out - disable the account again, then sign it out again.{matched}",
             check.Message);
         Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
 
@@ -1371,7 +1376,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.False(result.Done);
         Assert.True(result.SessionsRevoked);
         Assert.Equal(
-            $"The cloud shows {upn} disabled and its sign-in sessions were revoked. But the account is ENABLED on-premises: {means}. "
+            $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {SecondSignOutText.WhatARevokeDoes}. But the account is ENABLED on-premises: {means}. "
             + $"This sign-out is NOT the last one owed: disable the account again, then sign it out again.{matched}",
             result.Message);
         Assert.DoesNotContain("is done", result.Message, StringComparison.Ordinal);
@@ -1418,7 +1423,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.Equal(
             $"The cloud shows {upn} disabled. Its on-premises state could not be read ({why}), so whether the account is disabled there is "
-            + "not known. Confirm to revoke its sign-in sessions; then check the on-premises account.",
+            + $"not known. Confirm to revoke its sign-in sessions: {SecondSignOutText.WhatARevokeDoes}. Then check the on-premises account.",
             check.Message);
 
         var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
@@ -1427,7 +1432,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.False(result.Done);
         Assert.True(result.SessionsRevoked);
         Assert.Equal(
-            $"The cloud shows {upn} disabled and its sign-in sessions were revoked. Its on-premises state could not be read ({why}), "
+            $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {SecondSignOutText.WhatARevokeDoes}. Its on-premises state could not be read ({why}), "
             + "so whether the account is disabled there is NOT known: check it, and if it is enabled disable it again and sign it out again.",
             result.Message);
         Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
@@ -2007,16 +2012,53 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     public void WhatConfirmingWillDo_IsSaidForEachStateInWhichARevokeIsSent()
     {
         const string upn = "alex.doe@example.test";
+        const string revoke = "its refresh tokens and session cookies are invalidated; access already issued can remain usable until it expires";
+        Assert.Equal(revoke, SecondSignOutText.WhatARevokeDoes);
 
         Assert.Equal(
-            "The cloud shows alex.doe@example.test disabled. Confirm to revoke its sign-in sessions: that ends every session it has, and completes the sign-out.",
+            $"The cloud shows alex.doe@example.test disabled. Confirm to revoke its sign-in sessions: {revoke}. That completes the sign-out.",
             SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, upn, synced: true));
         Assert.Equal(
-            "alex.doe@example.test is disabled on-premises and the cloud still shows it enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now, and a further sign-out stays owed until the cloud shows the account disabled.",
+            $"alex.doe@example.test is disabled on-premises and the cloud still shows it enabled. Confirm to revoke its sign-in sessions now: {revoke}. A further sign-out stays owed until the cloud shows the account disabled.",
             SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, upn, synced: true));
         Assert.Equal(
-            "alex.doe@example.test is disabled on-premises and its cloud account, which is not synced from on-premises, is still enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now; the cloud account stays enabled, and a sign-out stays owed, until it is disabled in Entra ID.",
+            $"alex.doe@example.test is disabled on-premises and its cloud account, which is not synced from on-premises, is still enabled. Confirm to revoke its sign-in sessions now: {revoke}. The cloud account stays enabled, and a sign-out stays owed, until it is disabled in Entra ID.",
             SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, upn, synced: false));
+    }
+
+    [Fact]
+    public void NoTextOfTheModule_SaysARevokeEndsEverySession_OrThatExistingSessionsRemainValid()
+    {
+        // What a revoke does is said one way. A text that says a revoke "ends every session" claims more than a revoke
+        // does; one that says existing sessions "remain valid", shown after a revoke that was made, denies it.
+        string[] said =
+        [
+            SecondSignOutText.Window,
+            SecondSignOutText.Owed,
+            SecondSignOutText.Done("u"),
+            SecondSignOutText.SignedOutNowStillOwed("u", synced: true),
+            SecondSignOutText.SignedOutNowStillOwed("u", synced: false),
+            SecondSignOutText.SignedOutEnabledOnPremises("u", synced: true),
+            SecondSignOutText.SignedOutOnPremisesUnread("u", "why"),
+            SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, "u", synced: true),
+            SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, "u", synced: true),
+            SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, "u", synced: false),
+            SecondSignOutText.WillDo(SignOutPlanKind.SignOutEnabledOnPremises, "u", synced: true),
+            SecondSignOutText.WillDoOnPremisesUnread("u", "why"),
+            SecondSignOutText.For(SecondSignOutState.OwedNow, RevokeOutcome.Refused),
+            SecondSignOutText.For(SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined),
+            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor")),
+        ];
+
+        Assert.All(said, text =>
+        {
+            Assert.DoesNotContain("every session", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("all Entra ID sessions", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("remain valid", text, StringComparison.OrdinalIgnoreCase);
+        });
+
+        // And every text of a revoke that was made, or is about to be, says what it does.
+        Assert.All(said.Skip(2).Take(10), text => Assert.Contains(SecondSignOutText.WhatARevokeDoes, text, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -2353,7 +2395,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Contains("Operation failed or partially completed.", drawn, StringComparison.Ordinal);
         Assert.Single(SignOutAgainButton.Matches(drawn));
-        Assert.Contains("existing sessions were NOT ended", drawn, StringComparison.Ordinal);
+        Assert.Contains("refresh tokens and session cookies are still valid", drawn, StringComparison.Ordinal);
     }
 
     [Fact]

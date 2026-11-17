@@ -104,12 +104,12 @@ public enum SecondSignOutState
     Owed,
 
     /// <summary>
-    /// The account is disabled and this run's own sign-out is not confirmed, so its existing sessions were not
-    /// ended: a sign-out is owed now, and no sync mends it.
+    /// The account is disabled and this run's own sign-out is not confirmed, so its refresh tokens and session
+    /// cookies are still valid: a sign-out is owed now, and no sync mends it.
     /// </summary>
     OwedNow,
 
-    /// <summary>Both: a sign-out now, for the sessions this run did not end, and another once the cloud shows the account disabled.</summary>
+    /// <summary>Both: a sign-out now, for the one this run did not make, and another once the cloud shows the account disabled.</summary>
     OwedNowAndAfterSync
 }
 
@@ -123,24 +123,35 @@ public static class SecondSignOutText
     public const string Control = "Sign out again";
 
     /// <summary>
-    /// What stays true until the sync, in any sign-in configuration: sessions and tokens already issued in the
-    /// cloud keep working. Whether a NEW sign-in succeeds depends on how the environment signs in, which the app
-    /// neither knows nor assumes, so that half is "may".
+    /// What a revoke of sign-in sessions does, said once and the same wherever a run speaks of one. It
+    /// invalidates the account's refresh tokens and its session cookies; it does not reach access that has
+    /// already been issued, which can go on being used until it expires. No text of this module says that a
+    /// revoke "ends every session".
+    /// </summary>
+    public const string WhatARevokeDoes =
+        "its refresh tokens and session cookies are invalidated; access already issued can remain usable until it expires";
+
+    /// <summary>
+    /// What stays true until the sync, in any sign-in configuration: the cloud account is enabled, so a
+    /// sign-out made before the sync does not cover a session started after it. Whether a NEW sign-in succeeds
+    /// depends on how the environment signs in, which the app neither knows nor assumes, so that half is "may".
+    /// It says nothing of what the account already had: that is the run's own sign-out to say, and this
+    /// sentence stands after one that was made as well as after one that was not.
     /// </summary>
     public const string Window =
-        "Until the next directory sync the cloud account stays enabled: its existing cloud sessions and tokens remain valid, and new sign-in may remain possible.";
+        "Until the next directory sync the cloud account stays enabled: new sign-in may remain possible, and a sign-out made before the sync does not cover a session started after it.";
 
     public const string Owed =
         Window + " A second sign-out is OWED once the cloud shows the account disabled: look the account up on the Emergency Disable page and use "
         + Control + ".";
 
     /// <summary>
-    /// What a disable says of its own sign-out when that was not confirmed: the sessions the account already
-    /// had were not ended - or, for a revoke sent and not answered, may not have been.
+    /// What a disable says of its own sign-out when that was not confirmed: the account's refresh tokens and
+    /// session cookies are still valid - or, for a revoke sent and not answered, may be.
     /// </summary>
     public static string FirstSignOutNotMade(RevokeOutcome revoke) => revoke == RevokeOutcome.Undetermined
-        ? "Whether this run's sign-out was made could not be confirmed, so existing sessions may NOT have been ended"
-        : "This run's sign-out was NOT made, so existing sessions were NOT ended";
+        ? "Whether this run's sign-out was made could not be confirmed, so the account's refresh tokens and session cookies may still be valid"
+        : "This run's sign-out was NOT made, so the account's refresh tokens and session cookies are still valid";
 
     /// <summary>What is owed after a disable, and when: the step row, the audit row and the mail all say this.</summary>
     public static string For(SecondSignOutState state, RevokeOutcome revoke) => state switch
@@ -168,16 +179,16 @@ public static class SecondSignOutText
         $"{reason.Trim().TrimEnd('.')}. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
     public static string Done(string upn) =>
-        $"The cloud shows {upn} disabled and its sign-in sessions were revoked. The sign-out is done.";
+        $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {WhatARevokeDoes}. The sign-out is done.";
 
     /// <summary>
-    /// A revoke made while the cloud still shows the account enabled: it ended every session there was, and it
-    /// is not the last one owed. Never "done".
+    /// A revoke made while the cloud still shows the account enabled: made, and not the last one owed. Never
+    /// "done".
     /// </summary>
     public static string SignedOutNowStillOwed(string upn, bool synced) => synced
-        ? $"{upn} is disabled on-premises and the cloud still shows it enabled. Its sign-in sessions were revoked now, which ends every session issued before now. "
+        ? $"{upn} is disabled on-premises and the cloud still shows it enabled. Its sign-in sessions were revoked now: {WhatARevokeDoes}. "
           + "A further sign-out is STILL OWED once the cloud shows the account disabled: until the next directory sync the cloud account stays enabled, and new sign-in may remain possible."
-        : $"{upn} is disabled on-premises and its cloud account is still enabled. Its sign-in sessions were revoked now, which ends every session issued before now. "
+        : $"{upn} is disabled on-premises and its cloud account is still enabled. Its sign-in sessions were revoked now: {WhatARevokeDoes}. "
           + "The cloud account is not synced from on-premises, so no sync will disable it: it is NOT disabled in the cloud, new sign-in may remain possible, and a sign-out is STILL OWED once it is disabled there.";
 
     /// <summary>
@@ -187,19 +198,19 @@ public static class SecondSignOutText
     public static string WillDo(SignOutPlanKind kind, string upn, bool synced) => kind switch
     {
         SignOutPlanKind.CompleteTheSignOut =>
-            $"The cloud shows {upn} disabled. Confirm to revoke its sign-in sessions: that ends every session it has, and completes the sign-out.",
+            $"The cloud shows {upn} disabled. Confirm to revoke its sign-in sessions: {WhatARevokeDoes}. That completes the sign-out.",
         SignOutPlanKind.SignOutNowStillOwed when synced =>
-            $"{upn} is disabled on-premises and the cloud still shows it enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now, and a further sign-out stays owed until the cloud shows the account disabled.",
+            $"{upn} is disabled on-premises and the cloud still shows it enabled. Confirm to revoke its sign-in sessions now: {WhatARevokeDoes}. A further sign-out stays owed until the cloud shows the account disabled.",
         SignOutPlanKind.SignOutNowStillOwed =>
-            $"{upn} is disabled on-premises and its cloud account, which is not synced from on-premises, is still enabled. Confirm to revoke its sign-in sessions now: that ends every session issued before now; the cloud account stays enabled, and a sign-out stays owed, until it is disabled in Entra ID.",
+            $"{upn} is disabled on-premises and its cloud account, which is not synced from on-premises, is still enabled. Confirm to revoke its sign-in sessions now: {WhatARevokeDoes}. The cloud account stays enabled, and a sign-out stays owed, until it is disabled in Entra ID.",
         SignOutPlanKind.SignOutEnabledOnPremises =>
-            $"The cloud shows {upn} disabled, but the account is ENABLED on-premises: {EnabledOnPremisesMeans(synced)}. Confirm to revoke its sign-in sessions now; that does not complete the sign-out - disable the account again, then sign it out again.",
+            $"The cloud shows {upn} disabled, but the account is ENABLED on-premises: {EnabledOnPremisesMeans(synced)}. Confirm to revoke its sign-in sessions now: {WhatARevokeDoes}. That does not complete the sign-out - disable the account again, then sign it out again.",
         _ => "",
     };
 
     /// <summary>The same for an account the cloud shows disabled whose on-premises state could not be read.</summary>
     public static string WillDoOnPremisesUnread(string upn, string why) =>
-        $"The cloud shows {upn} disabled. Its on-premises state could not be read ({why.Trim().TrimEnd('.')}), so whether the account is disabled there is not known. Confirm to revoke its sign-in sessions; then check the on-premises account.";
+        $"The cloud shows {upn} disabled. Its on-premises state could not be read ({why.Trim().TrimEnd('.')}), so whether the account is disabled there is not known. Confirm to revoke its sign-in sessions: {WhatARevokeDoes}. Then check the on-premises account.";
 
     /// <summary>The state an account was read in, as the sentence a run that sends a revoke opens with.</summary>
     public static string StateFor(SignOutPlanKind kind, string upn) => kind switch
@@ -224,12 +235,12 @@ public static class SecondSignOutText
     /// revoked, and the account is not disabled where it counts. Never "done".
     /// </summary>
     public static string SignedOutEnabledOnPremises(string upn, bool synced) =>
-        $"The cloud shows {upn} disabled and its sign-in sessions were revoked. But the account is ENABLED on-premises: {EnabledOnPremisesMeans(synced)}. "
+        $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {WhatARevokeDoes}. But the account is ENABLED on-premises: {EnabledOnPremisesMeans(synced)}. "
         + "This sign-out is NOT the last one owed: disable the account again, then sign it out again.";
 
     /// <summary>A revoke made for an account the cloud shows disabled, whose on-premises state could not be read.</summary>
     public static string SignedOutOnPremisesUnread(string upn, string why) =>
-        $"The cloud shows {upn} disabled and its sign-in sessions were revoked. Its on-premises state could not be read ({why.Trim().TrimEnd('.')}), "
+        $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {WhatARevokeDoes}. Its on-premises state could not be read ({why.Trim().TrimEnd('.')}), "
         + "so whether the account is disabled there is NOT known: check it, and if it is enabled disable it again and sign it out again.";
 
     /// <summary>An account that is not disabled anywhere: the control signs out a disabled account, and is no general sign-out.</summary>
@@ -431,7 +442,7 @@ public enum SecondSignOutOutcome
 
     /// <summary>
     /// Sessions were revoked while the cloud still shows the account enabled - it is disabled on-premises - so
-    /// every session there was is ended and a further sign-out stays owed.
+    /// a further sign-out stays owed.
     /// </summary>
     SignedOutNowStillOwed,
 
@@ -1435,7 +1446,7 @@ public class EmergencyDisableService
     /// </summary>
     /// <remarks>
     /// And, apart from that window, whenever this run's own sign-out is not confirmed for an account the run
-    /// left disabled somewhere: the sessions it already had were not ended, and no sync ends them. That
+    /// left disabled somewhere: its refresh tokens and session cookies are still valid, and no sync changes that. That
     /// sign-out is owed NOW - not once the cloud shows the account disabled - and, where the window is open
     /// too, another after it. An account disabled nowhere owes nothing: the run failed, and is run again.
     /// </remarks>

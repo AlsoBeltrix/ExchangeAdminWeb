@@ -885,9 +885,13 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     as "cloud-only"), or the module has no Graph credential: the cloud state is not known, and the whole disable is
     refused before any write - one rule (`CloudStateUnreadableRule`). The refusal says the on-premises account was
     NOT disabled and, when the run had read it, that it is still enabled
+- **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
+  access already issued can remain usable until it expires. Every text of the module says it that way - none says
+  that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
+  no sync changes
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
-  its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
+  new sign-in may remain possible (whether it does depends
   on how the environment signs in, and how long on its sync; the app knows neither and assumes neither), and a
   session obtained in that window is not covered by the revoke made at the disable. Whether that window is open is
   decided on the cloud state read again after the on-premises disable and before the revoke - only an account the
@@ -901,7 +905,7 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   `INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED`, and it carries what to do. One mail carries both; there is no
   separate follow-up
 - **A run whose own sign-out was not made** (Entra ID refused the revoke, it was never sent, or it was sent and not
-  answered) left the account's existing sessions running, which no sync ends. The step row, the owed row, the
+  answered) left the account's refresh tokens and session cookies valid, which no sync changes. The step row, the owed row, the
   notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to
   use Sign out again now, not after the sync. A revoke sent and not answered is an UNDETERMINED step, not a failed
   one, and a run in which only that is in doubt is filed Undetermined; one never sent says so. When another step
@@ -920,7 +924,7 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     `SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN`;
   - the cloud shows it disabled and the directory cannot be read: its sessions are revoked, and the run says the
     on-premises state is not known (`SIGNED OUT - ON-PREMISES STATE NOT READ`). Not reported as done;
-  - disabled on-premises, the cloud still enabled: its sessions are revoked now, which ends every session there is,
+  - disabled on-premises, the cloud still enabled: its sessions are revoked now,
     and a further sign-out stays owed until the cloud shows it disabled. That run is never reported as done: its
     own audit action is `EmergencyDisable_SignOutNow`, an owed row follows it, and its notice states
     `SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED`;
