@@ -94,6 +94,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private int? _tokensBeforeTheEndpointRefuses;
     private int _tokenRequests;
     private bool _directoryRefusesTheDisable;
+    private bool _directoryRefusesThePasswordReset;
 
     // The on-premises account as the directory answers it: its enabled state before this test's own disable is sent,
     // and whether the directory answers a read at all.
@@ -1731,12 +1732,44 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(false, SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.NotSent, false, "NOT SIGNED OUT - SIGN OUT AGAIN NOW", true)]
     [InlineData(false, SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined, true, "SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", false)]
     [InlineData(false, SecondSignOutState.NotNeeded, RevokeOutcome.Undetermined, true, "UNDETERMINED - SIGN-OUT NOT CONFIRMED", false)]
+    // The revoke's answer missing AND another step failed: the notice says both, and is a failure's.
+    [InlineData(false, SecondSignOutState.OwedNow, RevokeOutcome.Undetermined, false, "FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", true)]
+    [InlineData(false, SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined, false, "FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", true)]
+    [InlineData(false, SecondSignOutState.NotNeeded, RevokeOutcome.Undetermined, false, "FAILED - SIGN-OUT NOT CONFIRMED", true)]
+    [InlineData(false, SecondSignOutState.OwedNow, RevokeOutcome.Undetermined, true, "SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", false)]
     public void TheDisablesNotice_IsAPlainSuccessOrFailure_OnlyWhenThatIsTheWholeTruth(
         bool success, SecondSignOutState owed, RevokeOutcome revoke, bool revokeUnconfirmedOnly, string? stated, bool asAFailure)
     {
         var state = EmergencyDisableService.DisableNoticeState(success, owed, revoke, revokeUnconfirmedOnly);
 
         Assert.Equal(stated is null ? null : new ModuleNoticeState(stated, asAFailure), state);
+    }
+
+    [Fact]
+    public async Task ADisableWhoseRevokeIsNotAnswered_AndWhoseAnotherStepFailed_IsMailedAsFailedAndNotConfirmed_AsThePageAndTheRowSayIt()
+    {
+        // The account is disabled, its password reset is refused, and the revoke is sent and not answered.
+        _directoryRefusesThePasswordReset = true;
+        _revokeConnectionDrops = true;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.Equal("One or more steps failed. Review step details and escalate for manual follow-up.", result.Error);
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "ResetPassword").Status);
+        Assert.Equal("UNDETERMINED", Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions").Status);
+        Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, result.SecondSignOut);
+
+        // The row is a failure's - a step failed - and so is the notice, which says the sign-out is not confirmed too.
+        Assert.Equal("Failed", Text(Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable"), "result"));
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        Assert.All(mails, mail =>
+        {
+            Assert.Equal(new ModuleNoticeState("FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", IsFailure: true), mail.State);
+            Assert.Equal("One or more steps failed. Manual follow-up required.", mail.Error);
+            Assert.Contains(SecondSignOutText.Control, mail.Details["What to do"], StringComparison.Ordinal);
+        });
     }
 
     [Fact]
@@ -2532,7 +2565,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // this run's own disable has been sent - which is what Sign out again reads after a disable.
         (string Name, string Body)[] directory =
         [
-            .. DirectoryModuleImportTests.DisableDirectory.Where(command => command.Name is not ("Get-ADUser" or "Set-ADUser")),
+            .. DirectoryModuleImportTests.DisableDirectory.Where(command =>
+                command.Name is not ("Get-ADUser" or "Set-ADUser") && !(_directoryRefusesThePasswordReset && command.Name == "Set-ADAccountPassword")),
+            .. _directoryRefusesThePasswordReset
+                ? new[] { ("Set-ADAccountPassword", "[CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential)\nthrow 'Access is denied.'") }
+                : Array.Empty<(string, string)>(),
             // The account is where a directory would hold it: under the name it was looked up by until it is moved - by
             // this test's own lockdown move, or already, by someone else - and under its new name after. It answers to
             // its object GUID wherever it is, and to a distinguished name only while that is its name.

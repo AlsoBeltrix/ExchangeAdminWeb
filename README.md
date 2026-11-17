@@ -902,7 +902,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   answered) left the account's existing sessions running, which no sync ends. The step row, the owed row, the
   notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to
   use Sign out again now, not after the sync. A revoke sent and not answered is an UNDETERMINED step, not a failed
-  one, and a run in which only that is in doubt is filed Undetermined; one never sent says so
+  one, and a run in which only that is in doubt is filed Undetermined; one never sent says so. When another step
+  failed as well the run is a failure and its notice says both: `FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN
+  NOW`, red, as the page and the audit row are
 - **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
   write with a confirmation of its own. The button reads the account's state - the cloud account, found as above
   (one that is another account's is not signed out; one matched by name is, and the run says so),
