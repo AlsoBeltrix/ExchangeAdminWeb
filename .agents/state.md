@@ -565,8 +565,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and reads the operator afresh; an MFA reset that stops part-way (a re-check refusal, a throw, a refused
   delete) says per method what was removed, what is unknown, what was never attempted, what Graph refused, with
   methods named by type and id only. K13 NOT DONE (telling "store unreadable" from "denied" needs a distinct
-  failure reason in the shared `GroupAuthorizationHandler` - queued with the second batch). One blind review of
-  the round dispatched 2026-11-17 (new shared behaviour on write paths). THE SURVEY of every mutating handler
+  failure reason in the shared `GroupAuthorizationHandler` - in the next round). One blind review of the round
+  (Opus, 2026-11-17): no CRITICAL or HIGH, and no path in the six where a refused, missing, throwing or
+  unreadable re-check lets a write out; MEDIUM - Blocked Senders, MFA Reset, Risky Users and Intune Devices
+  never re-ask the protected-principal SERVICER grant (an administrator removing it while the write waits is
+  not seen); LOW items (the 30 s bound never fires in production; a token can be fetched after the ask; refusal
+  rows inconsistent; a short window while a circuit is being revoked) - `.agents/review/reviewer-comparison.md`.
+  SECOND ROUND sent 2026-11-17 (the agent resumed in worktree `d1b`, branch `fix/recheck-before-write-b`;
+  scratchpad `brief-d1b.md`): one shared "everything this write was allowed on" ask that includes the servicer
+  grant, a real bound, the revocation flag, an unreadable store told apart from a denial (K13), and a recipe in
+  the developer guide; reviewed once more after merge. THE SECOND BATCH (every other module of the survey,
+  several agents in parallel, by family) starts when that round is merged, because it will call that piece;
+  modules with a branch in flight go last. THE SURVEY of every mutating handler
   (the second batch's work list) is `.agents/review/recheck-survey-2026-11-17.md`: outside these six, no
   Exchange, AD, Graph, DHCP or WinRM write meets the rule; only queue writes and plain store writes do. Agent's
   points queued as follow-ups: an MFA reset with an outcome-unknown method is filed Failed, not Undetermined;

@@ -835,5 +835,27 @@ the HIGH first. A fifth review before any merge. Not part of the like-for-like t
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in
 869662cf..dd0d0790 dispatched 2026-11-17, because the round moves the last authorization ask into five
-services and adds a hook to the shared Exchange run. Until its result is added here the range is recorded
-as unreviewed.
+services and adds a hook to the shared Exchange run.
+
+Result (2026-11-17): no CRITICAL, no HIGH; in none of the six modules is there a path where a refused,
+missing, throwing, timed-out or unreadable re-check lets the write go out. Confirmed true by reading: every
+caller of each write method passes a check; Blocked Senders asks on every pool attempt and a refusal is never
+retried or read as a connection failure; existing callers of the shared Exchange run are unchanged; the AD
+prepared change set is a subset of what was confirmed; an undo refused at the save's re-check leaves one row;
+every MFA method lands in exactly one group and no personal data reaches rows or mails; no reader of the old
+audit fields remains. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM: Blocked Senders, MFA Reset, Risky Users and Intune Devices never re-ask the protected-principal
+  servicer grant - an administrator removing the grant while the write waits is not seen, the write goes out
+  and its row records a grant that no longer exists; the spec and the guide claim the grant is covered.
+- LOW: the 30-second bound never fires in production (every ask completes synchronously); a token can still
+  be fetched between the ask and the send, and a failed fetch is then filed as an unknown delete; MFA lists a
+  5xx answer as refused; service-level refusal rows lack their fields in three modules and the AD re-check
+  labels every refusal "Authorization"; a refused undo can carry a "serviced" note; three pages still ask
+  outside the shared piece (the AD page mails the administrators as if a write might have run); an ask can
+  pass in the short window while a circuit is being revoked; the AD level re-check uses levels read at the
+  start; the servicer tests withdraw the grant in a way production never does.
+
+Second round sent to the agent (scratchpad `brief-d1b.md`): the servicer grant becomes part of one shared
+"everything this write was allowed on" ask, which the modules of the survey will then use. It adds new shared
+behaviour, so it is reviewed once more after merge. Not part of the like-for-like tally.
