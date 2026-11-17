@@ -934,7 +934,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   then `deploy.ps1` starting its pool before everything it owes the folder is done (after a read-back on a
   stop; a fresh install before its settings file), then the locks, then the wording items, then the merge of
   master. The four commits since 90674905 change the start decision (towards not starting only) and are
-  unreviewed: one more narrow pass over 90674905..tip before the merge.
+  unreviewed: one more narrow pass over 90674905..tip before the merge. That fifth agent HANDED BACK the same
+  day at c9782e75 (916 Pester, agent-reported) with ONE item done (V5: a record and a marker are put in place
+  by one call - `MoveFileExW` with replace and write-through through a private `Write-FileByReplace`, since
+  `Move-Item -Force` deletes the destination first; what a power cut during that call leaves is NOT established
+  and is said so in the plan record) and everything else not started: it had spent its context reading. CAUSE
+  found by the supervisor: the plan record is 121 KB and every fresh agent was told to read it and four briefs
+  in full. CHANGE OF METHOD 2026-11-17: the remaining items are cut into small packets, each with a brief that
+  names exactly what to read (scratchpad `brief-dep-common.md` replaces the older deploy briefs), run two at a
+  time in worktrees cut from the branch and merged back into it by the supervisor: packet A (`dep-a`,
+  `fix/deploy-premirror-backup-a`, `brief-dep-a.md`) - `deploy.ps1` starts its pool only when everything it
+  owes the folder is done (the settings file included, written by the one-step replace), tested under a stop
+  on its own lifted regions; packet B (`dep-b`, `fix/deploy-premirror-backup-b`, `brief-dep-b.md`) - the locks
+  (never open and unrecorded; never taken from a live run; a probe never blocks a real run). Packets C (verdict
+  and note wording: W3, Y2, X3, X4+Y3, X5, X6, X9, V6, V7, V10, V11, W4, Q8) and D (V9, Q12, Q15, Q16, V12, Y5,
+  Y6's remainder, V8, the cluster sentence, then the merge of master) follow.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and

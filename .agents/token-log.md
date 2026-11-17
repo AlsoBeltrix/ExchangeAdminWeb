@@ -576,3 +576,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 Conference Rooms fourth round merged 8d0d20c7 after a supervisor-run trial merge (10925 xUnit); fifth round sent (worktree `cr5`).
 - 2026-11-17 deploy backup, fourth agent: 632,749 tokens, 267 tool calls; handed back at dea4b071 (the stop measurement safe; the MEDIUM, V3 and V4 repaired; about thirty LOW items open); a fifth fresh agent started.
 - 2026-11-17 Migration third round (N1-N8): the same Fable agent, 586,812 tokens, 284 tool calls; merged 7e524c89, app 2.37.27; closes on guard proofs except N6 and N8, which go into the permissions round's review.
+- 2026-11-17 deploy backup, fifth agent: 306,067 tokens, 108 tool calls for ONE item (V5); it spent its context reading the 121 KB plan record and four briefs. Method changed: small packets with a named read set, two at a time (A: deploy.ps1 pool start; B: locks).
