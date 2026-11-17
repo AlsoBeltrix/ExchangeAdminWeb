@@ -518,6 +518,29 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.StartsWith("Partially configured as CEO. 1 step(s) failed: Remove existing permissions. ", result.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ARemovalAnsweredNoEntry_OnAFolderThatCannotBeListedAgain_IsARemovalThatFailed_NotOneKnownToBeGone()
+    {
+        // Exchange Online answers that the user holds no entry, and the folder cannot be listed again: whether the entry
+        // is gone is not known, so it is not told as gone.
+        const string Answered = "There is no existing permission entry found for user: Previous Editor.";
+        _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{PreviousEditor}"] = ExchangeWriteHarness.RecordedRefusal(Answered);
+        _h.AtCall = command =>
+        {
+            if (command == "Remove-MailboxFolderPermission")
+                _h.Failures["Get-MailboxFolderPermission"] = ExchangeWriteHarness.ServiceError("The folder could not be opened.");
+        };
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(removal.Success);
+        Assert.Equal($"{PreviousEditor}: ||{Answered} The folder could not be listed again, so whether the entry is gone is not known.", removal.Error);
+        Assert.DoesNotContain(AlreadyInPlace, result.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
