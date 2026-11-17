@@ -26,6 +26,19 @@ public class GroupAuthorizationRequirement : IAuthorizationRequirement
     }
 }
 
+/// <summary>
+/// Why a requirement failed when the store that decides it could not be read. It is a failure like any other - nothing
+/// is granted on it - and it is not a refusal of the operator: nothing is known of their access. A caller that tells
+/// the two apart says "could not be checked" where it would have said "denied".
+/// </summary>
+public sealed class AuthorizationStoreUnreadable(IAuthorizationHandler handler, string message)
+    : AuthorizationFailureReason(handler, message)
+{
+    /// <summary>Whether <paramref name="result"/> failed, at least in part, because a store could not be read.</summary>
+    public static bool IsWhy(AuthorizationResult result) =>
+        result.Failure?.FailureReasons.Any(reason => reason is AuthorizationStoreUnreadable) == true;
+}
+
 public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorizationRequirement>
 {
     private readonly ILogger<GroupAuthorizationHandler> _logger;
@@ -57,6 +70,17 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
             var module = _catalog.GetByPolicyAlias(requirement.SectionName);
             if (module != null && !_enablement.IsModuleEnabled(module.Id))
             {
+                // Denied either way. An enablement store that cannot be read answers "disabled" for every module,
+                // which is not the same thing as a module an administrator switched off: said apart.
+                if (!_enablement.TryGetModuleEnabled(module.Id, out _))
+                {
+                    _logger.LogError("User {User} denied access to {Section} - the module enablement store could not be read",
+                        userName, requirement.SectionName);
+                    context.Fail(new AuthorizationStoreUnreadable(this,
+                        $"Whether module {module.DisplayName} is enabled could not be read."));
+                    return Task.CompletedTask;
+                }
+
                 _logger.LogWarning("User {User} denied access to {Section} - module {Module} is disabled",
                     userName, requirement.SectionName, module.Id);
                 context.Fail(new AuthorizationFailureReason(this, $"Module {module.DisplayName} is currently disabled."));
@@ -77,6 +101,17 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
 
         if (groups.Length == 0)
         {
+            // Denied either way. A section-access store that cannot be read answers every section with no groups,
+            // which is not the same thing as a section nobody was granted: said apart.
+            if (requirement.ResolveDynamically && !_sectionAccessService.TryGetSectionAccess(out _, out _))
+            {
+                _logger.LogError("User {User} denied access to {Section} - the section access store could not be read",
+                    userName, requirement.SectionName);
+                context.Fail(new AuthorizationStoreUnreadable(this,
+                    $"The groups allowed for {requirement.SectionName} could not be read."));
+                return Task.CompletedTask;
+            }
+
             if (requirement.SectionName == "Application")
                 _logger.LogError("Security:AllowedGroups is empty - denying all access until configured");
             else

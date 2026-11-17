@@ -714,7 +714,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
   last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
   is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
-  removed and the refusal is recorded. If it goes between deletes the reset stops part-way
+  removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
+  made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
+  recorded as "Authorization could not be re-checked", never as a denial
 - For a protected user, who may service them is decided again at each of those checks after the first, from the
   module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
   reset as a protected user's is; withdrawn between deletes it stops the reset part-way. The audit record names the
@@ -1114,7 +1116,10 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
 - The remediate permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
   the final step before the request is sent; an operator who lost it meanwhile is
-  refused, nothing is sent and the refusal is recorded
+  refused, nothing is sent and the refusal is recorded. A check that could not be made -
+  the access settings could not be read, or it did not answer in time - refuses the same
+  way and is told and recorded as "Authorization could not be re-checked", never as a
+  denial
 - For a protected user, who may service them is decided again at each of those checks
   after the first, from the module's servicer group as it is configured at that moment:
   a grant withdrawn meanwhile refuses the action as a protected user's is, and the audit
@@ -1196,7 +1201,10 @@ wipe a device via Microsoft Graph API.
   protected-principal check, and a last time once the app holds its Graph sign-in, as
   the final step before the request is sent; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
-  own permission the same way, as the final step before its own request
+  own permission the same way, as the final step before its own request. A check that
+  could not be made - the access settings could not be read, or it did not answer in
+  time - refuses the same way and is told and recorded as "Authorization could not be
+  re-checked", never as a denial
 - Where the device's primary user is protected, who may service them is decided again
   at each of those checks after the first - the Entra ID removal's included - from the
   module's servicer group as it is configured at that moment: a grant withdrawn
@@ -1312,7 +1320,10 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   protected-principal check, and a last time once the app holds its Exchange Online
   connection - waiting for one can take minutes - as the final step before the unblock
   command is sent, and again if that connection proves dead and a fresh one is used; an
-  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded
+  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded.
+  A check that could not be made - the access settings could not be read, or it did not
+  answer in time - refuses the same way and is told and recorded as "Authorization could
+  not be re-checked", never as a denial
 - A configurable protected-principal servicer group can be granted access to unblock
   otherwise-protected senders for this module only (see Protected Users / Excluded Users).
   Who may service a protected sender is decided again at each permission check after the

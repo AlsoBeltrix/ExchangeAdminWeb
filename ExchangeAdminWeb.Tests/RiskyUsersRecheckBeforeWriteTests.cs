@@ -169,6 +169,40 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The store that decides the grant cannot be read, and the authorization service fails the policy for that reason.
+    // The operator is not told they were denied: nothing is known of their grant. Nothing is sent either way.
+    [Theory]
+    [InlineData("first")]
+    [InlineData("second")]
+    [InlineData("service")]
+    public async Task AGrantWhoseStoreCannotBeRead_IsNotADenial_SendsNothing_AndSaysItCouldNotBeChecked(string atWhichAsk)
+    {
+        var page = PageWithATicket();
+        switch (atWhichAsk)
+        {
+            case "first":
+                _h.PermissionStoreUnreadable = true;
+                break;
+            case "second":
+                _h.DuringTheProtectionCheck = () => _h.PermissionStoreUnreadable = true;
+                break;
+            default:
+                _h.Graph.OnTokenRequest = () => _h.PermissionStoreUnreadable = true;
+                break;
+        }
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization could not be re-checked. Nothing was written.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // ---- a protected user, remediated only by an operator who may service it ---------------------------
 
     private const string Module = "RiskyUsers";

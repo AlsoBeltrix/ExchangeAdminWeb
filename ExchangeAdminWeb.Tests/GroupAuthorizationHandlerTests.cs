@@ -288,6 +288,30 @@ public class GroupAuthorizationHandlerTests : IDisposable
     private static string[] Reasons(AuthorizationHandlerContext context) =>
         context.FailureReasons.Select(reason => reason.Message).ToArray();
 
+    /// <summary>Whether the denial says the store deciding it could not be read, rather than that the operator is refused.</summary>
+    private static bool SaysTheStoreWasUnreadable(AuthorizationHandlerContext context) =>
+        context.FailureReasons.Any(reason => reason is AuthorizationStoreUnreadable);
+
+    // A denial the stores decided is never filed as a store that could not be read.
+    [Theory]
+    [InlineData("not a member")]
+    [InlineData("module disabled")]
+    [InlineData("no groups")]
+    public async Task DynamicSection_ADenialTheStoresDecided_DoesNotSayAStoreWasUnreadable(string denial)
+    {
+        var handler = CreateHandler();
+        WriteEnablement(new() { ["ExchangeOnline"] = true, ["MailboxPermissions"] = denial != "module disabled" });
+        if (denial != "no groups")
+            WriteSectionAccess(new() { ["MailboxPermissions"] = [ExchangeAdminsSid] });
+
+        var context = await HandleAsync(
+            handler, MailboxPermissions, MakeUser(denial == "not a member" ? OtherGroupSid : ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.False(SaysTheStoreWasUnreadable(context));
+    }
+
     [Fact]
     public async Task DynamicSection_NonMember_Denies_AndSaysTheOperatorIsInNoAllowedGroup()
     {
@@ -342,8 +366,9 @@ public class GroupAuthorizationHandlerTests : IDisposable
 
     // ---- a store that cannot be read ------------------------------------------------------------------------
 
+    // Denied, and said apart from a refusal: nothing is known of the operator's access.
     [Fact]
-    public async Task DynamicSection_SectionStoreUnreadable_DeniesEvenForGroupMember()
+    public async Task DynamicSection_SectionStoreUnreadable_DeniesEvenForGroupMember_AndSaysTheStoreCouldNotBeRead()
     {
         var handler = CreateHandler();
         GrantAndEnableMailboxPermissions();
@@ -354,10 +379,12 @@ public class GroupAuthorizationHandlerTests : IDisposable
 
         Assert.False(context.HasSucceeded);
         Assert.True(context.HasFailed);
+        Assert.True(SaysTheStoreWasUnreadable(context));
+        Assert.Equal(["The groups allowed for MailboxPermissions could not be read."], Reasons(context));
     }
 
     [Fact]
-    public async Task DynamicSection_EnablementStoreUnreadable_DeniesEvenForGroupMember()
+    public async Task DynamicSection_EnablementStoreUnreadable_DeniesEvenForGroupMember_AndSaysTheStoreCouldNotBeRead()
     {
         var handler = CreateHandler();
         GrantAndEnableMailboxPermissions();
@@ -368,6 +395,8 @@ public class GroupAuthorizationHandlerTests : IDisposable
 
         Assert.False(context.HasSucceeded);
         Assert.True(context.HasFailed);
+        Assert.True(SaysTheStoreWasUnreadable(context));
+        Assert.Equal(["Whether module Mailbox Permissions is enabled could not be read."], Reasons(context));
     }
 
     // A static requirement carries its own groups and reads neither store.

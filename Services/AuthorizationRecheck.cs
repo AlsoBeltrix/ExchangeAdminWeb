@@ -288,11 +288,11 @@ public sealed class WritePermission
         var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
         foreach (var policy in _policies)
         {
-            if (!(await _authorization.AuthorizeAsync(operatorNow, policy.Name)).Succeeded)
+            if (!await HoldsAsync(operatorNow, policy.Name))
                 return Refused(policy);
         }
 
-        var ask = new WriteAsk(operatorNow, async policy => (await _authorization.AuthorizeAsync(operatorNow, policy)).Succeeded);
+        var ask = new WriteAsk(operatorNow, policy => HoldsAsync(operatorNow, policy));
         foreach (var requirement in _also)
         {
             if (await requirement(ask) is { } refusal)
@@ -312,6 +312,18 @@ public sealed class WritePermission
 
         static Decision Refused(Policy policy) =>
             new(null, null, new WriteRefusal(policy.Denied, WriteRefusal.AuthorizationStep, policy.AuditDetail));
+    }
+
+    // Whether the operator holds the policy. One that failed because the store deciding it could not be read is not
+    // a refusal of the operator - nothing is known of their access - so it throws: the ask is one that could not be
+    // made, which refuses as every such ask does and says so in those words.
+    private async Task<bool> HoldsAsync(ClaimsPrincipal operatorNow, string policy)
+    {
+        var result = await _authorization.AuthorizeAsync(operatorNow, policy);
+        if (!result.Succeeded && AuthorizationStoreUnreadable.IsWhy(result))
+            throw new InvalidOperationException($"The store that decides the {policy} permission could not be read.");
+
+        return result.Succeeded;
     }
 }
 

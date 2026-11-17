@@ -64,6 +64,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
                 Sequence.Add($"ask {policy}");
                 if (PermissionUnreadable is { } unreadable)
                     throw new InvalidOperationException(unreadable);
+                if (PermissionStoreUnreadable)
+                {
+                    return Task.FromResult(AuthorizationResult.Failed(AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<IAuthorizationHandler>(), $"The groups allowed for {policy} could not be read.")])));
+                }
                 var holds = Permitted && asked.Identity?.IsAuthenticated == true;
                 return Task.FromResult(holds ? AuthorizationResult.Success() : AuthorizationResult.Failed());
             });
@@ -147,6 +153,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
 
     /// <summary>When set, the permission cannot be read: every ask from then on throws with this message.</summary>
     public string? PermissionUnreadable { get; set; }
+
+    /// <summary>
+    /// When set, the store that decides the permission cannot be read, and the authorization service answers as the
+    /// application's handler does then: a failure whose reason is that, not a refusal of the operator.
+    /// </summary>
+    public bool PermissionStoreUnreadable { get; set; }
 
     /// <summary>Run while the protected-principal check resolves the user: where a test withdraws the permission.</summary>
     public Action? DuringTheProtectionCheck { get; set; }
