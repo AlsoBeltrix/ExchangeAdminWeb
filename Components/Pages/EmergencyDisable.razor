@@ -139,7 +139,7 @@
                     </div>
                 </div>
 
-                <button class="btn btn-outline-secondary" @onclick="ResetForm">New Operation</button>
+                <button class="btn btn-outline-secondary" @onclick="ResetForm" disabled="@(isLoading || isDisabling)">New Operation</button>
             }
         </div>
 
@@ -879,6 +879,10 @@
 
     private void ResetForm()
     {
+        // Ignored while a lookup, a disable or a sign-out runs, as the page's other controls are: a click that
+        // arrives then would clear the page under the run, and the run's banner would be drawn on a blank page.
+        if (isLoading || isDisabling) return;
+
         searchIdentity = "";
         BeginNewOperation();
     }

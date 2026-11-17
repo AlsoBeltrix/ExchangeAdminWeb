@@ -3333,6 +3333,38 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(sent, _graphCalls);
     }
 
+    [Fact]
+    public async Task NewOperation_IsIgnoredWhileARunIsInFlight_AndItsButtonIsDrawnDisabledThen()
+    {
+        // A sign-out started from the result of a disable; New Operation is clicked while it runs.
+        _cloudEnabled = false;
+        var page = PageFor();
+        SetField(page, "signOutPlan", "what confirming will do");
+        SetField(page, "signOutShown", Field<CloudLookup>(page, "cloudShown"));
+        SetField(page, "disableResult", new EmergencyDisableResult(true, null, null, []));
+
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => _ = Call(page, "ResetForm"));
+
+        // The page was not cleared under the run: the account is still there, and the run's banner is about it.
+        Assert.Equal(Account, Field<ResolvedDirectoryPrincipal>(page, "resolvedPrincipal"));
+        Assert.True(Field<(bool success, string message)?>(page, "operationResult")!.Value.success);
+
+        // While a run is in flight the button is drawn disabled, as every button of the page's own is then - all but
+        // the banner's dismiss, which starts nothing.
+        SetField(page, "isDisabling", true);
+        var whileItRuns = await Drawn(page);
+        Assert.Matches(@"<button[^>]*disabled[^>]*>\s*New Operation\s*</button>", whileItRuns);
+        Assert.All(
+            System.Text.RegularExpressions.Regex.Matches(whileItRuns, @"<button[^>]*>").Select(match => match.Value)
+                .Where(button => !button.Contains("btn-close", StringComparison.Ordinal)),
+            button => Assert.Contains("disabled", button, StringComparison.Ordinal));
+        SetField(page, "isDisabling", false);
+
+        // Once nothing runs, the button does what it says.
+        _ = Call(page, "ResetForm");
+        Assert.Null(Field<ResolvedDirectoryPrincipal>(page, "resolvedPrincipal"));
+    }
+
     // ---- a protected account, for an operator who may service it ------------------------------------------
 
     [Fact]
