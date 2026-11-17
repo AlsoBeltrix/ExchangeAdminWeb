@@ -525,6 +525,50 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
     }
 
+    // ---- a role that has the cmdlet without its DomainController parameter is told as that, and nothing is sent without it ----
+
+    private const string NoControllerParameter = "A parameter cannot be found that matches parameter name 'DomainController'.";
+
+    private static string RoleCannotNameAController(string cmdlet) =>
+        $"The role the module's account holds on on-premises Exchange does not allow naming a domain controller on {cmdlet} (its DomainController parameter): "
+        + $"{NoControllerParameter} Give the account a management role in which {cmdlet} has the DomainController parameter, then re-apply.";
+
+    [Fact]
+    public async Task AWriteRefusedForTheDomainControllerParameter_IsToldAsTheRolesLimit_WithWhatToDo()
+    {
+        // PowerShell's own refusal of a parameter the session's cmdlet does not have: nothing of the command ran.
+        var answer = ExchangeWriteHarness.RefusedOnPrem(NoControllerParameter);
+        answer.CategoryInfo.Reason = nameof(System.Management.Automation.ParameterBindingException);
+        _h.Failures[SetRemote] = answer;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.Equal(
+            $"Configured as Video in Exchange Online. The mail tip was NOT written on-premises: {RoleCannotNameAController(SetRemote)} "
+            + $"Read back afterwards, the room holds no mail tip, as before the write. {TagNote} Re-run after fixing the cause.",
+            result.Message);
+        Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
+        // Sent once, through the controller, and not again without it.
+        var write = Assert.Single(_h.CallsTo(SetRemote));
+        Assert.Equal(RoomController, Text(ExchangeWriteHarness.Bound(write, "DomainController")));
+    }
+
+    [Fact]
+    public async Task AReadRefusedForTheDomainControllerParameter_IsToldAsTheRolesLimit_WithWhatToDo_AndIsNotAskedAgainWithoutTheController()
+    {
+        _h.Failures["Get-RemoteMailbox"] = NoControllerParameter;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Partial);
+        Assert.Contains($"the room's recipient there could not be read: {RoleCannotNameAController("Get-RemoteMailbox")}", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("may not run", result.Message, StringComparison.Ordinal);
+        // Asked once, through the controller: an unpinned read is never sent in its place.
+        var read = Assert.Single(_h.CallsTo("Get-RemoteMailbox"));
+        Assert.Equal(RoomController, Text(ExchangeWriteHarness.Bound(read, "DomainController")));
+        Assert.Empty(_h.CallsTo(SetRemote));
+    }
+
     [Fact]
     public async Task AWriteWhoseSessionBrokeOnceItWasSent_AndWhoseReadBackCannotBeMade_IsUndetermined()
     {
@@ -1006,6 +1050,17 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     {
         Assert.Equal(missingRights, ConferenceRoomService.IsMissingRights(new InvalidOperationException(message)));
         Assert.Equal(missingRights, ConferenceRoomService.IsMissingRights(new InvalidOperationException("The remote command failed.", new InvalidOperationException(message))));
+    }
+
+    [Theory]
+    [InlineData("A parameter cannot be found that matches parameter name 'DomainController'.", true)]
+    [InlineData("A parameter cannot be found that matches parameter name 'MailTip'.", false)]
+    [InlineData("The term 'Get-RemoteMailbox' is not recognized as a name of a cmdlet, function, script file, or executable program.", false)]
+    [InlineData("The domain controller dc1.contoso.test could not be reached.", false)]
+    public void ARefusalOfTheDomainControllerParameter_IsToldFromAnyOther(string message, bool refusesTheParameter)
+    {
+        Assert.Equal(refusesTheParameter, ConferenceRoomService.LacksDomainControllerParameter(new InvalidOperationException(message)));
+        Assert.Equal(refusesTheParameter, ConferenceRoomService.LacksDomainControllerParameter(new InvalidOperationException("The remote command failed.", new InvalidOperationException(message))));
     }
 
     [Fact]

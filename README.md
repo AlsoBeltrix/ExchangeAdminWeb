@@ -950,7 +950,12 @@ Room mailbox metadata configuration and booking policy management.
     before re-running.", filed `Undetermined`: a write that may have been made is never told as not written. Only a
     write on-premises Exchange refused, with the read-back showing what the room held before it, is "The mail tip was
     NOT written on-premises: ...". A refusal for missing rights says so, naming the cmdlet:
-    "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
+    "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...". A role that has the cmdlet
+    without its `DomainController` parameter is told as that, for the read (`Get-RemoteMailbox`) and the write alike,
+    with what to do: "The role the module's account holds on on-premises Exchange does not allow naming a domain
+    controller on <cmdlet> (its DomainController parameter): ... Give the account a management role in which <cmdlet>
+    has the DomainController parameter, then re-apply." The app does not ask again without the controller: a read that
+    names none can be answered by a controller the write has not reached.
   - *What refuses the whole apply, and what does not (synced room).* The apply is refused, with its reason and "Nothing
     was written.", when the room's sync state was not read, the AD credential is not set or cannot be read, the room has
     no validated AD object, or that object does not answer by its objectGUID through a writable controller of its
@@ -992,11 +997,15 @@ Room mailbox metadata configuration and booking policy management.
     and a space followed by a word a dead session is told by ("Dr. Session Host"). Exchange Online's exact error for
     a Set on a user with no entry has not been recorded from production: it is a check to make on dev. Any other
     refusal of the Set is the permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows
-    it; an Add that is refused keeps both commands' words. A Set or an Add that was sent and not answered is read back
-    (`Get-MailboxFolderPermission -User`): in place at the rights asked for, the step says the answer was not received
-    and that the read shows the permission, and the apply carries on to its end; otherwise the permission is not known,
-    the step says what the read showed - the rights the user holds, or that the user holds no entry - and the apply
-    stops there. When that read fails for the user in words the app does not recognise, the folder itself is listed -
+    it; an Add that is refused keeps both commands' words. A Set or an Add that was sent and whose outcome is not known
+    is read back (`Get-MailboxFolderPermission -User`). Its step says which of the two it was, in the app's two
+    sentences for an unknown outcome, with the failure's words in brackets: "Exchange's answer to the command was not
+    received (...)" when no answer came back, "the command failed with an error that does not show whether it took
+    effect (...)" when an error did - never "not received" for an error that came back. In place at the rights asked
+    for, the step adds that the read shows the permission, and the apply carries on to its end; otherwise the
+    permission is not known, the step says what the read showed - the rights the user holds, or that the user holds no
+    entry - and the apply stops there. The step of a room type tag, or of a mail tip's clearing, whose outcome is not
+    known says the cause the same way. When that read fails for the user in words the app does not recognise, the folder itself is listed -
     a read that does not fail for an entry that is not there - and the step says that the folder was read, what
     Exchange Online answered for the user and whose entries the folder holds; only when the folder cannot be listed
     either, or the read for the user was not answered at all, does it say that reading the permission back failed.

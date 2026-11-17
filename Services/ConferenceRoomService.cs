@@ -1443,11 +1443,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = tagStage,
                         Success = false,
-                        Error = (tagAnswer.Answer == WriteAnswer.Unanswered
-                            ? mailTip != null
+                        Error = tagAnswer.Answer == WriteAnswer.Unanswered
+                            ? (mailTip != null
                                 ? "Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: "
-                                : "Whether the room type tag (CustomAttribute9) was set is not known: "
-                            : mailTip != null
+                                : "Whether the room type tag (CustomAttribute9) was set is not known: ") + tagAnswer.NotKnownBecause
+                            : (mailTip != null
                                 ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
                                 : "The room type tag (CustomAttribute9) was not set: ") + tagAnswer.Said
                     });
@@ -1487,9 +1487,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         {
                             Stage = MailTipStage,
                             Success = false,
-                            Error = (clearing.Answer == WriteAnswer.Unanswered
-                                ? "Whether the room's mail tip was cleared is not known: "
-                                : "The room's mail tip was not cleared: ") + clearing.Said
+                            Error = clearing.Answer == WriteAnswer.Unanswered
+                                ? "Whether the room's mail tip was cleared is not known: " + clearing.NotKnownBecause
+                                : "The room's mail tip was not cleared: " + clearing.Said
                         });
                     sent.Settle(MailTipClearing, clearing.Answer);
                     result.MailTipOutcome = MailTipOutcomeOf(clearing.Answer);
@@ -1888,10 +1888,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// True when the failure is the one answer the sender asked <see cref="SendWrite"/> to recognise: a refusal of a kind
     /// the sender follows with another command.
     /// </param>
-    private readonly record struct SentWrite(WriteAnswer Answer, string? Error, string? Detail, bool Named = false)
+    /// <param name="Because">
+    /// For a write whose outcome is not known, what its failure shows of why, in the words every Exchange write uses
+    /// (<see cref="ExchangeServiceBase.UnknownOutcomeCause"/>): no answer came back, or an error did that does not show
+    /// whether the command took effect.
+    /// </param>
+    private readonly record struct SentWrite(WriteAnswer Answer, string? Error, string? Detail, bool Named = false, string? Because = null)
     {
         /// <summary>Everything the failure said, as a step shows it.</summary>
         public string Said => Detail is null ? Error ?? "" : $"{Error} | {Detail}";
+
+        /// <summary>Why the outcome of a write that was sent is not known, as a step says it: the cause, then the failure's own words.</summary>
+        public string NotKnownBecause => $"{Because ?? ErrorShowsNoOutcome} ({Said.Trim().TrimEnd('.')}).";
     }
 
     /// <summary>What an Exchange Online write's answer makes of the mail tip change it carried.</summary>
@@ -1931,7 +1939,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var (primary, detail) = ResolveFailure(ex);
             if (named?.Invoke(ex, own) == true)
                 return new SentWrite(WriteAnswer.Refused, primary, detail, Named: true);
-            return new SentWrite(OutcomeUnknown(ex, own) ? WriteAnswer.Unanswered : WriteAnswer.Refused, primary, detail);
+            return OutcomeUnknown(ex, own)
+                ? new SentWrite(WriteAnswer.Unanswered, primary, detail, Because: UnknownOutcomeCause(ex, own))
+                : new SentWrite(WriteAnswer.Refused, primary, detail);
         }
         finally
         {
@@ -2293,13 +2303,41 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private static readonly System.Text.RegularExpressions.Regex WhiteSpaceRun =
         new(@"\s+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    // What a failed on-premises Exchange command is told as: that the module's account may not run it, when that is
-    // what Exchange answered - naming the cmdlet, at whatever point Exchange reports it - and otherwise that the cmdlet
-    // failed, in Exchange's own words.
-    private static string OnPremCommandFailed(string cmdlet, Exception ex) =>
-        IsMissingRights(ex)
-            ? $"The module's account may not run {cmdlet} on on-premises Exchange: {Sentence(ResolveFailure(ex).primary)}"
-            : $"{cmdlet} failed on on-premises Exchange: {Sentence(ResolveFailure(ex).primary)}";
+    // What a failed on-premises Exchange command is told as: that the account's role does not let it name a domain
+    // controller on the cmdlet, when the parameter that names one is what on-premises Exchange did not find - with what
+    // to do about it, since the app does not ask again without the controller; that the module's account may not run
+    // the cmdlet, when that is what Exchange answered - naming the cmdlet, at whatever point Exchange reports it; and
+    // otherwise that the cmdlet failed, in Exchange's own words.
+    private static string OnPremCommandFailed(string cmdlet, Exception ex)
+    {
+        var said = Sentence(ResolveFailure(ex).primary);
+        if (LacksDomainControllerParameter(ex))
+        {
+            return $"The role the module's account holds on on-premises Exchange does not allow naming a domain controller on {cmdlet} (its DomainController parameter): {said} "
+                + $"Give the account a management role in which {cmdlet} has the DomainController parameter, then re-apply.";
+        }
+        return IsMissingRights(ex)
+            ? $"The module's account may not run {cmdlet} on on-premises Exchange: {said}"
+            : $"{cmdlet} failed on on-premises Exchange: {said}";
+    }
+
+    /// <summary>
+    /// Whether on-premises Exchange refused a command for the DomainController parameter, which names the controller the
+    /// app reads and writes the room's recipient through: the session holds a cmdlet without a parameter the account's
+    /// roles do not give it. Read from the failure's own words, anywhere in its chain, as
+    /// <see cref="IsMissingRights"/> reads a missing right.
+    /// </summary>
+    /// <remarks>
+    /// *Assumption, PowerShell's own error text, not probed against a live endpoint.* A refusal of the parameter in
+    /// words this does not match is still told as the account's missing right, or as the cmdlet's failure.
+    /// </remarks>
+    internal static bool LacksDomainControllerParameter(Exception error)
+    {
+        static bool Says(string? text) =>
+            text is not null && text.Contains("parameter name 'DomainController'", StringComparison.OrdinalIgnoreCase);
+
+        return ExceptionsCarriedBy(error).Any(e => Says(e.Message) || (e.Data[PsErrorsDataKey] is string[] captured && captured.Any(Says)));
+    }
 
     /// <summary>
     /// Whether on-premises Exchange refused a command because the account may not run it: the session does not hold the
@@ -2735,10 +2773,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return new PermissionAnswer(WriteAnswer.Taken, null);
         }
 
-        // A command sent and not answered may have taken, so the permission is read back before it is given up as not
-        // known. In place at the rights asked for, the permission is done: its step says the answer was not received
-        // and that the read shows it, and the apply carries on. Anything else - a read that fails included - leaves it
-        // not known, and the apply stops there.
+        // A command whose outcome is not known may have taken, so the permission is read back before it is given up as
+        // not known. In place at the rights asked for, the permission is done: its step says why the command's own
+        // outcome was not known - no answer came back, or an error did that does not show it - and that the read shows
+        // the permission, and the apply carries on. Anything else - a read that fails included - leaves it not known,
+        // and the apply stops there.
         PermissionAnswer NotAnswered(string command, string asked, SentWrite sent, string after = "")
         {
             var (inPlace, read) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights);
@@ -2747,13 +2786,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     Stage = stage,
                     Success = true,
-                    Error = $"Exchange Online's answer to {command} was not received: {Sentence(sent.Said)} Read back, the permission is in place.",
+                    Error = $"{command} was sent, and {sent.NotKnownBecause} Read back, the permission is in place.",
                 }
                 : new RoomOperationStep
                 {
                     Stage = stage,
                     Success = false,
-                    Error = $"Whether the permission was {asked} is not known: {Sentence(sent.Said)} {read}{after}",
+                    Error = $"Whether the permission was {asked} is not known: {sent.NotKnownBecause} {read}{after}",
                 });
             return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.Error);
         }
