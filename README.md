@@ -1055,9 +1055,11 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
 - Lists all currently blocked senders with reason and blocked date
 - Unblock a sender; the target is re-checked through the protected-principal check
   before the unblock runs
-- The unblock permission is checked when the unblock starts and again after the
-  protected-principal check, immediately before the unblock is sent; an operator who lost
-  it meanwhile is refused and the refusal is recorded
+- The unblock permission is checked when the unblock starts, again after the
+  protected-principal check, and a last time once the app holds its Exchange Online
+  connection - waiting for one can take minutes - as the final step before the unblock
+  command is sent, and again if that connection proves dead and a fresh one is used; an
+  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded
 - A configurable protected-principal servicer group can be granted access to unblock
   otherwise-protected senders for this module only (see Protected Users / Excluded Users)
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
