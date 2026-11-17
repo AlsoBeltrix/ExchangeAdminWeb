@@ -53,8 +53,11 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         // aud-a69: the someone else the grants below name is someone - the directory holds their account. A grantee neither
         // Exchange nor the directory holds is refused as a check that could not be completed.
-        _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
+        _other = _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
     }
+
+    /// <summary>The directory account of the someone else the grants name.</summary>
+    private readonly SelfGrantDirectoryStandIn.Entry _other;
 
     public void Dispose() => _h.Dispose();
 
@@ -370,7 +373,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     private async Task<(PermissionResult Result, IReadOnlyList<(string Message, Exception? Exception)> Warnings)> ConfirmOnPrem(
         string page, string grantee, IIdentityResolver resolver, AuditService audit, EmailService? email = null,
         string target = Target, Exception? onPremAuthorization = null, Exception? onPremConnect = null, bool onPremDenied = false,
-        IActivityProgress? progress = null, bool removal = false)
+        IActivityProgress? progress = null, bool removal = false, PermissionValidator? validator = null)
     {
         ComponentBase component;
         Func<IReadOnlyList<(string Message, Exception? Exception)>> warnings;
@@ -378,7 +381,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         {
             var logger = new CapturingLogger<MailboxPermissions>();
             component = new MailboxPermissions();
-            Wire(component, resolver, audit, logger, email, progress);
+            Wire(component, resolver, audit, logger, email, progress, validator);
             Set(component, "MailboxService", new OnPremMailboxService(_h, connectFailure: onPremConnect));
             SetField(component, "onPremFullAccess", true);
             SetField(component, "onPremSendAs", false);
@@ -411,6 +414,61 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.False(GetField<bool>(component, "isLoading"));
         Assert.Null(GetField<string>(component, "onPremTarget"));
         return (Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result")), warnings());
+    }
+
+    // ---- Full Access alone on a synced on-premises mailbox is written for the grantee's bound account ---------------------
+
+    /// <summary>Exchange names the target as a directory-synced mailbox, and the validator binds a grantee from the stand-in forest.</summary>
+    private (IIdentityResolver Resolver, PermissionValidator Validator) ASyncedTarget()
+    {
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+        resolver.ResolveRecipientAsync(Target).Returns(
+            new ResolvedRecipient(Target, "ext-" + Target, "MailUser", ExistsOnPrem: true, ExchangeGuid: TargetMailbox, RecipientTypeDetails: "MailUser"));
+        return (resolver, _h.NothingProtectedValidator(resolver, bindsInTheForest: true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheOnPremWrite_OfFullAccessAlone_OnASyncedMailbox_NamesTheGranteesOnPremisesAccount_NeverTheNameTyped(bool removal)
+    {
+        // The page handed the service the name typed, and on-premises Exchange decided who that was.
+        var (resolver, validator) = ASyncedTarget();
+
+        var (result, warnings) = await ConfirmOnPrem(MailboxPage, Other, resolver, _h.Audit, removal: removal, validator: validator);
+
+        Assert.True(result.Success, result.Message);
+        var write = Assert.Single(_h.CallsTo(removal ? "Remove-MailboxPermission" : "Add-MailboxPermission"));
+        Assert.Equal(_other.Guid, Guid.Parse(ExchangeWriteHarness.Bound(write, "User")!.ToString()!));
+        Assert.DoesNotContain(_h.Calls.Cast<System.Collections.Hashtable>(), call => ExchangeWriteHarness.Bound(call, "User")?.ToString() == Other);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess", Text(record, "action"));
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal(Other, Text(record, "affectedUser")); // the row's user stays as typed
+        Assert.Empty(warnings);
+        Assert.Empty(_h.Forest.Errors);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheOnPremWrite_OfFullAccessAlone_OnASyncedMailbox_ForANameTwoDirectoryObjectsCarry_IsRefused_AndRecorded_BeforeAnythingIsSent(bool removal)
+    {
+        var (resolver, validator) = ASyncedTarget();
+        _h.Forest.AddGroup("other"); // the account's sAMAccountName, and now a group's too
+
+        var (result, warnings) = await ConfirmOnPrem(MailboxPage, "other", resolver, _h.Audit, removal: removal, validator: validator);
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: '{Target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+            + "'other' names more than one object in the on-premises directory. Nothing was written.", result.Message);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.Writes);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess", Text(record, "action"));
+        Assert.Equal("Failed", Text(record, "result"));
+        Assert.Equal(result.Message, Text(record, "error"));
+        Assert.Empty(warnings);
     }
 
     /// <summary>

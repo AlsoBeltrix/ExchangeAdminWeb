@@ -775,10 +775,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// Secret ID is stored here, and the validator's secret fetch is a stand-in that gives <see cref="DirectoryReadAccount"/>
     /// for it and counts each fetch - no secret store is reached - unless <see cref="WithholdDirectoryReadCredential"/> says
     /// otherwise. <paramref name="protectedPrincipalsConfig"/>, when given, is the module config the protected-principal
-    /// service reads that setting from (a store that cannot be read, for one).
+    /// service reads that setting from (a store that cannot be read, for one). With <paramref name="bindsInTheForest"/>, the
+    /// protected-principal service's own directory reads - the binding of a grantee by the forest lookup - run in a
+    /// session of <see cref="Forest"/> under the stand-in secret store's credential, as <see cref="ProtectedValidator"/>'s
+    /// do; without it they have no credential to read with and answer as a lookup that could not be made.
     /// </remarks>
-    public PermissionValidator NothingProtectedValidator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig = null)
-        => Validator(resolver, protectedPrincipalsConfig, protection: null);
+    public PermissionValidator NothingProtectedValidator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig = null,
+        bool bindsInTheForest = false)
+        => Validator(resolver, protectedPrincipalsConfig, protection: null, bindsInTheForest: bindsInTheForest);
 
     /// <summary>
     /// kd-88. A real <see cref="PermissionValidator"/> with <paramref name="protection"/> configured, so the protected-principal
@@ -904,7 +908,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     private PermissionValidator Validator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig,
         ProtectedPrincipalConfig? protection, ADDirectorySearchService? directorySearch = null,
-        Microsoft.Extensions.Logging.ILogger<ProtectedPrincipalService>? protectedPrincipalsLogger = null, Microsoft.Extensions.Logging.ILogger<PermissionValidator>? validatorLogger = null)
+        Microsoft.Extensions.Logging.ILogger<ProtectedPrincipalService>? protectedPrincipalsLogger = null, Microsoft.Extensions.Logging.ILogger<PermissionValidator>? validatorLogger = null,
+        bool bindsInTheForest = false)
     {
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(Dir);
@@ -941,6 +946,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
             protectedPrincipals.SaveConfig(protection);
             Forest.DefaultDomainDn ??= SelfGrantDirectoryStandIn.DomainDn;
             ProtectedPrincipals = protectedPrincipals;
+        }
+        else if (bindsInTheForest)
+        {
+            // Both or neither: a credential with no stand-in session would read a real directory.
+            protectedPrincipals.DirectoryReadSecretFetch = DirectoryReadSecret;
+            protectedPrincipals.DirectoryRunspace = Forest.Open;
         }
         var servicers = new ProtectedPrincipalServicerService(
             new SectionAccessService(Config, NullLogger<SectionAccessService>.Instance, env, new ModuleCatalog(),

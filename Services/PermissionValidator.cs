@@ -350,18 +350,7 @@ public class PermissionValidator
         // Exchange Online holds nothing under the name given. Whether that is a grantee it does not hold, or one it
         // holds under another name, is the on-premises directory's to say: the one object in the forest a right can
         // name under it - a user or a group, in whichever domain it is.
-        ResolvedDirectoryPrincipal? account;
-        ProtectedPrincipalService.ResolutionStatus status;
-        try
-        {
-            (account, status) = await _protectedPrincipalService.ResolveSecurityPrincipalInForestAsync(grantee);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "The on-premises account of {Grantee} could not be read", grantee);
-            return OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{grantee}', and its on-premises account could not be read");
-        }
-
+        var (account, status) = await FindGranteeInForestAsync(grantee);
         if (status != ProtectedPrincipalService.ResolutionStatus.Resolved || string.IsNullOrWhiteSpace(account?.ObjectGuid))
         {
             return OnPremGrantee.Unbound(status switch
@@ -430,6 +419,51 @@ public class PermissionValidator
                 ? bound with { ExchangeRecipient = exchangeRecipient }
                 : OnPremGrantee.Unbound($"Exchange Online holds a recipient for {heldFor}, "
                     + $"and it could not be shown to be that account{(bound?.Problem is { } why ? $" ({why})" : "")}");
+        }
+    }
+
+    /// <summary>
+    /// The on-premises account of the grantee of a right that is written on-premises and nowhere else - Full Access on
+    /// a mailbox that lives on-premises, with no Send As beside it: the one object in the forest a right can name under
+    /// the name given, by the forest lookup <see cref="BindGranteeOnBothSidesAsync"/> makes
+    /// (<see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/>) and by nothing else. Neither
+    /// Exchange Online nor Microsoft Graph is asked: nothing of such a change is written in Exchange Online, so it does
+    /// not wait on, or fail for, an answer it has no use for. No protection rule is read. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// Bound, or not: no object under the name, more than one, and a lookup that could not be made - the directory-read
+    /// credential not to be had, the catalog not answering, an object read without its objectGUID - each bind nothing
+    /// and say which it was. A lookup that could not be made is never "no such account".
+    /// </remarks>
+    public virtual async Task<OnPremGrantee> BindGranteeInForestAsync(string grantee)
+    {
+        var (account, status) = await FindGranteeInForestAsync(grantee);
+        if (status == ProtectedPrincipalService.ResolutionStatus.Resolved && !string.IsNullOrWhiteSpace(account?.ObjectGuid))
+            return OnPremGrantee.Bound(account.ObjectGuid);
+
+        return OnPremGrantee.Unbound(status switch
+        {
+            ProtectedPrincipalService.ResolutionStatus.NotFound => $"the on-premises directory holds no account or group named '{grantee}'",
+            ProtectedPrincipalService.ResolutionStatus.Ambiguous => $"'{grantee}' names more than one object in the on-premises directory",
+            _ => $"the on-premises account of '{grantee}' could not be read",
+        });
+    }
+
+    /// <summary>
+    /// The one object in the forest a right can name under <paramref name="grantee"/>, as
+    /// <see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/> answers; a lookup that throws is
+    /// one that could not be made. Never throws.
+    /// </summary>
+    private async Task<(ResolvedDirectoryPrincipal? account, ProtectedPrincipalService.ResolutionStatus status)> FindGranteeInForestAsync(string grantee)
+    {
+        try
+        {
+            return await _protectedPrincipalService.ResolveSecurityPrincipalInForestAsync(grantee);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises account of {Grantee} could not be read", grantee);
+            return (null, ProtectedPrincipalService.ResolutionStatus.Unavailable);
         }
     }
 
