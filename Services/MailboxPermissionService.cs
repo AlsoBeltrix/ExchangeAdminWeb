@@ -606,20 +606,30 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// cannot send and have nothing to lose at the move. Every other trustee is a holder, Windows' own groups among
     /// them. A row that names no trustee is counted as one the side could not name, never dropped - and never matched
     /// with a Deny that names nobody either: a holder nobody can read is still a holder.
+    /// <para>
+    /// An entry need not name Send As to carry it (<paramref name="routeOf"/>): full control of the account, or every
+    /// extended right on it, lets its trustee send as the mailbox too. Such a trustee is a holder by that route unless
+    /// an entry of theirs names Send As, and a Deny of either kind removes them from both.
+    /// </para>
     /// </remarks>
+    /// <param name="routeOf">How one row carries Send As - by name, or through a right over the whole account - or null when it carries none.</param>
     /// <param name="trusteeOf">The trustee of one row, as that side's rows give it.</param>
     /// <param name="selfName">The name the mailbox's own entry goes by where a row gives no SID; null when it is not known.</param>
-    internal static IReadOnlyList<SendAsHolder> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs,
+    internal static IReadOnlyList<SendAsHolder> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, SendAsRoute?> routeOf,
         Func<PSObject, SendAsTrustee> trusteeOf, string? selfName)
     {
-        var entries = rows.Where(namesSendAs).Select(row => (Kind: KindOf(row, isDeny), Trustee: trusteeOf(row))).ToList();
+        var entries = rows
+            .Select(row => (Row: row, Route: routeOf(row)))
+            .Where(entry => entry.Route is not null)
+            .Select(entry => (Kind: KindOf(entry.Row, isDeny), Trustee: trusteeOf(entry.Row), Route: entry.Route!.Value))
+            .ToList();
         var denied = entries
             .Where(entry => entry.Kind == SendAsEntryKind.Deny && entry.Trustee.Shown != UnnamedSendAsHolder)
             .Select(entry => entry.Trustee.Shown)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var holders = new List<SendAsHolder>();
-        foreach (var (kind, trustee) in entries)
+        foreach (var (kind, trustee, route) in entries)
         {
             if (kind == SendAsEntryKind.Deny || denied.Contains(trustee.Shown))
                 continue;
@@ -628,16 +638,23 @@ public class MailboxPermissionService : ExchangeServiceBase
                 continue;
 
             // One holder per trustee, in the order first reported. An entry of the trustee's own on the mailbox
-            // outranks an inherited one: the holder is marked inherited only while every entry of theirs is.
+            // outranks an inherited one: the holder is marked inherited only while every entry of theirs is. And the
+            // most particular route they hold is the one they are listed by: Send As by name first.
             var inherited = kind == SendAsEntryKind.InheritedAllow;
             var at = holders.FindIndex(holder => string.Equals(holder.Name, trustee.Shown, StringComparison.OrdinalIgnoreCase));
             if (at < 0)
-                holders.Add(new SendAsHolder(trustee.Shown, inherited));
-            else if (!inherited)
-                holders[at] = holders[at] with { Inherited = false };
+                holders.Add(new SendAsHolder(trustee.Shown, inherited, route));
+            else
+                holders[at] = holders[at] with { Inherited = holders[at].Inherited && inherited, Route = (SendAsRoute)Math.Min((int)holders[at].Route, (int)route) };
         }
         return holders;
     }
+
+    /// <summary>
+    /// How an allowing entry lets its trustee send as a mailbox, the most particular first: it names Send As; it gives
+    /// full control of the account; it gives every extended right on the account, naming none.
+    /// </summary>
+    internal enum SendAsRoute { ByName, FullControl, AllExtendedRights }
 
     /// <summary>One principal who can send as a mailbox today on one side, as the entries that side reports say.</summary>
     /// <param name="Name">The trustee as listed (<see cref="SendAsTrustee.Shown"/>).</param>
@@ -645,10 +662,20 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// Every entry that lets them send is one the mailbox inherits from a container above it; none is written on the
     /// mailbox itself. The rows do not say which container.
     /// </param>
-    internal sealed record SendAsHolder(string Name, bool Inherited)
+    /// <param name="Route">How they hold it: by an entry that names Send As, or only through a right over the whole account.</param>
+    internal sealed record SendAsHolder(string Name, bool Inherited, SendAsRoute Route = SendAsRoute.ByName)
     {
-        /// <summary>The holder as the warning lists them, an inherited one marked.</summary>
-        public string Shown => Inherited ? $"{Name} (inherited)" : Name;
+        /// <summary>
+        /// The holder as the warning lists them: an inherited one marked, and one whose route is every extended right
+        /// marked as that. Full control is not marked here; the sentence that lists such holders says it.
+        /// </summary>
+        public string Shown => (Route == SendAsRoute.AllExtendedRights, Inherited) switch
+        {
+            (true, true) => $"{Name} (all extended rights, inherited)",
+            (true, false) => $"{Name} (all extended rights)",
+            (false, true) => $"{Name} (inherited)",
+            _ => Name,
+        };
     }
 
     /// <summary>How a Send As entry is listed when the side that reported it gave its trustee no name.</summary>
@@ -712,7 +739,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>As <see cref="ExchangeOnlineSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
     internal static IReadOnlyList<SendAsHolder> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
-        SendAsHolders(rows, IsDeny, _ => true,
+        SendAsHolders(rows, IsDeny, _ => SendAsRoute.ByName,
             row => SendAsTrustee.Of(Text(row.Properties["Trustee"]?.Value), Text(row.Properties["TrusteeSidString"]?.Value)), selfName);
 
     /// <summary>
@@ -1352,13 +1379,72 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// The holders on-premises Exchange's <c>Get-ADPermission</c> reports for a mailbox's account: of the rows
-    /// <see cref="OnPremReading"/> counts, by the same two tests.
+    /// <see cref="OnPremReading"/> counts, by the same two tests, and of the rows that carry Send As without naming it
+    /// (<see cref="OnPremRoute"/>).
     /// </summary>
     internal static IReadOnlyList<SendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows) => OnPremSendAsHolders(rows, SelfAccountName);
 
     /// <summary>As <see cref="OnPremSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
     internal static IReadOnlyList<SendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
-        SendAsHolders(rows, OnPremDenies, OnPremSendAsOnTheAccount, OnPremTrustee, selfName);
+        SendAsHolders(rows, OnPremDenies, OnPremRoute, OnPremTrustee, selfName);
+
+    /// <summary>
+    /// How one row of <c>Get-ADPermission</c> carries Send As on the account, or null when it carries none: it names
+    /// Send As; or it names no extended right at all and its <c>AccessRights</c> hold the directory's "extended right"
+    /// access - every extended right, Send As among them - which full control includes.
+    /// </summary>
+    /// <remarks>
+    /// The directory's own values, the same in every forest: the extended-right access is 0x100 of the access mask and
+    /// full control (GenericAll) is 0xF01FF, which holds it. Read by name or by number, as the rows' other enums are.
+    /// ASSUMPTION, unverified (no live call): Get-ADPermission reports an entry that grants full control with
+    /// <c>AccessRights</c> naming <c>GenericAll</c> and no <c>ExtendedRights</c>, and one that grants every extended
+    /// right with <c>ExtendedRight</c> and no <c>ExtendedRights</c>. If it reports them otherwise such an entry is not
+    /// recognised, and its trustee is not listed.
+    /// </remarks>
+    private static SendAsRoute? OnPremRoute(PSObject row)
+    {
+        if (!AppliesToTheAccount(row))
+            return null;
+        if (NamesSendAs(row))
+            return SendAsRoute.ByName;
+        if (ExtendedRightNames(row).Count > 0)
+            return null;
+
+        var access = AccessMask(row);
+        return (access & FullControlAccess) == FullControlAccess ? SendAsRoute.FullControl
+            : (access & ExtendedRightAccess) != 0 ? SendAsRoute.AllExtendedRights
+            : null;
+    }
+
+    private const int ExtendedRightAccess = 0x100;
+
+    private const int FullControlAccess = 0xF01FF;
+
+    /// <summary>The access one row of <c>Get-ADPermission</c> grants or denies, as a mask: of what its <c>AccessRights</c> name, the two this reading asks about.</summary>
+    private static int AccessMask(PSObject row)
+    {
+        var rights = row.Properties["AccessRights"]?.Value;
+        var texts = Unwrap(rights) switch
+        {
+            null => [],
+            string one => [one],
+            System.Collections.IEnumerable many => many.Cast<object?>().Select(item => Text(item) ?? ""),
+            _ => new[] { Text(rights) ?? "" },
+        };
+
+        var mask = 0;
+        foreach (var part in texts.SelectMany(text => text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            if (int.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var number))
+                mask |= number;
+            else if (string.Equals(part, "GenericAll", StringComparison.OrdinalIgnoreCase))
+                mask |= FullControlAccess;
+            else if (string.Equals(part, "ExtendedRight", StringComparison.OrdinalIgnoreCase))
+                mask |= ExtendedRightAccess;
+        }
+
+        return mask;
+    }
 
     /// <summary>
     /// The trustee of one row of <c>Get-ADPermission</c>: its <c>User</c>, by the value's own text, with the SID the

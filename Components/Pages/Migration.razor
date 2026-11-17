@@ -297,9 +297,9 @@
                                             {
                                                 <div class="text-danger mt-1"><strong>⚠ Protected principal — will be excluded from the batch; escalate outside this tool.</strong></div>
                                             }
-                                            @if (item.SendAs is { NeedsAttention: true } itemSendAs)
+                                            @if (item.SendAs is { HasSomethingToSay: true } itemSendAs)
                                             {
-                                                <div class="text-warning mt-1"><strong>Warning: </strong>@itemSendAs.Notice</div>
+                                                <div class="@(itemSendAs.NeedsAttention ? "text-warning" : "text-muted") mt-1">@if (itemSendAs.NeedsAttention) { <strong>Warning: </strong> }@itemSendAs.Notice</div>
                                             }
                                         </td>
                                         <td style="text-align: right;">
@@ -2025,7 +2025,7 @@
                 checkDetail = string.IsNullOrWhiteSpace(checkDetail) ? protectedNote : $"{checkDetail}; {protectedNote}";
             }
             // The Send As warning goes on the record and in the mail in its own field, never in the reasons: it is not one.
-            var sendAsWarning = singleResult.SendAs is { NeedsAttention: true } sendAs ? sendAs.Notice : null;
+            var sendAsWarning = singleResult.SendAs is { HasSomethingToSay: true } sendAs ? sendAs.Notice : null;
             try { Audit.LogMigrationCheck(currentUser, ipAddress, email, singleResult.Status.ToString(),
                 ticket, checkDetail, sendAsWarning is null ? null : new Dictionary<string, object?> { ["sendAsWarning"] = sendAsWarning }); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the Migration eligibility check of {Email}", email); } // the audit is its own step

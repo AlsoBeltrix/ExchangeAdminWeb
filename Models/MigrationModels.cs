@@ -56,23 +56,47 @@ public class MigrationEligibilityResult
 /// </summary>
 public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>? Holders, string? Unreadable)
 {
-    /// <summary>The holders a read returned.</summary>
-    public static MigrationSendAsHolders Read(string where, IReadOnlyList<string> holders) => new(where, holders, null);
+    /// <summary>
+    /// Who can send as the mailbox without an entry that names Send As: holders of full control of its account, or of
+    /// every extended right on it, either of which carries Send As. Listed apart from <see cref="Holders"/>, which an
+    /// entry grants Send As by name; empty when there are none or when nothing was read.
+    /// </summary>
+    public IReadOnlyList<string> ThroughTheAccount { get; init; } = [];
+
+    /// <summary>The holders a read returned: those granted Send As by name, and those who hold it through the account.</summary>
+    public static MigrationSendAsHolders Read(string where, IReadOnlyList<string> holders, IReadOnlyList<string>? throughTheAccount = null) =>
+        new(where, holders, null) { ThroughTheAccount = throughTheAccount ?? [] };
 
     /// <summary>A read that failed or could not be made: no holders, and why. A blank reason is given one, so it never reads as none.</summary>
     public static MigrationSendAsHolders NotRead(string where, string? reason) =>
         new(where, null, string.IsNullOrWhiteSpace(reason) ? "no reason was given" : reason.Trim().TrimEnd('.'));
 
-    /// <summary>Whether the operator has something to do: there are holders, or nobody could say whether there are.</summary>
+    /// <summary>
+    /// Whether this is a warning: someone is granted Send As by name, or nobody could say whether anyone is. Holders
+    /// through the account alone are said (<see cref="HasSomethingToSay"/>) without the word.
+    /// </summary>
     public bool NeedsAttention => Holders is not { Count: 0 };
 
+    /// <summary>Whether there is anyone, or any failure, to tell the operator of: everything but "no one holds Send As".</summary>
+    public bool HasSomethingToSay => NeedsAttention || ThroughTheAccount.Count > 0;
+
     /// <summary>What the page, the record and the mail say of it.</summary>
-    public string Notice => Holders switch
+    public string Notice
     {
-        null => $"Who holds Send As on this mailbox {Where} could not be read: {Unreadable}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.",
-        { Count: 0 } => $"No one holds Send As on this mailbox {Where}.",
-        _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
-    };
+        get
+        {
+            if (Holders is null)
+                return $"Who holds Send As on this mailbox {Where} could not be read: {Unreadable}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.";
+
+            var through = ThroughTheAccount.Count == 0 ? "" : $" Send As also comes with full control of its account, held by: {string.Join("; ", ThroughTheAccount)}.";
+            return (Holders.Count, ThroughTheAccount.Count) switch
+            {
+                (0, 0) => $"No one holds Send As on this mailbox {Where}.",
+                (0, _) => $"No one is granted Send As by name on this mailbox {Where}.{through} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
+                _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}.{through} Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
+            };
+        }
+    }
 }
 
 public class MigrationBatchResult
