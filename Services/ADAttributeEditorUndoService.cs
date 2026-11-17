@@ -313,7 +313,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 ip,
                 ticket,
                 actingUser,
-                reauthorize,
+                reauthorize is null
+                    ? null
+                    : async () => await reauthorize() is { } refusal
+                        ? AttributeEditAuthority.Refused(refusal)
+                        : new AttributeEditAuthority(actingUser, maxLevel),
                 maxLevel,
                 reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
 

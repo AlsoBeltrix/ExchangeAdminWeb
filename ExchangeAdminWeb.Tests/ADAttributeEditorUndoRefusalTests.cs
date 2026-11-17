@@ -23,7 +23,7 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
 
     private Task<UndoResult> Undo(Dictionary<string, object?> record, ADAttributeEditorUndoService? service = null) =>
         (service ?? _h.CreateUndoService()).ExecuteUndoAsync(
-            record, "EXAMPLE\\operator", "10.0.0.5", "CHG0200", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
+            record, "EXAMPLE\\operator", "10.0.0.5", "CHG0200", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
 
     private static string Text(JsonElement record, string property) =>
         record.GetProperty(property).GetString() ?? "";

@@ -169,9 +169,23 @@ internal sealed class AttributeEditorHarness : IDisposable
 
     /// <summary>
     /// The authorization re-check of an operator who still holds the permission when the save asks, immediately
-    /// before its write: the answer every test gives that is not about the re-check.
+    /// before its write: the answer every test gives that is not about the re-check. The operator it answers with is
+    /// <see cref="Operator"/>, at the highest level.
     /// </summary>
-    public static Func<Task<string?>> StillAuthorized { get; } = () => Task.FromResult<string?>(null);
+    public static Func<Task<AttributeEditAuthority>> StillAuthorized { get; } = StillAuthorizedAs(null);
+
+    /// <summary>
+    /// <see cref="StillAuthorized"/> for a save made as <paramref name="actingUser"/> and held to
+    /// <paramref name="maxLevel"/>: the re-check answers with that same operator at that same level.
+    /// </summary>
+    public static Func<Task<AttributeEditAuthority>> StillAuthorizedAs(ClaimsPrincipal? actingUser, int? maxLevel = 3) =>
+        () => Task.FromResult(new AttributeEditAuthority(actingUser ?? Operator(), maxLevel));
+
+    /// <summary>
+    /// The event log's authorization re-check of an operator who may still undo when the reversal's save asks: the
+    /// answer every undo test gives that is not about the re-check.
+    /// </summary>
+    public static Func<Task<string?>> StillAuthorizedToUndo { get; } = () => Task.FromResult<string?>(null);
 
     /// <summary>The principal a lookup of <paramref name="user"/> would have resolved.</summary>
     public static ResolvedDirectoryPrincipal PrincipalFor(LocalAd.User user) =>

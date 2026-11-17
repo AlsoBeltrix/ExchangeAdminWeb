@@ -733,10 +733,11 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   save, with no Undo and a failure notice. If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
   the save goes to the domain name
   and judges by the values' own types, as before (a warning is logged)
-- The module permission is checked when the save starts and again once the account has been re-read and verified, as
-  the last thing before the write. An operator who lost it meanwhile is refused: nothing is written, the refusal is
-  recorded and nobody is mailed. An undo from the Event Log is checked the same way, against the Event Log's own two
-  permissions
+- Everything a save was allowed on is checked when it starts and again once the account has been re-read and
+  verified, as the last thing before the write, against the operator as they are at that moment: the module
+  permission, the level of the attributes actually being changed, and - for a protected account - the servicer grant.
+  An operator who lost any of them meanwhile is refused: nothing is written, the refusal is recorded and nobody is
+  mailed. An undo from the Event Log is checked the same way, against the Event Log's own two permissions
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
 
 ### Licensing Updates (`/licensing-updates`)
