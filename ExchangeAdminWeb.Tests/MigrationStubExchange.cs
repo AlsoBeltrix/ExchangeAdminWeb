@@ -510,7 +510,10 @@ internal sealed class MigrationStubExchange : IDisposable
             """),
         // The permission entries of the mailbox piped in, by its Identity (OnPremPermissionEntries), as
         // Get-Mailbox | Get-ADPermission reads them: another mailbox's entries are never answered.
+        // OnPremSendAsReadThrows (an exception): thrown as it is. OnPremSendAsReadWarns (text): a warning written.
         ("Get-ADPermission", "[Parameter(ValueFromPipeline = $true)] $InputObject", """
+            if ($null -ne $Behaviour['OnPremSendAsReadThrows']) { throw $Behaviour['OnPremSendAsReadThrows'] }
+            if ($null -ne $Behaviour['OnPremSendAsReadWarns']) { Write-Warning ([string]$Behaviour['OnPremSendAsReadWarns']) }
             $account = [string]$InputObject.Identity
             if ($account -and $OnPremPermissionEntries.ContainsKey($account)) { foreach ($row in @($OnPremPermissionEntries[$account])) { $row } }
             """),
@@ -748,8 +751,19 @@ internal sealed class MigrationStubExchange : IDisposable
             """),
         ("Start-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
         // Exchange Online's Send As entries of a mailbox: the rows held for it in SendAsEntries, none when it holds none.
-        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee", """
-            if ($SendAsEntries.ContainsKey($Identity)) { foreach ($row in @($SendAsEntries[$Identity])) { $row } }
+        // SendAsReadThrows (an exception): thrown as it is. SendAsDefaultResultSize (a number): asked without
+        // -ResultSize Unlimited, the list is cut at that many rows with a warning and no error, as the cmdlet cuts one
+        // at its default. SendAsReadWarns (text): a warning written whatever was asked.
+        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee, [string] $ResultSize", """
+            if ($null -ne $Behaviour['SendAsReadThrows']) { throw $Behaviour['SendAsReadThrows'] }
+            if ($null -ne $Behaviour['SendAsReadWarns']) { Write-Warning ([string]$Behaviour['SendAsReadWarns']) }
+            $rows = @(if ($SendAsEntries.ContainsKey($Identity)) { foreach ($row in @($SendAsEntries[$Identity])) { $row } })
+            $limit = $Behaviour['SendAsDefaultResultSize']
+            if ($null -ne $limit -and $ResultSize -ne 'Unlimited' -and $rows.Count -gt $limit) {
+                Write-Warning 'There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter.'
+                $rows = @($rows | Select-Object -First $limit)
+            }
+            $rows
             """),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),

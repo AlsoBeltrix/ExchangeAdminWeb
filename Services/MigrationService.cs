@@ -312,16 +312,35 @@ public class MigrationService : ExchangeServiceBase
             holders.Where(holder => holder.Route == MailboxPermissionService.SendAsRoute.ByName).Select(holder => holder.Shown).ToList(),
             holders.Where(holder => holder.Route != MailboxPermissionService.SendAsRoute.ByName).Select(holder => holder.Shown).ToList());
 
+    // A read that answered with a warning is not taken as the whole list. Exchange cuts a long list short with a warning
+    // and no error, in words this code does not try to recognise - they are the server's, in its language - so any
+    // warning the read wrote marks what was read as possibly incomplete, with the warning's own text. The caller clears
+    // the stream before the read; it is cleared again here, so the connection is left as it was found.
+    private static MigrationSendAsHolders WithWarnings(PowerShell ps, MigrationSendAsHolders read)
+    {
+        var warnings = ps.Streams.Warning
+            .Select(warning => warning.Message?.Trim().TrimEnd('.'))
+            .Where(message => !string.IsNullOrEmpty(message))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        ps.Streams.Warning.Clear();
+        return warnings.Count == 0 ? read : read with { Incomplete = $"the read answered with a warning ({string.Join(" | ", warnings)})" };
+    }
+
     private Task<MigrationSendAsHolders> ReadCloudSendAsHoldersAsync(string emailAddress) =>
         RunPooledQueryAsync((ps, tracker) =>
         {
             try
             {
+                // Every entry is asked for: past the cmdlet's default result size the list is cut short with a warning
+                // and no error. And a warning the read writes all the same is not ignored (WithWarnings).
+                ps.Streams.Warning.Clear();
                 ps.AddCommand("Get-RecipientPermission")
                   .AddParameter("Identity", emailAddress)
                   .AddParameter("AccessRights", "SendAs")
+                  .AddParameter("ResultSize", "Unlimited")
                   .AddParameter("ErrorAction", "Stop");
-                return HoldersRead(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker)));
+                return WithWarnings(ps, HoldersRead(SendAsInExchangeOnline, MailboxPermissionService.ExchangeOnlineSendAsHolders(Invoke(ps, tracker))));
             }
             catch (Exception ex) when (!IsCancellation(ex))
             {
@@ -350,8 +369,9 @@ public class MigrationService : ExchangeServiceBase
             {
                 ConnectOnPrem(ps, creds.Value.username, creds.Value.password, creds.Value.domain);
                 var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
+                ps.Streams.Warning.Clear();
                 AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
-                return HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps)));
+                return WithWarnings(ps, HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps))));
             }
             catch (Exception ex) when (!IsCancellation(ex))
             {

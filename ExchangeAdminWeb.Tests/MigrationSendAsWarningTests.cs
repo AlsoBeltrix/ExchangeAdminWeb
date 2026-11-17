@@ -179,6 +179,61 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
     }
 
+    // ---- a list read in part is not the list ----------------------------------------------------
+
+    private const string CutShort = "There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter.";
+
+    // Past its default result size the cmdlet cuts the list with a warning and no error: every entry is asked for.
+    [Fact]
+    public async Task EveryEntryIsAskedFor_SoALongListIsNotCutAtTheDefaultSize()
+    {
+        _exchange.Behaviour["SendAsDefaultResultSize"] = 2;
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("carol@contoso.test"), CloudEntry("dave@contoso.test"), CloudEntry("erin@contoso.test") };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToOnPrem()).SendAs);
+
+        Assert.Equal(["carol@contoso.test", "dave@contoso.test", "erin@contoso.test"], sendAs.Holders);
+        Assert.Null(sendAs.Incomplete);
+    }
+
+    // A read that answered with a warning all the same is not taken as the whole list: what it read is listed, and the
+    // warning says the list may not be complete, in the read's own words.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReadThatAnswersWithAWarning_IsListedAsPossiblyIncomplete_NeverAsNoOne(bool anyRead)
+    {
+        _exchange.Behaviour["SendAsReadWarns"] = CutShort;
+        if (anyRead)
+            _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("carol@contoso.test") };
+
+        var result = await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        var reason = $"the read answered with a warning ({CutShort.TrimEnd('.')})";
+        Assert.Equal(reason, sendAs.Incomplete);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal(anyRead
+            ? $"Send As on this mailbox is held in Exchange Online by: carol@contoso.test. The list may not be complete: {reason}. Check Send As by hand as well. "
+                + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions."
+            : $"No holder of Send As on this mailbox in Exchange Online was read, but the list may not be complete: {reason}. "
+                + "Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesReadThatAnswersWithAWarning_IsListedAsPossiblyIncomplete()
+    {
+        _exchange.Behaviour["OnPremSendAsReadWarns"] = "the directory answered in part";
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToCloud()).SendAs);
+
+        Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
+        Assert.Equal("the read answered with a warning (the directory answered in part)", sendAs.Incomplete);
+    }
+
     [Fact]
     public async Task ASessionWithoutTheCmdlet_IsNotRead_AndDoesNotBlock()
     {
