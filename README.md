@@ -130,10 +130,15 @@ Check migration eligibility and create move batches between Exchange Online and 
     and `refusedAt` `BatchNameCheck`, the mail has an `Options requested` row and `Applied: Nothing: nothing was sent
     to Exchange`, single and bulk, and the banner is the refusal in red - never the record and mail of a create that
     Exchange was sent and refused. Exchange's "no such batch" lets the create go on, and a
-    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read that
-    could not be made does not stop the create: whatever the create comes to, a success included, ends "Whether a
-    batch named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch
-    Name says the name is checked
+    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read whose
+    failure shows that its session failed or that its answer never came back - a timeout, a request dropped in
+    transit, the module's own word that the session is not connected, an error the shared reading marks as the
+    session's - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
+    to check the batch name, so nothing was sent: ... Try again.", recorded, mailed and shown as the taken name is
+    (`refusedAt` `BatchNameCheck`). Only a read that came back with an error that is neither of these nor Exchange's
+    "no such batch" lets the create go on: whatever that create comes to, a success included, says "Whether a batch
+    named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch Name
+    says the name is checked
   - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to

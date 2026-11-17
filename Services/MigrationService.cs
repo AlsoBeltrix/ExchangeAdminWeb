@@ -1100,9 +1100,10 @@ public class MigrationService : ExchangeServiceBase
             // The name first, on this connection, before anything is sent. A batch that already goes by it is somebody
             // else's - the page defaults the name to the address and takes typed ones, a wave's name reused - so the
             // create is refused here, with nothing written, and never left to Exchange's refusal to be recognised.
+            // Nor is it sent on a session the read found dead: Exchange could not be reached, and nothing was sent.
             nameCheck = CheckBatchName(ps, tracker, batchName);
-            if (nameCheck.TakenBy is { } existing)
-                throw new InvalidOperationException(BatchNameTaken(batchName, existing));
+            if (nameCheck.Stopped(batchName) is { } stopped)
+                throw new InvalidOperationException(stopped);
 
             // Create CSV content in memory
             var csvContent = "EmailAddress\r\n" + string.Join("\r\n", allowedEmails);
@@ -1223,8 +1224,8 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && nameCheck.TakenBy is { } holder)
-            result = CreateNotSent(BatchNameTaken(batchName, holder)); // the name check stopped it: nothing was sent, and the result says so
+        if (!result.Success && nameCheck.Stopped(batchName) is { } notSent)
+            result = CreateNotSent(notSent); // the name check stopped it: nothing was sent, and the result says so
         else if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
             result = shortfall;
 
@@ -1257,16 +1258,28 @@ https://admin.exchange.microsoft.com/#/migration";
     /// (<paramref name="TakenBy"/>, what Exchange reported of that batch); the read could not be made
     /// (<paramref name="NotChecked"/>, why); or neither - Exchange answered that it holds no batch of that name.
     /// </summary>
-    internal readonly record struct BatchNameCheck(string? TakenBy, string? NotChecked)
+    /// <param name="Unreachable">
+    /// The read failed in a way that shows its session failed or its answer never came back (why): the create is not
+    /// sent on that session, and nothing was sent.
+    /// </param>
+    internal readonly record struct BatchNameCheck(string? TakenBy, string? NotChecked, string? Unreachable = null)
     {
         /// <summary>The name was read and no batch goes by it.</summary>
-        public bool Free => TakenBy is null && NotChecked is null;
+        public bool Free => TakenBy is null && NotChecked is null && Unreachable is null;
+
+        /// <summary>What the create is told when the check stops it before anything is sent; null when the create goes on.</summary>
+        public string? Stopped(string batchName) =>
+            TakenBy is { } holder ? BatchNameTaken(batchName, holder)
+            : Unreachable is { } why ? BatchNameUnreachable(why)
+            : null;
     }
 
     // The name check of a create: Get-MigrationBatch for exactly that name, on the create's own connection. Exchange's own
     // "no such batch", read as every not-found here is (ReadUnlessNotFound), is the name being free. A batch that comes
-    // back is the name taken. Any other failure is the read not made - never "free": the create goes on, and its result
-    // says the name was not checked. Never throws; what its invoke classified is carried to the operation's tracker.
+    // back is the name taken. Any other failure is the read not made - never "free". One that shows the session failed
+    // or the answer was lost stops the create, with nothing sent (ShowsTheSessionFailed). One Exchange answered on a
+    // session that still answers lets the create go on, and its result says the name was not checked. Never throws;
+    // what its invoke classified is carried to the operation's tracker.
     private static BatchNameCheck CheckBatchName(PowerShell ps, ConnectionErrorTracker operation, string batchName)
     {
         var own = new ConnectionErrorTracker();
@@ -1284,7 +1297,8 @@ https://admin.exchange.microsoft.com/#/migration";
         }
         catch (Exception ex)
         {
-            return new BatchNameCheck(null, ResolveFailure(ex).primary.Trim().TrimEnd('.'));
+            var why = ResolveFailure(ex).primary.Trim().TrimEnd('.');
+            return ShowsTheSessionFailed(ex, own) ? new BatchNameCheck(null, null, why) : new BatchNameCheck(null, why);
         }
         finally
         {
@@ -1292,6 +1306,21 @@ https://admin.exchange.microsoft.com/#/migration";
             operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
         }
     }
+
+    // What a failed read shows of the session it ran on, by the shared reading and none of this module's own: no answer
+    // came back (FailureReading.AnswerLost); its invoke classified a dead or suspect session (the tracker's connection
+    // flag); or the pre-flight error says the session is not connected. A create is not sent on such a session. An
+    // error that came back and shows none of these - answered, or undecided - is a read Exchange did not make good,
+    // on a session that still answers.
+    private static bool ShowsTheSessionFailed(Exception ex, ConnectionErrorTracker own) =>
+        ReadFailure(ex, own) == FailureReading.AnswerLost
+        || own.HasConnectionError
+        || own.HasRetriablePrecheckError
+        || ExoConnectionPool.IsRetriablePrecheckError(ex);
+
+    /// <summary>What a create is told when Exchange could not be reached to check its name: nothing was sent.</summary>
+    internal static string BatchNameUnreachable(string why) =>
+        $"Exchange could not be reached to check the batch name, so nothing was sent: {why}. Try again.";
 
     /// <summary>The step a create's record names (<c>refusedAt</c>) when its name check stopped it before anything was sent.</summary>
     internal const string BatchNameCheckStep = "BatchNameCheck";

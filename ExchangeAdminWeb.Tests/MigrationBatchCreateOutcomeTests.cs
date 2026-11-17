@@ -333,19 +333,66 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         }
     }
 
-    // A read whose answer never came back is a read not made, like any other: the create goes on, and says so.
+    // A read Exchange refused outright, on a session that still answers, is a read not made like any other error that
+    // came back: the create goes on, and says the name was not checked.
     [Fact]
-    public async Task ABatchNameWhoseReadGotNoAnswer_IsNotChecked_AndTheCreateGoesOn()
+    public async Task ABatchNameReadExchangeRefused_LetsTheCreateGoOn_AndItsResultSaysTheNameWasNotChecked()
     {
-        _exchange.Failures[NameCheck] = LostAnswer("a timeout");
+        _exchange.Failures[NameCheck] = Refused("the caller may not read migration batches");
 
         var result = await Create(autoStart: false);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Migration batch '{BatchName}' created successfully with 2 user(s). Please monitor it in the portal. "
-            + $"Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: "
-            + "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.", result.Message);
+            + $"Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: the caller may not read migration batches.", result.Message);
         Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // The read failed in a way that shows its session failed or its answer never came back - a timeout, a request
+    // dropped in transit, the module's own word that the session is not connected, an error that names the session:
+    // a create is not sent on that session. Nothing was sent, and it is said, and marked on the result, as that.
+    [Theory]
+    [InlineData("a timeout", "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing")]
+    [InlineData("a dropped request", "An error occurred while sending the request")]
+    [InlineData("a session not connected", "You must call the Connect-ExchangeOnline cmdlet before calling any other cmdlets")]
+    [InlineData("an error that names the session", Dropped)]
+    public async Task ABatchNameReadThatShowsTheSessionFailed_StopsTheCreate_WithNothingSent(string how, string why)
+    {
+        _exchange.Failures[NameCheck] = how switch
+        {
+            "a session not connected" => "You must call the Connect-ExchangeOnline cmdlet before calling any other cmdlets.",
+            "an error that names the session" => Dropped,
+            _ => LostAnswer(how),
+        };
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.NotSent, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal(MigrationService.BatchNameCheckStep, result.RefusedBeforeWrite);
+        Assert.Equal($"Exchange could not be reached to check the batch name, so nothing was sent: {why}. Try again.", result.Message);
+        Assert.Equal([NameCheck], _exchange.CallList());
+    }
+
+    // At the page, as a taken name is: the red refusal, the record of a refusal before any write, the mail's "nothing
+    // was sent" row.
+    [Fact]
+    public async Task ABatchNameReadThatShowsTheSessionFailed_IsShownRecordedAndMailedAsARefusalBeforeAnyWrite()
+    {
+        _exchange.Failures[NameCheck] = LostAnswer("a dropped request");
+        var (page, email, _) = Page("CreateMigrationBatch", autoStart: true);
+
+        await Call(page, "CreateMigrationBatch");
+
+        const string stopped = "Exchange could not be reached to check the batch name, so nothing was sent: An error occurred while sending the request. Try again.";
+        Assert.Equal([NameCheck], _exchange.CallList());
+        Assert.Contains($"{RefusedMark} {stopped}", page.RenderText(), StringComparison.Ordinal);
+        var row = BatchRow();
+        Assert.Equal(("Failed", stopped), (row.GetProperty("result").GetString(), row.GetProperty("error").GetString()));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal("BatchNameCheck", row.GetProperty("refusedAt").GetString());
+        Assert.Equal([$"Batch={BatchName}", "Mailboxes=1 users", "Options requested=AutoStart:True AutoComplete:False", "Applied=Nothing: nothing was sent to Exchange"],
+            Assert.Single(email.Mails).Rows);
     }
 
     // A create whose own outcome is unknown never says a batch found under its name "is the batch that was asked for":
