@@ -117,6 +117,10 @@ internal sealed class AttributeEditorHarness : IDisposable
         new(_credentials, Protection, Servicers, Trace, Audit, Email, ModuleConfig,
             new AttributeEditorRepository(TestConfigStore.Create(_root)), Env, NullLogger<ADAttributeEditorService>.Instance);
 
+    /// <summary>The service over this harness's directory, waiting no longer than <paramref name="bound"/> for a save's authorization re-check.</summary>
+    public HarnessService CreateServiceWithRecheckBound(TimeSpan bound) =>
+        new(this, _credentials, Protection, Servicers, Trace, Audit, Email, ModuleConfig, Allowlist, Env, Logger) { RecheckBound = bound };
+
     public IConfiguration Config { get; }
     public IWebHostEnvironment Env { get; }
     public ModuleConfigService ModuleConfig { get; }

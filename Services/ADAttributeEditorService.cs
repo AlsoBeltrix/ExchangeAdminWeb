@@ -1008,6 +1008,13 @@ public class ADAttributeEditorService
     internal virtual Task<(string username, string password, string domain)?> GetCredentialsAsync(string purpose) =>
         _moduleCredentials.GetCredentialsAsync("ADAttributeEditor", purpose);
 
+    /// <summary>
+    /// How long a save waits for its authorization re-check: <see cref="AuthorizationRecheck.Bound"/>. The save asks it
+    /// holding one of the two directory throttle slots and an open session, so a check that has stalled is refused
+    /// rather than waited on. A test seam, because a test cannot wait thirty seconds for a stall.
+    /// </summary>
+    internal TimeSpan RecheckBound { get; init; } = AuthorizationRecheck.Bound;
+
     public async Task<AttributeLookupResult> LookupAsync(string identity)
     {
         var creds = await GetCredentialsAsync("attribute lookup");
@@ -1182,7 +1189,7 @@ public class ADAttributeEditorService
 
             using (prepared)
             {
-                if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an attribute write") is { } denied)
+                if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an attribute write", RecheckBound) is { } denied)
                 {
                     LogRefusal(target, performedBy, ip, ticket, "Authorization", denied);
                     return new(false, denied, null, ReauthorizationRefused: true);

@@ -145,6 +145,29 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     }
 
     [Fact]
+    public async Task ARecheckThatDoesNotAnswer_IsRefusedAtItsBound_AndSendsNoWrite()
+    {
+        // The save asks holding a directory throttle slot and an open session: a check that stalls is refused at
+        // the bound, not waited on.
+        var alex = _h.Ad.AddAlex();
+        var service = _h.CreateServiceWithRecheckBound(TimeSpan.FromMilliseconds(300));
+        var never = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var saving = service.SaveAsync(
+            AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Lead Analyst" }, Actor, Ip, Ticket,
+            AttributeEditorHarness.Operator(), () => never.Task);
+        var settled = await Task.WhenAny(saving, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+        Assert.Same(saving, settled);
+        var result = await saving;
+        Assert.Empty(_h.Ad.Sets);
+        Assert.False(result.Success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Error);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, AuthorizationRecheck.UnreadableNothingWritten);
+        Assert.Empty(_h.Notices);
+    }
+
+    [Fact]
     public async Task ASaveWithNothingToChange_WritesNothing_AndAsksNoRecheck()
     {
         // No write is sent, so there is nothing to re-check before: the save ends in its prepare half.
