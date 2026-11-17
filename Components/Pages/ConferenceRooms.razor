@@ -254,7 +254,7 @@
                 <div class="card mb-3">
                     <div class="card-header"><strong>Set Room Type</strong></div>
                     <div class="card-body">
-                        <p class="text-muted small mb-3">A room synchronized from on-premises has its room type tag written on its Active Directory account; it shows in Exchange Online after the next directory sync. The result names what was written and what was not.</p>
+                        <p class="text-muted small mb-3">A room synchronized from on-premises has its room type tag written on its Active Directory account and its mail tip through on-premises Exchange; both show in Exchange Online after the next directory sync. The result names what was written and what was not.</p>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Room Email</label>
                             <RecipientAutocomplete @bind-Value="typeRoomEmail" Placeholder="room@company.com" Disabled="@IsBusy" />
@@ -1558,9 +1558,10 @@
 
                     activity.Step("notifying the administrators");
                     // A tag the read-back found in place after the write reported an error is told to the administrators
-                    // as that, on a row of its own, as Room Finder's City/State/Country are.
+                    // as that, on a row of its own, as Room Finder's City/State/Country are; and so is a mail tip.
                     await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow,
+                        mailTipConfirmed: r.OnPremMailTip is { State: RoomTypeOnPremState.ConfirmedInPlace } tipInPlace ? tipInPlace.Reason : null);
                     return r;
                 });
         }
@@ -1825,13 +1826,13 @@
     // Fail-safe: a send failure logs but never changes the operation result. Single-room
     // paths call this per apply; bulk paths call it once with a summary after the loop.
     private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null,
-        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow)
+        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null)
     {
         try
         {
             await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action,
                 success, ticket,
-                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow),
+                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow, mailTipConfirmed),
                 success ? null : errorDetail);
         }
         catch (Exception ex)

@@ -562,7 +562,7 @@ public sealed class ModuleCatalog
                 "Open the module and change room metadata, room lists, booking policies, calendar permissions and room-type templates, which decides who may book each room.",
                 FailClosed: true),
             ConfigFields = [
-                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the on-prem AD credential that writes a synced room's City/State/Country (Room Finder) and its room type tag (Room Type) with Set-ADUser"),
+                new("DelineaSecretId", "AD Delinea Secret ID", "Secret Server ID for the on-premises account that writes a synced room's AD attributes (City/State/Country, room type tag, room-list membership) and, through on-premises Exchange, its mail tip"),
                 new("DefaultArbiterGroup", "Default Arbiter Group", "Default group with editor permissions on room calendars (e.g. room-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ExecConfCoordinatorsGroup", "Exec Conf Coordinators Group", "Group for executive conference coordinators (e.g. exec-coordinators@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ConfExecAdminsGroup", "Conf Exec Admins Group", "Executive conference admins group (e.g. exec-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),

@@ -701,13 +701,29 @@ Room mailbox metadata configuration and booking policy management.
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
-    UNKNOWN. The tag shows in Exchange Online after the next directory sync. The type's mail tip, when it has one, is sent to Exchange Online by
-    itself; a type with none sends the clearing of a previous tip the same way, unless the room was read as holding
-    none. If Exchange Online refuses either for a synced room, that step is reported as failed. No mail tip is written
-    on-premises.
+    UNKNOWN. The tag shows in Exchange Online after the next directory sync.
+  - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
+    synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
+    on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
+    **AD Delinea Secret ID** writes the room's AD attributes and, through on-premises Exchange, its mail tip, so it needs
+    recipient rights there. The recipient is found by the objectGUID of the room's validated AD account, never by the
+    address as typed. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
+    Exchange holds the room as a mailbox of its own, `Set-Mailbox -MailTip` is used instead - decided from what
+    on-premises Exchange answers. The tip is written after the Exchange Online steps and before the tag, whether or not
+    one of those steps failed: it is a notice to senders about the booking policy, which is in place by then. A type
+    with no mail tip clears the tip the room holds on-premises; when the pre-check read it as holding none, nothing is
+    sent. It counts as written only when reading it back on-premises shows the text this apply sent (no tip, for a
+    clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
+    the next directory sync." An error on the write with a matching read-back is "read back as set"; a read-back that does
+    not show it is "The mail tip was NOT written on-premises: ..."; one that could not be made is "Whether the mail tip
+    was written on-premises is not known", filed `Undetermined`. A refusal for missing rights says so, naming the cmdlet:
+    "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
   - *Checked before anything is written (synced room):* the AD credential is set and readable, the room has a validated AD
-    object, and that object answers by its objectGUID through the server the write will use. Any of these missing refuses
-    the apply with "Nothing was written."; so does a room whose sync state was not read.
+    object, and that object answers by its objectGUID through the server the write will use; and, for the mail tip,
+    `OnPremExchange:ServerUri` is set and is an http or https address, an on-premises Exchange session opens with the
+    module's credential, and on-premises Exchange holds exactly one recipient - a remote mailbox or a mailbox - under the
+    room's validated AD object. Any of these missing refuses the apply with its reason and "Nothing was written."; so
+    does a room whose sync state was not read.
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
@@ -724,16 +740,18 @@ Room mailbox metadata configuration and booking policy management.
     what the Set answered); one that already existed refuses the Add and is decided by the Set.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
-    The on-premises tag is written only when every Exchange Online step but the mail tip succeeded, so it never names a
+    The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
     configuration that is not in place; otherwise the result says the tag was not written and why, and the apply is
-    re-run. A mail tip Exchange Online refuses does not hold the tag back.
+    re-run. A mail tip that could not be written on-premises does not hold the tag back, and the mail tip is not held
+    back by a failed Exchange Online step.
   - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row with an outcome that is not
     known, on either side, is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
     counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too.
-  - *Audit.* A synced room's on-premises side has a row of its own under the same action (`side` = `OnPremises`,
-    `sideState`), with `writtenDirectoryObject` only when the read-back showed the write, `attemptedDirectoryObject` when
-    it was sent and not confirmed, and `mutationAttempted` false when nothing was sent.
+  - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
+    `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
+    write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
+    sent. An apply with no mail tip to write or clear on-premises has no mail tip row.
 - CSV bulk upload for multi-room setup
 - Room list management (add/remove rooms from room lists)
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.

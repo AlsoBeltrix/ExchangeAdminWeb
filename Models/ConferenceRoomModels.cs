@@ -225,6 +225,12 @@ public class RoomOperationResult
     // any write - neither has an on-premises side. The audit gives it a row of its own.
     public RoomTypeOnPremOutcome? OnPremRoomType { get; set; }
 
+    // The mail tip of a Room Type apply on a room synchronized from on-premises: what became of it on the room's
+    // on-premises Exchange recipient, where it is written - Exchange Online refuses it for a synced room. Null for a room
+    // that is not synced, for an apply refused before any write, and for an apply with no mail tip to write or clear
+    // there. The audit gives it a row of its own, beside the tag's.
+    public RoomTypeOnPremOutcome? OnPremMailTip { get; set; }
+
     // Set, with the step that refused, when a Room Type apply was refused before anything was sent to Exchange Online or
     // Active Directory because of the room's sync state or its on-premises preflight. The audit records it as refusedAt,
     // with mutationAttempted false. Null otherwise.
@@ -236,29 +242,32 @@ public class RoomOperationResult
     public bool Undetermined { get; set; }
 }
 
-/// <summary>What became of the room type tag on a synced room's Active Directory account.</summary>
+/// <summary>
+/// What became of one on-premises write of a Room Type apply on a synced room: the room type tag, on the room's Active
+/// Directory account, or the mail tip, on its on-premises Exchange recipient.
+/// </summary>
 public enum RoomTypeOnPremState
 {
-    /// <summary>Set-ADUser was sent and the tag read back as written.</summary>
+    /// <summary>The write was sent and the value read back as written.</summary>
     Written,
 
-    /// <summary>Set-ADUser reported an error and the tag read back in place all the same.</summary>
+    /// <summary>The write reported an error and the value read back in place all the same.</summary>
     ConfirmedInPlace,
 
-    /// <summary>The tag is not there: the write was refused before it was sent, or was sent and the read-back does not show it.</summary>
+    /// <summary>The value is not there: the write was refused before it was sent, or was sent and the read-back does not show it.</summary>
     Failed,
 
-    /// <summary>Set-ADUser was sent and its effect could not be read back.</summary>
+    /// <summary>The write was sent and its effect could not be read back.</summary>
     Unknown,
 
-    /// <summary>Never started: the Exchange Online side did not complete, or a step of it other than the mail tip failed.</summary>
+    /// <summary>Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed.</summary>
     NotAttempted,
 }
 
 /// <summary>
-/// The on-premises side of a Room Type apply: its <see cref="State"/>, whether Set-ADUser was <see cref="Sent"/>, the
-/// <see cref="Reason"/> when the tag is not confirmed written by this apply, and the objectGUID of the
-/// <see cref="DirectoryObject"/> the write was sent to, when one was.
+/// One on-premises write of a Room Type apply - the tag or the mail tip: its <see cref="State"/>, whether the write was
+/// <see cref="Sent"/>, the <see cref="Reason"/> when the value is not confirmed written by this apply, and the objectGUID
+/// of the <see cref="DirectoryObject"/> the write was sent to, when one was.
 /// </summary>
 public sealed record RoomTypeOnPremOutcome(RoomTypeOnPremState State, bool Sent, string? Reason, string? DirectoryObject)
 {

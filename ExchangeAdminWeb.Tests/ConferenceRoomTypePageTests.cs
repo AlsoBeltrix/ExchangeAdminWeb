@@ -47,6 +47,8 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
             ["ObjectGUID"] = Guid.Parse(CheckedObject),
             ["DistinguishedName"] = "CN=Room 1,OU=Rooms,DC=contoso,DC=test",
         };
+        // The room as on-premises Exchange holds it: a remote mailbox under its account's objectGUID, with no mail tip.
+        _h.AddRemoteMailbox(CheckedObject);
         _h.ModuleConfig.SaveModuleConfig("ConferenceRooms",
             ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test"));
     }
@@ -219,6 +221,58 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
     }
 
     [Fact]
+    public async Task ASyncedRoomsMailTip_WrittenOnPremises_HasARowOfItsOwn_BesideTheTagsRow()
+    {
+        var banner = await Apply(new Service(_h), type: "Video");
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, tag, mailTip) = AllRows();
+        Assert.Equal("Success", Field(main, "result"));
+        Assert.Equal(CheckedObject, Field(main, ValidatedMailbox.DirectoryAuditKey));
+        Assert.NotNull(tag);
+        Assert.Equal("Written", Field(tag.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.NotNull(mailTip);
+        Assert.Equal("Success", Field(mailTip.Value, "result"));
+        Assert.Equal("Written", Field(mailTip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal(CheckedObject, Field(mailTip.Value, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Equal("operator", Field(mailTip.Value, "user"));
+        Assert.Equal("INC100", Field(mailTip.Value, "ticket"));
+        Assert.Equal(Typed, Field(mailTip.Value, "target"));
+        Assert.Equal(["Room"], Notification().Details.Keys);
+    }
+
+    [Fact]
+    public async Task ASyncedRoomsMailTip_WhoseOutcomeIsNotKnown_FilesTheApplyAndItsOwnRowUndetermined()
+    {
+        _h.MailTipReadBackFailure = "The on-premises server is not operational.";
+
+        var banner = await Apply(new Service(_h), type: "Video");
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Undetermined);
+        var (main, tag, mailTip) = AllRows();
+        Assert.Equal("Undetermined", Field(main, "result"));
+        Assert.Equal("Undetermined", Field(mailTip!.Value, "result"));
+        Assert.Equal(CheckedObject, Field(mailTip.Value, ConferenceRoomService.AttemptedDirectoryObjectAuditKey));
+        Assert.Equal("Success", Field(tag!.Value, "result"));
+    }
+
+    [Fact]
+    public async Task AMailTipConfirmedInPlaceAfterAWriteError_IsToldToTheAdministratorsAsThat_OnARowOfItsOwn()
+    {
+        _h.FailsAfterApplying["Set-RemoteMailbox"] = "The operation timed out.";
+
+        var banner = await Apply(new Service(_h), type: "Video");
+
+        Assert.True(banner.Success, banner.Message);
+        var (success, details, error) = Notification();
+        Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal(["Room", ConferenceRoomService.MailTipConfirmedNotificationRow], details.Keys);
+        Assert.StartsWith("The mail tip confirmed in place after Set-RemoteMailbox reported an error (", details[ConferenceRoomService.MailTipConfirmedNotificationRow], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ACleanApply_TellsTheAdministratorsTheRoomAlone()
     {
         await Apply(new Service(_h));
@@ -237,7 +291,11 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         private readonly ExchangeWriteHarness _h;
 
         public Service(ExchangeWriteHarness h, Microsoft.Extensions.Logging.ILogger<ConferenceRoomService>? logger = null)
-            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, logger ?? NullLogger<ConferenceRoomService>.Instance) => _h = h;
+            : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.ConfigWithOnPremExchange(), logger ?? NullLogger<ConferenceRoomService>.Instance)
+        {
+            _h = h;
+            MailTipReadBackPause = _ => { }; // no test sleeps
+        }
 
         public bool NoCredential;
         public Exception? CredentialLookupThrows;
@@ -248,6 +306,10 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
                 : Task.FromResult<(string username, string password, string domain)?>(NoCredential ? null : ("svc", "secret", "CONTOSO"));
 
         protected override Runspace OpenDirectoryRunspace() => _h.OpenDirectoryRunspace();
+
+        // The on-premises Exchange session is the harness's: no remoting session is opened.
+        protected override void ConnectOnPrem(System.Management.Automation.PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default) =>
+            _h.DefineOnPremSession(ps);
     }
 
     /// <summary>The shared SID binder, binding the room to its account, with the sync state the test gives it.</summary>
@@ -262,7 +324,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
                 ResolutionStatus.Resolved));
     }
 
-    private async Task<RoomOperationResult> Apply(ConferenceRoomService service, bool? synced = true)
+    private async Task<RoomOperationResult> Apply(ConferenceRoomService service, bool? synced = true, string type = "Standard")
     {
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(_h.Dir);
@@ -286,7 +348,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "typeRoomEmail", Typed);
         SetField(page, "typeTicketNumber", "INC100");
-        SetField(page, "selectedRoomType", "Standard");
+        SetField(page, "selectedRoomType", type);
         SetField(page, "typeTimezone", "GMT Standard Time");
 
         await (Task)typeof(Page).GetMethod("SetSingleRoomType", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
@@ -294,16 +356,29 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         return Assert.IsType<RoomOperationResult>(typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
     }
 
-    // The apply's own row and, when there is one, the on-premises side's row: at most one of each.
+    // The apply's own row and, when there is one, the on-premises tag's row: at most one of each.
     private (JsonElement Main, JsonElement? Side) Rows()
+    {
+        var (main, tag, _) = AllRows();
+        return (main, tag);
+    }
+
+    // The apply's own row and the on-premises side's rows - the tag's and the mail tip's - at most one of each.
+    private (JsonElement Main, JsonElement? Tag, JsonElement? MailTip) AllRows()
     {
         var rows = _h.AuditRows().Where(r => r.GetProperty("action").GetString() == Action).ToList();
         var sides = rows.Where(r => r.TryGetProperty(ConferenceRoomService.SideAuditKey, out _)).ToList();
         var main = Assert.Single(rows, r => !r.TryGetProperty(ConferenceRoomService.SideAuditKey, out _));
-        Assert.True(sides.Count <= 1, $"{sides.Count} on-premises rows");
-        if (sides.Count == 1)
-            Assert.Equal(ConferenceRoomService.OnPremisesSide, sides[0].GetProperty(ConferenceRoomService.SideAuditKey).GetString());
-        return (main, sides.Count == 1 ? sides[0] : null);
+        Assert.All(sides, side => Assert.Equal(ConferenceRoomService.OnPremisesSide, side.GetProperty(ConferenceRoomService.SideAuditKey).GetString()));
+        JsonElement? Of(string write)
+        {
+            var written = sides.Where(side => Field(side, ConferenceRoomService.SideWriteAuditKey) == write).ToList();
+            Assert.True(written.Count <= 1, $"{written.Count} on-premises {write} rows");
+            return written.Count == 1 ? written[0] : null;
+        }
+        var (tag, mailTip) = (Of(ConferenceRoomService.RoomTypeSideWrite), Of(ConferenceRoomService.MailTipSideWrite));
+        Assert.Equal(sides.Count, (tag is null ? 0 : 1) + (mailTip is null ? 0 : 1));
+        return (main, tag, mailTip);
     }
 
     private static string? Field(JsonElement row, string name) =>
