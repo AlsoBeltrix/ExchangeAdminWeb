@@ -847,4 +847,120 @@ public class LostAnswerRuleTests
         Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, new Tracker()));
     }
 
+    // ---- an id that is only thrown text names nothing, on the stream as in an exception ------------------------------
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" -ErrorAction Stop")]
+    public void ARemoteThrow_WhoseTextHoldsANotFoundTypesName_IsNoRefusal_OnTheStreamOrThrown(string errorAction)
+    {
+        // What a remote script's `throw 'text'` comes back as: a remote record whose id is the thrown text itself.
+        const string remoteThrow = """
+            function Send-Remote {
+                [CmdletBinding()] param()
+                $text = 'Stopped by the script: ManagementObjectNotFoundException was not handled.'
+                $thrown = [System.Management.Automation.ErrorRecord]::new([System.Management.Automation.RemoteException]::new($text), $text, 'NotSpecified', $null)
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $thrown, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+            }
+            Send-Remote
+            """;
+        var tracker = new Tracker();
+        var failure = Base.Failure(remoteThrow + errorAction, tracker);
+
+        Assert.Equal(Reading.Undecided, tracker.Reading);
+        Assert.False(ExchangeServiceBase.IsAnsweredError(failure));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
+    // ---- a refusal for an object counts only when the object is the command's own ------------------------------------
+
+    // A cmdlet that is given a mailbox and a user, and answers as the response named: the text, a category, a reason.
+    private const string NamedWrite = Proxy + """
+        function Add-Thing {
+            [CmdletBinding()] param($Identity, $User, $Text, $Category = 'NotSpecified', $Reason = 'Exception')
+            try { Write-ErrorMessage -Record (New-Answer $Text $Category $Reason) } catch { throw $_ }
+        }
+        """;
+
+    [Theory]
+    // About the command's own mailbox or user, or about nothing by name: the cmdlet refused the request.
+    [InlineData("The operation couldn't be performed because object 'room1@contoso.test' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", false)]
+    [InlineData("User \"jdoe@contoso.test\" isn't valid for this operation.", "InvalidArgument", "Exception", false)]
+    [InlineData("The object couldn't be found.", "NotSpecified", "ManagementObjectNotFoundException", false)]
+    [InlineData("Access to 'ROOM1@contoso.test' is denied.", "PermissionDenied", "Exception", false)]
+    // About something the command never named - a later step's object, after the command's own change: nothing is decided.
+    [InlineData("The operation couldn't be performed because object 'delegate-link' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", true)]
+    [InlineData("The operation couldn't be performed because object 'delegate-link' couldn't be found on 'EX01'.", "NotSpecified", "ManagementObjectNotFoundException", true)]
+    [InlineData("The value 'msExchDelegateListLink' isn't valid.", "InvalidArgument", "Exception", true)]
+    [InlineData("The entry for 'someone.else@contoso.test' already exists.", "ResourceExists", "Exception", true)]
+    // A parameter the far end could not bind never reached the cmdlet's work, whatever it names.
+    [InlineData("Cannot bind parameter 'AccessRights'. Cannot convert value \"Reviewerr\".", "NotSpecified", "ParameterBindingException", false)]
+    public void ARefusalForAnObject_IsARefusalOnlyWhenTheObjectIsOneTheCommandSent(string text, string category, string reason, bool unknown)
+    {
+        var tracker = new Tracker();
+        var failure = Base.FailureOf(NamedWrite, ps => ps.AddCommand("Add-Thing")
+            .AddParameter("Identity", "room1@contoso.test")
+            .AddParameter("User", "jdoe@contoso.test")
+            .AddParameter("Text", text)
+            .AddParameter("Category", category)
+            .AddParameter("Reason", reason), tracker);
+
+        Assert.Equal(unknown ? Reading.Undecided : Reading.Answered, tracker.Reading);
+        Assert.Equal(unknown, ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
+    [Fact]
+    public void AnOnPremisesRefusalForAnObject_IsHeldAgainstTheArgumentsOfItsInvokeCommand()
+    {
+        // The stand-in for Invoke-Command: it hands back a remote record naming whatever the runspace was told to name.
+        const string remote = """
+            function Invoke-Command {
+                [CmdletBinding()] param($Session, $ScriptBlock, [object[]] $ArgumentList)
+                $refused = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new("The operation couldn't be performed because object '$global:Named' couldn't be found on 'EX01'."),
+                    'ManagementObjectNotFoundException', 'ObjectNotFound', $null)
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $refused, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+            }
+            """;
+        static Tracker Run(string named)
+        {
+            var tracker = new Tracker();
+            Base.FailureOf($"{remote}\n$global:Named = '{named}'", ps => ps.AddCommand("Invoke-Command")
+                .AddParameter("ScriptBlock", ScriptBlock.Create("param($i, $u) Add-MailboxPermission -Identity $i -User $u"))
+                .AddParameter("ArgumentList", new object[] { "room1@contoso.test", "jdoe@contoso.test" }), tracker);
+            return tracker;
+        }
+
+        Assert.Equal(Reading.Answered, Run("jdoe@contoso.test").Reading);
+        Assert.Equal(Reading.Undecided, Run("delegate-link").Reading);
+    }
+
+    // ---- the language-mode refusal is read by its id, which is PowerShell's own ---------------------------------------
+
+    [Fact]
+    public void ANoLanguageRunspace_RefusesScriptText_UnderTheIdTheRuleReads_AndItsWordsAloneAreNotRead()
+    {
+        // Probed on this SDK, in process: a runspace in no-language mode, handed script text.
+        var state = InitialSessionState.CreateDefault2();
+        state.LanguageMode = PSLanguageMode.NoLanguage;
+        using var runspace = RunspaceFactory.CreateRunspace(state);
+        runspace.Open();
+        using var ps = PowerShell.Create();
+        ps.Runspace = runspace;
+        ps.AddScript("Get-Date | Out-Null");
+
+        var refused = Assert.ThrowsAny<Exception>(() => ps.Invoke());
+
+        var record = Assert.IsAssignableFrom<IContainsErrorRecord>(refused).ErrorRecord;
+        Assert.Equal(ExchangeServiceBase.LanguageModeRefusalId, record.FullyQualifiedErrorId);
+        Assert.True(ExchangeServiceBase.IsAnsweredError(refused));
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(refused, new Tracker()));
+
+        // The same words with no such id are an error like any other: nothing says the script was not run.
+        var words = new RemoteException(refused.Message);
+        Assert.False(ExchangeServiceBase.IsAnsweredError(words));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(words, new Tracker()));
+    }
 }
