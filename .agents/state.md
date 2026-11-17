@@ -509,6 +509,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   last ask in Blocked Senders, Risky Users, Intune Devices and each MFA delete. Dev check to add to section 2:
   a real attribute save and a real undo end to end (the session is opened on one pool thread and written from
   another).
+- Third permissions round merged ec08796f, app 2.37.14 at de533ae1 by the supervisor (2026-11-16; Mailbox
+  Permissions 1.8.5, Calendar Permissions 1.4.20; 10100 xUnit, 19 warnings, format, diff-check and ASCII clean on
+  master, run by the supervisor; merged cleanly over slices 5 and 6 and the re-check batch, which touched the
+  same files). Range 1709262f..6f860029. Full Access alone on a synced on-premises mailbox is written for one
+  account bound by the forest lookup or refused (`BindGranteeInForestAsync`, `FullAccessAloneIsBound`); the
+  self-grant check refuses the operator's own name under a domain the forest does not resolve (the agent
+  confirmed the gap was real); an unknown Exchange Online side carries what its command named; a throw after a
+  returned write leaves the write's result standing (`PermissionChangeFailure.Banner(step, ex, written)`). Blind
+  review plus narrow pass: dispatched, NOT YET BACK - unreviewed until recorded. Told to the owner: removals of
+  Full Access on a synced on-premises mailbox now need the Directory Read Credential; a display name no longer
+  resolves; a written change followed by a later throw is a red failure on a single change but a SUCCESS row in
+  a CSV run (the agent left it; reviewers asked). Agent-noticed, unfixed: the Full Access audit row does not
+  record the bound account's GUID; Calendar Permissions' on-premises write names the user as typed on a synced
+  mailbox; Full Access alone on a cloud mailbox names the grantee as typed to Exchange Online. Dev check to add
+  to section 2: on-premises `Add-`/`Remove-MailboxPermission` accept an objectGUID as `-User`.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
@@ -516,7 +531,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `h6` `fix/hybrid-6-migration` - slice 6's review repairs F1-F14 (the agent resumed on its branch, fast-forwarded to db91238f);
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
-  `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
+  `r3` `fix/hybrid-review-repairs-3` - merged (above); worktree kept until its review is back;
   `d1a` `fix/recheck-before-write-a` - merged (above); the worktree is kept for its review repairs;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
@@ -533,7 +548,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.13). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.14). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
