@@ -1455,107 +1455,155 @@ public class EmergencyDisableService
         ticket = TicketGate.Sanitize(ticket);
         var upn = target.UserPrincipalName;
 
-        using var opScope = _operationTrace.BeginOperation(
-            module: "EmergencyDisable",
-            action: "SecondSignOut",
-            actor: performedBy,
-            ipAddress: ip,
-            target: upn,
-            ticket: ticket);
+        // Where the run is and what it has done, for the row of an error that stops it: no exit of this
+        // method - not a throw from the protection check, not one from opening the operation - leaves no row.
+        var stage = "BeginOperation";
+        RevokeOutcome? revokeSent = null;
+        SecondSignOutResult? settled = null;
 
-        // One exit for every run that sent no revoke: the trace, the refusal's audit row, the answer.
-        SecondSignOutResult NotRevoked(SecondSignOutOutcome outcome, string step, string message, string? note = null)
-        {
-            _operationTrace.Step(step, "Failed", details: new Dictionary<string, object?> { ["reason"] = message });
-            opScope.Complete(false, message);
-            LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, note, refusedAt: step);
-            return new SecondSignOutResult(outcome, message);
-        }
-
-        if (TicketGate.Problem(ticket) is { } ticketRefusal)
-            return NotRevoked(SecondSignOutOutcome.Refused, "TicketValidation", SelfGrantRefusalRecord.TicketRefused(ticketRefusal));
-
-        var protectionResult = await _protectedPrincipalService.CheckAsync(target);
-        if (protectionResult.CheckFailed)
-            return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
-                $"Protected principal check failed: {protectionResult.Reason}");
-
-        string? servicedNote = null;
-        if (protectionResult.IsProtected)
-        {
-            servicedNote = ProtectedPrincipalServicing.NoteFor(
-                _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
-            if (servicedNote is null)
-                return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
-                    $"Target is a protected principal: {protectionResult.Reason}");
-        }
-
-        GraphTokenClient? graphClient;
         try
         {
-            graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
+            using var opScope = _operationTrace.BeginOperation(
+                module: "EmergencyDisable",
+                action: "SecondSignOut",
+                actor: performedBy,
+                ipAddress: ip,
+                target: upn,
+                ticket: ticket);
+
+            // One exit for every run that sent no revoke: the trace, the refusal's audit row, the answer.
+            SecondSignOutResult NotRevoked(SecondSignOutOutcome outcome, string step, string message, string? note = null)
+            {
+                _operationTrace.Step(step, "Failed", details: new Dictionary<string, object?> { ["reason"] = message });
+                opScope.Complete(false, message);
+                LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, note, refusedAt: step);
+                return settled = new SecondSignOutResult(outcome, message);
+            }
+
+            stage = "TicketValidation";
+            if (TicketGate.Problem(ticket) is { } ticketRefusal)
+                return NotRevoked(SecondSignOutOutcome.Refused, "TicketValidation", SelfGrantRefusalRecord.TicketRefused(ticketRefusal));
+
+            stage = "ProtectedPrincipalCheck";
+            var protectionResult = await _protectedPrincipalService.CheckAsync(target);
+            if (protectionResult.CheckFailed)
+                return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
+                    $"Protected principal check failed: {protectionResult.Reason}");
+
+            string? servicedNote = null;
+            if (protectionResult.IsProtected)
+            {
+                servicedNote = ProtectedPrincipalServicing.NoteFor(
+                    _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
+                if (servicedNote is null)
+                    return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
+                        $"Target is a protected principal: {protectionResult.Reason}");
+            }
+
+            stage = "GetGraphCredentials";
+            GraphTokenClient? graphClient;
+            try
+            {
+                graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "The Graph credential for the sign-out of {Upn} could not be fetched", upn);
+                graphClient = null;
+            }
+            if (graphClient == null)
+                return NotRevoked(SecondSignOutOutcome.Refused, "GetGraphCredentials",
+                    SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
+
+            stage = "ReadState";
+            var plan = await AssessSignOutAsync(target, graphClient);
+            if (plan.Cloud is not { } cloud)
+                return NotRevoked(plan.RefusalOutcome, plan.Step, plan.Text, servicedNote);
+
+            stage = "RevokeEntraSessions";
+            var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
+            revokeSent = revoke == RevokeOutcome.NotSent ? null : revoke;
+
+            // Never sent: nothing was written, so it is a refusal like the ones above it, with its row and no mail.
+            if (revoke == RevokeOutcome.NotSent)
+                return NotRevoked(SecondSignOutOutcome.RevokeNotSent, "RevokeEntraSessions",
+                    $"{revokeResult.Detail} The sign-out is still owed.", servicedNote);
+
+            // What the revoke came to, said with the state it was sent in. One made while the cloud still shows
+            // the account enabled is never "done".
+            var completes = plan.Kind == SignOutPlanKind.CompleteTheSignOut;
+            var state = completes
+                ? $"The cloud shows {upn} disabled."
+                : $"{upn} is disabled on-premises and the cloud still shows it enabled.";
+            var (outcome, message) = revoke switch
+            {
+                RevokeOutcome.Revoked when completes => (SecondSignOutOutcome.Done, SecondSignOutText.Done(upn)),
+                RevokeOutcome.Revoked => (SecondSignOutOutcome.SignedOutNowStillOwed, SecondSignOutText.SignedOutNowStillOwed(upn, cloud.IsSynced)),
+                RevokeOutcome.Undetermined => (SecondSignOutOutcome.RevokeUndetermined,
+                    $"{state} {revokeResult.Detail} Use {SecondSignOutText.Control} to send it again; until it is confirmed the sign-out is still owed."),
+                _ => (SecondSignOutOutcome.RevokeFailed,
+                    $"{state} Its sessions were not revoked. {revokeResult.Detail} The sign-out is still owed."),
+            };
+            var done = outcome == SecondSignOutOutcome.Done;
+            var revoked = revoke == RevokeOutcome.Revoked;
+
+            stage = "Record";
+            LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
+                filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null);
+
+            // The run's own row is written. Whatever fails from here - the owed row, the mail, its gap row -
+            // does not unmake it: the answer stands, with the notice as not sent until it is known to be.
+            settled = new SecondSignOutResult(outcome, message, SecurityNotificationOutcome.Failed);
+
+            // Signed out now, and not done: what is still owed is its own durable row, as after a disable.
+            if (outcome == SecondSignOutOutcome.SignedOutNowStillOwed)
+                LogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message);
+
+            var details = new Dictionary<string, string>
+            {
+                ["Target UPN"] = upn,
+                ["Target DN"] = target.DistinguishedName ?? "(unknown)",
+                ["Cloud account"] = cloud.Enabled ? "Enabled" : "Disabled",
+                [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
+                ["Second sign-out"] = done ? "DONE" : revoke == RevokeOutcome.Undetermined ? "NOT CONFIRMED" : "STILL OWED",
+            };
+            var notification = await DispatchNoticeAsync(
+                target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message,
+                SignOutNoticeState(outcome));
+            settled = settled with { Notification = notification };
+            if (notification != SecurityNotificationOutcome.Sent)
+                LogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
+
+            opScope.Complete(revoked, revoked ? null : message);
+            return settled;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The Graph credential for the sign-out of {Upn} could not be fetched", upn);
-            graphClient = null;
+            _logger.LogError(ex, "Sign out again for {Upn} stopped on an error at {Stage}", upn, stage);
+
+            // After the run's row: that row is the record, and the answer it describes is the answer.
+            if (settled is not null)
+                return settled;
+
+            // Before it. Nothing sent is a refusal, as any other; a revoke already sent is not - its answer was
+            // had and not recorded, so the row says what it was and is filed as an outcome still to be checked.
+            var sent = revokeSent is not null;
+            var message = sent
+                ? $"Sign out again for {upn} stopped on an error after its revoke ({revokeSent}): {ex.Message}. The revoke is not otherwise recorded: check the account, and treat the sign-out as still owed."
+                : SecondSignOutText.StillOwed($"Sign out again for {upn} stopped on an error at {stage}: {ex.Message}");
+            var outcome = sent ? SecondSignOutOutcome.RevokeUndetermined : SecondSignOutOutcome.Refused;
+            try
+            {
+                LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote: null,
+                    refusedAt: sent ? null : stage, filedAs: sent ? AuditResult.Undetermined : null);
+            }
+            catch (Exception auditFailure)
+            {
+                _logger.LogError(auditFailure, "The audit row of the stopped sign-out of {Upn} could not be written", upn);
+            }
+
+            return new SecondSignOutResult(outcome, message);
         }
-        if (graphClient == null)
-            return NotRevoked(SecondSignOutOutcome.Refused, "GetGraphCredentials",
-                SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
-
-        var plan = await AssessSignOutAsync(target, graphClient);
-        if (plan.Cloud is not { } cloud)
-            return NotRevoked(plan.RefusalOutcome, plan.Step, plan.Text, servicedNote);
-
-        var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
-
-        // Never sent: nothing was written, so it is a refusal like the ones above it, with its row and no mail.
-        if (revoke == RevokeOutcome.NotSent)
-            return NotRevoked(SecondSignOutOutcome.RevokeNotSent, "RevokeEntraSessions",
-                $"{revokeResult.Detail} The sign-out is still owed.", servicedNote);
-
-        // What the revoke came to, said with the state it was sent in. One made while the cloud still shows
-        // the account enabled is never "done".
-        var completes = plan.Kind == SignOutPlanKind.CompleteTheSignOut;
-        var state = completes
-            ? $"The cloud shows {upn} disabled."
-            : $"{upn} is disabled on-premises and the cloud still shows it enabled.";
-        var (outcome, message) = revoke switch
-        {
-            RevokeOutcome.Revoked when completes => (SecondSignOutOutcome.Done, SecondSignOutText.Done(upn)),
-            RevokeOutcome.Revoked => (SecondSignOutOutcome.SignedOutNowStillOwed, SecondSignOutText.SignedOutNowStillOwed(upn, cloud.IsSynced)),
-            RevokeOutcome.Undetermined => (SecondSignOutOutcome.RevokeUndetermined,
-                $"{state} {revokeResult.Detail} Use {SecondSignOutText.Control} to send it again; until it is confirmed the sign-out is still owed."),
-            _ => (SecondSignOutOutcome.RevokeFailed,
-                $"{state} Its sessions were not revoked. {revokeResult.Detail} The sign-out is still owed."),
-        };
-        var done = outcome == SecondSignOutOutcome.Done;
-        var revoked = revoke == RevokeOutcome.Revoked;
-
-        LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
-            filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null);
-
-        // Signed out now, and not done: what is still owed is its own durable row, as after a disable.
-        if (outcome == SecondSignOutOutcome.SignedOutNowStillOwed)
-            LogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message);
-
-        var details = new Dictionary<string, string>
-        {
-            ["Target UPN"] = upn,
-            ["Target DN"] = target.DistinguishedName ?? "(unknown)",
-            ["Cloud account"] = cloud.Enabled ? "Enabled" : "Disabled",
-            [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
-            ["Second sign-out"] = done ? "DONE" : revoke == RevokeOutcome.Undetermined ? "NOT CONFIRMED" : "STILL OWED",
-        };
-        var notification = await DispatchNoticeAsync(
-            target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message,
-            SignOutNoticeState(outcome));
-        if (notification != SecurityNotificationOutcome.Sent)
-            LogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
-
-        opScope.Complete(revoked, revoked ? null : message);
-        return new SecondSignOutResult(outcome, message, notification);
     }
 
     /// <summary>
@@ -1796,6 +1844,23 @@ public class EmergencyDisableService
             reason,
             SelfGrantRefusalRecord.RefusalExtra(step));
     }
+
+    /// <summary>The step a page's own authorization re-check refuses at, in the refusal rows below.</summary>
+    public const string AuthorizationStep = "Authorization";
+
+    /// <summary>
+    /// Records a disable the PAGE refused before it reached this service - its authorization re-check - as
+    /// the same refusal row a refusal made here leaves. The page decides; the row's shape is this service's.
+    /// </summary>
+    public void RecordDisableRefused(
+        ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip, string step, string reason) =>
+        LogRefusal(target, performedBy, ip, TicketGate.Sanitize(ticket), step, reason);
+
+    /// <summary>The same for Sign out again: the page's refusal, in the row a refusal of it made here leaves.</summary>
+    public void RecordSignOutAgainRefused(
+        ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip, string step, string reason) =>
+        LogSecondSignOut(target, performedBy, ip, TicketGate.Sanitize(ticket), SecondSignOutOutcome.Refused, reason,
+            servicedNote: null, refusedAt: step);
 
     private void LogAudit(
         ResolvedDirectoryPrincipal target,

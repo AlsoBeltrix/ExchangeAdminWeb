@@ -82,6 +82,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool _directoryCannotBeRead;
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
 
+    // The protection check does not answer at all: it throws this.
+    private Exception? _protectionThrows;
+
     // What the mail relay does with each notice: one address asked, one delivered - or, in a test, none.
     private NotificationDispatch _mailDispatch = new(1, 1, null);
 
@@ -1120,18 +1123,90 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Null(Field<string>(page, "secondSignOutNotice"));
     }
 
-    [Fact]
-    public void ThePage_SecondSignOut_ReChecksAuthorizationBeforeTheService_AndIsRefusedWithoutIt()
+    // ---- no exit of the write is without its audit row ---------------------------------------------------
+
+    [Theory]
+    [InlineData("SignOutAgain", "EmergencyDisable_SecondSignOut_Refused")]
+    [InlineData("ExecuteDisable", "EmergencyDisable_Refused")]
+    public void ThePagesOwnAuthorizationRefusal_IsRefusedBeforeTheService_AndRecordedAsTheServicesRefusalsAre(string handler, string action)
     {
         _cloudEnabled = false;
         var page = PageFor(authorized: false);
 
+        RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
+
+        Assert.Equal((false, "Authorization denied."), Field<(bool success, string message)?>(page, "operationResult")!.Value);
+        Assert.Empty(_graphCalls);
+        Assert.Empty(_directoryCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal(action, Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(Account.UserPrincipalName, Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+        Assert.Equal("Authorization denied.", Text(row, "error"));
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("SignOutAgain", "EmergencyDisable_SecondSignOut_Refused")]
+    [InlineData("ExecuteDisable", "EmergencyDisable_Refused")]
+    public void AnAuthorizationCheckThatThrows_IsARecordedRefusal_NotAnErrorWithNoRow(string handler, string action)
+    {
+        _cloudEnabled = false;
+        var page = PageFor(authorizationThrows: new InvalidOperationException("The authorization service did not answer."));
+
+        RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
+
+        Assert.Equal(
+            (false, "The authorization service did not answer."), Field<(bool success, string message)?>(page, "operationResult")!.Value);
+        Assert.Empty(_graphCalls);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal(action, Text(row, "action"));
+        Assert.Equal("The authorization service did not answer.", Text(row, "error"));
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+    }
+
+    [Fact]
+    public void AClickWithNoTicket_IsRefusedByTheServiceWithItsRow_NotDroppedSilentlyByThePage()
+    {
+        // The button is disabled without a ticket; this is the click that arrives anyway.
+        _cloudEnabled = false;
+        var page = PageFor();
+        SetField(page, "ticketNumber", "");
+
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        var answer = Field<(bool success, string message)?>(page, "operationResult");
-        Assert.Equal((false, "Authorization denied."), answer!.Value);
+        var said = SelfGrantRefusalRecord.TicketRefused(TicketGate.RequiredMessage);
+        Assert.Equal((false, said), Field<(bool success, string message)?>(page, "operationResult")!.Value);
         Assert.Empty(_graphCalls);
-        Assert.Empty(AuditRows(_h.Root));
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("TicketValidation", Text(row, "refusedAt"));
+        Assert.Equal(said, Text(row, "error"));
+    }
+
+    [Fact]
+    public async Task AProtectionCheckThatThrows_IsARecordedRefusal_AndNothingIsSent()
+    {
+        _cloudEnabled = false;
+        _protectionThrows = new InvalidOperationException("The protection store is locked.");
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.Refused, result.Outcome);
+        Assert.Equal(
+            $"Sign out again for {Account.UserPrincipalName} stopped on an error at ProtectedPrincipalCheck: The protection store is locked. Nothing was sent, so no session was ended by this run; the sign-out is still owed.",
+            result.Message);
+        Assert.Empty(_graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("ProtectedPrincipalCheck", Text(row, "refusedAt"));
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
     }
 
     [Fact]
@@ -1243,12 +1318,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             () => DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory),
             new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
-            new FixedProtection(_h, () => _protection),
+            new FixedProtection(_h, () => _protectionThrows is { } failure ? throw failure : _protection),
             new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),
             _h.Trace, new AuditService(_h.Log, _h.Trace), _email, _h.Factory, _h.Config);
     }
 
-    private Page PageFor(bool authorized = true)
+    private Page PageFor(bool authorized = true, Exception? authorizationThrows = null)
     {
         var page = new Page();
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"));
@@ -1256,7 +1331,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(user));
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(Task.FromResult(authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+            .Returns(_ => authorizationThrows is null
+                ? Task.FromResult(authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed())
+                : throw authorizationThrows);
 
         Set(page, "DisableService", Service());
         Set(page, "Progress", new RecordingProgress());

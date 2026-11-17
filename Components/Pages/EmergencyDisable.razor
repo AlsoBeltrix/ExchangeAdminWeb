@@ -496,12 +496,17 @@
         secondSignOutNotice = null;
         await Task.Yield();
 
+        // Whether the service was reached: until it is, a refusal or an error here is the page's own, and the
+        // page records it - the service records everything from its first line on.
+        var handedToTheService = false;
         try
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
             if (!authCheck.Succeeded)
             {
+                RecordRefusal(() => DisableService.RecordDisableRefused(
+                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, "Authorization denied."));
                 operationResult = (false, "Authorization denied.");
                 return;
             }
@@ -511,6 +516,7 @@
             using var activity = Progress.Begin(
                 "Emergency Disable", $"Disabling {principal.DisplayName}", ActivitySize.Unknown);
 
+            handedToTheService = true;
             disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, moveToLockdown);
             var owed = disableResult.SecondSignOut != SecondSignOutState.NotNeeded;
             activity.Complete(disableResult.Success,
@@ -535,10 +541,31 @@
         {
             operationResult = (false, ex.Message);
             Logger.LogError(ex, "Emergency disable execution failed");
+            if (!handedToTheService)
+            {
+                RecordRefusal(() => DisableService.RecordDisableRefused(
+                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
+            }
         }
         finally
         {
             isDisabling = false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the audit row of a refusal the page itself made, through the service that owns the row's shape.
+    /// A row that cannot be written is logged and changes nothing the operator is told: the refusal stands.
+    /// </summary>
+    private void RecordRefusal(Action record)
+    {
+        try
+        {
+            record();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "The audit row of a refused Emergency Disable action could not be written");
         }
     }
 
@@ -555,7 +582,11 @@
     private async Task SignOutAgain()
     {
         if (isDisabling || isLoading) return;
-        if (resolvedPrincipal == null || !TicketGate.IsPresent(ticketNumber)) return;
+
+        // No account on the page is nothing to act on and nothing to name in a row. A missing ticket is not
+        // dropped here: the button is disabled without one, and a click that arrives anyway is refused by the
+        // service, which says so and records it.
+        if (resolvedPrincipal == null) return;
 
         var principal = resolvedPrincipal;
         var ticket = ticketNumber;
@@ -564,12 +595,15 @@
         operationResult = null;
         await Task.Yield();
 
+        var handedToTheService = false;
         try
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
             if (!authCheck.Succeeded)
             {
+                RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
+                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, "Authorization denied."));
                 operationResult = (false, "Authorization denied.");
                 return;
             }
@@ -577,6 +611,7 @@
             using var activity = Progress.Begin(
                 "Emergency Disable", $"Signing out {principal.DisplayName} again", ActivitySize.Unknown);
 
+            handedToTheService = true;
             var result = await DisableService.SignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User);
             activity.Complete(result.SessionsRevoked, result.Message);
 
@@ -605,6 +640,11 @@
         {
             operationResult = (false, ex.Message);
             Logger.LogError(ex, "Emergency disable second sign-out failed");
+            if (!handedToTheService)
+            {
+                RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
+                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
+            }
         }
         finally
         {
