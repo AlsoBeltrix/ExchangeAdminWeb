@@ -281,6 +281,15 @@ public abstract class ExchangeServiceBase
             if (reading > Reading)
                 Reading = reading;
         }
+
+        /// <summary>
+        /// What the command that last failed on this tracker was itself given - its parameter values, as the invoke
+        /// helpers collected them before the pipeline was cleared. Empty while no command on it has failed.
+        /// </summary>
+        internal IReadOnlyCollection<string> Sent { get; private set; } = [];
+
+        /// <summary>Records what the failed command was given.</summary>
+        internal void NoteSent(IReadOnlyCollection<string> sent) => Sent = sent;
     }
 
     /// <summary>
@@ -1549,13 +1558,19 @@ public abstract class ExchangeServiceBase
             return true;
 
         var named = words.Where(text => !string.IsNullOrEmpty(text))
-            .SelectMany(text => QuotedName.Matches(text!).Select(match => match.Groups[1].Value))
+            .SelectMany(text => QuotedName.Matches(StraightQuotes(text!)).Select(match => match.Groups[1].Value))
             .Append(target ?? "")
             .Select(name => name.Trim())
             .Where(name => name.Length > 0)
             .ToList();
         return named.Count == 0 || named.Any(name => sent.Contains(name, StringComparer.OrdinalIgnoreCase));
     }
+
+    // Typographic quotes as the plain ones, so a name quoted either way is read as quoted. Nothing else about a name is
+    // made alike: an alias is not an address, and a refusal that names the object otherwise than the command did
+    // decides nothing.
+    private static string StraightQuotes(string text) =>
+        text.Replace('‘', '\'').Replace('’', '\'').Replace('“', '"').Replace('”', '"');
 
     // A name in quotes: 'X' or "X", the opening quote not inside a word - the apostrophe of "couldn't" opens nothing.
     private static readonly Regex QuotedName =
@@ -1748,6 +1763,7 @@ public abstract class ExchangeServiceBase
         // what they were given, for a refusal that names an object.
         var invoked = ps.Commands.Commands.Select(command => command.CommandText).ToArray();
         var sent = SentValues(ps);
+        tracker.NoteSent(sent);
         var reading = thrown is null ? FailureReading.None : ReadingOf(thrown, tracker.ReadCancellation, invoked, sent);
         foreach (var record in ps.Streams.Error)
         {
@@ -1785,17 +1801,53 @@ public abstract class ExchangeServiceBase
     private static string[] SentValues(PowerShell ps) =>
         ps.Commands.Commands
             .SelectMany(command => command.Parameters)
-            .SelectMany(parameter => TextsOf(parameter.Value))
+            .SelectMany(parameter => TextsOf(parameter.Value, depth: 0))
             .Where(text => !string.IsNullOrWhiteSpace(text))
             .Select(text => text!.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxSentValues)
             .ToArray();
 
-    private static IEnumerable<string?> TextsOf(object? value) => (value is PSObject wrapped ? wrapped.BaseObject : value) switch
+    // How deep a value is looked into, and how many values one command is taken to have sent: an argument list holds a
+    // list or a table of values at most a few levels down, and the bound keeps a value that holds itself from looping.
+    private const int MaxSentDepth = 4;
+    private const int MaxSentValues = 256;
+
+    // A value as the texts it holds: a string as itself; a list's or a table's items each, tables by key and by value,
+    // lists and tables inside them too, down to the bound; anything else by its text. Never a script, and never a
+    // secret - a secure string or a credential is left out, not turned to text.
+    private static IEnumerable<string?> TextsOf(object? value, int depth)
     {
-        null or ScriptBlock => Enumerable.Empty<string?>(),
-        string text => new[] { text },
-        System.Collections.IEnumerable items => items.Cast<object?>().Select(AsText),
-        var single => new[] { AsText(single) },
-    };
+        switch (value is PSObject wrapped ? wrapped.BaseObject : value)
+        {
+            case null or ScriptBlock or System.Security.SecureString or PSCredential or System.Net.NetworkCredential:
+                yield break;
+            case string text:
+                yield return text;
+                yield break;
+            case System.Collections.IDictionary table:
+                if (depth >= MaxSentDepth)
+                    yield break;
+                foreach (System.Collections.DictionaryEntry entry in table)
+                {
+                    foreach (var text in TextsOf(entry.Key, depth + 1).Concat(TextsOf(entry.Value, depth + 1)))
+                        yield return text;
+                }
+
+                yield break;
+            case System.Collections.IEnumerable items:
+                if (depth >= MaxSentDepth)
+                    yield break;
+                foreach (var item in items.Cast<object?>().Take(MaxSentValues))
+                {
+                    foreach (var text in TextsOf(item, depth + 1))
+                        yield return text;
+                }
+
+                yield break;
+            case var single:
+                yield return AsText(single);
+                yield break;
+        }
+    }
 }

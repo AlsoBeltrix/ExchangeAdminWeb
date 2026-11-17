@@ -959,6 +959,11 @@ public class LostAnswerRuleTests
     [InlineData("The entry for 'someone.else@contoso.test' already exists.", "ResourceExists", "Exception", true)]
     // A parameter the far end could not bind never reached the cmdlet's work, whatever it names.
     [InlineData("Cannot bind parameter 'AccessRights'. Cannot convert value \"Reviewerr\".", "NotSpecified", "ParameterBindingException", false)]
+    // Typographic quotes are quotes: the name inside them is read as the plain ones' is.
+    [InlineData("The operation couldn’t be performed because object ‘room1@contoso.test’ couldn’t be found.", "ObjectNotFound", "Exception", false)]
+    [InlineData("The value “msExchDelegateListLink” isn’t valid.", "InvalidArgument", "Exception", true)]
+    // The object named otherwise than the command named it - a display name for the address it sent - decides nothing.
+    [InlineData("The operation couldn't be performed because object 'Room One' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", true)]
     public void ARefusalForAnObject_IsARefusalOnlyWhenTheObjectIsOneTheCommandSent(string text, string category, string reason, bool unknown)
     {
         var tracker = new Tracker();
@@ -998,6 +1003,48 @@ public class LostAnswerRuleTests
 
         Assert.Equal(Reading.Answered, Run("jdoe@contoso.test").Reading);
         Assert.Equal(Reading.Undecided, Run("delegate-link").Reading);
+    }
+
+    [Fact]
+    public void WhatACommandSent_IsReadInsideTheListsAndTablesOfItsArguments_AndNeverOutOfASecret()
+    {
+        // As above: a remote record naming whatever the runspace was told to name.
+        const string remote = """
+            function Invoke-Command {
+                [CmdletBinding()] param($Session, $ScriptBlock, [object[]] $ArgumentList)
+                $refused = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new("The operation couldn't be performed because object '$global:Named' couldn't be found on 'EX01'."),
+                    'ManagementObjectNotFoundException', 'ObjectNotFound', $null)
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $refused, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+            }
+            """;
+        static Tracker Run(string named)
+        {
+            var secret = new System.Security.SecureString();
+            foreach (var letter in "hunter2")
+                secret.AppendChar(letter);
+            var tracker = new Tracker();
+            Base.FailureOf($"{remote}\n$global:Named = '{named}'", ps => ps.AddCommand("Invoke-Command")
+                .AddParameter("ScriptBlock", ScriptBlock.Create("param($a) $a"))
+                .AddParameter("ArgumentList", new object[]
+                {
+                    new object[] { "room1@contoso.test", new[] { "nested.list@contoso.test" } },
+                    new System.Collections.Hashtable { ["Trustee"] = "jdoe@contoso.test", ["More"] = new System.Collections.Hashtable { ["Deep"] = "deep.value@contoso.test" } },
+                    new PSCredential("svc-account", secret),
+                }), tracker);
+            return tracker;
+        }
+
+        // In a list inside the list, as a table's value and its key, and in a table inside a table.
+        Assert.Equal(Reading.Answered, Run("nested.list@contoso.test").Reading);
+        Assert.Equal(Reading.Answered, Run("jdoe@contoso.test").Reading);
+        Assert.Equal(Reading.Answered, Run("Trustee").Reading);
+        Assert.Equal(Reading.Answered, Run("deep.value@contoso.test").Reading);
+        // A credential is skipped whole: neither its account nor its type's name is a value the command sent.
+        Assert.Equal(Reading.Undecided, Run("svc-account").Reading);
+        Assert.Equal(Reading.Undecided, Run("System.Management.Automation.PSCredential").Reading);
+        Assert.DoesNotContain(Run("svc-account").Sent, value => value.Contains("hunter2", StringComparison.Ordinal) || value.Contains("svc-account", StringComparison.Ordinal));
     }
 
     // ---- the language-mode refusal is read by its id, which is PowerShell's own ---------------------------------------

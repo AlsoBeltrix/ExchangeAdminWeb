@@ -2043,7 +2043,9 @@ evidence that it was refused; every other failure is `Undetermined`:
   invalid argument, permission denied or already exists, or the exception it names is a not-found, a permission
   entry that is missing or already there, or a parameter that could not be bound. A refusal for an object counts only
   when the object it names - its target, or a name it quotes - is one the command itself sent, or it names none: one
-  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. Or
+  about something else may be a later step's, after the command's own change was made, and is `Undetermined`. So is
+  a refusal that names the command's own object otherwise than the command did - a display name or an alias for the
+  address it sent: the app does not guess that two names are one object, and says "could not be confirmed". Or
   PowerShell could not start the command at all: the session does not have it, one of its parameters could not be
   bound, or the endpoint's language mode ran none of it (read by that error's id, `ScriptsNotAllowed`, not by its
   words). `Failed`, even when the sentence speaks of a connection or a session. This is a reading of the error;
