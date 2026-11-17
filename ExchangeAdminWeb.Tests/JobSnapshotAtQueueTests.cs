@@ -21,6 +21,7 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class JobSnapshotAtQueueTests : IDisposable
 {
     private const string OtherSid = "S-1-5-21-100-200-300-4002";
+    private const string Search = "MessageTraceSearch";
 
     private readonly TempDir _temp = new();
     private readonly BulkJobRepository _repository;
@@ -104,12 +105,14 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
     private BulkJob Queue(string module, JobAuthorizationStores stores, ClaimsPrincipal? principal) =>
         module == "MessageTrace" ? QueueMessageTraceExport(stores, principal) : QueueMigrationReportExport(stores, principal);
 
+    // The Message Analysis detail export is trace search's work, so its job carries the operator's access to trace
+    // search beside their access to the module; the Migration report export needs the module's own permission only.
     [Theory]
-    [InlineData("MessageTrace", "MessageTrace")]
-    [InlineData("Migration", "MigrationCheck")]
-    public void TheJobAnAuthorizedOperatorQueues_CarriesASnapshotTheRunnerAccepts(string module, string section)
+    [InlineData("MessageTrace", "MessageTrace", Search)]
+    [InlineData("Migration", "MigrationCheck", null)]
+    public void TheJobAnAuthorizedOperatorQueues_CarriesASnapshotTheRunnerAccepts(string module, string section, string? granular)
     {
-        using var stores = new JobAuthorizationStores(module, section);
+        using var stores = new JobAuthorizationStores(module, section, granular);
 
         var job = Queue(module, stores, Operator(JobAuthorizationStores.GroupSid));
 
@@ -117,7 +120,25 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         Assert.Equal(module, job.ModuleId);
         Assert.Equal(section, snapshot.Section);
         Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
+        if (granular is null)
+            Assert.Null(snapshot.Granular);
+        else
+            Assert.Equal([JobAuthorizationStores.GroupSid], Assert.Single(snapshot.Granular!, entry => entry.Key == granular).Value);
         Assert.Null(stores.Authorization.Check(job));
+    }
+
+    // The two decisions are captured apart: a group that opens the module is not recorded as one that grants trace search.
+    [Fact]
+    public void TheDetailExportOfAnOperatorOnlyTheModulesGroupAuthorizes_RecordsNoGroupForTraceSearch()
+    {
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
+        stores.Allow(Search, OtherSid);
+
+        var job = QueueMessageTraceExport(stores, Operator(JobAuthorizationStores.GroupSid));
+
+        var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
+        Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
+        Assert.Empty(Assert.Single(snapshot.Granular!, entry => entry.Key == Search).Value);
     }
 
     [Theory]

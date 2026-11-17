@@ -1347,8 +1347,11 @@
                 SubmittedByDisplay = currentUser,
                 SubmittedIp = clientIpAddress,
                 Ticket = ticketNumber,
+                // The operator's access to the module and, beside it, to trace search: the export is trace
+                // search's work, so the job carries both decisions.
                 AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                    operatorPrincipal, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace")).ToJson(),
+                    operatorPrincipal, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace"))
+                    .WithGranular(operatorPrincipal, "MessageTraceSearch", SectionAccess.GetGroupsForSection("MessageTraceSearch")).ToJson(),
                 PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
                 SubmittedAtUtc = DateTime.UtcNow,
             };
