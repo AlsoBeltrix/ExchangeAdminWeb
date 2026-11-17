@@ -516,7 +516,13 @@
 
         isDisabling = true;
         operationResult = null;
+
+        // What an earlier sign-out on this page left behind belongs to that sign-out, not to this disable: a
+        // sign-out done before it does not make the one this run may leave owed "done", and a confirmation
+        // staged before it is not this run's.
         secondSignOutNotice = null;
+        secondSignOutDone = false;
+        signOutPlan = null;
         await Task.Yield();
 
         // Whether the service was reached: until it is, a refusal or an error here is the page's own, and the
