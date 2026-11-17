@@ -527,6 +527,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   record the bound account's GUID; Calendar Permissions' on-premises write names the user as typed on a synced
   mailbox; Full Access alone on a cloud mailbox names the grantee as typed to Exchange Online. Dev check to add
   to section 2: on-premises `Add-`/`Remove-MailboxPermission` accept an objectGUID as `-User`.
+- The lost-answer rule merged c110ca19, app 2.37.15 at 317bea19 by the supervisor (2026-11-16; Migration 1.27.13).
+  The branch had first merged master (3c8eb548) into itself and passed there: 10186 xUnit, 19 warnings, format,
+  diff-check and ASCII clean, AGENT-RUN on a tree whose code is identical to master's merge (verified by diff);
+  the supervisor's own full run of this master rides with the next trial merge. Range: 47885fe6, 7de0d395,
+  eac93c8c, 2d90126f, plus fixtures 8e8e0797. `ExchangeServiceBase.OutcomeUnknown` now reads a failed write by
+  its structure (transport types = answer lost; cmdlet-answered evidence = refused; neither = UNKNOWN); the
+  pool is byte-identical; a bare thrown string in a test is no longer a refusal - the note for agents is the
+  scratchpad `note-lost-answer.md`, sent to every branch in flight with a new rule: merge master into your
+  branch and gate the merged tree before handing back. Blind review plus narrow pass: dispatched, NOT YET BACK
+  - unreviewed until recorded. Told to the owner: THE dev check (provoke a refusal, expect Failed, not "could
+  not be confirmed"); several writes pass `allowRetry: true` to the pool (the retry fires only on the
+  pre-flight error; pinned); Blocked Senders unblock, cloud Out of Office, Migration batch/user actions and
+  Conference Rooms' Exchange Online steps do not ask the outcome question yet (queued); Send As in Exchange
+  Online keeps its read-back as judge (agent's choice); the agent read, read-only, a cached Exchange Online
+  module proxy script in the service account's temp folder for error shapes.
+- SUPERVISOR PRACTICE from 2026-11-16 evening: a branch is trial-merged and gated in the worktree
+  `D:\source\ExchangeAdminWeb-wt\trial` (detached) before master is touched, because branches that pass alone
+  failed merged (four tests of the third permissions round against the lost-answer rule).
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
@@ -552,24 +570,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   still restarts prod after a failed rollback (older - queued as a finding). The agent's edit to
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
-  `lost` `fix/lost-answer-rule` (from 3e0f11c9) - the shared rule telling a lost answer from a refusal decides by the
-  failure's structure, not words in its text. HANDED BACK at 2d90126f (10099 xUnit, agent-reported), NOT merged: a trial
-  merge with master built clean but failed 4 tests the third permissions round added (bare thrown strings standing for a
-  refusal); the merge was aborted, master untouched; the agent resumed to merge master into its branch and repair the
-  fixtures. Told to the owner: unknown-when-undecided makes real refusals read "could not be confirmed" if they carry
-  none of the marks the rule recognises (THE dev check for this slice: provoke a refusal, expect Failed); several WRITES
-  pass `allowRetry: true` to the pool (the retry fires only on the pre-flight error - pinned by tests); Blocked Senders
-  unblock, cloud Out of Office, Migration batch/user actions and Conference Rooms' Exchange Online steps still do not
-  ask the outcome question (queued); the agent read, read-only, a cached copy of the Exchange Online module's proxy
-  script in the service account's temp folder for error shapes;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
   domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
-  `mtp` `feat/message-trace-permission-split-finish` (from 3e0f11c9) - finish the approved
-  `docs/MessageTracePermissionSplit-Plan.md` (owner 2026-11-13: "finish the plan");
+  `mtp` `feat/message-trace-permission-split-finish` (from 3e0f11c9) - HANDED BACK at 37be77ca (10072 xUnit, agent-reported):
+  slices 2-4 of the approved Message Analysis permission split (Trace Search required for searches, detail, exports,
+  jobs and Downloadable Reports; header analysis stays on the main permission). Blind review (one Opus pass): no
+  CRITICAL or HIGH, no path lets a header-only operator reach trace data; LOW items (successful exports and report
+  views unaudited - older; "This did not finish." on refusals; the Denied text always names Trace Search; an error
+  logged on every page open until Trace Search has a group). NOT merged: trial merge in progress. Deploy notes told
+  to the owner: a group holding only the main permission loses trace search; export jobs queued before the deploy
+  are refused (Denied) with no mail;
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.14). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.15). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
