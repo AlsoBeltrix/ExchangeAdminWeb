@@ -579,7 +579,8 @@ Reset user MFA authentication methods via Microsoft Graph API.
 
 - Lists all registered authentication methods for a user (phone, FIDO2, authenticator app, etc.)
 - Confirmation step before deletion
-- Deletes all non-password authentication methods in one operation
+- One reset deletes the user's non-password authentication methods one at a time, each with its own request to
+  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
