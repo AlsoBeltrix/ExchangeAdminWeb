@@ -526,21 +526,44 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
-    // The user as the command sent it is left out exactly, whatever punctuation the name holds: a full stop and a space
-    // inside it do not end it.
+    // The user as a command sent it is left out exactly, whatever punctuation the name holds: a full stop and a space
+    // inside it do not end it. Calendar Permissions' own commands name the user by an identity bound for them - a
+    // GUID, a SID - and never by a name, so the question is put to the rule itself, as a caller that sends a name
+    // puts it; for a command that named the user another way, the same words are cut where a name can end.
     [Theory]
-    [InlineData("Dr. Session Host")]
-    [InlineData("Connection Team, Building 2; Floor 3 (Annex)")]
-    public async Task ACloudCalendarSet_AnsweredNoEntry_ForTheUserItSent_WhateverPunctuationTheNameHolds_StillAddsOne(string user)
+    [InlineData("Dr. Session Host", false)]
+    [InlineData("Connection Team, Building 2; Floor 3 (Annex)", true)]
+    public void ASetAnsweredNoEntry_ForTheUserTheCommandSent_WhateverPunctuationTheNameHolds_IsFollowedByAnAdd(string user, bool addsWhenTheNameWasNotSent)
     {
-        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(user);
+        var failure = ExchangeWriteHarness.Thrown(RecordedNoEntry(user));
+        var sentTheName = new ExchangeServiceBase.ConnectionErrorTracker();
+        sentTheName.NoteSent([user, "Reviewer"]);
+        var sentAnIdentity = new ExchangeServiceBase.ConnectionErrorTracker();
+        sentAnIdentity.NoteSent([ExchangeWriteHarness.UndescribedRecipient(user), "Reviewer"]);
 
-        var result = await CalendarService(_h.Pool).SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), user, CalendarAccessRight.Reviewer,
-            TestContext.Current.CancellationToken);
+        Assert.True(CalendarPermissionService.AnsweredNoPermissionEntry(failure, sentTheName));
+        Assert.Equal(addsWhenTheNameWasNotSent, CalendarPermissionService.AnsweredNoPermissionEntry(failure, sentAnIdentity));
+    }
 
-        Assert.True(result.Success, result.Message);
-        var add = Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
-        Assert.Equal(user, ExchangeWriteHarness.Bound(add, "User")?.ToString());
+    [Theory]
+    [InlineData("Dr. Session Host", false)]
+    [InlineData("Connection Team, Building 2; Floor 3 (Annex)", true)]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_ForANameExchangeEchoes_IsCutWhereANameCanEnd_SinceTheCommandSentAGuid(string named, bool adds)
+    {
+        // The Set names the user by the recipient's GUID, so the name in Exchange's sentence is never a value the
+        // command sent: the cut decides. A comma, a semicolon or a bracket inside the name costs nothing; a full stop
+        // and a space followed by a dead session's word reads as the end of the sentence, and holds the Add back - the
+        // change says it could not be confirmed, and nothing is added on a session that may have failed.
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(named);
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.Equal(adds, result.Success);
+        Assert.Equal(!adds, result.Unconfirmed);
+        Assert.Equal(ExchangeWriteHarness.UndescribedRecipient(Trustee), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxFolderPermission")), "User")?.ToString());
+        var added = _h.CallsTo("Add-MailboxFolderPermission");
+        Assert.Equal(adds ? 1 : 0, added.Count);
+        Assert.All(added, add => Assert.Equal(ExchangeWriteHarness.UndescribedRecipient(Trustee), ExchangeWriteHarness.Bound(add, "User")?.ToString()));
     }
 
     // A name Exchange echoes in another form is cut at the punctuation that can end it: a dead session's words after a
