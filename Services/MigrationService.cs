@@ -1292,7 +1292,13 @@ https://admin.exchange.microsoft.com/#/migration";
             if (found.Count == 0)
                 return default;
 
-            var status = found[0].Properties["Status"]?.Value?.ToString()?.Trim();
+            // Taken is a batch that carries the name asked. Batches of which none does - a wildcard, an identity
+            // Exchange resolved to something else - say nothing of the name: it was not checked.
+            var holder = found.FirstOrDefault(batch => CarriesTheName(batch, batchName));
+            if (holder is null)
+                return new BatchNameCheck(null, $"Exchange answered with {found.Count} batch(es), none of them named '{batchName}'");
+
+            var status = holder.Properties["Status"]?.Value?.ToString()?.Trim();
             return new BatchNameCheck(string.IsNullOrEmpty(status) ? "no status reported" : $"status {status}", null);
         }
         catch (Exception ex)
@@ -1306,6 +1312,12 @@ https://admin.exchange.microsoft.com/#/migration";
             operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
         }
     }
+
+    // Whether a batch Exchange returned goes by the name asked: its Identity - what the module names a batch by
+    // everywhere - or its Name, compared as text, ignoring case.
+    private static bool CarriesTheName(PSObject batch, string batchName) =>
+        new[] { "Identity", "Name" }.Any(property =>
+            string.Equals(batch.Properties[property]?.Value?.ToString()?.Trim(), batchName.Trim(), StringComparison.OrdinalIgnoreCase));
 
     // What a failed read shows of the session it ran on, by the shared reading and none of this module's own: no answer
     // came back (FailureReading.AnswerLost); its invoke classified a dead or suspect session (the tracker's connection

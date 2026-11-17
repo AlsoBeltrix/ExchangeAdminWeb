@@ -333,6 +333,34 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         }
     }
 
+    // Exchange returned a batch for the name asked that does not carry it - a wildcard, an identity it resolved to
+    // something else. Nothing is known of the name: not taken, not free, but not checked, with that said.
+    [Fact]
+    public async Task ABatchReturnedThatDoesNotCarryTheName_IsNotTaken_AndTheNameIsNotChecked()
+    {
+        _exchange.Batches[BatchName] = Batch("Wave-10");
+
+        var result = await Create(autoStart: false);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Migration batch '{BatchName}' created successfully with 2 user(s). Please monitor it in the portal. "
+            + $"Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: "
+            + $"Exchange answered with 1 batch(es), none of them named '{BatchName}'.", result.Message);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // The name is compared as text, ignoring case.
+    [Fact]
+    public async Task ABatchReturnedUnderTheNameInAnotherCase_IsTaken()
+    {
+        _exchange.Batches[BatchName] = Batch(BatchName.ToUpperInvariant());
+
+        var result = await Create();
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.NotSent, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal([NameCheck], _exchange.CallList());
+    }
+
     // A read Exchange refused outright, on a session that still answers, is a read not made like any other error that
     // came back: the create goes on, and says the name was not checked.
     [Fact]
