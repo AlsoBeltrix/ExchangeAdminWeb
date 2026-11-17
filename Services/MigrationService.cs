@@ -1659,9 +1659,10 @@ https://admin.exchange.microsoft.com/#/migration";
         extra = extra is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(extra);
         if (outcome == BatchCreateOutcome.NotSent)
         {
-            // A refusal before any write, as the module records every one: nothing attempted, and the step that refused.
-            extra["mutationAttempted"] = false;
-            extra["refusedAt"] = result.RefusedBeforeWrite;
+            // A refusal before any write, in the convention every refusal is recorded in and by its one builder:
+            // nothing attempted, and the step that refused.
+            foreach (var field in SelfGrantRefusalRecord.RefusalExtra(result.RefusedBeforeWrite!))
+                extra[field.Key] = field.Value;
             return extra;
         }
 
