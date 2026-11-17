@@ -120,8 +120,9 @@ Check migration eligibility and create move batches between Exchange Online and 
     before it failed); requested, NOT confirmed (its answer never came back). The result's Detail has `Batch:`,
     `Auto-Start:` and `Auto-Complete:` lines in those words; the record has `batchCreated`, `autoStartOutcome` and
     `autoCompleteOutcome`; the mail has an `Options requested` row and an `Applied` row in place of `Options`, and the
-    bulk mail's count says what the mailboxes are in (a batch that exists and is not as requested, or one whose
-    creation is not confirmed). The failed write's further error lines are kept at the end of the Detail
+    bulk mail's count says what the mailboxes are in, and only what is known of it: a batch that exists and is not as
+    requested (a later write was refused); a batch that exists, whether it is as requested not confirmed (a later
+    write's answer was lost - it may be exactly as requested); or a batch whose creation is not confirmed. The failed write's further error lines are kept at the end of the Detail
 - Move-back batches pass all configured databases from `OnPremTargetDatabases` in the Migration module config to Exchange for distribution
 - Built-in move-back database defaults match the approved 2019 database list; no DAG lookup or space balancing is performed
 - **Migration Status supports multi-select, with three bulk actions that have three different targets.** One ticket covers the run and each batch is audited individually. A selection that mixes statuses is never refused: the eligible batches are acted on and every skipped batch is named with the status that disqualified it

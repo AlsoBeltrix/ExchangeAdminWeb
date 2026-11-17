@@ -1312,12 +1312,15 @@ https://admin.exchange.microsoft.com/#/migration";
 
     /// <summary>
     /// How the bulk create's mail counts its mailboxes: a bare count reads as mailboxes being moved, so a partial or
-    /// undetermined create says what they are in.
+    /// undetermined create says what they are in - and says only what is known of it. A later write Exchange refused:
+    /// the batch exists and is not as requested. A later write whose answer was lost: the batch exists, and it may be
+    /// exactly as requested - whether it is is not confirmed. The create's own answer lost: its creation is not confirmed.
     /// </summary>
     internal static string CreateMailboxesText(PermissionResult result, int mailboxes) => CreateOutcomeOf(result) switch
     {
-        BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined when BatchOutcome(result) == "created" =>
-            $"{mailboxes} users, in a batch that exists and is not as requested",
+        BatchCreateOutcome.Partial => $"{mailboxes} users, in a batch that exists and is not as requested",
+        BatchCreateOutcome.Undetermined when BatchOutcome(result) == "created" =>
+            $"{mailboxes} users, in a batch that exists; whether it is as requested is not confirmed",
         BatchCreateOutcome.Undetermined => $"{mailboxes} users, in a batch whose creation is not confirmed",
         _ => $"{mailboxes} users",
     };

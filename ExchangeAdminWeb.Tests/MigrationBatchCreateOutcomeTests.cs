@@ -348,6 +348,23 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
     }
 
+    // What the bulk mail says its mailboxes are in is what is known, and no more: a later write Exchange refused, a
+    // later write whose answer was lost, the create's own answer lost - and a bare count for a create that succeeded or
+    // made nothing.
+    [Fact]
+    public void TheBulkMailsCount_SaysOnlyWhatIsKnownOfTheBatch()
+    {
+        static PermissionResult Stopped(string[] done, string[]? unconfirmed) =>
+            new() { Success = false, Message = "stopped", AppliedRights = done, UnconfirmedRights = unconfirmed };
+
+        Assert.Equal("3 users, in a batch that exists and is not as requested", MigrationService.CreateMailboxesText(Stopped(["Created"], null), 3));
+        Assert.Equal("3 users, in a batch that exists; whether it is as requested is not confirmed", MigrationService.CreateMailboxesText(Stopped(["Created"], ["Started"]), 3));
+        Assert.Equal("3 users, in a batch that exists; whether it is as requested is not confirmed", MigrationService.CreateMailboxesText(Stopped(["Created", "Started"], ["AutoCompleteSet"]), 3));
+        Assert.Equal("3 users, in a batch whose creation is not confirmed", MigrationService.CreateMailboxesText(Stopped([], ["Created"]), 3));
+        Assert.Equal("3 users", MigrationService.CreateMailboxesText(PermissionResult.Ok("created"), 3));
+        Assert.Equal("3 users", MigrationService.CreateMailboxesText(PermissionResult.Fail("refused"), 3));
+    }
+
     // A create that succeeded says its options as it always did: they were applied.
     [Fact]
     public async Task ACreateThatSucceeded_SaysItsOptionsAsItAlwaysDid()
@@ -391,6 +408,9 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(result.Message, mail.Error);
         Assert.Contains("Options requested=AutoStart:True AutoComplete:False", mail.Rows);
         Assert.Contains("Applied=Batch: created; AutoStart: requested, NOT confirmed; AutoComplete: not requested", mail.Rows);
+        // Only an answer was lost: the batch may be exactly as requested, and the bulk mail's count does not say it is not.
+        if (handler == "CreateMigrationBatch")
+            Assert.Contains("Mailboxes=1 users, in a batch that exists; whether it is as requested is not confirmed", mail.Rows);
         Assert.Equal(("created", "requested, NOT confirmed", "not requested"),
             (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
         Assert.Contains("Batch: created\nAuto-Start: requested, NOT confirmed\nAuto-Complete: not requested", result.Detail!.ReplaceLineEndings("\n"), StringComparison.Ordinal);
