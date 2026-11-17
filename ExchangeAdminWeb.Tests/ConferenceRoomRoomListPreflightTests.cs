@@ -67,6 +67,8 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         // credential from it throws: the way a test reaches that step. Live it is not reached so - the module's PAM
         // provider returns no credential at all for a secret without a password (DelineaService).
         public string? IncompleteCredentialFor;
+        // The lookup itself throws this: a secret store that could not be reached.
+        public Exception? CredentialLookupThrows;
 
         public Service(ExchangeWriteHarness h, ILogger<ConferenceRoomService>? logger = null)
             : base(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, logger ?? NullLogger<ConferenceRoomService>.Instance) => _h = h;
@@ -74,6 +76,8 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken)
         {
             CredentialRequests++;
+            if (CredentialLookupThrows is { } thrown)
+                return Task.FromException<(string username, string password, string domain)?>(thrown);
             if (IncompleteCredentialFor is { } incomplete && purpose.Contains(incomplete, StringComparison.Ordinal))
                 return Task.FromResult<(string username, string password, string domain)?>(("svc", null!, "CONTOSO"));
             return Task.FromResult<(string username, string password, string domain)?>(
@@ -105,6 +109,34 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Contains(List, result.Message, StringComparison.Ordinal);
         Assert.Empty(_h.Writes);
         Assert.Equal(0, service.CredentialRequests);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Dublin")]
+    public async Task ACredentialLookupThatThrowsAtAPreflight_RefusesTheRow_AsACredentialThatCouldNotBeRead_WithNothingWritten(string city)
+    {
+        // With a City the first lookup is the City/State/Country preflight's; without one, the room-list preflight's.
+        // Either way the throw is a refusal before Set-Place, in the preflight's own words, not the secret store's.
+        _h.ListSyncState[List] = true;
+        _h.Failures["Add-DistributionGroupMember"] = OnPremMastered;
+        var service = new Service(_h) { CredentialLookupThrows = new InvalidOperationException("The vault could not be reached.") };
+
+        var result = await Apply(service, Room(), city);
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _h.DirectoryRunspacesOpened);
+        Assert.Equal(
+            ConferenceRoomService.DirectoryCredentialLookupFailed + (city.Length > 0
+                ? ". City/State/Country could not be written. Nothing was written."
+                : $", and room list '{List}' is synchronized from on-premises, so the room cannot be added to it. Nothing was written."),
+            result.Message);
+        Assert.DoesNotContain("The vault could not be reached.", result.Message, StringComparison.Ordinal);
+        var step = Assert.Single(result.Steps);
+        Assert.Equal(city.Length > 0 ? "Set-ADUser preflight (City/State/Country)" : "Room list preflight", step.Stage);
+        Assert.False(step.Success);
     }
 
     [Theory]
@@ -183,6 +215,33 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
             ["Set-Place", "Set-ADUser", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration",
              "Add-DistributionGroupMember", "Set-ADGroup"],
             _h.Writes);
+    }
+
+    [Fact]
+    public async Task ARoomAccountInAnotherDomainOfTheForest_IsAddedToItsSyncedList_ByTheNameTheForestsCatalogGaveForIt()
+    {
+        // The room's account lives in the forest's other domain. The default domain does not answer for it, so the
+        // preflight and the add both find it through the forest's own catalog, by its objectGUID, and the member written
+        // is its distinguished name there. The default domain's read alone would refuse it as not found.
+        const string OtherDomainRoom = "5a5a5a5a-0000-4000-8000-000000000002";
+        const string OtherDomainRoomDn = "CN=Room 2,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn;
+        _h.DirectoryObjects[OtherDomainRoom] = new Hashtable
+        {
+            ["ObjectGUID"] = Guid.Parse(OtherDomainRoom),
+            ["DistinguishedName"] = OtherDomainRoomDn,
+        };
+        _h.ListSyncState[List] = true;
+        _h.Failures["Add-DistributionGroupMember"] = OnPremMastered;
+
+        var result = await Apply(new Service(_h), Room(OtherDomainRoom));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(OtherDomainRoom, result.WrittenDirectoryObject);
+        Assert.Equal(OtherDomainRoomDn, ExchangeWriteHarness.AddedMember(Assert.Single(_h.CallsTo("Set-ADGroup"))));
+        var reads = _h.CallsTo("Get-ADUser");
+        Assert.All(reads, c => Assert.Equal(OtherDomainRoom, ExchangeWriteHarness.Bound(c, "Identity")));
+        Assert.Contains(reads, c => ExchangeWriteHarness.GlobalCatalogEndpoint.Equals(ExchangeWriteHarness.Bound(c, "Server")));
+        Assert.DoesNotContain(reads, c => ExchangeWriteHarness.Bound(c, "Filter") is not null);
     }
 
     [Fact]
