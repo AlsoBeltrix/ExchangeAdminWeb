@@ -36,7 +36,7 @@ namespace ExchangeAdminWeb.Services;
 /// </para>
 /// <para>
 /// <b>One domain controller is located and asked by name; a read that fails is asked once more, at once, of a
-/// different one</b> (owner ruling 2026-11-13). Every step of an attempt - the two route lookups, of a controller of
+/// different one.</b> Every step of an attempt - the two route lookups, of a controller of
 /// the host's own domain, and the two reads of the account, of a controller of the account's domain - names as
 /// <c>-Server</c> a host <see cref="DomainControllerLocator"/> located for that domain just before, so a failure is
 /// one controller's. The first attempt takes the locator's ordinary answer, which may come from its cache. The second

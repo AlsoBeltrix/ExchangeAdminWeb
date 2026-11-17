@@ -17,10 +17,11 @@ namespace ExchangeAdminWeb.Services;
 /// handed back in a controller's place; a caller that goes on to ask the domain's name does so itself and says so.
 /// </para>
 /// <para>
-/// Two older copies of this discovery run on a PowerShell session of their own and are to move here:
-/// <c>ConferenceRoomService.LocateDomainController</c> and
-/// <c>ADAttributeEditorService.DiscoverWritableDomainController</c>. <see cref="DiscoveryParameters"/> and
-/// <see cref="HostNameOf"/> are the halves they share with <see cref="Locate"/>.
+/// Two services put the same discovery together on a PowerShell session of their own and are to call this in its
+/// place: <c>ConferenceRoomService.LocateDomainController</c> and
+/// <c>ADAttributeEditorService.DiscoverWritableDomainController</c>. Both ask for a writable controller, which is
+/// what <c>writable</c> is here for; <see cref="DiscoveryParameters"/> is the command they share with
+/// <see cref="Locate"/>, and the host name they read is the one <see cref="HostNameOf"/> reads.
 /// </para>
 /// </remarks>
 internal static class DomainControllerLocator

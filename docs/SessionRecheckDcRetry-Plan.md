@@ -2,7 +2,7 @@
 
 Status: In progress
 Owner: Michael
-Last verified against code: `3e0f11c9` / 2026-11-16
+Last verified against code: master `28282aaa` merged into the branch / 2026-11-17
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/SectionAccessGroupDirectory.cs`,
 `Authorization/CircuitMembershipRevalidator.cs`, `.agents/state.md` section 5 (the domain controller finding).
 Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: owner ruling 2026-11-13,
@@ -120,7 +120,18 @@ the wording in README, and the tests. Nothing else.
 - The failure a read ends with names every controller asked and how many, so the revalidator's warning and the
   audit line of a session ended by failed reads carry it. When the 60 seconds run out instead, the detail names
   the controllers asked so far.
+- A read that is still running when its check's time runs out has no failure to quote. The directory therefore
+  keeps a small report current while it reads (which attempt, which controllers asked), through an opt-in
+  interface beside the existing one, and the check reads it at the timeout. The existing interface and every
+  stand-in of it are unchanged.
 - No account name or SID is added to these lines beyond what the cmdlet's own error text already carries today.
+
+Exact texts. A failed read: `2 domain controllers were asked and both failed. First: <host>: <why>. Then: <host>:
+<why>.`; with one controller, `1 domain controller was asked and failed. First: <host>: <why>. Then: the locator,
+asked to discover again, named <host>, the domain controller that had just failed, so no other was asked.`; with
+none, `No domain controller could be located. First: ... Then: ... Last, by the domain's own name: <why>.` A
+timed-out check: `The directory did not answer within 60 seconds. Its read was on attempt 2 and had asked 2 domain
+controllers: <host>, <host>.`
 
 ## Callers of the shared locator to move later (not edited here)
 
@@ -135,10 +146,26 @@ lookup cancelled in flight; the audit detail of a timed-out read. Guard proofs: 
 controller; count a recovered read as failed; count two failures for one read; treat the operator as a member
 when both fail; ignore the token in a route lookup.
 
+Where they are: `ExchangeAdminWeb.Tests/StandInDomain.cs` is the stand-in (a domain of several controllers behind
+a locator that hands out its cached controller until told to discover again).
+`MembershipReadSecondControllerTests.cs` holds the read's own tests and the locator's;
+`PageRequestRevalidationTests.cs` (the section "a read asks a second domain controller before it fails") runs the
+re-check over the real read and the stand-in, for what is counted, what ends a session and what the audit line
+says; `SectionAccessGroupDirectoryTests.cs` (Cancellation) holds the group lookup's;
+`OperatorMembershipDirectoryTests.cs` keeps its tests, over a domain of one controller.
+
 ## What tests cannot prove (dev check)
 
 - That `Get-ADDomainController -Discover -Service ADWS` answers under the app pool identity for the host's own
-  domain and for each operator's domain, with a `HostName` the reads accept as `-Server`.
-- That `-ForceDiscover` names a different controller when the first is down.
+  domain and for each operator's domain, with a `HostName` the reads accept as `-Server`. If it names a
+  controller whose name the reads do not accept, every read fails on both attempts and the domain's own name is
+  not tried (a controller was asked and failed): sessions would end at the second re-check. The log shows it at
+  the first one, as two warnings per read naming the controller.
+- That with no domain named the locator answers for the same domain the route lookups were answered by before
+  (the host's own).
+- That `-ForceDiscover` names a different controller when the first is down. It replaces the controller Windows
+  remembers for that domain for every program on the host, which is the intent.
 - How long a read against a powered-off controller takes to fail, which decides how much of the 60 seconds the
   second attempt gets.
+- A controller that still answers the locator while its directory web service fails every read: a fresh
+  discovery can name it again, and then no second controller is asked.

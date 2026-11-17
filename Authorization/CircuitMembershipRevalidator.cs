@@ -99,8 +99,8 @@ public sealed record MembershipRevalidationResult(
 /// two-minute stall in the directory ended every tab that was checked during it.
 /// </para>
 /// <para>
-/// Owner ruling 2026-11-13. What fails here is the directory's whole read, and that read asks a second, different
-/// domain controller, at once, before it fails (<see cref="Services.OperatorMembershipDirectory"/>). So a read the
+/// What fails here is the directory's whole read, and that read asks a second, different domain controller, at
+/// once, before it fails (<see cref="Services.OperatorMembershipDirectory"/>). So a read the
 /// second controller answered is an answer and charges nothing, and a read both failed is one failed read - the
 /// counting rule above is unchanged. Both attempts run inside the one <see cref="CircuitRevalidationOptions.LookupTimeout"/>;
 /// a check whose time runs out says which controllers its read had asked.
@@ -440,7 +440,7 @@ public sealed class CircuitMembershipRevalidator
     // the answer is what a failed read falls back to, and it expires on its own at FallbackWindow, so a
     // directory that has stopped answering stops confirming anything one window after its last answer.
     // One read is one answer or one failure here, however many domain controllers the directory asked for it: a read
-    // its second controller answered is an answer, and one both failed is a single failure (owner ruling 2026-11-13).
+    // its second controller answered is an answer, and one both failed is a single failure.
     private async Task<OperatorDirectoryMembership?> ReadDirectoryAsync(
         string userSid, string? accountName, long started, MembershipReadReport report, CancellationToken cancellationToken)
     {
