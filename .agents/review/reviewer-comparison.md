@@ -933,3 +933,9 @@ recorded as unreviewed.
 One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
 dispatched 2026-11-17, because the repair changes which failures ask a second controller and abandons a
 first attempt that runs out of time. Until its result is added here the range is recorded as unreviewed.
+
+## Third permissions round, repairs, merge d9b5a43e - same-family only (no agy run)
+
+Two Claude Opus passes (blind, read-only) dispatched 2026-11-17 over the branch's own commits in
+481e1bf0..76e6db7b: a general pass (which also reads the Migration round's f6d3abce and 834d3656) and the
+narrow misreport pass (with 834d3656). Until their results are added here the range is recorded as unreviewed.
