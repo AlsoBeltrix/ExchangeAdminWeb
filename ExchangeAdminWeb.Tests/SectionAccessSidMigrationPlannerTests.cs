@@ -24,6 +24,7 @@ public class SectionAccessSidMigrationPlannerTests
         private readonly Dictionary<string, List<DirectoryGroupMatch>> _byKey = new(StringComparer.OrdinalIgnoreCase);
 
         public List<string> Queries { get; } = [];
+        public List<CancellationToken> Tokens { get; } = [];
         public Exception? ThrowOnLookup { get; set; }
 
         public FakeDirectory Add(string? domain, string name, string sid, string display)
@@ -35,9 +36,11 @@ public class SectionAccessSidMigrationPlannerTests
             return this;
         }
 
-        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(string name, string? netBiosDomain)
+        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(
+            string name, string? netBiosDomain, CancellationToken cancellationToken = default)
         {
             Queries.Add(Key(name, netBiosDomain));
+            Tokens.Add(cancellationToken);
 
             if (ThrowOnLookup is not null)
                 throw ThrowOnLookup;
@@ -70,6 +73,18 @@ public class SectionAccessSidMigrationPlannerTests
         Assert.Empty(plan.Failures);
         Assert.Equal(IamSid, plan.Rows[0].Sid);
         Assert.Equal(WebAdminsSid, plan.Rows[1].Sid);
+    }
+
+    [Fact]
+    public void EveryLookupIsHandedTheCallersToken()
+    {
+        var directory = ProdLikeDirectory();
+        using var caller = new CancellationTokenSource();
+
+        SectionAccessSidMigrationPlanner.Plan(
+            [("SelfServiceGroups", "IAM"), ("MailboxPermissions", @"ANALOG\ExchangeWebAdmins")], directory, caller.Token);
+
+        Assert.Equal([caller.Token, caller.Token], directory.Tokens);
     }
 
     [Fact]

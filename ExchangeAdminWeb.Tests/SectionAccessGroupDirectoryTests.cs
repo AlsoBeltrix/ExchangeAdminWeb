@@ -427,4 +427,115 @@ public class SectionAccessGroupDirectoryTests
         // exactly the outage that produces repeated failures.
         Assert.True(commands.Disposed);
     }
+
+    // ------------------------------------------------------------------ Cancellation
+
+    [Fact]
+    public void EveryCommandOfALookup_TheRouteLookupsIncluded_TakesTheCallersToken()
+    {
+        var commands = new StoppableCommands(blockAt: null);
+        using var caller = new CancellationTokenSource();
+
+        Assert.Single(Stoppable(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG", caller.Token));
+
+        // The stand-in refuses the overload that cannot be stopped, so reaching here means none used it.
+        Assert.Equal(["Get-ADRootDSE", "Get-ADObject", "Get-ADGroup"], commands.Calls.Select(c => c.Command));
+        Assert.All(commands.Calls, call => Assert.Equal(caller.Token, call.Token));
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData("Get-ADRootDSE", "the cancellation itself")]
+    [InlineData("Get-ADObject", "the cancellation itself")]
+    [InlineData("Get-ADGroup", "the cancellation itself")]
+    [InlineData("Get-ADRootDSE", "an error of its own")]
+    public async Task ALookupCancelledInFlight_StopsTheCommand_LeavesNoSession_AndIsNotADirectoryFailure(
+        string blockedCommand, string stoppedCommandEndsWith)
+    {
+        var commands = new StoppableCommands(
+            blockedCommand,
+            stoppedCommandEndsWith == "an error of its own" ? new InvalidOperationException("The pipeline has been stopped.") : null);
+        var directory = Stoppable(commands);
+        var ct = TestContext.Current.CancellationToken;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        var lookup = Task.Run(() => directory.FindGroupsByName("ExchangeWebAdmins", "ANALOG", caller.Token), ct);
+        Assert.True(commands.Started.Wait(TimeSpan.FromSeconds(10), ct), "The command never started.");
+        await caller.CancelAsync();
+
+        // The caller's cancel, never "the directory is unavailable": the caller of a lookup nobody waits for must not
+        // be told of an outage that did not happen.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup);
+        Assert.True(commands.StopRequested.IsSet, "The running command was not stopped.");
+        Assert.True(commands.Disposed, "The session was left open.");
+        Assert.Equal(blockedCommand, commands.Calls[^1].Command);
+    }
+
+    [Fact]
+    public void ALookupWhoseCallerHasAlreadyGone_OpensNoSession()
+    {
+        var opened = 0;
+        var directory = new SectionAccessGroupDirectory(
+            () =>
+            {
+                opened++;
+                return new StoppableCommands(blockAt: null);
+            },
+            Substitute.For<ILogger<SectionAccessGroupDirectory>>());
+        using var caller = new CancellationTokenSource();
+        caller.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => directory.FindGroupsByName("ExchangeWebAdmins", "ANALOG", caller.Token));
+
+        Assert.Equal(0, opened);
+    }
+
+    private static SectionAccessGroupDirectory Stoppable(StoppableCommands commands) =>
+        new(() => commands, Substitute.For<ILogger<SectionAccessGroupDirectory>>());
+
+    /// <summary>
+    /// A session that can be stopped, over one domain holding one group. The command named does not return until the
+    /// session is stopped; the overload that cannot be stopped is refused.
+    /// </summary>
+    private sealed class StoppableCommands(string? blockAt, Exception? stoppedCommandThrows = null) : ICancellableDirectoryCommands
+    {
+        private volatile bool _disposed;
+
+        public List<(string Command, CancellationToken Token)> Calls { get; } = [];
+
+        public ManualResetEventSlim Started { get; } = new();
+
+        public ManualResetEventSlim StopRequested { get; } = new();
+
+        public bool Disposed => _disposed;
+
+        public DirectoryCommandOutcome Invoke(string command, IReadOnlyDictionary<string, object?> parameters)
+            => throw new InvalidOperationException($"'{command}' went through the overload that cannot be stopped.");
+
+        public DirectoryCommandOutcome Invoke(string command, IReadOnlyDictionary<string, object?> parameters,
+            CancellationToken cancellationToken)
+        {
+            Calls.Add((command, cancellationToken));
+            if (command == blockAt)
+            {
+                Started.Set();
+                StopRequested.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                throw stoppedCommandThrows ?? new OperationCanceledException(cancellationToken);
+            }
+
+            return command switch
+            {
+                "Get-ADRootDSE" => DirectoryCommandOutcome.Success(
+                    Row(("configurationNamingContext", "CN=Configuration,DC=ad,DC=analog,DC=com"))),
+                "Get-ADObject" => DirectoryCommandOutcome.Success(Row(("netBIOSName", "ANALOG"), ("dnsRoot", "ad.analog.com"))),
+                "Get-ADGroup" => DirectoryCommandOutcome.Success(GroupRow()),
+                _ => throw new InvalidOperationException($"The stand-in has no '{command}'."),
+            };
+        }
+
+        public void RequestStop() => StopRequested.Set();
+
+        public string? TranslateSidToNTAccount(string sid) => null;
+
+        public void Dispose() => _disposed = true;
+    }
 }

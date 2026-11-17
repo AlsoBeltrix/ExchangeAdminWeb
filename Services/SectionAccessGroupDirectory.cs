@@ -43,16 +43,36 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(string name, string? netBiosDomain)
+    public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(
+        string name, string? netBiosDomain, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new DirectoryUnavailableException("A blank group name reached the directory lookup.");
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             using var commands = _commandsFactory();
-            var server = netBiosDomain is null ? null : ResolveDomainServer(commands, netBiosDomain);
-            return QueryGroups(commands, name, server, netBiosDomain);
+
+            // The caller's cancel stops the command that is running; the session is disposed as this method
+            // unwinds, so a lookup nobody is waiting for leaves no runspace behind.
+            using var registration = cancellationToken.Register(() =>
+            {
+                if (commands is ICancellableDirectoryCommands cancellable)
+                    cancellable.RequestStop();
+            });
+            var server = netBiosDomain is null ? null : ResolveDomainServer(commands, netBiosDomain, cancellationToken);
+            return QueryGroups(commands, name, server, netBiosDomain, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (cancellationToken.IsCancellationRequested)
+        {
+            // A command stopped by the cancel can end in an error of its own. That is the cancel, not the
+            // directory failing, and must not be reported as an outage.
+            throw new OperationCanceledException("The group lookup was cancelled.", ex, cancellationToken);
         }
         catch (DirectoryUnavailableException)
         {
@@ -84,13 +104,25 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
     /// Internal rather than private because circuit revalidation routes an operator's account
     /// read to that account's own domain the same way (<see cref="OperatorMembershipDirectory"/>,
     /// aud-a29b). One mapping rule, not two.
+    ///
+    /// Both lookups run under <paramref name="cancellationToken"/> and stop with it: a cancelled one throws
+    /// <see cref="OperationCanceledException"/> and returns nothing a caller could cache.
+    ///
+    /// <paramref name="server"/> is the domain controller both lookups are asked of - one of the host's own domain,
+    /// which the caller located at run time. With none they name no server and Windows picks the controller.
     /// </remarks>
-    internal static string ResolveDomainServer(ISectionAccessDirectoryCommands commands, string netBiosDomain)
+    internal static string ResolveDomainServer(
+        ISectionAccessDirectoryCommands commands, string netBiosDomain, CancellationToken cancellationToken,
+        string? server = null)
     {
-        var rootDseResult = commands.Invoke("Get-ADRootDSE", new Dictionary<string, object?>
+        var rootDseParameters = new Dictionary<string, object?>
         {
             ["ErrorAction"] = "Stop"
-        });
+        };
+        if (server is not null)
+            rootDseParameters["Server"] = server;
+
+        var rootDseResult = commands.InvokeCancellable("Get-ADRootDSE", rootDseParameters, cancellationToken);
 
         var rootDse = rootDseResult.Rows.FirstOrDefault(o => o is not null);
 
@@ -100,13 +132,17 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
 
         var escaped = ProtectedPrincipalService.EscapeLdapFilter(netBiosDomain);
 
-        var partitions = commands.Invoke("Get-ADObject", new Dictionary<string, object?>
+        var partitionParameters = new Dictionary<string, object?>
         {
             ["SearchBase"] = $"CN=Partitions,{configNc}",
             ["LDAPFilter"] = $"(&(objectClass=crossRef)(netBIOSName={escaped}))",
             ["Properties"] = new[] { "netBIOSName", "dnsRoot" },
             ["ErrorAction"] = "Stop"
-        });
+        };
+        if (server is not null)
+            partitionParameters["Server"] = server;
+
+        var partitions = commands.InvokeCancellable("Get-ADObject", partitionParameters, cancellationToken);
 
         if (partitions.Error is not null)
             throw new DirectoryUnavailableException($"Looking up domain '{netBiosDomain}' failed: {partitions.Error}");
@@ -131,7 +167,8 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
     }
 
     private List<DirectoryGroupMatch> QueryGroups(
-        ISectionAccessDirectoryCommands commands, string name, string? server, string? netBiosDomain)
+        ISectionAccessDirectoryCommands commands, string name, string? server, string? netBiosDomain,
+        CancellationToken cancellationToken)
     {
         // -LDAPFilter, never -Filter: -Filter expands '$' as a PowerShell variable, and this store
         // holds a group whose name begins with one ($KOO300-S3AMUVVBVMI1).
@@ -145,7 +182,7 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
         if (server is not null)
             parameters["Server"] = server;
 
-        var result = commands.Invoke("Get-ADGroup", parameters);
+        var result = commands.InvokeCancellable("Get-ADGroup", parameters, cancellationToken);
 
         // The cmdlet complained, so this run proved nothing about how many groups exist. Reporting
         // the count anyway would let a partial failure read as NotFound or as a resolved single.

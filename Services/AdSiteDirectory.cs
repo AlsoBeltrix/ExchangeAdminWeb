@@ -85,20 +85,10 @@ public sealed class AdSiteDirectory
     private static IReadOnlyList<AdSiteSubnetMap.Subnet> ReadSubnets(
         ISectionAccessDirectoryCommands commands, CancellationToken cancellationToken)
     {
-        DirectoryCommandOutcome Invoke(string command, IReadOnlyDictionary<string, object?> parameters)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = commands is ICancellableDirectoryCommands cancellable
-                ? cancellable.Invoke(command, parameters, cancellationToken)
-                : commands.Invoke(command, parameters);
-            cancellationToken.ThrowIfCancellationRequested();
-            return result;
-        }
-
-        var rootDse = Invoke("Get-ADRootDSE", new Dictionary<string, object?>
+        var rootDse = commands.InvokeCancellable("Get-ADRootDSE", new Dictionary<string, object?>
         {
             ["ErrorAction"] = "Stop"
-        });
+        }, cancellationToken);
 
         var configNc = rootDse.Rows.FirstOrDefault(o => o is not null)?.Text("configurationNamingContext");
         if (string.IsNullOrWhiteSpace(configNc))
@@ -106,13 +96,13 @@ public sealed class AdSiteDirectory
 
         // One query for every subnet, not one per device. A 27,000-device report against 531
         // subnets is one directory read; per-device lookups would be 27,000.
-        var subnets = Invoke("Get-ADObject", new Dictionary<string, object?>
+        var subnets = commands.InvokeCancellable("Get-ADObject", new Dictionary<string, object?>
         {
             ["SearchBase"] = $"CN=Subnets,CN=Sites,{configNc}",
             ["LDAPFilter"] = "(objectClass=subnet)",
             ["Properties"] = new[] { "cn", "siteObject" },
             ["ErrorAction"] = "Stop"
-        });
+        }, cancellationToken);
 
         if (subnets.Error is not null)
             throw new InvalidOperationException($"Reading the forest's subnets failed: {subnets.Error}");

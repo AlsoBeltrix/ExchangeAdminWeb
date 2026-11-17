@@ -99,6 +99,13 @@ public sealed record MembershipRevalidationResult(
 /// two-minute stall in the directory ended every tab that was checked during it.
 /// </para>
 /// <para>
+/// Owner ruling 2026-11-13. What fails here is the directory's whole read, and that read asks a second, different
+/// domain controller, at once, before it fails (<see cref="Services.OperatorMembershipDirectory"/>). So a read the
+/// second controller answered is an answer and charges nothing, and a read both failed is one failed read - the
+/// counting rule above is unchanged. Both attempts run inside the one <see cref="CircuitRevalidationOptions.LookupTimeout"/>;
+/// a check whose time runs out says which controllers its read had asked.
+/// </para>
+/// <para>
 /// Throws only <see cref="OperationCanceledException"/>, and only for the caller's own token (the
 /// circuit is going away, or the browser abandoned the page request). Everything else is a verdict.
 /// </para>
@@ -218,11 +225,11 @@ public sealed class CircuitMembershipRevalidator
         }
         catch (TimeoutException)
         {
-            return FallBackOrFail(state, TimedOut());
+            return FallBackOrFail(state, TimedOut(state));
         }
         catch (OperationCanceledException)
         {
-            return FallBackOrFail(state, TimedOut());
+            return FallBackOrFail(state, TimedOut(state));
         }
         catch (Exception ex)
         {
@@ -296,6 +303,10 @@ public sealed class CircuitMembershipRevalidator
 
         // rev-e1. The verdict FallBackOrFail settled on, written and read under _answersSync.
         public MembershipRevalidationResult? Outcome;
+
+        // How far the directory read has got, kept current by a directory that reports it: a check whose time runs out
+        // has no failure from the read to quote, and says from this which domain controllers had been asked.
+        public MembershipReadReport Report { get; } = new();
     }
 
     private async Task<MembershipRevalidationResult> RevalidateCoreAsync(
@@ -384,7 +395,7 @@ public sealed class CircuitMembershipRevalidator
         OperatorDirectoryMembership? membership;
         try
         {
-            membership = await ReadDirectoryAsync(userSid!, accountName, state.ReadStarted, cancellationToken).ConfigureAwait(false);
+            membership = await ReadDirectoryAsync(userSid!, accountName, state.ReadStarted, state.Report, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -428,11 +439,15 @@ public sealed class CircuitMembershipRevalidator
     // fails, answers nothing or is cancelled no longer forgets the account's answer (aud-a29j's rule) -
     // the answer is what a failed read falls back to, and it expires on its own at FallbackWindow, so a
     // directory that has stopped answering stops confirming anything one window after its last answer.
+    // One read is one answer or one failure here, however many domain controllers the directory asked for it: a read
+    // its second controller answered is an answer, and one both failed is a single failure (owner ruling 2026-11-13).
     private async Task<OperatorDirectoryMembership?> ReadDirectoryAsync(
-        string userSid, string? accountName, long started, CancellationToken cancellationToken)
+        string userSid, string? accountName, long started, MembershipReadReport report, CancellationToken cancellationToken)
     {
-        var membership = await _directory
-            .GetMembershipAsync(userSid, SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName), cancellationToken)
+        var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
+        var membership = await (_directory is IReportingOperatorMembershipDirectory reporting
+                ? reporting.GetMembershipAsync(userSid, netBiosDomain, report, cancellationToken)
+                : _directory.GetMembershipAsync(userSid, netBiosDomain, cancellationToken))
             .ConfigureAwait(false);
 
         if (membership?.GroupSids is not null)
@@ -491,9 +506,25 @@ public sealed class CircuitMembershipRevalidator
         return null;
     }
 
-    private MembershipRevalidationResult TimedOut() =>
-        MembershipRevalidationResult.LookupFailed(
-            $"The directory did not answer within {_options.LookupTimeout.TotalSeconds:0} seconds.");
+    // The check's time ran out. Its read is still running and has no failure to quote, so how far it got is read from
+    // its report: which attempt it was on, and the domain controllers it had asked.
+    private MembershipRevalidationResult TimedOut(CheckState state)
+    {
+        var detail = $"The directory did not answer within {_options.LookupTimeout.TotalSeconds:0} seconds.";
+        var attempts = state.Report.Attempts;
+        if (attempts == 0)
+            return MembershipRevalidationResult.LookupFailed(detail);
+
+        var asked = state.Report.ControllersAsked;
+        var controllers = asked.Count switch
+        {
+            0 => "no domain controller yet",
+            1 => $"1 domain controller: {asked[0]}",
+            _ => $"{asked.Count} domain controllers: {string.Join(", ", asked)}",
+        };
+
+        return MembershipRevalidationResult.LookupFailed($"{detail} Its read was on attempt {attempts} and had asked {controllers}.");
+    }
 
     private static bool IsAccountSid(string? value)
     {
