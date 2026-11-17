@@ -869,8 +869,14 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `robocopy /L` (list only, nothing copied) to have something to stop - forbidden for the next agent.
   Supervisor's read-only check after the hand-back: `C:\ProgramData\ExchangeAdminWeb` does not exist; the two
   temp folders hold 2 and 3 files and no links. PATTERN told to the owner: every serious finding on the
-  promotion since round 2 ended in the held rule that starts prod after a failed rollback. No merge before a
-  review with no HIGH.
+  promotion since round 2 ended in the held rule that starts prod after a failed rollback. FIFTH PAIR RESULT
+  (2026-11-17): BOTH passes no CRITICAL and no HIGH - the first clean narrow pass on this branch; MEDIUM - a
+  run that finds a marker it did not write refuses to mirror, then starts the pool and says the files are
+  unchanged (needs a writer outside this machine's lock); one ASSUMPTION to measure (PowerShell 7: a command
+  started in a catch that a stop entered is cut - a HIGH if not); LOW items - `.agents/review/reviewer-comparison.md`.
+  Sent to the fourth agent (scratchpad `brief-dep6-review.md`), measurement and MEDIUM first. THE MERGE CONDITION
+  (a review with no HIGH) IS MET for 90674905; the merge waits for the measurement, the MEDIUM, the open LOW
+  list and the branch's own merge of master.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and

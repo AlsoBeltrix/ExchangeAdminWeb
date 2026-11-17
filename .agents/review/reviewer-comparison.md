@@ -887,3 +887,33 @@ Repair round sent to the agent (scratchpad `brief-dc2.md`): a second controller 
 did not ANSWER; rediscovery rate-limited and once per attempt; the first attempt gets its own time bound. It
 changes behaviour on the authorization path, so it is reviewed once more after merge. Not part of the
 like-for-like tally.
+## Deploy pre-mirror backup, branch tip 90674905, BEFORE merge - same-family only (no agy run)
+
+Fifth pair of Claude Opus passes (blind, read-only, same-family; nothing run) over 0c00990f..90674905,
+2026-11-17. BOTH passes: no CRITICAL, no HIGH - the first round of this branch in which the narrow pass
+("can a pool be started on a mix") came back clean; it completed its whole method for the promotion and both
+regions of the dev deploy and wrote out the restart decision's full truth table. Confirmed by one or both: the
+fourth review's Ctrl+C-in-rollback path is closed (every cut point of the promotion's catch gives Interrupted,
+no start); the trap neither swallows nor replaces the error and the tests use the scripts' own trap text; the
+two locks are taken in one order and a run never waits, so no deadlock; the pipeline's release cannot release
+a run still going; the new marker refusal cannot block the ordinary re-run that recovers a folder; nothing is
+refused for ever; a dry run writes nothing; no 7-only syntax and no non-ASCII; the tests' child processes
+write only under TestDrive. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM (both passes): when a run finds a marker it did not write - evidence that something outside the lock
+  began a mirror of the folder after this run read it - it refuses to mirror, then STARTS the pool and says
+  the files are unchanged; the same on the clear path after a completed mirror or a rollback. Needs a writer
+  outside this machine's lock (an older copy of the scripts; a hand-written marker).
+- ASSUMPTION to measure (narrow): that under PowerShell 7 a command started inside a catch that a stop entered
+  is cut. If not, an interrupted run could be read as a rollback that ran to its end and failed, after which
+  the held rule starts prod. Sent to the agent to measure first; a HIGH if it measures the other way.
+- LOW: interrupted notes that misstate the folder on some paths (all leave the pool stopped); the
+  no-rollback verdict contradicts itself; some pre-copy refusals unmarked; no pool note when the held rule's
+  start fails; a stop after the dev deploy's read-back still starts the pool, on a fresh install before its
+  settings file is written; a lock handle can be open and unrecorded in two short windows; a lock can be
+  taken over from a nested prompt of the same session; a dry run's probe can block a real run; stale words in
+  README and a script header; the dev deploy's real regions are never stopped by a test.
+
+Findings sent to the fourth agent on the branch (scratchpad `brief-dep6-review.md`). The condition for merge -
+a review with no HIGH - is met for 90674905; the merge waits for the measurement, the MEDIUM and the open LOW
+list. Not part of the like-for-like tally.
