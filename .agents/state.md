@@ -725,8 +725,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the on-premises account is read by GUID and followed through the lockdown move, with the protection check made
   again where it now is; Sign out again warns when the account is enabled on-premises. HELD for the owner (one
   named piece, `CloudStateUnreadableRule`): cloud state unreadable still refuses the whole disable. Two blind
-  reviews BEFORE merge dispatched 2026-11-17 (general, and the narrow misreport pass); master has moved since
-  (two merges), so a trial merge and the supervisor's gates come before any merge. Agent disclosures: one write
+  reviews BEFORE merge (Opus, 2026-11-17; general, and the narrow misreport pass): no CRITICAL; ONE HIGH - a
+  cloud account found only by its NAME is signed out and disabled unasked and the run is green (a reused name
+  is another person's account; the supervisor's brief had asked for it, wrong); MEDIUM - a not-synced cloud
+  account whose cloud disable failed owes nothing; "no cloud account, no sign-out owed" says more than "this
+  app found none"; the mail's lockdown line says DISABLED when the on-premises disable failed; LOW items -
+  `.agents/review/reviewer-comparison.md`. NOT MERGED. THIRD ROUND sent 2026-11-17 (scratchpad
+  `brief-h7-r3.md`): the operator is shown the cloud account before Confirm, a name-only match is included only
+  by an explicit tick, the write goes only to the object confirmed; one switch holds the owner's pending choice
+  (offered / never touched / written unasked), shipped on "offered". OWNER DECISION ASKED 2026-11-17, not
+  answered: that choice. A further pre-merge review follows the round. The trial merge of 1f931ae9 with master
+  a747f144 merged without conflict; its gates were started for information only. Agent disclosures: one write
   through a relative path landed in the main checkout (byte-identical content, tree clean before and after); one
   `git fetch --all` (remote-tracking refs only). Agent's open points: an AD credential fetch that throws ends
   with no audit row; a non-synced account is revoked, then disabled, with no second sign-out recorded for the

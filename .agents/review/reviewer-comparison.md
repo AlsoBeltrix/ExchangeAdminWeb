@@ -767,3 +767,33 @@ combinations otherwise say no more than is known. Findings, triaged by the super
   name with a full stop and a space; the language-mode id is unverified from the remote endpoint.
 
 Second round (C1-C7) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+## Emergency Disable second repair round, branch tip 1f931ae9, BEFORE merge - same-family only (no agy run)
+
+Two Claude Opus passes (blind, read-only, same-family) over the unmerged branch against its merge-base
+58bd4680, 2026-11-17: a general pass and the narrow misreport pass. No CRITICAL. Confirmed sound by one or
+both: every green or "done" claim; every refusal that says nothing was written comes before any write, and
+"is still enabled" is read; "none" comes only from answers received in full; the SID filter cannot be
+injected and is compared canonically; no Graph write is ever re-sent; a 4xx is refused and a 5xx or 408
+undetermined; a moved account is re-checked before any write; the page note is within its limits. Findings,
+triaged by the supervisor from the quoted code:
+
+- HIGH (general pass): a cloud account found only by its name (no on-premises identifier on it) is signed
+  out and disabled and the run is green. Under a reused name that is another person's account; in a tenant
+  that does not populate the identifier it is every name collision. The safety rests on the tenant's shape.
+  (The supervisor's brief for this round asked for the automatic write, to stop the earlier whole-disable
+  refusal; wrong.) Repair: the operator is shown the cloud account before Confirm and a name-only match is
+  included only by an explicit tick; the write goes only to the object that was confirmed.
+- MEDIUM: a not-synced cloud account whose cloud disable failed is recorded as owing nothing (both passes);
+  "no cloud account, no sign-out is owed" says more than "this app found none in the tenant it reads"; the
+  mail's lockdown line says DISABLED when the on-premises disable failed (older code); several accounts
+  under the SID, and "not touched", are recorded as nothing owed; a synced account matched by name is told
+  to wait for a sync that may never come; a run stopped by the process ending mid-write leaves no audit row.
+- LOW: a JSON answer of an unexpected shape throws after the on-premises writes and leaves no audit row or
+  mail; writes sent and not answered are FAILED rather than read back; Sign out again with the on-premises
+  state unread is filed like a completed sign-out; a not-synced account is revoked before it is disabled;
+  the protection check when the on-premises read fails (unconfirmed); headline and other texts that say more
+  than is known; notices and rows that can fail silently; an ungated "New Operation" button; tests asserting
+  on source text.
+
+NOT merged. Third round sent (scratchpad `brief-h7-r3.md`); because it repairs a HIGH and changes the page,
+the branch is reviewed once more before any merge. Not part of the like-for-like tally.
