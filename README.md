@@ -93,7 +93,9 @@ Check migration eligibility and create move batches between Exchange Online and 
   exists and what it has not done (not started; auto-complete not set), and what to do - start it from Migration Status
   with Resume, complete it there once it has synced, or delete it; never create it again. The write after the one that
   failed is not sent. When the session fails once a write was sent, whether Exchange accepted it is not known, and the
-  result says which write that is; for the create itself it says to look for the batch in Migration Status first. The
+  result says which write that is. For the create itself it says to look for the batch in Migration Status first, that
+  the auto-start and auto-complete that were ticked were never sent, and - if the batch is found - to do only what was
+  ticked: it never says to start a batch nobody asked to have started. The
   page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused

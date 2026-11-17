@@ -131,17 +131,35 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
     }
 
-    [Fact]
-    public async Task ACreateWhoseAnswerNeverCameBack_IsUndetermined_AndSaysToLookBeforeCreatingAgain()
+    // The create's own answer is lost, so nothing after it was sent: a batch that is found has none of what was ticked.
+    // The message says which of the ticked options were never sent, and tells the operator to do only those - never to
+    // start a batch nobody asked to have started.
+    [Theory]
+    [InlineData(true, true,
+        " Auto-start and auto-complete were never sent, so a batch that was created has not started and will not complete by itself.",
+        "start it there with Resume and complete it there once it has synced, or delete it.")]
+    [InlineData(true, false,
+        " Auto-start was never sent, so a batch that was created has not started.",
+        "start it there with Resume, or delete it.")]
+    [InlineData(false, true,
+        " Auto-complete was never sent, so a batch that was created will not complete by itself.",
+        "it is the batch that was asked for but for auto-complete: complete it there once it has synced, or delete it.")]
+    [InlineData(false, false,
+        "",
+        "it is the batch that was asked for: do not create it again.")]
+    public async Task ACreateWhoseAnswerNeverCameBack_IsUndetermined_SaysWhatWasNeverSent_AndWhatToDoIfTheBatchIsFound(
+        bool autoStart, bool autoComplete, string neverSent, string ifListed)
     {
         _exchange.Failures["New-MigrationBatch"] = Dropped;
 
-        var result = await Create(autoStart: true);
+        var result = await Create(autoStart, autoComplete);
 
         Assert.False(result.Success);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
-        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: the connection to Exchange failed once the command was sent ({Dropped}). "
-            + "Look for it in Migration Status before creating it again: if it is listed, start it there with Resume or delete it.", result.Message);
+        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: the connection to Exchange failed once the command was sent ({Dropped}).{neverSent} "
+            + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}", result.Message);
+        if (!autoStart)
+            Assert.DoesNotContain("start it", result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(["Created"], result.UnconfirmedRights);
         Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
     }

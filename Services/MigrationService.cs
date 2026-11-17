@@ -1107,7 +1107,7 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoComplete, progress, Details()) is { } shortfall)
+        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details()) is { } shortfall)
             result = shortfall;
 
         // Every serviced override in the batch, one line each, so the audit names which targets
@@ -1183,7 +1183,7 @@ https://admin.exchange.microsoft.com/#/migration";
     /// <see cref="PermissionResult.AppliedRights"/> and <see cref="PermissionResult.UnconfirmedRights"/>, by step name;
     /// <see cref="CreateOutcomeOf"/> reads them back.
     /// </remarks>
-    internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoComplete, BatchCreateProgress progress, string? detail)
+    internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoStart, bool autoComplete, BatchCreateProgress progress, string? detail)
     {
         if (progress.FailedAt is not { } failedAt)
             return null;
@@ -1200,11 +1200,25 @@ https://admin.exchange.microsoft.com/#/migration";
         const string notAgain = "Do not create it again.";
         var notSet = autoComplete ? " Auto-complete was not set, so it will not complete by itself." : "";
 
+        // When the create's own answer is lost, the writes after it were never sent: a batch that is found has none of
+        // what was ticked, and the operator is told to do only what was ticked - never to start a batch nobody asked to
+        // have started.
+        var (neverSent, ifListed) = (autoStart, autoComplete) switch
+        {
+            (true, true) => (" Auto-start and auto-complete were never sent, so a batch that was created has not started and will not complete by itself.",
+                "start it there with Resume and complete it there once it has synced, or delete it."),
+            (true, false) => (" Auto-start was never sent, so a batch that was created has not started.",
+                "start it there with Resume, or delete it."),
+            (false, true) => (" Auto-complete was never sent, so a batch that was created will not complete by itself.",
+                "it is the batch that was asked for but for auto-complete: complete it there once it has synced, or delete it."),
+            _ => ("", "it is the batch that was asked for: do not create it again."),
+        };
+
         var message = (failedAt, progress.OutcomeUnknown) switch
         {
             (BatchCreateStep.Created, _) =>
-                $"Whether migration batch '{batchName}' was created could not be confirmed: {lostAnswer} ({reason}). "
-                + "Look for it in Migration Status before creating it again: if it is listed, start it there with Resume or delete it.",
+                $"Whether migration batch '{batchName}' was created could not be confirmed: {lostAnswer} ({reason}).{neverSent} "
+                + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}",
             (BatchCreateStep.Started, false) =>
                 $"Partial: {batch} but NOT started: {reason}. The batch exists and has not started.{notSet} "
                 + $"Start it from Migration Status with Resume, or delete it there. {notAgain}",
