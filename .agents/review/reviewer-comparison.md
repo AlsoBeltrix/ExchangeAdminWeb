@@ -797,3 +797,37 @@ triaged by the supervisor from the quoted code:
 
 NOT merged. Third round sent (scratchpad `brief-h7-r3.md`); because it repairs a HIGH and changes the page,
 the branch is reviewed once more before any merge. Not part of the like-for-like tally.
+## Deploy pre-mirror backup, round 4, branch tip 0c00990f, BEFORE merge - same-family only (no agy run)
+
+Fourth pair of Claude Opus passes (blind, read-only, same-family; nothing run) over 92c52f8a..0c00990f,
+2026-11-17. General pass: no CRITICAL, no HIGH. Narrow pass (it completed its whole method for both scripts):
+no CRITICAL, ONE HIGH. Confirmed sound by one or both: the write order record, marker, mirror and the settle
+order; every single cut of that life cycle ends in a refusal, a leftover clean-up or a confirmed state; every
+proof flag defaults false and is set last; plan and dry-run modes write nothing; no non-ASCII and nothing
+Windows PowerShell 5.1 lacks; nothing decides from `autoStart` or an unread pool state; the dev deploy handles
+an interruption during its own rollback correctly; the promotion refuses a dev folder marked incomplete; the
+new tests stay inside TestDrive. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (narrow; the general pass rated the same finding MEDIUM): a PROMOTION stopped with Ctrl+C during its
+  rollback - or after the failure and before the rollback began - starts prod on a partial restore or the
+  partial mirror, and the last lines printed are "Starting prod app pool" and "confirmed running". The
+  promotion takes "no failure recorded" as its test for an interruption and records the failure before the
+  rollback runs.
+- MEDIUM (both passes): runs on one folder given different backup roots do not exclude each other (the lock
+  is under the backup root); the machine-wide marker is overwritten by the second and cleared by the first; a
+  promotion and a dev deploy with different roots can run at once and "Promotion complete" be said over a
+  mix (timing, unconfirmed).
+- MEDIUM (narrow): when NO rollback ran at all (no backup; the restore refused the backup before copying)
+  the verdict says the rollback "did not complete" and tells the operator to restore from the refused backup;
+  prod is started on the untouched partial mirror under the held switch. Latent: the rollback-failed verdict
+  that leaves prod stopped omits the note about IIS starting the pool by itself.
+- LOW: a record can match on spelling alone and skip the machine check; the marker is deleted though the
+  record's removal failed; a cut between settling the record and the marker, or a half-written file, is
+  refused as "may hold a mix"; the promotion's refusal reads the pool before IIS is loaded; a dev deploy
+  stopped during the pool stop gets no message; an unwritable state root is found only after the pool is
+  stopped; the way back offered can be several builds old; restore verifies against the backup as it is, not
+  its record; the link guard in the test suite is a source-text match; the lock stays held by a stopped run's
+  console; two inaccurate messages.
+
+NOT merged. Findings sent to the agent already working on the branch (scratchpad `brief-dep5-review.md`):
+the HIGH first. A fifth review before any merge. Not part of the like-for-like tally.

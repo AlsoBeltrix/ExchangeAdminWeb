@@ -788,9 +788,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   carries no machine; the marker folder's permissions are neither set nor checked; the lock is still only under
   the backup root. Dev checks to add: what `autoStart` reads after a deploy stopped the pool; whether a pool
   with `autoStart` false and `startMode` AlwaysRunning stays stopped across `iisreset`; the shape
-  `Get-ItemProperty ... -Name autoStart` returns under 5.1. FOURTH PAIR of blind reviews dispatched 2026-11-17
-  over 92c52f8a..0c00990f, and a third FRESH agent started on the remaining six findings and the 5.1 test
-  (scratchpad `brief-dep5.md`). No merge before a review with no HIGH.
+  `Get-ItemProperty ... -Name autoStart` returns under 5.1. FOURTH PAIR of blind reviews (Opus, 2026-11-17) over
+  92c52f8a..0c00990f: the record and marker life cycle holds at every single cut and the dev deploy is clean;
+  ONE HIGH on the promotion again, in a new place - stopped with Ctrl+C during its ROLLBACK (or after the
+  failure and before the rollback began) it starts prod on a partial restore or the partial mirror and the last
+  line printed is "confirmed running"; MEDIUM - runs on one folder given DIFFERENT backup roots do not exclude
+  each other and one clears the other's marker; when no rollback ran at all the verdict says it "did not
+  complete" and points at the refused backup; LOW items - `.agents/review/reviewer-comparison.md`. A third
+  FRESH agent (started 2026-11-17 on the remaining six findings and the 5.1 test, scratchpad `brief-dep5.md`)
+  was sent the findings (scratchpad `brief-dep5-review.md`): the HIGH first (an interrupted rollback is an
+  interruption: prod left stopped, the operator told - decided by the supervisor from the rule README already
+  states, separate from the held decision about a rollback that ran and FAILED), then a per-machine lock under
+  the state root and a marker only its writer clears. TOLD TO THE OWNER: the held decision (start prod after a
+  failed rollback) also covers the case where NO rollback ran at all, where prod is certainly on a partial
+  copy. No merge before a review with no HIGH; a fifth review follows.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
