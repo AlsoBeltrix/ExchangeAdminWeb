@@ -1011,6 +1011,11 @@ public class PermissionValidator
             return SelfGrantRefusal;
         }
 
+        // A grantee typed DOMAIN\name that carries the operator's own account name under a domain the logon name does
+        // not: the string cannot say whose account that is, and it is not passed on its name half. Once the operator is
+        // established below, it is refused unless the forest's own domains name that domain as another than theirs.
+        var ownNameUnder = string.IsNullOrWhiteSpace(logonName) ? null : DomainTheStringCannotTell(logonName, affectedUser);
+
         // One directory session for the check - since kd-88 a warm one, lent with the ActiveDirectory module already
         // imported - and the forest's global catalog, opened and read off the caller's thread: the directory calls block.
         SelfGrantDirectory directory;
@@ -1035,6 +1040,12 @@ public class PermissionValidator
             var (account, exchangeIdentity, problem) = await Task.Run(() => EstablishOperator(directory, actingUser, upnLookup));
             if (problem is not null)
                 return SelfGrantCheckIncompleteBecause(problem);
+
+            if (ownNameUnder is not null
+                && await OwnNameUnderAnotherDomainRefusalAsync(directory, account, logonName!, affectedUser, ownNameUnder, run) is { } underTheirName)
+            {
+                return underTheirName;
+            }
 
             // aud-a28y. Exchange is asked who each side is - about the operator's UPN, never the logon name. A lookup that
             // could not run refuses, naming who could not be resolved; Exchange's own "no such recipient" is an answer,
@@ -1125,6 +1136,60 @@ public class PermissionValidator
             _logger.LogWarning(ex, "The self-grant check could not read {Operator} from the on-premises directory - failing closed", name);
             return (null, null, "the on-premises directory could not be read");
         }
+    }
+
+    /// <summary>
+    /// The refusal, made before anything is compared, of a grantee typed <c>DOMAIN\name</c> that carries the operator's
+    /// own account name under a domain their logon name does not (<see cref="DomainTheStringCannotTell"/>): null only
+    /// when the forest's own domains, read at run time, hold the domain named and it is not the operator's - an account
+    /// of that name there is another account, and the directory goes on to compare it.
+    /// </summary>
+    /// <remarks>
+    /// The domain half is read by the one reading of it (<see cref="SelfGrantDirectory.DomainDnsRoot"/>, the grantee
+    /// lookup's) and compared with the domain of the operator's own account, as the lookup compares it. The operator's
+    /// domain under another of its names is the operator: a self-grant. A domain the forest does not hold cannot be
+    /// told from it and is taken to be the operator's (<see cref="SelfGrantUnderAnUnknownDomain"/>). A domain half
+    /// that could not be read - no credential, a failed read, a name that answers as several domains - and an operator
+    /// with no on-premises account to compare it with refuse the check as one that could not be completed.
+    /// </remarks>
+    private async Task<string?> OwnNameUnderAnotherDomainRefusalAsync(SelfGrantDirectory directory, SelfGrantDirectoryObject? account,
+        string logonName, string affectedUser, string domain, SelfGrantRun run)
+    {
+        var (credential, credentialProblem) = await run.DirectoryReadCredentialAsync(DirectoryReadCredentialAsync);
+        if (credential is null)
+        {
+            _logger.LogWarning("The self-grant check cannot read the domain of {Affected}, which carries {User}'s own account name: {Problem} - failing closed", affectedUser, logonName, credentialProblem);
+            return SelfGrantCheckIncompleteBecause($"the on-premises directory could not resolve '{affectedUser}': {credentialProblem}");
+        }
+
+        string? dnsRoot;
+        try
+        {
+            dnsRoot = await Task.Run(() => directory.DomainDnsRoot(domain, credential));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The self-grant check could not read the domain of {Affected}, which carries {User}'s own account name - failing closed", affectedUser, logonName);
+            return SelfGrantCheckIncompleteBecause($"the on-premises directory could not resolve '{affectedUser}'");
+        }
+
+        if (dnsRoot is null)
+        {
+            _logger.LogWarning("User {User} attempted to grant permissions to {Affected}, their own account name under a domain the forest does not hold - refused as themselves", logonName, affectedUser);
+            return SelfGrantUnderAnUnknownDomain(affectedUser, domain);
+        }
+
+        if (ProtectedPrincipalService.DomainOf(account?.DistinguishedName) is not { } own)
+        {
+            _logger.LogWarning("The self-grant check cannot tell {Affected} from {User}, who has no on-premises account - failing closed", affectedUser, logonName);
+            return SelfGrantCheckIncompleteBecause($"'{affectedUser}' carries your own account name, and you have no on-premises account whose domain it could be told from");
+        }
+
+        if (!string.Equals(ProtectedPrincipalService.DomainDn(dnsRoot), own, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        _logger.LogWarning("User {User} attempted to grant permissions to themselves ({Affected}) - their own domain under another of its names", logonName, affectedUser);
+        return SelfGrantRefusal;
     }
 
     /// <summary>
@@ -1588,10 +1653,11 @@ public class PermissionValidator
     /// Whether the logon name and the grantee are one identity as strings, for the refusal made before any read:
     /// <see cref="IdentitiesMatch"/>, except for a grantee typed <c>DOMAIN\name</c>. That match compares the name half
     /// alone, and an account of the same name in another domain is not the operator - so such a grantee is the logon
-    /// name's only when the logon name carries the same domain. Any other <c>DOMAIN\name</c> is left to the directory,
-    /// which reads the domain half against the forest's own domains and takes the account of that domain alone
-    /// (<see cref="SelfGrantDirectory.FindNamedBy"/>) - the object a write would be bound to. It still refuses the
-    /// operator's own account under another name of their domain, and a domain it cannot read.
+    /// name's only when the logon name carries the same domain. Any other <c>DOMAIN\name</c> of that name half is not
+    /// passed on it either (<see cref="DomainTheStringCannotTell"/>): its domain half is read against the forest's own
+    /// domains before anything else is compared, and only a domain of the forest other than the operator's goes on
+    /// to the directory, which takes the account of that domain alone (<see cref="SelfGrantDirectory.FindNamedBy"/>) -
+    /// the object a write would be bound to.
     /// </summary>
     internal static bool LogonNameIsTheGrantee(string logonName, string grantee)
     {
@@ -1603,6 +1669,25 @@ public class PermissionValidator
         return SelfGrantDirectory.DomainQualified(logonName) is { } own
             && string.Equals(own.Domain, typed.Domain, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The domain half of a grantee typed <c>DOMAIN\name</c> whose name half is the logon name's own and whose domain
+    /// half is not one the logon name carries - a logon name that carries none included; null for every other grantee.
+    /// The string cannot say whether that domain is the operator's own under another spelling, so the check reads it
+    /// (<see cref="OwnNameUnderAnotherDomainRefusalAsync"/>).
+    /// </summary>
+    internal static string? DomainTheStringCannotTell(string logonName, string grantee) =>
+        IdentitiesMatch(logonName, grantee) && !LogonNameIsTheGrantee(logonName, grantee)
+            ? SelfGrantDirectory.DomainQualified(grantee)?.Domain
+            : null;
+
+    /// <summary>
+    /// The refusal of a grantee typed <c>DOMAIN\name</c> that carries the operator's own account name under a domain the
+    /// forest does not hold: a spelling it does not match, an alias, a domain of another forest. Nothing can show it is
+    /// not the operator's own, so it is taken to be.
+    /// </summary>
+    internal static string SelfGrantUnderAnUnknownDomain(string grantee, string domain) =>
+        $"{SelfGrantRefusal} '{grantee}' carries your own account name, and the forest holds no domain named '{domain}', so it is taken to be you.";
 
     public static bool IdentitiesMatch(string identity1, string identity2)
     {

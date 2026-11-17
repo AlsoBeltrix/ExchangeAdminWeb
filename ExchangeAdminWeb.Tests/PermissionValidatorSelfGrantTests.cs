@@ -135,7 +135,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
 
         // By the logon name's own domain the string refuses, before any read. By the same domain's DNS name the string
-        // cannot say, and the directory does: it reads the domain half against the forest and finds the operator's account.
+        // cannot say, and the forest's own domains do: the domain half reads as the operator's own.
         var netBios = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.NetBiosName}\jdoe");
         var dnsName = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.DomainDn)}\jdoe");
 
@@ -154,9 +154,160 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
         var unreadable = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe");
 
-        Assert.Equal(IncompleteBecause(@"neither Exchange Online nor the on-premises directory holds 'NOSUCHDOMAIN\jdoe', so whether it is you could not be checked"), noSuchDomain);
+        Assert.Equal(UnderAnUnknownDomain(@"NOSUCHDOMAIN\jdoe", "NOSUCHDOMAIN"), noSuchDomain);
         Assert.Equal(IncompleteBecause($@"the on-premises directory could not resolve '{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe'"), unreadable);
     }
+
+    // ---- the operator's own account name under another domain half: refused unless the forest names another domain ------
+
+    private static string UnderAnUnknownDomain(string grantee, string domain) =>
+        $"{SelfGrantRefusal} '{grantee}' carries your own account name, and the forest holds no domain named '{domain}', so it is taken to be you.";
+
+    private static string OwnDomainDnsName => SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.DomainDn);
+
+    /// <summary>
+    /// Exchange Online answers every one of <paramref name="typed"/> with a recipient that is somebody else: what would
+    /// let such a grantee through once the directory dropped the operator's account for its unmatched domain half.
+    /// </summary>
+    private static IIdentityResolver ExchangeNamesSomebodyElseAs(params string[] typed)
+    {
+        var resolver = ExchangeKnowsTheTarget();
+        resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, "ext-jdoe"));
+        foreach (var name in typed)
+            resolver.ResolveRecipientAsync(name).Returns(Recipient(Other, "ext-other"));
+        return resolver;
+    }
+
+    /// <summary>The searches for a grantee by name: the directory's half of the comparison, which a refusal by the name alone never reaches.</summary>
+    private List<string> GranteeSearches() =>
+        _h.Forest.Searches.Where(search => search.Contains("(sAMAccountName=jdoe)", StringComparison.Ordinal)).ToList();
+
+    public static TheoryData<string, string> DomainHalvesTheForestDoesNotMatch => new()
+    {
+        { "contoso.test.", "a trailing dot" },
+        { "contoso.test.local", "a suffix the forest does not carry" },
+        { "corp", "an alias" },
+        { "PARTNER", "a domain of another forest" },
+    };
+
+    [Theory]
+    [MemberData(nameof(DomainHalvesTheForestDoesNotMatch))]
+    public async Task TheOperatorsOwnAccountName_UnderADomainHalfTheForestDoesNotMatch_IsRefusedByItsName_WhateverExchangeMakesOfIt(string domain, string what)
+    {
+        // The string check passed any domain half the logon name does not carry, and the directory then dropped the
+        // operator's own account for a domain it could not match: a recipient Exchange Online named under the string as
+        // somebody else let the grant through.
+        Assert.NotEmpty(what);
+        ANamesakeInAnotherDomain();
+        var typed = $@"{domain}\jdoe";
+        var resolver = ExchangeNamesSomebodyElseAs(typed);
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+
+        Assert.Equal(UnderAnUnknownDomain(typed, domain), result);
+        Assert.StartsWith(SelfGrantRefusal, result, StringComparison.Ordinal);
+
+        // Refused on the name and the forest's own domains, before either side is asked who the grantee is.
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Empty(GranteeSearches());
+        Assert.Empty(_h.Forest.Errors);
+    }
+
+    [Theory]
+    [InlineData(Logon)]
+    [InlineData(Upn)]
+    public async Task TheOperatorsOwnAccountName_UnderTheirOwnDomainByItsOtherName_IsRefusedByItsName_AndUnderAnotherDomainOfTheForest_GoesToTheDirectory(string logonName)
+    {
+        // A logon name in either form: DOMAIN\name, and the user principal name, which carries no domain half at all.
+        var namesake = ANamesakeInAnotherDomain();
+        var principal = SelfGrantDirectoryStandIn.Principal(logonName, _jdoe.Sid);
+        var own = logonName == Logon ? $@"{OwnDomainDnsName}\jdoe" : $@"{SelfGrantDirectoryStandIn.NetBiosName}\jdoe";
+        var other = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe";
+        var resolver = ExchangeNamesSomebodyElseAs(own);
+        var validator = _h.NothingProtectedValidator(resolver);
+
+        var ownDomain = await validator.ValidateSelfGrantAsync(principal, own);
+
+        // Their own domain, under the name the logon name does not carry: refused as themselves, on the name alone.
+        Assert.Equal(SelfGrantRefusal, ownDomain);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Empty(GranteeSearches());
+
+        // Another domain of the forest is positively not theirs: not refused on the name, and the directory compares
+        // the account of that domain, which is not the operator.
+        var otherDomain = await validator.ValidateSelfGrantAsync(principal, other);
+
+        Assert.Null(otherDomain);
+        Assert.NotEmpty(GranteeSearches());
+        await resolver.Received().ResolveRecipientAsync(other);
+        Assert.NotEqual(_jdoe.Guid, namesake.Guid);
+        Assert.Empty(_h.Forest.Errors);
+    }
+
+    public static TheoryData<string> WaysADomainHalfCannotBeRead => ["the read fails", "it answers as two domains", "no credential"];
+
+    [Theory]
+    [MemberData(nameof(WaysADomainHalfCannotBeRead))]
+    public async Task TheOperatorsOwnAccountName_UnderADomainHalfThatCannotBeRead_IsRefusedAsIncomplete_BeforeAnythingIsCompared(string how)
+    {
+        ANamesakeInAnotherDomain();
+        var typed = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe";
+        var reason = $"the on-premises directory could not resolve '{typed}'";
+        switch (how)
+        {
+            case "the read fails":
+                _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
+                break;
+            case "it answers as two domains":
+                _h.Forest.Add(new SelfGrantDirectoryStandIn.Entry
+                {
+                    Dn = $"CN=FABRIKAM2,CN=Partitions,CN=Configuration,{SelfGrantDirectoryStandIn.DomainDn}",
+                    Class = "crossRef",
+                    NetBiosName = SelfGrantDirectoryStandIn.OtherNetBiosName,
+                    DnsRoot = "fabrikam2.test",
+                });
+                break;
+            default:
+                reason += ": " + _h.WithholdDirectoryReadCredential("absent");
+                break;
+        }
+        var resolver = ExchangeNamesSomebodyElseAs(typed);
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+
+        // Not read is not "another domain": refused, and as a check that could not be completed - not as a self-grant.
+        Assert.Equal(IncompleteBecause(reason), result);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Empty(GranteeSearches());
+    }
+
+    [Fact]
+    public async Task TheOperatorsOwnAccountName_UnderAnotherDomain_WhenTheOperatorHasNoOnPremisesAccountToTellItFrom_IsRefusedAsIncomplete()
+    {
+        // A sign-in by a user principal name the forest holds no account for: there is no domain of theirs to compare.
+        ANamesakeInAnotherDomain();
+        var typed = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe";
+        var principal = SelfGrantDirectoryStandIn.Principal(Logon, sid: null, upn: "jdoe.claim@contoso.test");
+        var resolver = ExchangeNamesSomebodyElseAs(typed);
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, typed);
+
+        Assert.Equal(IncompleteBecause($"'{typed}' carries your own account name, and you have no on-premises account whose domain it could be told from"), result);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+    }
+
+    [Theory]
+    [InlineData(@"CONTOSO\jdoe", @"FABRIKAM\jdoe", "FABRIKAM")]
+    [InlineData(@"CONTOSO\jdoe", @"contoso.test\JDOE", "contoso.test")]
+    [InlineData(@"CONTOSO\jdoe", @"contoso.test.\jdoe", "contoso.test.")]
+    [InlineData("jdoe@contoso.test", @"CONTOSO\jdoe", "CONTOSO")]
+    [InlineData(@"CONTOSO\jdoe", @"CONTOSO\jdoe", null)]
+    [InlineData(@"CONTOSO\jdoe", "jdoe", null)]
+    [InlineData(@"CONTOSO\jdoe", @"FABRIKAM\other", null)]
+    [InlineData(@"CONTOSO\jdoe", "other@contoso.test", null)]
+    public void TheDomainHalfTheStringCannotTell_IsThatOfADomainQualifiedGranteeUnderTheLogonNamesOwnName_AndNoOther(
+        string logonName, string grantee, string? domain) =>
+        Assert.Equal(domain, PermissionValidator.DomainTheStringCannotTell(logonName, grantee));
 
     [Theory]
     [InlineData(@"CONTOSO\jdoe", @"CONTOSO\jdoe", true)]
