@@ -345,6 +345,10 @@ is refused with nothing written.
   accounts. A removal refused for a grantee that was not found says this.
 - **A calendar's built-in entries** (`Default`, `Anonymous`) are not accounts or recipients, so neither side binds
   them and they are not changed here.
+- **Records**: a row keeps the grantee as typed and, once a command was sent, names who it was sent for:
+  `writtenGrantee` (the recipient's GUID) on a row written in Exchange Online, `writtenGranteeDirectoryObject` (the
+  account's objectGUID, or the SID a removal was typed as) on a row written on-premises - Full Access, Send As and
+  calendar rows alike. A change refused before anything was sent names nobody as written.
 - **Not proven by tests**: that on-premises Exchange takes an account's objectGUID as `-User` on
   `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
   `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and

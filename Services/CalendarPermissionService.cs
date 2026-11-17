@@ -43,6 +43,7 @@ public class CalendarPermissionService : ExchangeServiceBase
         ConnectionErrorTracker? attempt = null;
         var cancelledBeforeTheSet = false; // kd-81: the look inside the call saw the operator's cancel
         var setChangedNothing = false; // sweep item 21: Exchange warned the Set changed nothing
+        string? named = null; // who the Set was sent for, once it was sent: the result carries it for the record
 
         // aud-a76. RunAsync makes every failure of the operation a result, so the one throw that leaves is the pool's - its
         // borrow, before the mark below - and it leaves as a PermissionWriteNotSubmittedException: nothing was sent. kd-81: and
@@ -84,6 +85,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("AccessRights", level)
                   .AddParameter("ErrorAction", "Stop");
                 submission.Submitting(); // aud-a76: the write command is invoked next
+                named = grantee;
                 // kd-43. The Set and its Add fallback each read their own failure, on a tracker of their own, carried to the
                 // attempt's tracker - which the pool reads to discard the connection, and Unanswered to read the outcome.
                 var set = new ConnectionErrorTracker();
@@ -146,7 +148,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken);
             return setResult.Success && setChangedNothing ? setResult.WithUnchangedRights([CalendarRight]) : setResult;
         });
-        return Unanswered(result, submission, attempt, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed");
+        return Unanswered(result, submission, attempt, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed")
+            .WithWrittenGrantee(named);
     }
 
     /// <param name="mailbox">As on <see cref="SetCalendarPermissionAsync"/>: null refuses.</param>
@@ -166,6 +169,7 @@ public class CalendarPermissionService : ExchangeServiceBase
         string? resolvedMailbox = null;
         ConnectionErrorTracker? attempt = null;
         var cancelledBeforeTheRemoval = false; // kd-81: as the Set's
+        string? named = null; // as the Set's: who the removal was sent for, once it was sent
 
         // kd-58 A7 (E4). The token the removal's borrow takes: the caller's, until the removal claims its send - then none. The
         // pool runs this removal again when its session answers with the pre-flight error, and that retry's borrow comes after
@@ -227,6 +231,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("User", grantee)
                   .AddParameter("Confirm", false);
                 submission.Submitting(); // aud-a76: the write command is invoked next
+                named = grantee;
                 Invoke(ps, tracker);
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,
                 cancellationToken: beforeTheClaim.Token); // kd-58 A7 (E4): the wait for a connection takes the token until the claim
@@ -235,7 +240,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken); // kd-81: as the Set's, inside the mark: nothing was sent
             return removal;
         });
-        return Unanswered(result, submission, attempt, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed");
+        return Unanswered(result, submission, attempt, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed")
+            .WithWrittenGrantee(named);
     }
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
@@ -519,7 +525,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                 recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, action, row.Target, row.User,
                     isSet ? level : null, result.Success, ticketNumber,
-                    extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox),
+                    extra: MailboxPermissionService.WithWrittenGrantee(
+                        ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result, route.OnPrem),
                     errorDetail: result.Success ? null : result.Message,
                     filedAs: PermissionChangeFailure.FiledAs(result)), // a write whose outcome is unknown files the row Undetermined
                     _logger, row.Target, MailboxPermissionService.BulkRowRecord);
@@ -665,7 +672,8 @@ public class CalendarPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        return await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
+        var sent = false; // once the Set is sent, the result names who it was sent for
+        var result = await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
         {
             using var runspace = OpenOnPremRunspace(cancellationToken); // kd-58 E7: a look before the open and once it has opened
             using var ps = PowerShell.Create();
@@ -691,12 +699,13 @@ public class CalendarPermissionService : ExchangeServiceBase
                 AddOnPremWrite(ps, session, OnPremSetScript, folder, grantee, accessRight);
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
-                var sent = new ConnectionErrorTracker();
+                sent = true;
+                var set = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, sent);
+                    Invoke(ps, set);
                 }
-                catch (Exception setFailure) when (!OutcomeUnknown(setFailure, sent) && NamesNoPermissionEntry(setFailure))
+                catch (Exception setFailure) when (!OutcomeUnknown(setFailure, set) && NamesNoPermissionEntry(setFailure))
                 {
                     // The one refusal an Add follows; a Set whose session failed once sent is followed by nothing.
                     ps.Commands.Clear();
@@ -714,7 +723,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 }
                 catch (Exception ex)
                 {
-                    return OnPremSetFailed(ex, sent, targetMailbox, user, accessRight);
+                    return OnPremSetFailed(ex, set, targetMailbox, user, accessRight);
                 }
 
                 return new PermissionResult { Success = true, Message = $"{user} granted {accessRight} on {targetMailbox} calendar (on-premises)." };
@@ -730,6 +739,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
+        return sent ? result.WithWrittenGrantee(grantee) : result;
     }
 
     // Sweep item 23. The on-premises writes, each one pipeline with the folder identity passed in whole (built here from
@@ -805,7 +815,8 @@ public class CalendarPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        return await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
+        var sent = false; // as the Set's: once the removal is sent, the result names who it was sent for
+        var result = await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
         {
             using var runspace = OpenOnPremRunspace(cancellationToken); // kd-58 E7: a look before the open and once it has opened
             using var ps = PowerShell.Create();
@@ -826,17 +837,18 @@ public class CalendarPermissionService : ExchangeServiceBase
                 AddOnPremWrite(ps, session, OnPremRemoveScript, folder, grantee);
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
-                var sent = new ConnectionErrorTracker();
+                sent = true;
+                var removal = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, sent);
+                    Invoke(ps, removal);
                 }
                 catch (Exception ex)
                 {
                     // aud-a70 (12), (14): as SetCalendarPermissionOnPremAsync's.
                     _logger.LogWarning(ex, "The on-premises calendar permission removal on {Target} failed", targetMailbox);
                     var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-                    return OutcomeUnknown(ex, sent)
+                    return OutcomeUnknown(ex, removal)
                         ? NotConfirmed($"Whether the calendar permissions of {user} on {targetMailbox} (on-premises) were removed could not be confirmed: {cause}. Check the permissions before trying again.")
                         : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.");
                 }
@@ -854,5 +866,6 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
+        return sent ? result.WithWrittenGrantee(grantee) : result;
     }
 }

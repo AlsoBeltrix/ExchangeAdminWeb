@@ -165,6 +165,25 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal(write == "add" ? 2 : 1, writes.Count);
         Assert.All(writes, call => Assert.Equal(TrusteeAccount, ExchangeWriteHarness.Bound(call, "User")?.ToString()));
         Assert.Contains(Trustee, result.Message, StringComparison.Ordinal); // the message still names the grantee as typed
+        Assert.Equal(TrusteeAccount, result.WrittenGrantee); // and the result says who it was sent for, for the record
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACalendarWriteThatWasSent_AndThatExchangeDidNotApply_StillNamesWhoItWasSentFor(bool onPrem)
+    {
+        var recipient = Guid.Parse("7c7c7c7c-1111-4222-8333-444444444444");
+        _h.AddRecipient(Trustee, recipient);
+        _h.Failures["Remove-MailboxFolderPermission"] = "Access is denied by the stand-in.";
+
+        var result = onPrem
+            ? await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        Assert.Equal(onPrem ? TrusteeAccount : recipient.ToString("D"), result.WrittenGrantee);
     }
 
     [Theory]
@@ -189,6 +208,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal(OnPremOnlyForAnAccount + $"the on-premises account of '{Trustee}' could not be read. Nothing was written." + hint, notRead.Message);
         Assert.Equal(0, service.CredentialRequests);
         Assert.Empty(_h.Calls);
+        Assert.All(new[] { nothingHanded, noAccount, several, notRead }, refused => Assert.Null(refused.WrittenGrantee)); // nothing was sent for anybody
     }
 
     [Theory]
@@ -203,6 +223,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.True(result.Success, result.Message);
         Assert.Equal(EntrySid, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission")), "User")?.ToString());
         Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Equal(EntrySid, result.WrittenGrantee);
     }
 
     [Theory]
@@ -225,6 +246,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal(write == "add" ? 2 : 1, writes.Count);
         Assert.All(writes, call => Assert.Equal(recipient.ToString("D"), ExchangeWriteHarness.Bound(call, "User")?.ToString()));
         Assert.Equal("jdoe", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
+        Assert.Equal(recipient.ToString("D"), result.WrittenGrantee);
     }
 
     [Theory]
@@ -248,6 +270,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
             ? $"Refused: Exchange Online holds no recipient for '{typed}'. Nothing was written." + (set ? "" : " " + ExchangeServiceBase.RemovalBySidHint)
             : $"Refused: Exchange Online could not be asked who '{typed}' is: The stand-in could not read the recipient. Nothing was written.", result.Message);
         Assert.Empty(_h.Writes);
+        Assert.Null(result.WrittenGrantee);
     }
 
     [Fact]

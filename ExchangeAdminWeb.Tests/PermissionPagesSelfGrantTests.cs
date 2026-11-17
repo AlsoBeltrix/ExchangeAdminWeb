@@ -477,6 +477,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess", Text(record, "action"));
         Assert.Equal("Success", Text(record, "result"));
         Assert.Equal(Other, Text(record, "affectedUser")); // the row's user stays as typed
+        Assert.Equal(_other.Guid, Guid.Parse(Text(record, MailboxPermissionService.GranteeDirectoryAuditKey))); // and the account written is beside it
         Assert.Empty(warnings);
         Assert.Empty(_h.Forest.Errors);
     }
@@ -501,6 +502,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess", Text(record, "action"));
         Assert.Equal("Failed", Text(record, "result"));
         Assert.Equal(result.Message, Text(record, "error"));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _), "nothing was sent, so the row names nobody as written");
         Assert.Empty(warnings);
     }
 
@@ -545,6 +547,26 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(page == MailboxPage ? "OnPrem_AddFullAccess" : "OnPrem_SetCalendar", Text(record, "action"));
         Assert.Equal("Success", Text(record, "result"));
         Assert.Empty(_h.Forest.Errors);
+
+        // The row names the on-premises account the write was sent for, beside the grantee as typed - and no recipient
+        // of Exchange Online, where nothing was written.
+        Assert.Equal(Other, Text(record, "affectedUser"));
+        Assert.Equal(_other.Guid, Guid.Parse(Text(record, MailboxPermissionService.GranteeDirectoryAuditKey)));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task ASingleChangeInExchangeOnline_RecordsTheRecipientItWasWrittenFor_BesideTheGranteeAsTyped(string page)
+    {
+        var (result, _) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other);
+
+        Assert.True(result.Success, result.Message);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(page == MailboxPage ? "AddFullAccess" : "SetCalendar", Text(record, "action"));
+        Assert.Equal(Other, Text(record, "affectedUser"));
+        Assert.Equal(ExchangeWriteHarness.UndescribedRecipient(Other), Text(record, MailboxPermissionService.GranteeAuditKey));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
     }
 
     [Theory]

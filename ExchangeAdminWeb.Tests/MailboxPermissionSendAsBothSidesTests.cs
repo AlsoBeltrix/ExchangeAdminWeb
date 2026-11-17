@@ -2032,7 +2032,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(syncedAccount, sides[0].GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
         Assert.Equal(granteeAccount, sides[0].GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
         Assert.True(Guid.TryParse(changes[1].GetProperty(MailboxPermissionService.GranteeAuditKey).GetString(), out _));
-        Assert.False(changes[0].TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+        // A mailbox with one side names the recipient its write was sent for as well: no command names a grantee as typed.
+        Assert.True(Guid.TryParse(changes[0].GetProperty(MailboxPermissionService.GranteeAuditKey).GetString(), out _));
         Assert.False(sides[2].GetProperty("mutationAttempted").GetBoolean());
         Assert.Contains("has no on-premises account", sides[2].GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString(), StringComparison.Ordinal);
 

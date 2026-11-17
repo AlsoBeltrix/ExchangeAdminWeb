@@ -1303,6 +1303,7 @@ https://admin.exchange.microsoft.com/#/migration";
             UnchangedRights = result.UnchangedRights,
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
+            WrittenGrantee = result.WrittenGrantee,
             ServicedNote = servicedSummary,
         };
 
@@ -1352,6 +1353,7 @@ https://admin.exchange.microsoft.com/#/migration";
             UnchangedRights = result.UnchangedRights,
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
+            WrittenGrantee = result.WrittenGrantee,
             ServicedNote = result.ServicedNote,
         };
 

@@ -148,10 +148,19 @@ public class MailboxPermissionService : ExchangeServiceBase
             }, cancellationToken: cancellationToken); // kd-58 A6 (E4): the wait for a connection takes the token, the call does not
         });
 
-        return bothSides && written is not null
+        var result = bothSides && written is not null
             ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
             : cloud;
+        return NamingTheGranteeWritten(result, written, trustee);
     }
+
+    /// <summary>
+    /// <paramref name="result"/> naming who the change's commands were written for (<see cref="PermissionResult.WrittenGrantee"/>),
+    /// once they were sent: <paramref name="written"/> is what the commands answered, null while none was sent - a
+    /// refusal names nobody as written.
+    /// </summary>
+    private static PermissionResult NamingTheGranteeWritten(PermissionResult result, List<RightOutcome>? written, string grantee) =>
+        written is null ? result : result.WithWrittenGrantee(grantee);
 
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
     /// <param name="cancellationToken">kd-81. As on <see cref="AddMailboxPermissionsAsync"/>: looked at as the change starts, by the pool's wait for a connection (kd-58 A6) and immediately before its first write command, nothing after.</param>
@@ -245,12 +254,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         if (bothSides && written is not null)
-            return await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault());
+            return NamingTheGranteeWritten(await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault()), written, trustee);
 
         // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
-        return cloud.Success && notes.Count > 0
+        return NamingTheGranteeWritten(cloud.Success && notes.Count > 0
             ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
-            : cloud;
+            : cloud, written, trustee);
     }
 
     // ---- Send As on a directory-synced mailbox: both sides ---------------------------------------------------------
@@ -714,6 +723,22 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>The <c>extra</c> key for the grantee's on-premises account an on-premises write named, when one was sent.</summary>
     internal const string GranteeDirectoryAuditKey = "writtenGranteeDirectoryObject";
+
+    /// <summary>
+    /// <paramref name="extra"/> carrying who the change's commands were written for
+    /// (<see cref="PermissionResult.WrittenGrantee"/>), under the key of the side the row is for; created when absent.
+    /// Unchanged for a change that sent nothing: its row names nobody as written. Calendar Permissions' rows carry it
+    /// the same way.
+    /// </summary>
+    internal static Dictionary<string, object?>? WithWrittenGrantee(Dictionary<string, object?>? extra, PermissionResult result, bool onPrem)
+    {
+        if (string.IsNullOrWhiteSpace(result.WrittenGrantee))
+            return extra;
+
+        extra ??= new Dictionary<string, object?>();
+        extra[onPrem ? GranteeDirectoryAuditKey : GranteeAuditKey] = result.WrittenGrantee;
+        return extra;
+    }
 
     /// <summary>
     /// The <c>extra</c> key for the Exchange Online recipient a write was bound to when it is not the mailbox itself: the
@@ -1629,7 +1654,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         currentUser, ipAddress, action, row.Target, row.User, permType,
                         result.Success, ticketNumber, isAdd && fullAccess ? autoMap : null,
                         errorDetail: result.Success ? null : result.Message,
-                        extra: WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result),
+                        extra: WithWrittenGrantee(WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result), result, onPrem: false),
                         filedAs: PermissionChangeFailure.FiledAs(result)), _logger, row.Target, BulkRowRecord); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
 
                     // The on-premises side of a Send As row on a synced mailbox has a row of its own.
@@ -1757,7 +1782,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         var applied = result.AppliedRights ?? []; // never read from Detail: on a cloud grant that is the OWA link
         var recorded = true;
-        Dictionary<string, object?>? Extra() => ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox);
+
+        // A right's own row names the account its command was written for, beside the grantee as typed.
+        Dictionary<string, object?>? Extra() =>
+            WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox), result, onPrem: true);
 
         if (fullAccess)
         {
@@ -2157,9 +2185,9 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
-        return both is { } second && written is not null && onPremSide is not null
+        return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises;
+            : onPremises, written, grantee);
     }
 
     /// <summary>The on-premises revoke; bound exactly as <see cref="AddMailboxPermissionsOnPremAsync"/>, its token too (kd-59, kd-58 A6), and its Exchange Online half.</summary>
@@ -2278,8 +2306,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
-        return both is { } second && written is not null && onPremSide is not null
+        return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises;
+            : onPremises, written, grantee);
     }
 }

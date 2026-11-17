@@ -1055,6 +1055,39 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(result.Message, rows[1].GetProperty("error").GetString());
         Assert.True(Unset(rows[1], "autoMapping"));
         Assert.Equal(Mailbox.ToString("D"), rows[1].GetProperty(ValidatedMailbox.AuditKey).GetString());
+
+        // The outcome as built names nobody as written - only a change whose commands were sent does - so neither row does.
+        Assert.All(rows, row => Assert.True(Unset(row, MailboxPermissionService.GranteeDirectoryAuditKey)));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task EachRightsRowOfAnOnPremisesChange_NamesTheAccountItsCommandWasSentFor_BesideTheGranteeAsTyped(bool isAdd, bool synced)
+    {
+        // Full Access alone on a synced mailbox, and Full Access with Send As on one that is not: every row is a right
+        // written on-premises alone, for the account bound in the forest.
+        _h.AddMailbox(Primary, Mailbox); // what the on-premises Get-Mailbox answers for the mailbox's GUID
+        var service = new Service(_h);
+        var mailbox = synced ? Synced() : NotSynced();
+        var result = isAdd
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, TypedTrustee, fullAccess: true, sendAs: !synced, TestContext.Current.CancellationToken, onPremGrantee: OnPremGrantee.Bound(GranteeAccount))
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, TypedTrustee, fullAccess: true, sendAs: !synced, TestContext.Current.CancellationToken, onPremGrantee: OnPremGrantee.Bound(GranteeAccount));
+        Assert.True(result.Success, result.Message);
+
+        MailboxPermissionService.RecordOnPremChange(_h.Audit, NullLogger.Instance, SelfGrantRefusalRecord.OnPremChangeRecord, MailboxPermissionService.OnPremChangeActions.Single(isAdd),
+            ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, TypedTrustee, "INC100", isAdd, fullAccess: true, sendAs: !synced, autoMap: true, result, mailbox, servicedNote: null);
+
+        var rows = _h.AuditRows();
+        Assert.Equal(synced ? 1 : 2, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(TypedTrustee, row.GetProperty("affectedUser").GetString());
+            Assert.Equal(GranteeAccount, row.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+            Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _)); // nothing was written in Exchange Online
+        });
     }
 
     [Fact]

@@ -142,6 +142,38 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         Assert.All(writes, named => Assert.Equal(EntrySid, named));
     }
 
+    // ---- the result names who the commands were sent for, for the record ------------------------------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineChangeThatWasSent_NamesTheRecipientItWasSentFor_WhateverExchangeAnswered(bool refusedByExchange)
+    {
+        _h.AddRecipient(Trustee, TrusteeRecipient, aliases: "jdoe");
+        if (refusedByExchange)
+            _h.Failures["Add-MailboxPermission"] = "Access is denied by the stand-in.";
+
+        var result = await Service().AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), "jdoe", fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(!refusedByExchange, result.Success);
+        Assert.Single(_h.CallsTo("Add-MailboxPermission")); // sent, so the record can say for whom
+        Assert.Equal(TrusteeRecipient.ToString("D"), result.WrittenGrantee);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineRemovalTypedAsASid_NamesThatSid_AndAChangeRefusedBeforeItWasSentNamesNobody()
+    {
+        var bySid = await Service().RemoveMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), EntrySid, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+        var unknown = await Service().AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), "5e5e5e5e-1111-4222-8333-444444444444",
+            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
+
+        Assert.True(bySid.Success, bySid.Message);
+        Assert.Equal(EntrySid, bySid.WrittenGrantee);
+        Assert.False(unknown.Success);
+        Assert.Null(unknown.WrittenGrantee);
+        Assert.Empty(_h.CallsTo("Add-MailboxPermission"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -244,6 +276,30 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         Assert.Empty(_h.Calls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremChangeThatWasSent_NamesTheAccountItWasSentFor_AndOneRefusedBeforeItWasSentNamesNobody(bool grant)
+    {
+        var service = new OnPremService(_h);
+        var mailbox = ExchangeWriteHarness.Validated(Checked);
+        var ct = TestContext.Current.CancellationToken;
+
+        var sent = grant
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, Trustee, fullAccess: true, sendAs: true, ct, onPremGrantee: OnPremGrantee.Bound(TrusteeAccount))
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, Trustee, fullAccess: true, sendAs: true, ct, onPremGrantee: OnPremGrantee.Bound(TrusteeAccount));
+        var unbound = grant
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, Trustee, fullAccess: true, sendAs: true, ct, onPremGrantee: OnPremGrantee.Unbound("no account or group of this forest is named 'x'"))
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, Trustee, fullAccess: true, sendAs: true, ct, onPremGrantee: OnPremGrantee.Unbound("no account or group of this forest is named 'x'"));
+        var bySid = await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, EntrySid, fullAccess: true, sendAs: false, ct);
+
+        Assert.True(sent.Success, sent.Message);
+        Assert.Equal(TrusteeAccount, sent.WrittenGrantee);
+        Assert.False(unbound.Success);
+        Assert.Null(unbound.WrittenGrantee);
+        Assert.Equal(EntrySid, bySid.WrittenGrantee);
+    }
+
     // ---- the CSV bulk loop ---------------------------------------------------------------------
 
     [Fact]
@@ -274,7 +330,12 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         Assert.Equal(Typed, written.GetProperty("target").GetString());
         Assert.Equal(Identity(Checked), written.GetProperty(ValidatedMailbox.AuditKey).GetString());
 
+        // The row keeps the grantee as typed and names the recipient the grant was sent for beside it.
+        Assert.Equal(Trustee, written.GetProperty("affectedUser").GetString());
+        Assert.Equal(ExchangeWriteHarness.UndescribedRecipient(Trustee), written.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+
         var refused = Assert.Single(rows, r => r.GetProperty("action").GetString() == "BulkAdd_ExcludedTarget");
+        Assert.False(refused.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
         Assert.Equal("ghost@contoso.test", refused.GetProperty("target").GetString());
         Assert.Equal(PermissionValidator.NoMailboxMessage("ghost@contoso.test"), refused.GetProperty("error").GetString());
     }

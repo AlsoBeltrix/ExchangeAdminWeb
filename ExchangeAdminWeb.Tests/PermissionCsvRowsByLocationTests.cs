@@ -239,6 +239,14 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(OnPremGuid.ToString("D"), onPremRow.GetProperty(ValidatedMailbox.AuditKey).GetString());
         Assert.Equal(Ticket, onPremRow.GetProperty("ticket").GetString());
 
+        // Each row keeps the trustee as the file has it and names who its write was sent for beside it, on the side it
+        // was written: Exchange Online's recipient for the cloud row, the on-premises account for the on-premises row.
+        Assert.All(new[] { cloudRow, onPremRow }, row => Assert.Equal(Trustee, row.GetProperty("affectedUser").GetString()));
+        Assert.Equal(ExchangeWriteHarness.UndescribedRecipient(Trustee), cloudRow.GetProperty(MailboxPermissionService.GranteeAuditKey).GetString());
+        Assert.False(cloudRow.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+        Assert.Equal(_trustee.Guid, Guid.Parse(onPremRow.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString()!));
+        Assert.False(onPremRow.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+
         // Both rows' people are told, by the run's one mail per person.
         var told = PeopleTold();
         Assert.Contains(told, text => text.Contains(OnPremBox, StringComparison.Ordinal));

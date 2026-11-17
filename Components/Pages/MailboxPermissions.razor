@@ -563,8 +563,8 @@
                     opResult.Success, ticket,
                     autoMapping: isAdd && fullAccess ? autoMap : null,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: MailboxPermissionService.WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
-                        validation.Mailbox), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
+                    extra: MailboxPermissionService.WithWrittenGrantee(MailboxPermissionService.WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox), opResult), opResult, onPrem: false)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
 
                 // The on-premises side of a Send As on a synced mailbox has a row of its own, in the same guard.
                 rowWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,
