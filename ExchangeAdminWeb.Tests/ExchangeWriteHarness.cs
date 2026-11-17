@@ -372,6 +372,26 @@ internal sealed class ExchangeWriteHarness : IDisposable
         set => OnPremMailTipKnobs["AnswersTwice"] = value;
     }
 
+    /// <summary>
+    /// When set, on-premises Exchange finds a remote mailbox only when it is asked through this domain controller
+    /// (<c>-DomainController</c>): a recipient in a domain the session's own recipient scope does not search.
+    /// </summary>
+    public string? OnPremRecipientNeedsDomainController
+    {
+        get => (string?)OnPremMailTipKnobs["NeedsDomainController"];
+        set => OnPremMailTipKnobs["NeedsDomainController"] = value;
+    }
+
+    /// <summary>
+    /// An on-premises read that names no domain controller answers a recipient's mail tip as it was before the write:
+    /// it is answered by a controller the write has not reached. A read that names one is answered by that one.
+    /// </summary>
+    public bool OnPremUnpinnedReadsLag
+    {
+        get => OnPremMailTipKnobs["UnpinnedReadsLag"] is true;
+        set => OnPremMailTipKnobs["UnpinnedReadsLag"] = value;
+    }
+
     /// <summary>Registers a mailbox that lives on-premises under its GUID and its primary address (<see cref="OnPremMailboxes"/>).</summary>
     public void AddOnPremMailbox(string primary, Guid exchangeGuid, string calendarFolder = "Calendar")
     {
@@ -1395,7 +1415,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # there (Set-StandInMailTip): OnPremMailTipKnobs' ReadBackFailure fails the read, and ReadBacksBehind answers
         # that many reads with the tip as it was before the write. AnswersAs answers another recipient's Guid, and
         # AnswersTwice answers twice, for any on-premises read.
-        function global:Write-StandInRecipient([string] $Identity, $Entry) {
+        function global:Write-StandInRecipient([string] $Identity, $Entry, [bool] $Pinned = $false) {
             $onPrem = [bool]$global:OnPremSide
             $written = $onPrem -and [bool]$global:OnPremMailTipKnobs["Written|$Identity"]
             if ($written -and $global:OnPremMailTipKnobs['ReadBackFailure']) { Write-Error "$($global:OnPremMailTipKnobs['ReadBackFailure'])"; return }
@@ -1405,6 +1425,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 $global:OnPremMailTipKnobs['ReadBacksBehind'] = $behind - 1
                 $answer['MailTip'] = $global:OnPremMailTipKnobs["Before|$Identity"]
             }
+            # UnpinnedReadsLag: a read that names no domain controller is answered by one the write has not reached.
+            if ($written -and $global:OnPremMailTipKnobs['UnpinnedReadsLag'] -and -not $Pinned) { $answer['MailTip'] = $global:OnPremMailTipKnobs["Before|$Identity"] }
             if ($onPrem -and $global:OnPremMailTipKnobs['AnswersAs']) { $answer['Guid'] = [guid]"$($global:OnPremMailTipKnobs['AnswersAs'])" }
             New-Object psobject -Property $answer
             if ($onPrem -and $global:OnPremMailTipKnobs['AnswersTwice']) { New-Object psobject -Property $answer }
@@ -1424,11 +1446,23 @@ internal sealed class ExchangeWriteHarness : IDisposable
             }
             if ($global:FailsAfterApplying[$Command]) { throw $global:FailsAfterApplying[$Command] }
         }
+        # -DomainController is a parameter of on-premises Exchange alone: Exchange Online's cmdlets have none.
+        function global:Test-StandInDomainController($Bound) {
+            if ($Bound.ContainsKey('DomainController') -and -not $global:OnPremSide) { Write-Error "A parameter cannot be found that matches parameter name 'DomainController'."; return $false }
+            $true
+        }
+        # Whether on-premises Exchange finds a recipient where it was asked: NeedsDomainController names the one
+        # controller through which it does - a recipient in a domain the session's own scope does not search.
+        function global:Test-StandInRecipientScope($Bound) {
+            $needs = $global:OnPremMailTipKnobs['NeedsDomainController']
+            (-not $needs) -or ("$($Bound['DomainController'])" -eq "$needs")
+        }
         function global:Get-Mailbox {
-            [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $DomainController)
             Write-StandInCall 'Get-Mailbox' $PSBoundParameters
+            if (-not (Test-StandInDomainController $PSBoundParameters)) { return }
             $entry = Find-StandInMailbox $Identity
-            if ($null -ne $entry) { Write-StandInRecipient "$Identity" $entry }
+            if ($null -ne $entry) { Write-StandInRecipient "$Identity" $entry $PSBoundParameters.ContainsKey('DomainController') }
         }
         function global:Get-Recipient {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
@@ -1606,8 +1640,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # A mail tip it is sent is written on the mailbox's entry (Set-StandInMailTip): the Exchange Online mailbox, or -
         # in the on-premises session - the mailbox that lives on-premises, which alone it finds there.
         function global:Set-Mailbox {
-            [CmdletBinding()] param($Identity, $CustomAttribute9, $MailTip)
+            [CmdletBinding()] param($Identity, $CustomAttribute9, $MailTip, $DomainController)
             Write-StandInCall 'Set-Mailbox' $PSBoundParameters
+            if (-not (Test-StandInDomainController $PSBoundParameters)) { return }
             if ($global:Flagged['Set-Mailbox']) { $null = Get-Item 'C:\stand-in-not-here-flagged' -ErrorAction SilentlyContinue }
             $entry = if ($global:OnPremSide) { $global:OnPremMailboxes["$Identity"] } else { $global:Mailboxes["$Identity"] }
             if ($global:OnPremSide -and $entry -isnot [hashtable]) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
@@ -1744,19 +1779,19 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Remove-PSSession { param($Session) }
         # A cloud mailbox as on-premises Exchange holds it. Not found is a non-terminating error, as on the real cmdlet.
         function global:Get-RemoteMailbox {
-            [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $DomainController)
             Write-StandInCall 'Get-RemoteMailbox' $PSBoundParameters
-            if (-not $global:RemoteMailboxes.ContainsKey("$Identity")) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            if (-not $global:RemoteMailboxes.ContainsKey("$Identity") -or -not (Test-StandInRecipientScope $PSBoundParameters)) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
             $entry = $global:RemoteMailboxes["$Identity"]
-            if ($entry -is [hashtable]) { Write-StandInRecipient "$Identity" $entry } else { [pscustomobject]@{ Identity = "$Identity" } }
+            if ($entry -is [hashtable]) { Write-StandInRecipient "$Identity" $entry $PSBoundParameters.ContainsKey('DomainController') } else { [pscustomobject]@{ Identity = "$Identity" } }
         }
         # The mail tip of a cloud mailbox, written on its on-premises remote mailbox. One on-premises Exchange does not
         # hold as a remote mailbox is not found, as on the real cmdlet.
         function global:Set-RemoteMailbox {
-            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $MailTip)
+            [CmdletBinding()] param([Parameter(Position = 0)] $Identity, $MailTip, $DomainController)
             Write-StandInCall 'Set-RemoteMailbox' $PSBoundParameters
             $entry = $global:RemoteMailboxes["$Identity"]
-            if ($entry -isnot [hashtable]) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            if ($entry -isnot [hashtable] -or -not (Test-StandInRecipientScope $PSBoundParameters)) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
             Set-StandInMailTip 'Set-RemoteMailbox' "$Identity" $entry $PSBoundParameters
         }
         function global:Add-ADPermission {

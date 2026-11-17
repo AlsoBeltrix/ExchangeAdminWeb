@@ -614,16 +614,66 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, NotConfigured, null), result.OnPremMailTip);
     }
 
+    // ---- on-premises Exchange is asked through the controller located for the domain the room's account lives in ----
+
+    private static readonly string RoomController = ExchangeWriteHarness.DomainController("contoso.test");
+
     [Fact]
-    public async Task ARoomOnPremisesExchangeHoldsNoRecipientFor_HasItsMailTipNotDone_AndIsNotToldToEnableARemoteMailbox()
+    public async Task ARoomOnPremisesExchangeFindsNoRecipientFor_HasItsMailTipNotDone_SayingWhereItWasAsked_AndNamingNoRemedy()
     {
         _h.RemoteMailboxes.Remove(CheckedObject);
 
         var result = await Apply(new Service(_h), Synced());
 
         Assert.True(result.Partial);
-        Assert.Contains("The mail tip could not be read or written on-premises: on-premises Exchange", result.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Configured as Video in Exchange Online. The mail tip could not be read or written on-premises: on-premises Exchange found no recipient - neither a remote mailbox nor a mailbox - "
+            + $"under the Active Directory object {CheckedObject}, asked through {RoomController}, a domain controller of the domain the room's account lives in. "
+            + "Either the account is not an Exchange recipient on-premises, or on-premises Exchange does not search the domain it lives in. "
+            + $"The type's mail tip '{VideoTip}' was to be set. {TagNote} Re-run after fixing the cause.",
+            result.Message);
+        // What is not known is not advised on.
+        Assert.DoesNotContain("Enable the account", result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("RoomType:Video", Text(RoomObject[Tag]));
+    }
+
+    [Fact]
+    public async Task TheRead_TheWrite_AndTheReadBack_AllNameTheControllerLocatedForTheAccountsDomain()
+    {
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        var onPremises = AllCalls.Where(c => (string)c["__Command"]! is "Get-RemoteMailbox" or SetRemote).ToList();
+        Assert.Equal(["Get-RemoteMailbox", SetRemote, "Get-RemoteMailbox"], onPremises.Select(c => (string)c["__Command"]!));
+        Assert.All(onPremises, c => Assert.Equal(RoomController, Text(ExchangeWriteHarness.Bound(c, "DomainController"))));
+        // Sent as one command each, the controller its last argument.
+        var write = Assert.Single(Remote, c => Script(c).Contains(SetRemote, StringComparison.Ordinal));
+        Assert.Equal(ConferenceRoomService.OnPremMailTipWriteScript(SetRemote, pinned: true), Script(write));
+        Assert.Equal(RoomController, ExchangeWriteHarness.Argument(write, 2));
+        Assert.All(Remote.Where(c => Script(c).Contains("Get-RemoteMailbox", StringComparison.Ordinal)), read =>
+        {
+            Assert.Equal(ConferenceRoomService.OnPremRecipientReadScript("Get-RemoteMailbox", pinned: true), Script(read));
+            Assert.Equal(RoomController, ExchangeWriteHarness.Argument(read, 1));
+        });
+    }
+
+    [Fact]
+    public async Task ARoomAccountInAnotherDomainOfTheForest_HasItsMailTipWrittenThroughAControllerOfThatDomain()
+    {
+        // The account lives in the forest's other domain, which the on-premises session's own scope does not search: asked
+        // with no controller named, on-premises Exchange finds no recipient for it.
+        const string OtherDomain = "fabrikam.test";
+        var otherController = ExchangeWriteHarness.DomainController(OtherDomain);
+        RoomObject["DistinguishedName"] = "CN=Room 1,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn;
+        _h.OnPremRecipientNeedsDomainController = otherController;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(VideoTip, Text(_onPremRoom["MailTip"]));
+        Assert.All(AllCalls.Where(c => (string)c["__Command"]! is "Get-RemoteMailbox" or SetRemote),
+            c => Assert.Equal(otherController, Text(ExchangeWriteHarness.Bound(c, "DomainController"))));
+        Assert.Equal(RoomTypeOnPremState.Written, result.OnPremMailTip!.State);
     }
     // ---- rule 5: after the Exchange Online steps; not held back by a failed one; the tag not held back by it ----
 

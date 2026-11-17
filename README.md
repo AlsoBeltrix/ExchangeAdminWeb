@@ -888,7 +888,12 @@ Room mailbox metadata configuration and booking policy management.
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
     **AD Delinea Secret ID** writes the room's AD attributes and, through on-premises Exchange, its mail tip, so it needs
     recipient rights there. The recipient is found by the objectGUID of the room's validated AD account, never by the
-    address as typed. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
+    address as typed, and on-premises Exchange is asked through the domain controller located for the domain that
+    account lives in (`-DomainController`, the controller the tag is written through) - for the read that binds the
+    recipient, the write and its read-back. An account in another domain of the forest is so asked for in its own
+    domain, not in whichever one the session's recipient scope covers. When no recipient is found the result says
+    where it was asked and names no remedy: whether the account is no Exchange recipient on-premises, or on-premises
+    Exchange does not search its domain, is not known to the app. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
     Exchange holds the room as a mailbox of its own, `Set-Mailbox -MailTip` is used instead - decided from what
     on-premises Exchange answers. The tip is written after the Exchange Online steps and before the tag, whether or not
     one of those steps failed: it is a notice to senders about the booking policy, which is in place by then. A type

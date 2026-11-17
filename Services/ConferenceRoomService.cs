@@ -1173,7 +1173,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             }
             adServer = server;
 
-            (onPremRecipient, onPremTipProblem) = await PreflightOnPremMailTipAsync(room, roomEmail, directory);
+            (onPremRecipient, onPremTipProblem) = await PreflightOnPremMailTipAsync(room, roomEmail, adServer, directory);
         }
 
         var arbiterGroup = arbiter ?? ArbiterGroup;
@@ -1907,8 +1907,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// as the pre-check read it. <see cref="Remote"/>: a remote mailbox - the room's mailbox is in Exchange Online -
     /// read and written with the RemoteMailbox cmdlets; otherwise a mailbox that lives on-premises, with the Mailbox
     /// ones. <see cref="MailTipReported"/> is false when the read carried no mail tip property at all.
+    /// <see cref="DomainController"/> is the controller on-premises Exchange was asked through for that read, and is
+    /// asked through for the write and its read-back: the one located for the domain the room's account lives in, where
+    /// the tag is written; null only when that account's distinguished name names no domain to locate one in.
     /// </summary>
-    private sealed record OnPremRecipient(string ObjectGuid, bool Remote, string? MailTip, bool MailTipReported)
+    private sealed record OnPremRecipient(string ObjectGuid, bool Remote, string? MailTip, bool MailTipReported, string? DomainController)
     {
         public string ReadCmdlet => Remote ? "Get-RemoteMailbox" : "Get-Mailbox";
 
@@ -1919,11 +1922,24 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     internal Action<TimeSpan> MailTipReadBackPause { get; set; } = Thread.Sleep;
 
     // One pipeline, parameters only: the on-premises endpoint runs one command per call and no script. A null mail tip
-    // clears the one the recipient holds.
-    internal static string OnPremMailTipWriteScript(string cmdlet) =>
-        $"param($Identity, $MailTip) {cmdlet} -Identity $Identity -MailTip $MailTip -ErrorAction Stop";
+    // clears the one the recipient holds. Pinned, the command names the domain controller on-premises Exchange is to
+    // read and write through - the one located for the domain the room's account lives in. The read that binds the
+    // recipient, the write and its read-back all name it: an account in another domain of the forest is asked for in
+    // its own domain, not in whichever one the session's recipient scope covers, and a read is never answered by a
+    // controller the write has not reached.
+    internal static string OnPremMailTipWriteScript(string cmdlet, bool pinned = true) => pinned
+        ? $"param($Identity, $MailTip, $DomainController) {cmdlet} -Identity $Identity -MailTip $MailTip -DomainController $DomainController -ErrorAction Stop"
+        : $"param($Identity, $MailTip) {cmdlet} -Identity $Identity -MailTip $MailTip -ErrorAction Stop";
 
-    internal static string OnPremRecipientReadScript(string cmdlet) => $"{cmdlet} -Identity $Identity -ErrorAction Stop";
+    internal static string OnPremRecipientReadScript(string cmdlet, bool pinned = true) => pinned
+        ? $"param($Identity, $DomainController) {cmdlet} -Identity $Identity -DomainController $DomainController -ErrorAction Stop"
+        : $"param($Identity) {cmdlet} -Identity $Identity -ErrorAction Stop";
+
+    // One read of the room's on-premises recipient, by the objectGUID it is bound by, through the domain controller
+    // given - or in the session's own scope when there is none to name.
+    private static void AddOnPremRecipientRead(PowerShell ps, object? session, string cmdlet, string objectGuid, string? domainController) =>
+        AddOnPremRead(ps, session, OnPremRecipientReadScript(cmdlet, domainController is not null),
+            domainController is null ? [objectGuid] : [objectGuid, domainController]);
 
     /// <summary>
     /// What a synced room's mail tip needs of on-premises Exchange, found out before the first Exchange Online write and
@@ -1932,7 +1948,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// Returns the recipient, or why on-premises Exchange cannot be used for the mail tip. That reason refuses nothing:
     /// the mail tip is one part of the apply, and the rest of it goes on without it.
     /// </summary>
-    private async Task<(OnPremRecipient? recipient, string? problem)> PreflightOnPremMailTipAsync(ValidatedMailbox room, string roomEmail, ConferenceRoomDirectorySession directory)
+    private async Task<(OnPremRecipient? recipient, string? problem)> PreflightOnPremMailTipAsync(ValidatedMailbox room, string roomEmail, string? domainController, ConferenceRoomDirectorySession directory)
     {
         (OnPremRecipient? recipient, string? problem) Unusable(string problem, Exception? failure = null)
         {
@@ -1971,7 +1987,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         return Unusable($"its session could not be opened with the module's credential: {Sentence(ResolveFailure(ex).primary)}", ex);
                     }
 
-                    var (recipient, problem, failure) = ReadOnPremRecipient(ps, ps.Runspace.SessionStateProxy.GetVariable("onpremSession"), objectGuid);
+                    var (recipient, problem, failure) = ReadOnPremRecipient(ps, ps.Runspace.SessionStateProxy.GetVariable("onpremSession"), objectGuid, domainController);
                     return recipient is not null ? (recipient, (string?)null) : Unusable(problem!, failure);
                 }
                 finally
@@ -1993,7 +2009,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // (ReadUnlessNotFound); any other is the read's failure, told as the cmdlet's - or as the account's missing right to
     // run it. More than one answer, or another recipient's, binds nothing. Returns the recipient, or why there is none
     // to read or write - a clause that follows "could not be read or written on-premises:" - and the failure behind it.
-    private static (OnPremRecipient? recipient, string? problem, Exception? failure) ReadOnPremRecipient(PowerShell ps, object? session, string objectGuid)
+    private static (OnPremRecipient? recipient, string? problem, Exception? failure) ReadOnPremRecipient(PowerShell ps, object? session, string objectGuid, string? domainController)
     {
         if (session is null)
             return (null, "no on-premises Exchange session was opened to read the room's recipient in.", null);
@@ -2004,7 +2020,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             System.Collections.ObjectModel.Collection<PSObject> rows;
             try
             {
-                AddOnPremRead(ps, session, OnPremRecipientReadScript(cmdlet), objectGuid);
+                AddOnPremRecipientRead(ps, session, cmdlet, objectGuid, domainController);
                 rows = ReadUnlessNotFound(ps, new ConnectionErrorTracker());
             }
             catch (Exception ex)
@@ -2022,10 +2038,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 return (null, $"on-premises Exchange answered the Active Directory object {objectGuid} with a different recipient ({answered ?? "no GUID"}), so the mail tip cannot be bound to it.", null);
 
             var mailTip = rows[0].Properties["MailTip"];
-            return (new OnPremRecipient(objectGuid, remote, MailTipText(mailTip?.Value?.ToString()), mailTip is not null), null, null);
+            return (new OnPremRecipient(objectGuid, remote, MailTipText(mailTip?.Value?.ToString()), mailTip is not null, domainController), null, null);
         }
 
-        return (null, $"on-premises Exchange holds no recipient under the Active Directory object {objectGuid} - neither a remote mailbox nor a mailbox - so the mail tip cannot be written there. Enable the account as a remote mailbox in on-premises Exchange, then re-run.", null);
+        // Not found says what was asked and where, and no more: whether the account is no Exchange recipient
+        // on-premises, or on-premises Exchange does not search where it lives, is not known here, so no remedy is named.
+        var asked = domainController is null
+            ? "in the scope its session searches"
+            : $"asked through {domainController}, a domain controller of the domain the room's account lives in";
+        return (null, $"on-premises Exchange found no recipient - neither a remote mailbox nor a mailbox - under the Active Directory object {objectGuid}, {asked}. Either the account is not an Exchange recipient on-premises, or on-premises Exchange does not search the domain it lives in.", null);
     }
     /// <summary>
     /// A synced room's mail tip, written on its on-premises recipient - <paramref name="mailTip"/>, or cleared when it is
@@ -2067,10 +2088,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
                     // The write, bound to the recipient's objectGUID: a session that breaks once it is sent is read as
                     // such by the read-back that follows on it.
-                    ps.AddCommand("Invoke-Command")
-                      .AddParameter("Session", session)
-                      .AddParameter("ScriptBlock", ScriptBlock.Create(OnPremMailTipWriteScript(cmdlet)))
-                      .AddParameter("ArgumentList", new object?[] { recipient.ObjectGuid, mailTip });
+                    var pinned = recipient.DomainController is not null;
+                    AddOnPremWrite(ps, session, OnPremMailTipWriteScript(cmdlet, pinned),
+                        pinned ? [recipient.ObjectGuid, mailTip!, recipient.DomainController!] : [recipient.ObjectGuid, mailTip!]);
                     Exception? writeError = null;
                     sent.Value = true;
                     try
@@ -2155,7 +2175,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // bound by: exactly that recipient must answer. A throw is the caller's to settle.
     private static string? ReadOnPremMailTip(PowerShell ps, object? session, OnPremRecipient recipient)
     {
-        AddOnPremRead(ps, session, OnPremRecipientReadScript(recipient.ReadCmdlet), recipient.ObjectGuid);
+        AddOnPremRecipientRead(ps, session, recipient.ReadCmdlet, recipient.ObjectGuid, recipient.DomainController);
         System.Collections.ObjectModel.Collection<PSObject> rows;
         try
         {
