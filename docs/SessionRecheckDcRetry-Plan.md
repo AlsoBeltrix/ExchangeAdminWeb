@@ -1,6 +1,6 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: In progress
+Status: Implemented
 Owner: Michael
 Last verified against code: the branch `fix/session-recheck-dc-retry-2` at its hand-back, master merged / 2026-11-17
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
@@ -276,6 +276,16 @@ session. Conference Rooms forces a rediscovery of its own; when it moves it shou
   re-check over the real read - what is counted, what ends a session, what the audit line says.
 - `OperatorMembershipDirectoryTests.cs`: the read over a domain of one controller.
 - `SectionAccessGroupDirectoryTests.cs` (Cancellation): the group lookup.
+
+Each rule's tests were seen to fail with the rule taken out of the code, the change made and undone by hand: a
+"not found" answer taken to a second controller; a forced rediscovery inside the window; two in one attempt; a
+healthy route controller drawn again; a first attempt given the whole bound; the abandoned attempt waited for; a
+did-not-answer text for a definite answer; the account's SID in a new log line; and, beside those, the session
+failure, the drive switch, the report's first word, the limit's edge, the locator's domain and cause, the
+controller named a second time, the forgotten route and the cancel that ends a command in an error.
+
+Not proven by a test: an attempt that ends in the instant its time runs out is taken at its own word
+(`AttemptAsync`). The stand-in clock cannot stage that instant.
 
 ## What tests cannot prove (dev check)
 
