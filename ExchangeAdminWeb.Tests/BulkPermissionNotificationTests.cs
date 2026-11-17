@@ -203,13 +203,19 @@ public class BulkPermissionNotificationTests
     private const string ExchangesError = "The stand-in gave up waiting for its answer";
 
     /// <summary>A cloud-only mailbox's result as the service builds it: the rights beside, and a Send As found as asked after an error.</summary>
-    private static PermissionResult FoundInPlace(bool isAdd, params RightOutcome[] beside)
+    private static ExchangeAdminWeb.Models.PermissionResult FoundInPlace(bool isAdd, params RightOutcome[] beside)
     {
         var note = MailboxPermissionService.InPlaceAfterError(isAdd, ExchangesError);
         RightOutcome[] outcomes = [.. beside, RightOutcome.Ok("SendAs", unchanged: true) with { Note = note }];
         var result = isAdd ? MailboxPermissionOutcome.ForGrant(Box, Grantee, outcomes) : MailboxPermissionOutcome.ForRevoke(Box, Grantee, outcomes);
         return result.WithSendAsSides(
-            [new SendAsSide(SendAsSide.ExchangeOnline, SendAsSideState.Unchanged) { FoundAfterError = true, Note = note }], result.Message);
+            [
+                new ExchangeAdminWeb.Models.SendAsSide(ExchangeAdminWeb.Models.SendAsSide.ExchangeOnline, ExchangeAdminWeb.Models.SendAsSideState.Unchanged)
+                {
+                    FoundAfterError = true,
+                    Note = note,
+                },
+            ], result.Message);
     }
 
     [Theory]
