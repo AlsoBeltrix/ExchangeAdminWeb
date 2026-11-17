@@ -137,8 +137,13 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                     // 4) Per-row audit with captured actor/ip/ticket (same as the live page), plus
                     // the identity written and - only when the service reports one written - the
                     // Active Directory object; `target` stays the row as typed.
+                    // A mail tip a Room Type row replaced or cleared in Exchange Online is the row's old value, the type's its
+                    // new one, as on the page.
+                    var (tipOld, newValues) = isFinder
+                        ? (null, FinderNewValues(payload.FinderRows![rowIndex]))
+                        : ConferenceRoomService.WithMailTipChange(r, onPremises: false, TypeNewValues(payload.TypeRows![rowIndex]));
                     Audit(job, actionAudit, target, r.Success, ticket, r.Success ? null : r.Message,
-                        newValues: isFinder ? FinderNewValues(payload.FinderRows![rowIndex]) : TypeNewValues(payload.TypeRows![rowIndex]),
+                        oldValues: tipOld, newValues: newValues,
                         room: room, writtenDirectoryObject: r.WrittenDirectoryObject, membershipConfirmed: r.DirectoryMembershipConfirmed,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined);
                     // A synced room's on-premises side of a Room Type row has a row of its own, as on the page.
@@ -308,7 +313,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     private void Audit(BulkJob job, string action, string target, bool success, string ticket,
         string? error = null, Dictionary<string, object?>? newValues = null, ValidatedMailbox? room = null,
         string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null,
-        bool cancelled = false, string? refusedAt = null, bool undetermined = false)
+        bool cancelled = false, string? refusedAt = null, bool undetermined = false, Dictionary<string, object?>? oldValues = null)
     {
         try
         {
@@ -319,7 +324,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // (aud-a2n) - added as the page adds it, through the same helper - and City/State/Country
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
-                errorDetail: error, newValues: newValues,
+                errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: Filed(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
                     attributesConfirmed), refusedAt), undetermined), cancelled));

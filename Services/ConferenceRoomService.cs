@@ -181,6 +181,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             DisplayName = mbx.Properties["DisplayName"]?.Value?.ToString() ?? "",
             RecipientTypeDetails = mbx.Properties["RecipientTypeDetails"]?.Value?.ToString() ?? "",
             CustomAttribute9 = mbx.Properties["CustomAttribute9"]?.Value?.ToString(),
+            MailTip = MailTipText(mbx.Properties["MailTip"]?.Value?.ToString()),
+            MailTipReported = mbx.Properties["MailTip"] is not null,
+            Synced = ReadIsDirSynced(mbx),
             City = place?.Properties["City"]?.Value?.ToString() ?? "",
             Building = place?.Properties["Building"]?.Value?.ToString() ?? "",
             Capacity = int.TryParse(place?.Properties["Capacity"]?.Value?.ToString(), out var cap) ? cap : 0,
@@ -1183,11 +1186,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var mailTip = GetMailTipForType(roomType, site);
         var additionalResponse = GetAdditionalResponseForType(roomType, site);
 
-        // A synced room's mail tip is written on-premises, after the Exchange Online steps: the type's tip, or - for a
-        // type that has none - the clearing of the tip the room holds. Whether it holds one is what the pre-check's read
-        // of its on-premises recipient reported, the read that bound the recipient: a clear that would change nothing is
-        // not sent, and a tip that read did not report is cleared all the same.
-        var writesOnPremMailTip = onPremRecipient is not null && (mailTip != null || onPremRecipient.MailTip != null || !onPremRecipient.MailTipReported);
+        // What the apply does with the room's mail tip, decided from the tip the room holds on the side it is written on
+        // (PlanMailTip): the type's tip is set over whatever is there, and a type with none clears the room's only when
+        // it is one a room type sets. A synced room's is written on-premises, after the Exchange Online steps, and what
+        // it holds there is what the pre-check's read of its on-premises recipient reported - the read that bound the
+        // recipient. A room that is not synced is decided inside the apply, from the apply's own read of the room.
+        var tipPlan = onPremRecipient is null ? null : PlanMailTip(roomType, site, onPremRecipient.MailTip, onPremRecipient.MailTipReported, onPremises: true);
+        result.MailTip = tipPlan;
+        var writesOnPremMailTip = tipPlan is { Writes: true };
+
+        // What became of a mail tip the room held in Exchange Online, once it is known: said in the result, whatever
+        // the apply's outcome.
+        string? tipNote = null;
 
         // What the apply sends to Exchange Online, in the order it is sent, so that an apply that stops part-way can say
         // what was written before it stopped and what was not. Nothing of a synced room's tag or mail tip is among it:
@@ -1209,14 +1219,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             _operationTrace?.Step("ResolveRoom", backend: "EXO", command: "Get-Mailbox", target: room.Identity);
             var mailbox = ReadValidatedMailbox(ps, tracker, room);
             result.Steps.Add(new RoomOperationStep { Stage = "Resolve room", Success = true });
-            // Whether the room holds a mail tip now, as this read reported it: null when Exchange did not say.
-            bool? holdsMailTip = mailbox.Properties["MailTip"] is { } held ? MailTipText(held.Value?.ToString()) is not null : null;
+            // A room that is not synced holds its mail tip in Exchange Online: what the apply does with it is decided
+            // here, from the tip this read reported.
+            if (!synced)
+            {
+                var held = mailbox.Properties["MailTip"];
+                result.MailTip = tipPlan = PlanMailTip(roomType, site, held?.Value?.ToString(), held is not null, onPremises: false);
+            }
 
             // The plan, before the first write. A room that is not synced has its tag written here, with the type's
-            // mail tip when it has one; for a type with none, a mail tip is cleared only where the room holds one, or
-            // did not say - a room read as holding none has nothing to clear, and no clearing is planned for it.
+            // mail tip when it has one; for a type with none, the clearing of a mail tip is planned only where the room
+            // holds one a room type sets - no other is cleared, and a room read as holding none has nothing to clear.
             var tagWrite = mailTip != null ? "the room type tag and the mail tip" : "the room type tag";
-            var clearsMailTip = !synced && mailTip is null && holdsMailTip != false;
+            var clearsMailTip = !synced && tipPlan is { Action: RoomMailTipAction.Clear };
             if (removesExisting)
                 sent.Plan(ExistingPermissionsRemoval);
             sent.Plan(BookingPolicy);
@@ -1404,6 +1419,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return;
                 }
 
+                // What became of the mail tip the room held: a different one the type's was set over is named, with its
+                // replacement; one no room type sets is left in place, and quoted; one that was not reported is not
+                // cleared, and that is a failed step - the room may still hold the tip of a type it no longer has.
+                if (tagAnswer.Answer == WriteAnswer.Taken && tipPlan is { Action: RoomMailTipAction.Replace })
+                    tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was replaced with {SaidTip(tipPlan.New)}.";
+                else if (tipPlan is { Action: RoomMailTipAction.Leave })
+                    tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place: it is not one a room type sets.";
+                else if (tipPlan is { Action: RoomMailTipAction.NotRead })
+                    result.Steps.Add(new RoomOperationStep { Stage = MailTipStage, Success = false, Error = MailTipNotReported("Exchange Online") });
+
                 if (clearsMailTip)
                 {
                     sent.Begin(MailTipClearing);
@@ -1430,6 +1455,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         stopped = (MailTipClearing, clearing.Error!, true);
                         return;
                     }
+                    if (clearing.Answer == WriteAnswer.Taken)
+                        tipNote = $"The room's mail tip {SaidTip(tipPlan!.Previous)}, one a room type sets, was cleared.";
                 }
             }
 
@@ -1553,6 +1580,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 + (sent.Written.Count > 0 ? $" Written before that: {WriteLedger.Listed(sent.Written)}." : "")
                 + (sent.Unknown.Count > 0 ? $" Outcome not known: {WriteLedger.Listed(sent.Unknown)}." : "")
                 + (sent.NotWritten.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.NotWritten)}." : "")
+                + (tipNote is null ? "" : $" {tipNote}")
                 + onPremises
                 + (result.Undetermined ? " Check the room in Exchange Online before re-running." : " Re-run after fixing the cause.");
             return result;
@@ -1572,7 +1600,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             result.Success = exchangeOnline is null;
             result.Partial = exchangeOnline is not null;
-            result.Message = exchangeOnline ?? $"Configured as {typeName}.";
+            result.Message = string.Join(" ", new[] { exchangeOnline ?? $"Configured as {typeName}.", tipNote }.OfType<string>());
             return result;
         }
 
@@ -1593,18 +1621,37 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.WrittenDirectoryObject = tipWrite.Written;
             result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremStage(cmdlet), Success = tipWrite.Error is null, Error = tipWrite.Error ?? tipWrite.Confirmed });
             var clearing = mailTip is null;
+            // The text this write takes away, when the room held one the type's is not: named with what became of it.
+            var previous = tipPlan is { Changes: true } ? SaidTip(tipPlan.Previous) : null;
             tipSaid = tip.State switch
             {
                 RoomTypeOnPremState.Written => clearing
-                    ? $"The room's mail tip was cleared on-premises ({cmdlet}), read back as cleared, and will clear in Exchange Online after the next directory sync."
-                    : $"The mail tip was written on-premises ({cmdlet}), read back, and will show in Exchange Online after the next directory sync.",
-                RoomTypeOnPremState.ConfirmedInPlace => clearing
+                    ? $"The room's mail tip {previous}, one a room type sets, was cleared on-premises ({cmdlet}), read back as cleared, and will clear in Exchange Online after the next directory sync."
+                    : previous is not null
+                        ? $"The room's mail tip {previous} was replaced on-premises ({cmdlet}) with {SaidTip(tipPlan!.New)}, read back, and will show in Exchange Online after the next directory sync."
+                        : $"The mail tip was written on-premises ({cmdlet}), read back, and will show in Exchange Online after the next directory sync.",
+                RoomTypeOnPremState.ConfirmedInPlace => (clearing
                     ? $"The room's mail tip read back as cleared on-premises after {cmdlet} reported an error."
-                    : $"The mail tip read back as set on-premises after {cmdlet} reported an error.",
+                    : $"The mail tip read back as set on-premises after {cmdlet} reported an error.")
+                    + (previous is not null ? $" Before this apply the room held {previous}." : ""),
                 RoomTypeOnPremState.Unknown =>
                     $"Whether the mail tip was {(clearing ? "cleared" : "written")} on-premises is not known: {Sentence(tip.Reason ?? "the write's outcome could not be read")} Check the room's mail tip on-premises before re-running.",
                 _ => $"The mail tip was NOT {(clearing ? "cleared" : "written")} on-premises: {Sentence(tip.Reason ?? "the write failed")}",
             };
+        }
+        else if (tipPlan is { Action: RoomMailTipAction.Leave })
+        {
+            // A mail tip no room type sets: nothing is sent, and the result quotes what was left.
+            tipSaid = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place on-premises: it is not one a room type sets.";
+        }
+        else if (tipPlan is { Action: RoomMailTipAction.NotRead })
+        {
+            // The pre-check's read reported no mail tip property at all: nothing is sent, and the apply is not a
+            // success - the room may still hold the tip of a type it no longer has.
+            tip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, MailTipNotReported("On-premises Exchange"), null);
+            result.OnPremMailTip = tip;
+            result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremStage(onPremRecipient!.WriteCmdlet), Success = false, Error = tip.Reason });
+            tipSaid = $"The room's mail tip was NOT cleared on-premises: {tip.Reason}";
         }
 
         // Step 10: the room type tag of a synced room, on the room's AD account - the object the room binder bound, by
@@ -1981,7 +2028,6 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return DirectoryWriteResult.NotSent($"{DirectoryCredentialRefusal(lookup)}. {cmdlet} was not sent.");
 
         var asked = MailTipText(mailTip);
-        static string Said(string? tip) => tip is null ? "no mail tip" : $"'{tip}'";
         var sent = new System.Runtime.CompilerServices.StrongBox<bool>();
         try
         {
@@ -2055,10 +2101,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         }
                         if (!shows)
                         {
-                            _logger.LogError(writeError, "On-premises mail tip write for {Room} on {Object}: {Cmdlet} failed; read back afterwards, the room holds {Shown}", roomEmail, recipient.ObjectGuid, cmdlet, Said(shown));
-                            return new DirectoryWriteResult($"{failed} Read back afterwards, the room holds {Said(shown)}, not {Said(asked)}.", null, null, Sent: true, Unknown: false);
+                            _logger.LogError(writeError, "On-premises mail tip write for {Room} on {Object}: {Cmdlet} failed; read back afterwards, the room holds {Shown}", roomEmail, recipient.ObjectGuid, cmdlet, SaidTip(shown));
+                            return new DirectoryWriteResult($"{failed} Read back afterwards, the room holds {SaidTip(shown)}, not {SaidTip(asked)}.", null, null, Sent: true, Unknown: false);
                         }
-                        var confirmed = $"The mail tip confirmed in place after {cmdlet} reported an error ({ResolveFailure(writeError).primary.TrimEnd('.')}): on-premises Exchange, read back, holds {Said(asked)}. No directory object is recorded as written: whether this apply's write put it there is not known.";
+                        var confirmed = $"The mail tip confirmed in place after {cmdlet} reported an error ({ResolveFailure(writeError).primary.TrimEnd('.')}): on-premises Exchange, read back, holds {SaidTip(asked)}. No directory object is recorded as written: whether this apply's write put it there is not known.";
                         _logger.LogWarning("On-premises mail tip write for {Room} on {Object}: {Confirmed}", roomEmail, recipient.ObjectGuid, confirmed);
                         return new DirectoryWriteResult(null, null, confirmed, Sent: true, Unknown: false);
                     }
@@ -2069,8 +2115,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     }
                     if (!shows)
                     {
-                        _logger.LogWarning("On-premises mail tip write for {Room} on {Object} not confirmed: read back, the room holds {Shown}", roomEmail, recipient.ObjectGuid, Said(shown));
-                        return new DirectoryWriteResult($"{cmdlet} was accepted, but read back from on-premises Exchange the room holds {Said(shown)}, not {Said(asked)}.", null, null, Sent: true, Unknown: false);
+                        _logger.LogWarning("On-premises mail tip write for {Room} on {Object} not confirmed: read back, the room holds {Shown}", roomEmail, recipient.ObjectGuid, SaidTip(shown));
+                        return new DirectoryWriteResult($"{cmdlet} was accepted, but read back from on-premises Exchange the room holds {SaidTip(shown)}, not {SaidTip(asked)}.", null, null, Sent: true, Unknown: false);
                     }
                     return new DirectoryWriteResult(null, recipient.ObjectGuid, null, Sent: true, Unknown: false);
                 }
@@ -2340,14 +2386,24 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // Preview builders for the UI
     // -------------------------------------------------------------------------
 
+    /// <param name="room">
+    /// The room as the preview read it, for what the apply will do with its mail tip (<see cref="PlanMailTip"/>); null
+    /// for a row whose room was not read, which shows the type's own mail tip alone. A synced room's mail tip is
+    /// written on-premises and decided at apply from the one it holds there: the preview decides from the one Exchange
+    /// Online shows, and says so.
+    /// </param>
     public RoomTypePreviewRow BuildTypePreview(
         string email, string displayName, RoomType type, string timezone,
-        string site, string arbiter, bool removeExisting)
+        string site, string arbiter, bool removeExisting, RoomInfo? room = null)
     {
         var arbiterGroup = string.IsNullOrWhiteSpace(arbiter) ? ArbiterGroup : arbiter;
         var customAttr9 = BuildCustomAttribute9(type, site);
         var mailTip = GetMailTipForType(type, site) ?? "";
         var additional = GetAdditionalResponseForType(type, site) ?? "";
+        var mailTipAction = room is null
+            ? mailTip
+            : PlanMailTip(type, site, room.MailTip, room.MailTipReported, onPremises: room.Synced == true).Planned
+                + (room.Synced == true ? " - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises" : "");
 
         var preview = new RoomTypePreviewRow
         {
@@ -2359,6 +2415,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             Arbiter = arbiterGroup,
             RemoveExistingPermissions = removeExisting || type == RoomType.CEO,
             MailTip = mailTip,
+            MailTipAction = mailTipAction,
             AdditionalResponse = additional,
             CustomAttribute9Tag = customAttr9,
             RoomResolved = true
@@ -4142,12 +4199,35 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     public static void LogOnPremRoomType(AuditService audit, string performedBy, string ipAddress, string action, string target,
         string ticket, ValidatedMailbox room, RoomOperationResult result, Dictionary<string, object?>? newValues = null)
     {
-        LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, newValues);
+        // The mail tip's row carries the text the apply takes away on-premises as its old value, and the type's as the new.
+        var (tipOld, tipNew) = WithMailTipChange(result, onPremises: true, newValues);
+        LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, tipNew, tipOld);
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremRoomType, RoomTypeSideWrite, newValues);
     }
 
+    /// <summary>The key a room's mail tip is recorded under in an audit row's old and new values.</summary>
+    public const string MailTipAuditKey = "mailTip";
+
+    /// <summary>
+    /// The old and new values of the audit row that records the side a Room Type apply writes the room's mail tip on -
+    /// the apply's own row for a room that is not synced, the on-premises mail tip row for a synced one
+    /// (<paramref name="onPremises"/>). When the apply replaces or clears a mail tip the room held, the old values are
+    /// that text, and the new values are <paramref name="newValues"/> with the type's text added - null for a tip
+    /// cleared. Otherwise no old values, and <paramref name="newValues"/> as given, which is never changed.
+    /// </summary>
+    public static (Dictionary<string, object?>? OldValues, Dictionary<string, object?>? NewValues) WithMailTipChange(
+        RoomOperationResult result, bool onPremises, Dictionary<string, object?>? newValues)
+    {
+        if (result.MailTip is not { Changes: true } tip || tip.OnPremises != onPremises)
+            return (null, newValues);
+        var with = newValues is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(newValues);
+        with[MailTipAuditKey] = tip.New;
+        return (new Dictionary<string, object?> { [MailTipAuditKey] = tip.Previous }, with);
+    }
+
     private static void LogOnPremSide(AuditService audit, string performedBy, string ipAddress, string action, string target,
-        string ticket, ValidatedMailbox room, RoomTypeOnPremOutcome? outcome, string write, Dictionary<string, object?>? newValues)
+        string ticket, ValidatedMailbox room, RoomTypeOnPremOutcome? outcome, string write, Dictionary<string, object?>? newValues,
+        Dictionary<string, object?>? oldValues = null)
     {
         if (outcome is not { } side)
             return;
@@ -4166,7 +4246,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             extra["mutationAttempted"] = false;
 
         audit.LogConferenceRoomAction(performedBy, ipAddress, action, target, settled, ticket,
-            errorDetail: settled ? null : side.Reason, newValues: newValues,
+            errorDetail: settled ? null : side.Reason, oldValues: oldValues, newValues: newValues,
             extra: WithUndetermined(extra, side.State == RoomTypeOnPremState.Unknown));
     }
 
@@ -4278,6 +4358,62 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             _ => null
         };
     }
+
+    // The sites GetMailTipForType tells apart: no site, and the one site whose Restricted rooms have a tip of their own.
+    private static readonly string[] MailTipSites = ["none", "ADGT"];
+
+    /// <summary>
+    /// The mail tips this module's room types set, as the module's settings stand now: what
+    /// <see cref="GetMailTipForType"/> yields for every type at every site it tells apart, each as its text
+    /// (<see cref="MailTipText"/>). A mail tip a room holds is one a room type sets when its text, read the same way, is
+    /// exactly one of these. A tip a type set under a setting that has since changed is not among them, and so is not
+    /// taken for the module's.
+    /// </summary>
+    private HashSet<string> ModuleMailTips()
+    {
+        var tips = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var type in Enum.GetValues<RoomType>())
+        {
+            foreach (var site in MailTipSites)
+            {
+                if (MailTipText(GetMailTipForType(type, site)) is { } tip)
+                    tips.Add(tip);
+            }
+        }
+        return tips;
+    }
+
+    /// <summary>
+    /// What an apply of <paramref name="type"/> does with a room's mail tip, from the tip the room holds on the side
+    /// it is written on - <paramref name="held"/>, as Exchange reported it, and <paramref name="heldReported"/>, whether
+    /// it reported one at all. A type that has a mail tip sets it over whatever is there. A type that has none clears
+    /// the room's only when it is one a room type sets (<see cref="ModuleMailTips"/>): any other is left in place, and
+    /// one that was not reported is not cleared, since it cannot be told whose it is. The apply acts on this and the
+    /// Type CSV preview shows it, so the two cannot differ.
+    /// </summary>
+    internal RoomMailTipChange PlanMailTip(RoomType type, string site, string? held, bool heldReported, bool onPremises)
+    {
+        var typeTip = MailTipText(GetMailTipForType(type, site));
+        var current = heldReported ? MailTipText(held) : null;
+        if (typeTip is not null)
+        {
+            var replaces = current is not null && !string.Equals(current, typeTip, StringComparison.Ordinal);
+            return new RoomMailTipChange(replaces ? RoomMailTipAction.Replace : RoomMailTipAction.Set, current, typeTip, onPremises);
+        }
+
+        if (!heldReported)
+            return new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, onPremises);
+        if (current is null)
+            return new RoomMailTipChange(RoomMailTipAction.None, null, null, onPremises);
+        return new RoomMailTipChange(ModuleMailTips().Contains(current) ? RoomMailTipAction.Clear : RoomMailTipAction.Leave, current, null, onPremises);
+    }
+
+    /// <summary>A mail tip as a result quotes it: its text in quotes, or "no mail tip".</summary>
+    private static string SaidTip(string? tip) => tip is null ? "no mail tip" : $"'{tip}'";
+
+    // Why no mail tip was cleared for a type that has none, when the read of the room carried no mail tip at all.
+    private static string MailTipNotReported(string exchange) =>
+        $"{exchange} did not report whether the room holds a mail tip, so none was cleared: only a mail tip a room type sets is cleared.";
 
     private string? GetAdditionalResponseForType(RoomType type, string site)
     {

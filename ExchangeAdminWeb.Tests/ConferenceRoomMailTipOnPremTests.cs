@@ -199,7 +199,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
-            $"Configured as Standard. The room's mail tip was cleared on-premises (Set-RemoteMailbox), read back as cleared, and will clear in Exchange Online after the next directory sync. {TagNote}",
+            $"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared on-premises (Set-RemoteMailbox), read back as cleared, and will clear in Exchange Online after the next directory sync. {TagNote}",
             result.Message);
         var clear = Assert.Single(_h.CallsTo(SetRemote));
         Assert.Equal(CheckedObject, Text(ExchangeWriteHarness.Bound(clear, "Identity")));
@@ -207,6 +207,74 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Null(ExchangeWriteHarness.Bound(clear, "MailTip"));
         Assert.Null(_onPremRoom["MailTip"]);
         Assert.Equal(RoomTypeOnPremState.Written, result.OnPremMailTip!.State);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, VideoTip, null, OnPremises: true), result.MailTip);
+    }
+
+    // ---- a mail tip the room already holds on-premises: cleared only when a room type sets it ----
+
+    private const string HandWritten = "Closed for renovation until March";
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_LeavesAnOnPremisesMailTipNoRoomTypeSets_InPlace_AndTheResultQuotesIt()
+    {
+        _onPremRoom["MailTip"] = HandWritten;
+        var service = new Service(_h);
+
+        var result = await Apply(service, Synced(), RoomType.Standard);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            $"Configured as Standard. The room's mail tip '{HandWritten}' was left in place on-premises: it is not one a room type sets. {TagNote}",
+            result.Message);
+        Assert.Empty(_h.CallsTo(SetRemote));
+        Assert.Equal(HandWritten, Text(_onPremRoom["MailTip"]));
+        // Nothing was sent on-premises for the mail tip: no write of its own, no row of its own, no second session.
+        Assert.Null(result.OnPremMailTip);
+        Assert.Equal(1, service.OnPremSessions);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Leave, HandWritten, null, OnPremises: true), result.MailTip);
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+    }
+
+    [Fact]
+    public async Task ATypeWithAMailTip_SetOverADifferentOneOnPremises_NamesTheReplacement()
+    {
+        _onPremRoom["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            $"Configured as Video. The room's mail tip '{HandWritten}' was replaced on-premises (Set-RemoteMailbox) with '{VideoTip}', read back, and will show in Exchange Online after the next directory sync. {TagNote}",
+            result.Message);
+        Assert.Equal(VideoTip, Text(_onPremRoom["MailTip"]));
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Replace, HandWritten, VideoTip, OnPremises: true), result.MailTip);
+    }
+
+    [Fact]
+    public async Task ATypeWithAMailTip_OnARoomThatHoldsThatTipOnPremises_SaysNothingOfAReplacement()
+    {
+        _onPremRoom["MailTip"] = VideoTip;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Video. {TipWritten} {TagNote}", result.Message);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Set, VideoTip, VideoTip, OnPremises: true), result.MailTip);
+    }
+
+    [Fact]
+    public async Task AReplacementConfirmedInPlaceAfterAWriteError_SaysWhatTheRoomHeldBefore()
+    {
+        _onPremRoom["MailTip"] = HandWritten;
+        _h.FailsAfterApplying[SetRemote] = "The operation timed out.";
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            $"Configured as Video. The mail tip read back as set on-premises after Set-RemoteMailbox reported an error. Before this apply the room held '{HandWritten}'. {TagNote}",
+            result.Message);
+        Assert.Equal(RoomTypeOnPremState.ConfirmedInPlace, result.OnPremMailTip!.State);
     }
 
     [Fact]
@@ -225,16 +293,30 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     }
 
     [Fact]
-    public async Task ATypeWithNoMailTip_OnARoomWhoseMailTipThePreCheckReadDidNotReport_SendsTheClear()
+    public async Task ATypeWithNoMailTip_OnARoomWhoseMailTipThePreCheckReadDidNotReport_ClearsNothing_AndIsNotASuccess()
     {
         _onPremRoom.Remove("MailTip");
+        var service = new Service(_h);
 
-        var result = await Apply(new Service(_h), Synced(), RoomType.Standard);
+        var result = await Apply(service, Synced(), RoomType.Standard);
 
-        Assert.True(result.Success, result.Message);
-        var clear = Assert.Single(_h.CallsTo(SetRemote));
-        Assert.True(clear.ContainsKey("MailTip"), "the mail tip was not sent");
-        Assert.Null(ExchangeWriteHarness.Bound(clear, "MailTip"));
+        // Whose the tip is cannot be told, so none is cleared; and the room may still hold one, so the apply is partial.
+        const string NotReported = "On-premises Exchange did not report whether the room holds a mail tip, so none was cleared: only a mail tip a room type sets is cleared.";
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            $"Configured as Standard in Exchange Online. The room's mail tip was NOT cleared on-premises: {NotReported} {TagNote} Re-run after fixing the cause.",
+            result.Message);
+        Assert.Empty(_h.CallsTo(SetRemote));
+        Assert.Equal(1, service.OnPremSessions);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, NotReported, null), result.OnPremMailTip);
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipOnPremStage(SetRemote));
+        Assert.False(step.Success);
+        Assert.Equal(NotReported, step.Error);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, OnPremises: true), result.MailTip);
+        // The tag is not held back by the mail tip.
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
     }
 
     // ---- rule 1: the cmdlet that fits what on-premises Exchange holds the room as ----
@@ -619,6 +701,37 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.Null(tip);
         Assert.NotNull(tag);
+    }
+
+    [Theory]
+    [InlineData(RoomType.Video, HandWritten, VideoTip)]
+    [InlineData(RoomType.Standard, VideoTip, null)]
+    public async Task TheMailTipsRow_OfATipReplacedOrCleared_RecordsWhatTheRoomHeld_AsItsOldValue_AndTheTagsRowDoesNot(RoomType type, string held, string? set)
+    {
+        _onPremRoom["MailTip"] = held;
+        var room = Synced();
+        var (tip, tag) = SideRows(await Apply(new Service(_h), room, type), room);
+
+        Assert.Equal("Success", Field(tip!.Value, "result"));
+        Assert.Equal(held, Field(tip.Value, "old_mailTip"));
+        Assert.Equal(set, Field(tip.Value, "new_mailTip"));
+        // The row's other new values are the apply's, as before.
+        Assert.Equal("Video", Field(tip.Value, "new_roomType"));
+        Assert.Null(Field(tag!.Value, "old_mailTip"));
+        Assert.Null(Field(tag.Value, "new_mailTip"));
+    }
+
+    [Theory]
+    [InlineData(RoomType.Video, null)]
+    [InlineData(RoomType.Video, VideoTip)]
+    [InlineData(RoomType.Standard, HandWritten)]
+    public async Task NoOldMailTipIsRecorded_WhereNoneWasReplacedOrCleared(RoomType type, string? held)
+    {
+        _onPremRoom["MailTip"] = held;
+        var room = Synced();
+        var (tip, tag) = SideRows(await Apply(new Service(_h), room, type), room);
+
+        Assert.All(new[] { tip, tag }.Where(row => row is not null), row => Assert.Null(Field(row!.Value, "old_mailTip")));
     }
 
     // ---- the pure pieces ----

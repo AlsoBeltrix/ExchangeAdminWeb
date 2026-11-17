@@ -15,8 +15,63 @@ public class RoomInfo
     public string State { get; set; } = "";
     public string TimeZone { get; set; } = "";
     public string? CustomAttribute9 { get; set; }
+
+    // The room's mail tip as Exchange Online reports it, its text alone; null for none. MailTipReported is false when
+    // the read carried no mail tip at all, so that "none" is never read from a tip that was not reported.
     public string? MailTip { get; set; }
+    public bool MailTipReported { get; set; }
+
+    // Whether the room is synchronized from on-premises, as Exchange Online reports it; null when it did not say.
+    public bool? Synced { get; set; }
     public string RecipientTypeDetails { get; set; } = "";
+}
+
+/// <summary>What a Room Type apply does with the mail tip a room holds.</summary>
+public enum RoomMailTipAction
+{
+    /// <summary>The type has no mail tip and the room holds none: nothing is sent.</summary>
+    None,
+
+    /// <summary>The type's mail tip is set, on a room that holds none, holds that same text, or did not report its own.</summary>
+    Set,
+
+    /// <summary>The type's mail tip is set over a different one the room holds.</summary>
+    Replace,
+
+    /// <summary>The type has no mail tip, and the one the room holds is one a room type sets: it is cleared.</summary>
+    Clear,
+
+    /// <summary>The type has no mail tip, and the one the room holds is not one a room type sets: it is left in place.</summary>
+    Leave,
+
+    /// <summary>The type has no mail tip, and the room's own was not reported: nothing is cleared.</summary>
+    NotRead,
+}
+
+/// <summary>
+/// What a Room Type apply does with a room's mail tip: the <see cref="Action"/>, the text the room held
+/// (<see cref="Previous"/>), the type's text (<see cref="New"/>), and whether the tip is written
+/// <see cref="OnPremises"/> - a synced room's - or in Exchange Online. Decided once, from the tip read on the side it is
+/// written on; the apply acts on it and the Type CSV preview shows it.
+/// </summary>
+public sealed record RoomMailTipChange(RoomMailTipAction Action, string? Previous, string? New, bool OnPremises)
+{
+    /// <summary>True when the apply sends a mail tip write.</summary>
+    public bool Writes => Action is RoomMailTipAction.Set or RoomMailTipAction.Replace or RoomMailTipAction.Clear;
+
+    /// <summary>True when the write takes away a text the room held: the audit records that text as the old value.</summary>
+    public bool Changes => Action is RoomMailTipAction.Replace or RoomMailTipAction.Clear;
+
+    /// <summary>What will happen to the mail tip, as the Type CSV preview says it for a row.</summary>
+    public string Planned => Action switch
+    {
+        RoomMailTipAction.Set => Previous is null ? $"Set: {New}" : $"Set (the room already holds it): {New}",
+        RoomMailTipAction.Replace => $"Replaced: '{Previous}' with '{New}'",
+        RoomMailTipAction.Clear => $"Cleared: '{Previous}'",
+        RoomMailTipAction.Leave => $"Left in place: '{Previous}' (not one a room type sets)",
+        RoomMailTipAction.NotRead => "Not cleared: the room's mail tip was not reported",
+        _ => "None: the type has no mail tip and the room holds none",
+    };
 }
 
 public enum RoomType
@@ -103,6 +158,10 @@ public class RoomTypePreviewRow
     public string Arbiter { get; set; } = "";
     public bool RemoveExistingPermissions { get; set; }
     public string MailTip { get; set; } = "";
+
+    // What the apply will do with the room's mail tip - set, replaced, cleared or left in place, with the texts - as the
+    // preview's MailTip column says it for the row. The type's own tip alone for a room that was not read.
+    public string MailTipAction { get; set; } = "";
     public string AdditionalResponse { get; set; } = "";
     public string CustomAttribute9Tag { get; set; } = "";
     public string DefaultCalPermission { get; set; } = "";
@@ -230,6 +289,11 @@ public class RoomOperationResult
     // that is not synced, for an apply refused before any write, and for an apply with no mail tip to write or clear
     // there. The audit gives it a row of its own, beside the tag's.
     public RoomTypeOnPremOutcome? OnPremMailTip { get; set; }
+
+    // What a Room Type apply decided to do with the room's mail tip, and the text the room held, on whichever side the
+    // tip is written. Null for an apply refused, or failed, before the room's mail tip was read. Whether the write it
+    // names was made is the result's to say; the audit records the text it takes away as the old value.
+    public RoomMailTipChange? MailTip { get; set; }
 
     // Set, with the step that refused, when a Room Type apply was refused before anything was sent to Exchange Online or
     // Active Directory because of the room's sync state or its on-premises preflight. The audit records it as refusedAt,

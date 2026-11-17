@@ -254,7 +254,7 @@
                 <div class="card mb-3">
                     <div class="card-header"><strong>Set Room Type</strong></div>
                     <div class="card-body">
-                        <p class="text-muted small mb-3">A room synchronized from on-premises has its room type tag written on its Active Directory account and its mail tip through on-premises Exchange; both show in Exchange Online after the next directory sync. The result names what was written and what was not.</p>
+                        <p class="text-muted small mb-3">A type's mail tip replaces the room's; a type with none clears only a mail tip a room type set and leaves any other in place. A room synchronized from on-premises has its tag and mail tip written on-premises; both show in Exchange Online after the next directory sync. The result names what was written and what was not.</p>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Room Email</label>
                             <RecipientAutocomplete @bind-Value="typeRoomEmail" Placeholder="room@company.com" Disabled="@IsBusy" />
@@ -371,7 +371,7 @@
                                     <td>@(row.Site != "none" ? row.Site : "")</td>
                                     <td><small>@row.TimeZone</small></td>
                                     <td><small>@row.CustomAttribute9Tag</small></td>
-                                    <td><small class="text-truncate d-inline-block" style="max-width:200px" title="@row.MailTip">@row.MailTip</small></td>
+                                    <td><small class="text-truncate d-inline-block" style="max-width:200px" title="@row.MailTipAction">@row.MailTipAction</small></td>
                                     <td><small>@row.DefaultCalPermission / @row.AnonymousCalPermission</small></td>
                                     <td>
                                         @foreach (var g in row.BookInPolicyGroups)
@@ -1549,7 +1549,9 @@
                         ["roomType"] = typeName, ["timezone"] = tz,
                         ["site"] = site, ["removePerms"] = removePerms
                     };
-                    AuditTypeAction(email, r.Success, ticket, r.Success ? null : r.Message, newValues: newValues, room: room,
+                    // A mail tip the apply replaced or cleared in Exchange Online is this row's old value, the type's its new one.
+                    var (tipOld, withTip) = ConferenceRoomService.WithMailTipChange(r, onPremises: false, newValues);
+                    AuditTypeAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues: tipOld, newValues: withTip, room: room,
                         refusedAt: r.RefusedBeforeWrite, writtenDirectoryObject: r.WrittenDirectoryObject,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined);
                     // A synced room's on-premises side has a row of its own; a room that is not synced has no such side.
@@ -1656,17 +1658,18 @@
                 string displayName = "";
                 bool resolved = false;
                 string? resolveError = null;
+                RoomInfo? room = null; // the room as read, for what the apply will do with its mail tip
                 try
                 {
                     var info = await RoomService.GetRoomInfoAsync(row.Email);
-                    if (info != null) { resolved = true; displayName = info.DisplayName; }
+                    if (info != null) { resolved = true; displayName = info.DisplayName; room = info; }
                     else resolveError = "Room not found";
                 }
                 catch (Exception ex) { resolveError = ex.Message; }
 
                 var preview = RoomService.BuildTypePreview(
                     row.Email, displayName, roomType, row.TimeZone,
-                    row.Site, row.Arbiter, row.RemoveExistingPermissions);
+                    row.Site, row.Arbiter, row.RemoveExistingPermissions, room);
                 preview.RowIndex = pr.RowIndex;
                 preview.RoomResolved = resolved;
                 preview.ResolveError = resolveError;

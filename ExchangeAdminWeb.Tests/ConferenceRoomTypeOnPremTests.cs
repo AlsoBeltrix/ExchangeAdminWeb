@@ -813,6 +813,214 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Null(RoomMailbox["MailTip"]);
         Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
         Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage).Success);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared.", result.Message);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, VideoTip, null, OnPremises: false), result.MailTip);
+    }
+
+    // ---- the mail tip a room already holds: cleared only when a room type sets it, and what became of it is said ----
+
+    private const string VideoTip = "This is a video conference room.";
+    private const string HandWritten = "Closed for renovation until March";
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_LeavesAMailTipNoRoomTypeSets_InPlace_AndTheResultQuotesIt()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{HandWritten}' was left in place: it is not one a room type sets.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(write, "CustomAttribute9"));
+        Assert.False(write.ContainsKey("MailTip"), "a mail tip no room type sets was written over");
+        Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
+        Assert.DoesNotContain(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Leave, HandWritten, null, OnPremises: false), result.MailTip);
+    }
+
+    [Theory]
+    [InlineData(RoomType.Video, "none")]
+    [InlineData(RoomType.Restricted, "none")]
+    [InlineData(RoomType.Restricted, "ADGT")]
+    [InlineData(RoomType.Executive, "none")]
+    public async Task TheMailTipEachRoomTypeSets_AtEachSite_IsTakenForARoomTypes_AndClearedByATypeWithNone(RoomType setBy, string site)
+    {
+        // The tip as the type itself writes it, whatever its text is built from.
+        var service = new Service(_h);
+        var set = await Apply(service, CloudOnly(), setBy, site);
+        Assert.True(set.Success, set.Message);
+        var held = ConferenceRoomService.MailTipText(Text(RoomMailbox["MailTip"]));
+        Assert.NotNull(held);
+
+        var result = await Apply(service, CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}', one a room type sets, was cleared.", result.Message);
+        Assert.Null(RoomMailbox["MailTip"]);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, held, null, OnPremises: false), result.MailTip);
+    }
+
+    [Fact]
+    public async Task AMailTipARoomTypeSets_KeptByExchangeInItsHtmlWrapper_IsTakenForARoomTypes_AndCleared()
+    {
+        RoomMailbox["MailTip"] = $"<html>\n<body>\n{VideoTip}\n</body>\n</html>";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared.", result.Message);
+        Assert.Null(RoomMailbox["MailTip"]);
+    }
+
+    [Fact]
+    public async Task AMailTipARoomTypeSetUnderASettingSinceChanged_IsNotTakenForARoomTypes_AndIsLeft()
+    {
+        var service = new Service(_h);
+        Assert.True((await Apply(service, CloudOnly(), RoomType.Executive)).Success);
+        var held = Text(RoomMailbox["MailTip"]);
+        Assert.NotNull(held);
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        settings["ExecMailTip"] = "Executives only.";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+
+        var result = await Apply(service, CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}' was left in place: it is not one a room type sets.", result.Message);
+        Assert.Equal(held, Text(RoomMailbox["MailTip"]));
+    }
+
+    [Fact]
+    public async Task ATypeWithAMailTip_SetOverADifferentOne_NamesTheReplacement()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Video. The room's mail tip '{HandWritten}' was replaced with '{VideoTip}'.", result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal(VideoTip, Text(ExchangeWriteHarness.Bound(write, "MailTip")));
+        Assert.Equal(VideoTip, Text(RoomMailbox["MailTip"]));
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Replace, HandWritten, VideoTip, OnPremises: false), result.MailTip);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(VideoTip)]
+    public async Task ATypeWithAMailTip_OnARoomThatHoldsNone_OrThatTip_SaysNothingOfAReplacement(string? held)
+    {
+        RoomMailbox["MailTip"] = held;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Video.", result.Message);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Set, held, VideoTip, OnPremises: false), result.MailTip);
+    }
+
+    [Fact]
+    public async Task AReplacementExchangeOnlineRefuses_IsNotSaidToHaveBeenMade()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+        _h.Refusals["Set-Mailbox"] = "The mailbox is locked for changes.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.False(result.Success);
+        Assert.Equal(
+            $"Partially configured as Video. 1 step(s) failed: {ConferenceRoomService.TagAndMailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the calendar permissions, the time zone, the working hours.",
+            result.Message);
+        Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
+    }
+
+    [Fact]
+    public async Task AnApplyThatStopsAfterTheMailTipWasReplaced_StillNamesTheReplacement()
+    {
+        RoomMailbox["MailTip"] = HandWritten;
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "The regional settings could not be saved.";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Video);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.EndsWith(
+            $" Not written: the time zone, the working hours. The room's mail tip '{HandWritten}' was replaced with '{VideoTip}'. Re-run after fixing the cause.",
+            result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnARoomWhoseMailTipWasNotReported_ClearsNothing_AndIsNotASuccess()
+    {
+        RoomMailbox.Remove("MailTip");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        // Whose the tip is cannot be told, so none is cleared; and the room may still hold one, so the apply is partial.
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            $"Partially configured as Standard. 1 step(s) failed: {ConferenceRoomService.MailTipStage}. "
+            + "Written in Exchange Online: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours.",
+            result.Message);
+        var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
+        Assert.False(write.ContainsKey("MailTip"), "a mail tip that was not reported was cleared");
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(step.Success);
+        Assert.Equal("Exchange Online did not report whether the room holds a mail tip, so none was cleared: only a mail tip a room type sets is cleared.", step.Error);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, OnPremises: false), result.MailTip);
+    }
+
+    // ---- what the Type CSV preview says will happen to a room's mail tip: what the apply then does ----
+
+    [Theory]
+    [InlineData(RoomType.Video, null, true, false, "Set: This is a video conference room.")]
+    [InlineData(RoomType.Video, VideoTip, true, false, "Set (the room already holds it): This is a video conference room.")]
+    [InlineData(RoomType.Video, HandWritten, true, false, "Replaced: 'Closed for renovation until March' with 'This is a video conference room.'")]
+    [InlineData(RoomType.Standard, VideoTip, true, false, "Cleared: 'This is a video conference room.'")]
+    [InlineData(RoomType.Standard, HandWritten, true, false, "Left in place: 'Closed for renovation until March' (not one a room type sets)")]
+    [InlineData(RoomType.Standard, null, true, false, "None: the type has no mail tip and the room holds none")]
+    [InlineData(RoomType.Standard, null, false, false, "Not cleared: the room's mail tip was not reported")]
+    [InlineData(RoomType.Standard, VideoTip, true, true,
+        "Cleared: 'This is a video conference room.' - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises")]
+    public void ThePreviewSaysForARow_WhatWillHappenToTheRoomsMailTip(RoomType type, string? held, bool reported, bool synced, string said)
+    {
+        var room = new RoomInfo { Email = "room1@contoso.test", MailTip = held, MailTipReported = reported, Synced = synced };
+
+        var row = new Service(_h).BuildTypePreview("room1@contoso.test", "Room 1", type, "GMT Standard Time", "none", "", false, room);
+
+        Assert.Equal(said, row.MailTipAction);
+    }
+
+    [Fact]
+    public void ThePreviewOfARowWhoseRoomWasNotRead_ShowsTheTypesOwnMailTip()
+    {
+        var row = new Service(_h).BuildTypePreview("ghost@contoso.test", "", RoomType.Video, "GMT Standard Time", "none", "", false);
+
+        Assert.Equal(VideoTip, row.MailTipAction);
+        Assert.Equal(VideoTip, row.MailTip);
+    }
+
+    [Theory]
+    [InlineData(HandWritten, true, HandWritten)]
+    [InlineData("<html>\n<body>\nClosed for renovation until March\n</body>\n</html>", true, HandWritten)]
+    [InlineData(null, true, null)]
+    [InlineData(null, false, null)]
+    public async Task TheRoomReadThePreviewIsBuiltFrom_CarriesTheRoomsMailTip_AndWhetherItWasReported(string? held, bool reported, string? read)
+    {
+        if (reported)
+            RoomMailbox["MailTip"] = held;
+        else
+            RoomMailbox.Remove("MailTip");
+
+        var room = await new Service(_h).GetRoomInfoAsync("room1@contoso.test");
+
+        Assert.NotNull(room);
+        Assert.Equal(read, room.MailTip);
+        Assert.Equal(reported, room.MailTipReported);
     }
 
     [Fact]

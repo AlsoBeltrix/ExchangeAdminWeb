@@ -272,6 +272,75 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         Assert.StartsWith("The mail tip confirmed in place after Set-RemoteMailbox reported an error (", details[ConferenceRoomService.MailTipConfirmedNotificationRow], StringComparison.Ordinal);
     }
 
+    // ---- a mail tip the apply replaces or clears is the old value of the row that records its side ----
+
+    private const string VideoTip = "This is a video conference room.";
+    private const string HandWritten = "Closed for renovation until March";
+
+    [Theory]
+    [InlineData("Video", HandWritten, VideoTip)]
+    [InlineData("Standard", VideoTip, null)]
+    public async Task AMailTipReplacedOrClearedInExchangeOnline_IsTheApplysRowsOldValue_WithTheTypesAsItsNew(string type, string held, string? set)
+    {
+        ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = held;
+
+        var banner = await Apply(new Service(_h), synced: false, type: type);
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, tag, mailTip) = AllRows();
+        Assert.Null(tag);
+        Assert.Null(mailTip);
+        Assert.Equal("Success", Field(main, "result"));
+        Assert.Equal(held, Field(main, "old_mailTip"));
+        Assert.Equal(set, Field(main, "new_mailTip"));
+        Assert.Equal(type, Field(main, "new_roomType"));
+    }
+
+    [Theory]
+    [InlineData("Video", null)]
+    [InlineData("Video", VideoTip)]
+    [InlineData("Standard", HandWritten)]
+    [InlineData("Standard", null)]
+    public async Task NoOldMailTipIsFiled_WhereNoneWasReplacedOrCleared(string type, string? held)
+    {
+        ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = held;
+
+        var banner = await Apply(new Service(_h), synced: false, type: type);
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, _, _) = AllRows();
+        Assert.Null(Field(main, "old_mailTip"));
+        Assert.Null(Field(main, "new_mailTip"));
+    }
+
+    [Fact]
+    public async Task ASyncedRoomsMailTip_ReplacedOnPremises_IsTheOldValueOfItsOwnRow_NotOfTheApplysRow()
+    {
+        _h.RemoteMailboxes.Remove(CheckedObject);
+        _h.AddRemoteMailbox(CheckedObject, HandWritten);
+
+        var banner = await Apply(new Service(_h), type: "Video");
+
+        Assert.True(banner.Success, banner.Message);
+        var (main, tag, mailTip) = AllRows();
+        Assert.Equal(HandWritten, Field(mailTip!.Value, "old_mailTip"));
+        Assert.Equal(VideoTip, Field(mailTip.Value, "new_mailTip"));
+        Assert.Equal("Video", Field(mailTip.Value, "new_roomType"));
+        Assert.Null(Field(main, "old_mailTip"));
+        Assert.Null(Field(main, "new_mailTip"));
+        Assert.Null(Field(tag!.Value, "old_mailTip"));
+    }
+
+    [Fact]
+    public void TheTypeCsvPreview_BuildsEachRowFromTheRoomItRead_AndItsMailTipColumnSaysWhatWillHappen()
+    {
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "ConferenceRooms.razor"));
+
+        Assert.Contains("if (info != null) { resolved = true; displayName = info.DisplayName; room = info; }", page, StringComparison.Ordinal);
+        Assert.Contains("row.Site, row.Arbiter, row.RemoveExistingPermissions, room);", page, StringComparison.Ordinal);
+        Assert.Contains("title=\"@row.MailTipAction\">@row.MailTipAction</small>", page, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ACleanApply_TellsTheAdministratorsTheRoomAlone()
     {
@@ -342,7 +411,9 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         SetProperty(page, "AuthorizationService", Authorization());
         SetProperty(page, "OpTrace", _h.Trace);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
-        SetProperty(page, "RoomBinder", new ConferenceRoomBinder(RoomBinderFixtures.ExchangeKnowsASyncedRoom(Checked), binding, NullLogger<ConferenceRoomBinder>.Instance));
+        // A room that is not synced is bound by what Exchange Online names alone; any other through its account.
+        var exchange = synced == false ? ExchangeKnowsACloudOnlyRoom() : RoomBinderFixtures.ExchangeKnowsASyncedRoom(Checked);
+        SetProperty(page, "RoomBinder", new ConferenceRoomBinder(exchange, binding, NullLogger<ConferenceRoomBinder>.Instance));
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
@@ -354,6 +425,16 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         await (Task)typeof(Page).GetMethod("SetSingleRoomType", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
 
         return Assert.IsType<RoomOperationResult>(typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
+    }
+
+    /// <summary>Exchange knowing every identity as the room mailbox, not synchronized from on-premises.</summary>
+    private static IIdentityResolver ExchangeKnowsACloudOnlyRoom()
+    {
+        var resolver = Substitute.For<IIdentityResolver>();
+        resolver.ResolveRecipientAsync(Arg.Any<string>()).Returns(call => new ResolvedRecipient(
+            call.Arg<string>(), "ext-" + call.Arg<string>(), "UserMailbox", ExistsOnPrem: false, ExchangeGuid: Checked,
+            RecipientTypeDetails: "RoomMailbox"));
+        return resolver;
     }
 
     // The apply's own row and, when there is one, the on-premises tag's row: at most one of each.

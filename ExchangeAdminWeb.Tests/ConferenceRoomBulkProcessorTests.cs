@@ -406,6 +406,48 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
                 && !e.ContainsKey(ValidatedMailbox.DirectoryAuditKey)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATypeRowThatReplacedAMailTip_FilesWhatTheRoomHeld_AsTheOldValue_OnTheRowOfTheSideItIsWrittenOn(bool onPremises)
+    {
+        const string Held = "Closed for renovation until March";
+        const string Set = "This is a video conference room.";
+        const string Written = "5a5a5a5a-0000-4000-8000-000000000001";
+        var f = CreateFixture();
+        f.Rooms.Result = email => new RoomOperationResult
+        {
+            Email = email,
+            Success = true,
+            Message = "Configured as Video.",
+            MailTip = new RoomMailTipChange(RoomMailTipAction.Replace, Held, Set, onPremises),
+            OnPremMailTip = onPremises ? new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written) : null,
+            OnPremRoomType = onPremises ? new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written) : null,
+        };
+
+        var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
+
+        Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
+        // One row carries the mail tip's old and new values: the row's own for a room that is not synced, the
+        // on-premises mail tip's for a synced one. Every other row of the apply carries neither.
+        var rows = onPremises ? 3 : 1;
+        f.Audit.Received(rows).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(), extra: Arg.Any<Dictionary<string, object?>?>());
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(),
+            oldValues: Arg.Is<Dictionary<string, object?>?>(o => o != null && (string?)o[ConferenceRoomService.MailTipAuditKey] == Held),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && (string?)n[ConferenceRoomService.MailTipAuditKey] == Set && (string?)n["roomType"] == "Standard"),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => onPremises
+                ? e != null && (string?)e[ConferenceRoomService.SideWriteAuditKey] == ConferenceRoomService.MailTipSideWrite
+                : e == null || !e.ContainsKey(ConferenceRoomService.SideAuditKey)));
+        f.Audit.Received(rows - 1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(),
+            oldValues: Arg.Is<Dictionary<string, object?>?>(o => o == null),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && !n.ContainsKey(ConferenceRoomService.MailTipAuditKey)),
+            extra: Arg.Any<Dictionary<string, object?>?>());
+    }
+
     [Fact]
     public async Task ATypeRowRefusedBeforeAnyWrite_IsAuditedAsNothingSent_OnOneRow()
     {

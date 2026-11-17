@@ -685,9 +685,22 @@ Room mailbox metadata configuration and booking policy management.
   from what Exchange reported when the room was bound:
   - *A room that is not synchronized from on-premises:* the tag goes to Exchange Online with `Set-Mailbox`, together
     with the type's mail tip when the type has one. A type with no mail tip sends the tag alone; a mail tip the room
-    holds is then cleared by a `Set-Mailbox` of its own, so a clearing Exchange Online refuses fails that step only
-    ("The room's mail tip was not cleared: ...") and the tag stays written. A room read as holding no mail tip is sent
-    no clearing. Nothing is asked on-premises and no AD credential is needed.
+    holds that a room type set is then cleared by a `Set-Mailbox` of its own, so a clearing Exchange Online refuses
+    fails that step only ("The room's mail tip was not cleared: ...") and the tag stays written. No clearing is sent for
+    a room that holds no mail tip, or one no room type set. Nothing is asked on-premises and no AD credential is needed.
+  - *The mail tip a room already holds.* One rule on both sides, decided from the tip read where it is written -
+    Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
+    sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
+    with '<new>'." A type with no mail tip (Standard, Exception, CEO) clears the room's only when it is one a room type
+    sets: its text - without Exchange's html wrapper, white space collapsed - is exactly the tip some type gives, at
+    some site, under the module's settings as they stand: "The room's mail tip '<old>', one a room type sets, was
+    cleared." Any other - written by hand, or set by a type under a setting since changed - stays: "The room's mail tip
+    '<old>' was left in place: it is not one a room type sets." A room whose mail tip Exchange did not report has none
+    cleared, and the apply is Partial and says so. The text replaced or cleared is the audit row's old value
+    (`old_mailTip`, beside `new_mailTip`): on the apply's own row for a room that is not synced, on the on-premises mail
+    tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
+    Cleared, Left in place or None - from the tip Exchange Online shows; a synced room's is decided at apply from the
+    one on-premises, and the column says that.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
     was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it
@@ -713,9 +726,9 @@ Room mailbox metadata configuration and booking policy management.
     Exchange holds the room as a mailbox of its own, `Set-Mailbox -MailTip` is used instead - decided from what
     on-premises Exchange answers. The tip is written after the Exchange Online steps and before the tag, whether or not
     one of those steps failed: it is a notice to senders about the booking policy, which is in place by then. A type
-    with no mail tip clears the tip the room holds on-premises; when the pre-check read it as holding none, nothing is
-    sent. It counts as written only when reading it back on-premises shows the text this apply sent (no tip, for a
-    clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
+    with no mail tip clears the tip the room holds on-premises when it is one a room type sets (the rule above);
+    otherwise nothing is sent. It counts as written only when reading it back on-premises shows the text this apply sent
+    (no tip, for a clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
     the next directory sync." An error on the write with a matching read-back is "read back as set"; a read-back that does
     not show it is "The mail tip was NOT written on-premises: ..."; one that could not be made is "Whether the mail tip
     was written on-premises is not known", filed `Undetermined`. A refusal for missing rights says so, naming the cmdlet:
