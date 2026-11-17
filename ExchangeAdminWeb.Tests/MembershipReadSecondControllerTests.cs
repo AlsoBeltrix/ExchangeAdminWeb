@@ -448,6 +448,26 @@ public class MembershipReadSecondControllerTests
         Assert.All(domain.Calls, call => Assert.Equal(caller.Token, call.Token));
     }
 
+    // ------------------------------------------------------------------ what a read says of itself while it runs
+
+    [Fact]
+    public void TheReadsReport_CountsEachAttempt_AndListsEachControllerOnce_InTheOrderFirstAsked()
+    {
+        var report = new MembershipReadReport();
+        Assert.Equal(0, report.Attempts);
+        Assert.Empty(report.ControllersAsked);
+
+        // One attempt asks its controller for the route and again for the account; the next asks another.
+        report.AttemptStarted();
+        report.Asking(Dc1);
+        report.Asking(Dc1.ToUpperInvariant());
+        report.AttemptStarted();
+        report.Asking(Dc2);
+
+        Assert.Equal(2, report.Attempts);
+        Assert.Equal([Dc1, Dc2], report.ControllersAsked);
+    }
+
     // ------------------------------------------------------------------ the shared locator
 
     [Fact]
