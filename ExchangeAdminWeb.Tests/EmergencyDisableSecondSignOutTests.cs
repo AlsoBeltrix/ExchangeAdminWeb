@@ -923,11 +923,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private static string Timeless(string body) =>
         System.Text.RegularExpressions.Regex.Replace(body, @"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", "TIMESTAMP");
 
+    // The marks the plain notice's header carries, by code point: this file is ASCII, as every code file but the mail's own is.
+    private static readonly string CheckMark = ((char)0x2713).ToString();
+    private static readonly string CrossMark = ((char)0x2717).ToString();
+
     /// <summary>The module notice as every caller's mail was before a stated outcome existed: the shape other modules still send.</summary>
     private static string PlainNotice(bool success, string errorRow)
     {
         var colour = success ? "#28a745" : "#dc3545";
-        var mark = success ? "✓" : "✗";
+        var mark = success ? CheckMark : CrossMark;
         var status = success ? "SUCCESS" : "FAILED";
         return $$"""
             <!DOCTYPE html>
@@ -999,7 +1003,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var plain = PlainNotice(success: true, errorRow: "");
         Assert.Equal(
             plain.Replace("#28a745", "#b8860b", StringComparison.Ordinal)
-                .Replace("<h2>✓ EmergencyDisable</h2>", $"<h2>! EmergencyDisable - {stated}</h2>", StringComparison.Ordinal)
+                .Replace($"<h2>{CheckMark} EmergencyDisable</h2>", $"<h2>! EmergencyDisable - {stated}</h2>", StringComparison.Ordinal)
                 .Replace("<td>SUCCESS</td>", $"<td>{stated}</td>", StringComparison.Ordinal),
             Timeless(body));
 
