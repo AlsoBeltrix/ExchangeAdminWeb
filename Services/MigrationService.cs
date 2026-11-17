@@ -1094,8 +1094,16 @@ public class MigrationService : ExchangeServiceBase
         // name). A dead session discards; what the writes came to is kept in `progress`, so a batch
         // that was created is never reported as a plain failure by a later write's error.
         var progress = new BatchCreateProgress();
+        var nameCheck = default(BatchNameCheck);
         var result = await RunAsync((ps, tracker) =>
         {
+            // The name first, on this connection, before anything is sent. A batch that already goes by it is somebody
+            // else's - the page defaults the name to the address and takes typed ones, a wave's name reused - so the
+            // create is refused here, with nothing written, and never left to Exchange's refusal to be recognised.
+            nameCheck = CheckBatchName(ps, tracker, batchName);
+            if (nameCheck.TakenBy is { } existing)
+                throw new InvalidOperationException(BatchNameTaken(batchName, existing));
+
             // Create CSV content in memory
             var csvContent = "EmailAddress\r\n" + string.Join("\r\n", allowedEmails);
             var csvBytes = Encoding.UTF8.GetBytes(csvContent);
@@ -1123,6 +1131,7 @@ public class MigrationService : ExchangeServiceBase
             }
 
             submission.Submitting(); // the first write command is invoked next
+            progress.SentAtUtc = DateTime.UtcNow;
             CreateStep(ps, tracker, BatchCreateStep.Created, progress);
 
             // Auto-start if requested
@@ -1214,8 +1223,17 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail) is { } shortfall)
+        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
             result = shortfall;
+
+        // A name that could not be checked did not stop the create, and whatever the create came to says so: without the
+        // check, a batch found under that name cannot be told from one that was already there.
+        if (nameCheck.NotChecked is { } notChecked)
+        {
+            var said = result.Message.TrimEnd();
+            var stop = said.Length == 0 || said[^1] is '.' or '!' or '?' ? "" : ".";
+            result = result.WithMessage($"{said}{stop} {BatchNameNotChecked(batchName, notChecked)}");
+        }
 
         // Every serviced override in the batch, one line each, so the audit names which targets
         // were overridden rather than only that some were. Null when nothing was serviced.
@@ -1231,6 +1249,64 @@ https://admin.exchange.microsoft.com/#/migration";
 
         return result;
     }
+
+    /// <summary>
+    /// What the read of a batch's name came to, made before its create is sent: a batch already goes by it
+    /// (<paramref name="TakenBy"/>, what Exchange reported of that batch); the read could not be made
+    /// (<paramref name="NotChecked"/>, why); or neither - Exchange answered that it holds no batch of that name.
+    /// </summary>
+    internal readonly record struct BatchNameCheck(string? TakenBy, string? NotChecked)
+    {
+        /// <summary>The name was read and no batch goes by it.</summary>
+        public bool Free => TakenBy is null && NotChecked is null;
+    }
+
+    // The name check of a create: Get-MigrationBatch for exactly that name, on the create's own connection. Exchange's own
+    // "no such batch", read as every not-found here is (ReadUnlessNotFound), is the name being free. A batch that comes
+    // back is the name taken. Any other failure is the read not made - never "free": the create goes on, and its result
+    // says the name was not checked. Never throws; what its invoke classified is carried to the operation's tracker.
+    private static BatchNameCheck CheckBatchName(PowerShell ps, ConnectionErrorTracker operation, string batchName)
+    {
+        var own = new ConnectionErrorTracker();
+        ps.AddCommand("Get-MigrationBatch")
+          .AddParameter("Identity", batchName)
+          .AddParameter("ErrorAction", "Stop");
+        try
+        {
+            var found = ReadUnlessNotFound(ps, own);
+            if (found.Count == 0)
+                return default;
+
+            var status = found[0].Properties["Status"]?.Value?.ToString()?.Trim();
+            return new BatchNameCheck(string.IsNullOrEmpty(status) ? "no status reported" : $"status {status}", null);
+        }
+        catch (Exception ex)
+        {
+            return new BatchNameCheck(null, ResolveFailure(ex).primary.Trim().TrimEnd('.'));
+        }
+        finally
+        {
+            operation.HasConnectionError |= own.HasConnectionError;
+            operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
+        }
+    }
+
+    /// <summary>The refusal of a create whose name a batch already goes by: nothing was sent, and what to do.</summary>
+    internal static string BatchNameTaken(string batchName, string existing) =>
+        $"A migration batch named '{batchName}' already exists ({existing}). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+
+    /// <summary>What a create's result says when the name could not be checked before it was sent.</summary>
+    internal static string BatchNameNotChecked(string batchName, string why) =>
+        $"Whether a batch named '{batchName}' already existed could not be checked before the create was sent: {why}.";
+
+    /// <summary>
+    /// How to tell whether a batch found under the create's name is the one a create of unknown outcome made. Said
+    /// wherever such a create points the operator at Migration Status: the name alone does not make it this one - the
+    /// page defaults a name to the address and takes typed ones - and a batch that was already there must not be acted on.
+    /// </summary>
+    internal static string HowToTellItIsThisBatch(string createdWhen, string holding) =>
+        $"A batch listed under that name is this one only if it was created {createdWhen} and holds {holding}; "
+        + "one that was already there before this attempt is not this one, and must not be started or deleted on the strength of this message.";
 
     /// <summary>The writes a create makes, in the order it makes them, each named for what it leaves behind.</summary>
     internal enum BatchCreateStep { Created, Started, AutoCompleteSet }
@@ -1255,6 +1331,9 @@ https://admin.exchange.microsoft.com/#/migration";
         public string? UnknownBecause { get; set; }
 
         public string? Reason { get; set; }
+
+        /// <summary>When the create's first write was handed to Exchange; null when it never was.</summary>
+        public DateTime? SentAtUtc { get; set; }
     }
 
     // One write of a create. Invoke, as every Migration write: it fails on HadErrors too. A failure is recorded with its
@@ -1306,8 +1385,12 @@ https://admin.exchange.microsoft.com/#/migration";
     /// The failed write's further error lines, which the plain failure carried as its Detail: they are kept, after the
     /// batch's own lines, so the result this one replaces loses nothing Exchange said.
     /// </param>
+    /// <param name="nameWasFree">
+    /// The create's name was read before it was sent and no batch went by it (<see cref="BatchNameCheck.Free"/>): said
+    /// when the create's own outcome is unknown, since it is what makes a batch found under that name likely this one.
+    /// </param>
     internal static PermissionResult? CreateShortfall(string batchName, int mailboxes, bool autoStart, bool autoComplete, BatchCreateProgress progress,
-        Func<PermissionResult, string?>? detailOf = null, string? exchangeAlsoReported = null)
+        Func<PermissionResult, string?>? detailOf = null, string? exchangeAlsoReported = null, bool nameWasFree = false)
     {
         if (progress.FailedAt is not { } failedAt)
             return null;
@@ -1326,25 +1409,31 @@ https://admin.exchange.microsoft.com/#/migration";
         const string notAgain = "Do not create it again.";
         var notSet = autoComplete ? " Auto-complete was not set, so it will not complete by itself." : "";
 
-        // When the create's own answer is lost, the writes after it were never sent: a batch that is found has none of
+        // When the create's own answer is lost, the writes after it were never sent: a batch that was created has none of
         // what was ticked, and the operator is told to do only what was ticked - never to start a batch nobody asked to
-        // have started.
-        var (neverSent, ifListed) = (autoStart, autoComplete) switch
+        // have started. And a batch found under the create's name is not said to be this one: the name does not make it
+        // so. The message says how to tell, and that one which was already there is not to be touched on its say-so.
+        var (neverSent, ifThisOne) = (autoStart, autoComplete) switch
         {
             (true, true) => (" Auto-start and auto-complete were never sent, so a batch that was created has not started and will not complete by itself.",
                 "start it there with Resume and complete it there once it has synced, or delete it."),
             (true, false) => (" Auto-start was never sent, so a batch that was created has not started.",
                 "start it there with Resume, or delete it."),
             (false, true) => (" Auto-complete was never sent, so a batch that was created will not complete by itself.",
-                "it is the batch that was asked for but for auto-complete: complete it there once it has synced, or delete it."),
-            _ => ("", "it is the batch that was asked for: do not create it again."),
+                "complete it there once it has synced, or delete it."),
+            _ => ("", "it needs nothing more: do not create it again."),
         };
+        var checkedFree = nameWasFree ? " No batch of that name existed when it was checked just before the create was sent." : "";
+        var createdWhen = progress.SentAtUtc is { } sent
+            ? $"at about {sent.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, the time of this attempt,"
+            : "at the time of this attempt";
 
         var message = (failedAt, progress.OutcomeUnknown) switch
         {
             (BatchCreateStep.Created, _) =>
-                $"Whether migration batch '{batchName}' was created could not be confirmed: {because} ({reason}).{neverSent} "
-                + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}",
+                $"Whether migration batch '{batchName}' was created could not be confirmed: {because} ({reason}).{neverSent}{checkedFree} "
+                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(createdWhen, $"the {mailboxes} mailbox(es) of this attempt")} "
+                + $"If it is this one, {ifThisOne}",
             (BatchCreateStep.Started, false) =>
                 $"Partial: {batch} but NOT started: {reason}. The batch exists and has not started.{notSet} "
                 + $"Start it from Migration Status with Resume, or delete it there. {notAgain}",
@@ -1509,7 +1598,8 @@ https://admin.exchange.microsoft.com/#/migration";
         {
             Success = false,
             Message = $"Whether migration batch '{batchName}' was created, and how far the create got, could not be confirmed: {cause}. "
-                + $"Look for it in Migration Status before creating it again: if it is listed, check it against what was asked for{askedFor} and put right what is missing, or delete it.",
+                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch("at the time of this attempt", "the mailboxes of this attempt")} "
+                + $"If it is this one, check it against what was asked for{askedFor} and put right what is missing, or delete it.",
             AppliedRights = [],
             UnconfirmedRights = unconfirmed,
         };

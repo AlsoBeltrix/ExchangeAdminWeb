@@ -158,7 +158,7 @@
 
                                 <div class="row g-3 mb-3">
                                     <div class="col-md-6">
-                                        <label class="form-label">Batch Name (optional)</label>
+                                        <label class="form-label" title="@BatchNameTip">Batch Name (optional)</label>
                                         <input type="text" class="form-control" @bind="singleBatchName" placeholder="@singleResult.EmailAddress" disabled="@isCreating" />
                                         <small class="text-muted">Leave empty to use email address as batch name</small>
                                     </div>
@@ -332,7 +332,7 @@
 
                                 <div class="row g-3 mb-3">
                                     <div class="col-md-6">
-                                        <label class="form-label">Batch Name (optional)</label>
+                                        <label class="form-label" title="@BatchNameTip">Batch Name (optional)</label>
                                         <input type="text" class="form-control" @bind="bulkBatchName" placeholder="@($"{DateTime.Now:yyyy-MM-dd}_{(migrationDirection == MigrationDirection.ToCloud ? "Move" : "MoveBack")}")" disabled="@isCreating" />
                                         <small class="text-muted">Leave empty to use date and direction (e.g., @($"{DateTime.Now:yyyy-MM-dd}_{(migrationDirection == MigrationDirection.ToCloud ? "Move" : "MoveBack")}"))</small>
                                     </div>
@@ -2178,6 +2178,9 @@
     // option's own step then fails.
     private const string AutoStartTip = "If the batch is created but cannot be started, the result says Partial and names the batch, which exists and has not started.";
     private const string AutoCompleteTip = "If the batch is created but auto-complete cannot be set, the result says Partial and names the batch, which will not complete by itself.";
+
+    // The hover tip of the batch name, single and bulk: the name is read before the create is sent.
+    private const string BatchNameTip = "A name a batch already goes by is refused before anything is sent to Exchange, so choose one no batch has.";
 
     // A create whose call throws is recorded and mailed too, as a batch or mailbox action's throw is recorded
     // (AuditedIfItThrows). Before anything was sent - the pool that cannot sign in, a protection check or a database

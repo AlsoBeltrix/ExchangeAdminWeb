@@ -784,7 +784,11 @@ internal sealed class MigrationStubExchange : IDisposable
             """),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
-        ("New-MigrationBatch", "[string] $Name, [object] $CSVData, [object] $SourceEndpoint, [object] $TargetEndpoint, [object] $TargetDeliveryDomain, [object] $TargetDatabases, [object] $NotificationEmails, [object] $AutoStart, [object] $AutoComplete", ""),
+        // A batch that is created is held from then on, as Exchange holds it: Get-MigrationBatch finds it and
+        // Set-MigrationBatch writes it. One already held under the name is left as it is.
+        ("New-MigrationBatch", "[string] $Name, [object] $CSVData, [object] $SourceEndpoint, [object] $TargetEndpoint, [object] $TargetDeliveryDomain, [object] $TargetDatabases, [object] $NotificationEmails, [object] $AutoStart, [object] $AutoComplete", """
+            if (-not $Batches.ContainsKey($Name)) { $Batches[$Name] = [pscustomobject]@{ Identity = $Name; TotalCount = 1; CompleteAfter = $null; Status = 'Created' } }
+            """),
         // aud-a23k. MailboxSize / ArchiveSize: the TotalItemSize reported instead (null: no row); NoArchive: the archive read
         // is Exchange's not-found; StatisticsCancelled: a cancellation, which neither read's own catch takes.
         // RecipientLookupAccuracy E3: StatisticsRow, a row the mailbox read answers whole, for the properties beyond the size.

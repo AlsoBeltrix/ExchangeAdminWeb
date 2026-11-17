@@ -111,11 +111,24 @@ Check migration eligibility and create move batches between Exchange Online and 
   "the command failed with an error that does not show whether it took effect" (any other error that names no
   refusal; see "What makes a result `Undetermined`"). For the create itself it says to look for the batch in
   Migration Status first, that the auto-start and auto-complete that were ticked were never sent, and - if the batch
-  is found - to do only what was ticked: it never says to start a batch nobody asked to have started. The
-  page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
+  found is this one - to do only what was ticked: it never says to start a batch nobody asked to have started. It
+  never says a batch found under the name is the one that was asked for, because the name does not make it so. It
+  says how to tell: the batch is this one only if it was created at the time of this attempt, which the message
+  gives to the minute in UTC, and holds the mailboxes of this attempt; one that was already there is not this one
+  and must not be started or deleted on the message's say-so. The page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
   outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
+    whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
+    the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
+    batch that is found refuses the create with nothing sent: "A migration batch named '...' already exists (status
+    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." - a plain failure, so the
+    refusal never rests on recognising Exchange's own. Exchange's "no such batch" lets the create go on, and a
+    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read that
+    could not be made does not stop the create: whatever the create comes to, a success included, ends "Whether a
+    batch named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch
+    Name says the name is checked
   - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to

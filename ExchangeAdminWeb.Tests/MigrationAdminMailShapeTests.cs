@@ -19,6 +19,9 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
     private const string Ticket = "INC0001";
     private const string BatchName = "Batch-A";
 
+    // The name the creates here give their batch: one no batch goes by yet, which a create checks before it is sent.
+    private const string NewBatchName = "Batch-B";
+
     private readonly MigrationStubExchange _exchange = new();
     private readonly RecordingEmail _email;
 
@@ -57,7 +60,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
         Field("singleResult").SetValue(page, new MigrationEligibilityResult { EmailAddress = Address, Status = MigrationStatus.Eligible });
         Field("singleTicketNumber").SetValue(page, Ticket);
         Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToCloud);
-        Field("singleBatchName").SetValue(page, BatchName);
+        Field("singleBatchName").SetValue(page, NewBatchName);
         Field("singleAutoStart").SetValue(page, false);
         Field("singleAutoComplete").SetValue(page, true);
 
@@ -65,7 +68,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
 
         var mail = Assert.Single(_email.Mails);
         Assert.Equal(("CreateMigrationBatch_ToCloud", true, Ticket, (string?)null), (mail.Action, mail.Success, mail.Ticket, mail.Error));
-        Assert.Equal([$"Batch={BatchName}", $"Mailbox={Address}", "Options=AutoStart:False AutoComplete:True"], mail.Rows);
+        Assert.Equal([$"Batch={NewBatchName}", $"Mailbox={Address}", "Options=AutoStart:False AutoComplete:True"], mail.Rows);
     }
 
     [Fact]
@@ -98,7 +101,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
         });
         Field("bulkTicketNumber").SetValue(page, Ticket);
         Field("migrationDirection").SetValue(page, MigrationDirection.ToCloud);
-        Field("bulkBatchName").SetValue(page, BatchName);
+        Field("bulkBatchName").SetValue(page, NewBatchName);
         Field("bulkAutoStart").SetValue(page, false);
         Field("bulkAutoComplete").SetValue(page, true);
 
@@ -106,7 +109,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
 
         var mail = Assert.Single(_email.Mails);
         Assert.Equal(("CreateMigrationBatch_ToCloud", true, Ticket, (string?)null), (mail.Action, mail.Success, mail.Ticket, mail.Error));
-        Assert.Equal([$"Batch={BatchName}", "Mailboxes=1 users", "Options=AutoStart:False AutoComplete:True"], mail.Rows);
+        Assert.Equal([$"Batch={NewBatchName}", "Mailboxes=1 users", "Options=AutoStart:False AutoComplete:True"], mail.Rows);
     }
 
     [Fact]
