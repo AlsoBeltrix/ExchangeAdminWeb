@@ -641,6 +641,16 @@ public class LostAnswerRuleTests
         Assert.False(ExoConnectionPool.IsRetriablePrecheckError(new InvalidOperationException(preFlight, new TimeoutException("The operation has timed out."))));
     }
 
+    // A tracker carries the pre-flight error of every command of its operation: one an earlier command met does not make
+    // a later command's lost answer a known outcome.
+    [Fact]
+    public void ALostAnswer_OnATrackerAnEarlierCommandFlaggedForThePreFlightError_IsStillUnknown()
+    {
+        var tracker = new Tracker { HasRetriablePrecheckError = true };
+
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(new HttpRequestException("An error occurred while sending the request."), tracker));
+    }
+
     [Fact]
     public void TheCallersOwnCancellation_IsNeverALostAnswer_AnyOtherCancellationIs()
     {
