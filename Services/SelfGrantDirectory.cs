@@ -28,6 +28,22 @@ internal sealed record SelfGrantDirectoryObject(
         SmtpAddresses.Any(a => string.Equals(a, address.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
+/// <summary>How a grantee string reads as a name (<see cref="SelfGrantDirectory.ReadName"/>).</summary>
+internal enum GranteeNameKind
+{
+    /// <summary>Not a <c>DOMAIN\name</c>: an address, an account name, a distinguished name.</summary>
+    Plain,
+
+    /// <summary>A well-formed <c>DOMAIN\name</c>.</summary>
+    DomainQualified,
+
+    /// <summary>A backslash that separates no well-formed domain and name: refused by every reader.</summary>
+    Malformed,
+}
+
+/// <summary>A grantee string as <see cref="SelfGrantDirectory.ReadName"/> reads it: its two halves when it has a backslash, else the whole in <paramref name="Name"/>.</summary>
+internal readonly record struct GranteeName(GranteeNameKind Kind, string Domain, string Name);
+
 /// <summary>
 /// The Active Directory reads of one self-grant check (aud-a43): the signed-in operator, the objects a grantee can name,
 /// and whether a group holds the operator.
@@ -61,6 +77,7 @@ internal sealed class SelfGrantDirectory : IDisposable
     private readonly DirectorySessionPool.DirectorySession _session;
     private readonly PowerShell _ps;
     private readonly string _globalCatalog;
+    private readonly Dictionary<string, string?> _domainRoots = new(StringComparer.OrdinalIgnoreCase);
 
     private SelfGrantDirectory(DirectorySessionPool.DirectorySession session, string globalCatalog)
     {
@@ -153,14 +170,18 @@ internal sealed class SelfGrantDirectory : IDisposable
     /// <summary>
     /// The DNS name of the forest's domain a <c>DOMAIN\name</c> identity names, by NetBIOS or DNS name, or null when the
     /// forest holds none such; read in this session under <paramref name="credential"/>, and a read that fails throws
-    /// the session away as a failed search does. The one reading of a domain half: the grantee lookup's
-    /// (<see cref="FindNamedBy"/>), and the check's own when a grantee carries the operator's account name.
+    /// the session away as a failed search does. The one reading of a domain half: the check's own, of every grantee
+    /// typed <c>DOMAIN\name</c>, and the grantee lookup's (<see cref="FindNamedBy"/>).
     /// </summary>
     internal string? DomainDnsRoot(string domain, PSCredential credential)
     {
+        // Read once in a check: whoever asks again is handed the answer the first reader acted on.
+        if (_domainRoots.TryGetValue(domain, out var read))
+            return read;
+
         try
         {
-            return new PowerShellProtectedGroupDirectory(_ps, credential).FindDomainDnsRoot(domain);
+            return _domainRoots[domain] = new PowerShellProtectedGroupDirectory(_ps, credential).FindDomainDnsRoot(domain);
         }
         catch (Exception ex)
         {
@@ -215,19 +236,41 @@ internal sealed class SelfGrantDirectory : IDisposable
     }
 
     /// <summary>
-    /// The two halves of a <c>DOMAIN\name</c> identity, or null when it is not one: a backslash with something on each
-    /// side, and no '=' before it - a distinguished name carries '=' before any backslash.
+    /// The two halves of a <c>DOMAIN\name</c> identity, or null when it is not a well-formed one
+    /// (<see cref="ReadName"/>).
     /// </summary>
-    internal static (string Domain, string Name)? DomainQualified(string? identity)
+    internal static (string Domain, string Name)? DomainQualified(string? identity) =>
+        ReadName(identity) is { Kind: GranteeNameKind.DomainQualified } read ? (read.Domain, read.Name) : null;
+
+    /// <summary>
+    /// A grantee string read as a name, once, for every reader of it - the string comparison with the operator, the
+    /// directory filter, the reading of its domain half and the binding - so none of them can take one spelling for two
+    /// different names. White space round the whole string is not part of it.
+    /// </summary>
+    /// <remarks>
+    /// A backslash with no '=' before it separates a domain from a name: a distinguished name carries '=' before any
+    /// backslash, and is a plain name. Each half must then be there, with no white space at either end of it, no
+    /// control character and no further backslash; the domain half holds no white space at all, and the name half none
+    /// but single spaces inside it, which an account name may carry. Anything else with that backslash is malformed:
+    /// it is not read as some nearby name, and whoever is handed it refuses it.
+    /// </remarks>
+    internal static GranteeName ReadName(string? identity)
     {
         var value = identity?.Trim() ?? "";
         var slash = value.IndexOf('\\');
-        if (slash <= 0 || slash >= value.Length - 1 || value.AsSpan(0, slash).Contains('='))
-            return null;
+        if (slash < 0 || value.AsSpan(0, slash).Contains('='))
+            return new GranteeName(GranteeNameKind.Plain, "", value);
 
-        var (domain, name) = (value[..slash].Trim(), value[(slash + 1)..].Trim());
-        return domain.Length == 0 || name.Length == 0 ? null : (domain, name);
+        var (domain, name) = (value[..slash], value[(slash + 1)..]);
+        var wellFormed = WellFormedHalf(domain, spacesInside: false) && WellFormedHalf(name, spacesInside: true);
+        return new GranteeName(wellFormed ? GranteeNameKind.DomainQualified : GranteeNameKind.Malformed, domain, name);
     }
+
+    private static bool WellFormedHalf(string half, bool spacesInside) =>
+        half.Length > 0
+        && !char.IsWhiteSpace(half[0]) && !char.IsWhiteSpace(half[^1])
+        && !half.Contains("  ", StringComparison.Ordinal)
+        && half.All(c => !char.IsControl(c) && c != '\\' && (!char.IsWhiteSpace(c) || (spacesInside && c == ' ')));
 
     private static string Escape(string value) => ProtectedPrincipalService.EscapeLdapFilter(value);
 

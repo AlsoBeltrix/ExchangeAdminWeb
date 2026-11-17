@@ -13,6 +13,8 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied; a
   bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
+- Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
+  removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailbox support for authorized power users (see below)
 
 ### Calendar Permissions
@@ -22,6 +24,8 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add that Exchange refuses is reported as the Add's
 - Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
+- Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
+  removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailbox support for authorized power users (see below)
 
 ### Exchange Migration (`/migration`)
@@ -373,7 +377,7 @@ lives first, and reads or writes on that side.
 When a target mailbox is detected as on-premises:
 
 - **Regular users** see an escalation message directing them to contact the Exchange team.
-- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed. On a directory-synced on-premises mailbox, Full Access is written for the grantee's own on-premises account, found from the name typed, or refused; Send As is then written on each side where the grantee exists - on-premises, and in Exchange Online when Exchange Online holds the grantee (see "Send As on a synced mailbox" below, which has both).
+- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed. Every on-premises write - a mailbox right or a calendar permission, a grant or a removal - is made for the grantee's own on-premises account, found from the name typed, or refused (see "The grantee a permission write names" below); on a directory-synced mailbox Send As is written on each side where the grantee exists - on-premises, and in Exchange Online when Exchange Online holds the grantee (see "Send As on a synced mailbox" below).
 - Execution uses an on-prem PowerShell remoting session (`New-PSSession`) authenticated with credentials retrieved from Delinea Secret Server at runtime.
 - Concurrency is throttled to 2 simultaneous on-prem operations.
 - The on-premises Exchange endpoint runs one command per call (no-language mode), so each step is its own command. A
@@ -407,9 +411,9 @@ What a run does, row by row:
 - **On-premises rows**: the operator must hold `MailboxPermissionsOnPrem` (or `CalendarPermissionsOnPrem`), asked for
   each such row immediately before it is written. Without it the row is refused with the single change's escalation
   message; if the permission cannot be read the row is refused. There is no per-row confirmation prompt: uploading
-  the file is the confirmation. The row then runs the single on-premises write itself - for Mailbox Permissions
-  including auto-mapping and, on a directory-synced mailbox, Full Access for the grantee's bound on-premises account
-  and Send As on both sides with read-back.
+  the file is the confirmation. The row then runs the single on-premises write itself, for the grantee's bound
+  on-premises account - for Mailbox Permissions including auto-mapping and, on a directory-synced mailbox, Send As
+  on both sides with read-back.
 - **Missing credential or server**: with the module's on-premises secret or `OnPremExchange:ServerUri` unset, every
   on-premises row is refused with that reason and nothing written; cloud rows are unaffected.
 - **Results**: a refused or failed row never stops the run, and a run with one is never reported clean. The summary
@@ -421,11 +425,19 @@ What a run does, row by row:
   change is being written - sent, and not yet answered - is not a plain failure: its outcome is unknown, so its
   entry says "Whether the change was made could not be confirmed ...", its record (`Bulk..._Error`) is filed
   Undetermined, and the administrator email marks it UNCONFIRMED. Once the write has answered, the row keeps that
-  answer whatever fails after it: a row that was written stays a success ("The change was written, but a step
-  after the write failed: ..."), a row that was refused or failed stays that in its own words, with "A later step
-  also failed: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
-  left it so. The later step has its own record (`Bulk..._Error`), filed Failed. A single change says an error
-  after its write in the same words.
+  answer whatever fails after it: a row that was written stays a success ("The change was written, but <the step>
+  failed: ..."), a row that was refused or failed stays that in its own words, with "A later step also failed,
+  <the step>: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
+  left it so. The entry names the step and, when the failure left any out, ends "Not sent: ..." with them - the
+  row's place in the run's mails to the grantee and to the mailbox owner, the follow-up for a Send As written on one
+  side only. The later step has its own record (`Bulk..._Error`), filed Failed, or Undetermined when the write left
+  the outcome unknown. Two records can be missing, and each is named: "The audit row could not be written." is the
+  row's own record, "The record of the step that failed could not be written." the later step's.
+- **A single change is shown and recorded the same way** when a step after its write fails: the banner is the
+  write's own result - a success for a change that was written - in the same words, and "Not sent: ..." can also
+  name the notification to the administrators. Its own row stands as written; the later step's row is the change's
+  action with `_Error`. An unconfirmed change whose administrators had not yet been told is reported to them as
+  unconfirmed.
 - **Administrator email**: one per run. A file refused for its size (more than 200 rows) is reported as failed, and
   the email says it was refused for its size and that nothing was written. With no failed row it reports success;
   a row that succeeded and whose audit row could not be written is still named there, apart from failed rows
@@ -447,6 +459,55 @@ What a run does, row by row:
   on-premises Calendar Permissions row is `BulkSetCalendar_OnPrem` / `BulkRemoveCalendar_OnPrem`.
 - **Sessions**: each on-premises row opens one on-premises session for its location read and one for its write, two at
   a time at most, as a single change does.
+
+### The grantee a permission write names
+
+Mailbox Permissions and Calendar Permissions never hand Exchange the name typed in the User box (or a CSV row's
+`User` cell) to resolve by its own rules: the object the checks examined and the object a write landed on could then
+differ. Every grant and every removal, a single change or a CSV row, names an identity bound before the write, or
+is refused with nothing written.
+
+- **A mailbox in Exchange Online** (Full Access, Send As on a mailbox that is not synced, a calendar permission):
+  the write names the one recipient Exchange Online answers the name with, by that recipient's GUID. It is asked on
+  the write's own connection, immediately before the write, with the question the checks ask (`Get-Recipient
+  -Identity`). No recipient, more than one, or one with no GUID refuses the change ("Refused: Exchange Online holds
+  no recipient for '...'. Nothing was written."), and so does a read that fails ("Refused: Exchange Online could not
+  be asked who '...' is: ...").
+- **A mailbox that lives on-premises** (Full Access, Send As on a mailbox that is not synced, a calendar
+  permission): the write names the grantee's on-premises account by its objectGUID. The account is bound before
+  anything is sent, from the directory alone: the name typed must match exactly one object in the forest that a
+  right can name - a user or a group, in any domain - read at the forest's global catalog with the Directory Read
+  Credential, in the forms listed under "Grantee Exchange Online does not hold" below. Exchange Online and Microsoft
+  Graph are not asked, because nothing of such a change is written there. No such object, or more than one, refuses
+  the change ("... lives on-premises, where Full Access can be written only for a grantee's on-premises account,
+  and ...", naming the right asked for); a lookup that could not be made - the Directory Read Credential not set or
+  not retrievable, the catalog not answering - refuses it as "could not be read". Nothing is written, and the
+  refusal is recorded as the change's Failed row. A removal is bound the same way, so it needs that credential too,
+  whatever Prevent Self-Grant is set to.
+- **Send As on a synced mailbox** binds the grantee on both sides ("Send As on a synced mailbox" below).
+- **A grantee outside this forest** - an account of a trusted forest - cannot be granted to: the checks can examine
+  only an account or group of this forest, so the grant is refused and says so ("... no account or group of this
+  forest is named '...'"; typed as `DOMAIN\name`, "... is not an account of this forest: the forest holds no domain
+  named ...").
+- **Removing an entry whose holder cannot be found** - a deleted account, an account of another forest: type the
+  entry's SID in the User box, as the mailbox shows it (`S-1-5-21-...`). A removal typed that way names that entry
+  exactly: no lookup is made, and it is written on the side the mailbox lives on alone - a Send As removal on a
+  synced mailbox does not go to the other side. Only a removal reads a SID, and only a SID a domain issues to its
+  accounts. A removal refused for a grantee that was not found says this.
+- **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case) name no
+  account, so nothing is bound or looked up for them - on a mailbox that lives on-premises the write names the entry
+  as it is, except that a grant to one is refused while Prevent Self-Grant is on (it grants to everyone, the
+  operator included), and in Exchange Online the module does not change them and says so.
+- **Records**: a row keeps the grantee as typed and, once a command was sent, names who it was sent for:
+  `writtenGrantee` (the recipient's GUID) on a row written in Exchange Online, `writtenGranteeDirectoryObject` (the
+  account's objectGUID, or the SID a removal was typed as) on a row written on-premises - Full Access, Send As and
+  calendar rows alike. A change refused before anything was sent names nobody as written.
+- **Not proven by tests**: that on-premises Exchange takes an account's objectGUID as `-User` on
+  `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
+  `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and
+  folder permission commands and as `-Trustee` on `Add-RecipientPermission` / `Remove-RecipientPermission`; and that
+  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form). What
+  Exchange refuses is reported as failed in Exchange's words; nothing is written under another name.
 
 ### Send As on a synced mailbox
 
@@ -529,7 +590,8 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
 **A mailbox that lives on-premises** (by an operator in the `MailboxPermissionsOnPrem` group: a single change after
 the confirmation, or a CSV row):
 
-- **Not synced**: written on-premises only, as before, and Exchange Online is not called.
+- **Not synced**: written on-premises only, for the grantee's bound on-premises account ("The grantee a permission
+  write names" above), and Exchange Online is not called.
 - **Synced**: Send As is written on-premises first - on the mailbox's on-premises account, by its objectGUID, for the
   grantee's on-premises account - and read back there; then in Exchange Online, on the recipient that stands for the
   mailbox there (a mail user), with `Add-RecipientPermission` / `Remove-RecipientPermission`, and read back with
@@ -538,16 +600,8 @@ the confirmation, or a CSV row):
   never through `Get-Mailbox`, which holds no mail user. On-premises goes first because that is where the mailbox and
   its Full Access are, and where the change was written before this; a failure there leaves Exchange Online untouched.
 - **Full Access on its own, on a synced mailbox** (a grant or a removal, single or a CSV row): written on-premises
-  only, and for the grantee's on-premises account by its objectGUID - never for the name typed, which on-premises
-  Exchange would resolve by itself. The account is bound before anything is sent, from the directory alone: the
-  name typed must match exactly one object in the forest that a right can name - a user or a group, in any domain -
-  read at the forest's global catalog with the Directory Read Credential, in the forms listed under "Grantee
-  Exchange Online does not hold" below. Exchange Online and Microsoft Graph are not asked, because nothing of such
-  a change is written there. No such object, or more than one, refuses the change ("... lives on-premises, where
-  Full Access can be written only for a grantee's on-premises account, and ..."); a lookup that could not be made -
-  the Directory Read Credential not set or not retrievable, the catalog not answering - refuses it as "could not
-  be read". Nothing is written, and the refusal is recorded as the change's Failed row. A removal needs that
-  credential too. A mailbox whose sync state could not be read is held to the same binding.
+  only, for the grantee's on-premises account bound from the directory alone ("The grantee a permission write
+  names" above). A mailbox whose sync state could not be read is held to the same binding.
 - **Refused before anything is written, on either side**: a sync state that could not be read; a mailbox whose
   on-premises account or Exchange Online recipient could not be bound; a grantee whose Exchange Online state could
   not be read, or who answers there as several or as a different object. Both recipients are also read back in Exchange Online by their GUIDs before the first on-premises command: one
@@ -602,13 +656,11 @@ the confirmation, or a CSV row):
   failed with Exchange's own words. Nor that Microsoft Graph accepts the filter on `onPremisesSecurityIdentifier`
   for users and groups without an advanced query, or that Exchange Online's `Get-Recipient -Filter` accepts
   `ExternalDirectoryObjectId`: if either refuses, a grantee no name finds in Exchange Online is refused as "could
-  not be determined", and nothing is written. Nor that on-premises `Add-MailboxPermission` and
-  `Remove-MailboxPermission` take an account's objectGUID as `-User` (Full Access on a synced mailbox, with Send As
-  or on its own): if on-premises Exchange refuses it, the change is reported as failed in Exchange's words.
+  not be determined", and nothing is written. What else is not proven about the identities a write names is
+  listed under "The grantee a permission write names" above.
 
-Full Access lives in the mailbox and is written only on the side the mailbox lives on. On a synced mailbox that
-lives on-premises its command names the grantee by a bound on-premises account, with Send As beside it or without
-(above); on a mailbox that is not synced, by the name typed. The AutoMapping box is passed
+Full Access lives in the mailbox and is written only on the side the mailbox lives on, for a bound grantee on
+either side ("The grantee a permission write names" above). The AutoMapping box is passed
 to the grant on either side: on-premises `Add-MailboxPermission` takes the same `-AutoMapping` parameter.
 
 ### Admin Settings Page (`/admin-settings`)
@@ -1441,17 +1493,22 @@ sign-in logs, and the answer says how far it can be trusted.
     primary group. When the membership is confirmed but the groups between cannot be read, the refusal says so
   - A grantee typed `DOMAIN\name` is the account of that domain only, the same object a write is bound to: an
     account of the operator's name in another domain of the forest is not the operator. The domain half (NetBIOS or
-    DNS name) is read against the forest's own domains. When the name half is the operator's own account name, the
-    grant is refused before anything else is compared unless that read names a domain of the forest other than the
-    operator's: their own domain under either of its names is refused as a self-grant, and so is a domain the
-    forest does not hold - a trailing dot, an alias, a domain of another forest - which cannot be told from their
-    own and is taken to be it ("... carries your own account name, and the forest holds no domain named ..., so it
-    is taken to be you"); name such a grantee by an address instead. A domain that cannot be read refuses the grant
-    as incomplete. Under any other name, a domain the forest does not hold names nobody
+    DNS name) is read against the forest's own domains for every grantee typed that way, whoever it names, before
+    anything else is compared. A domain the forest does not hold - a trailing dot, an alias, a domain of another
+    forest - refuses the grant ("... is not an account of this forest: the forest holds no domain named ..."): the
+    checks can examine only an account or group of this forest, so an account of a trusted forest cannot be
+    granted to here; name a grantee of this forest by an address or by its own domain. A domain that cannot be read
+    refuses the grant as incomplete. The operator's own account under either name of their domain is refused as a
+    self-grant, told from their account's own sAMAccountName, whatever name they signed in with. The string is read
+    as a name once, for every check: white space round it is not part of it, and a backslash that separates no
+    well-formed domain and name (a half missing, white space beside the backslash, a control character) is refused
+    as malformed before anything is asked
   - **Needs the Directory Read Credential** (Admin Settings, Protected principals) - the credential the
     protected-principal check reads with. While the check is on (Prevent Self-Grant, the default), every grant needs
     it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever
-    directory holds the grantee - and nothing is written. A removal is not checked and does not need it. With it
+    directory holds the grantee - and nothing is written. A removal is not checked, so the check never needs it for
+    one; a removal whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As
+    on a synced one - needs it for that binding (see "The grantee a permission write names"). With it
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
     Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app

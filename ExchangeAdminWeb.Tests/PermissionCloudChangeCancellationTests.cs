@@ -220,7 +220,7 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         if (firstAnswers is not null)
             _h.Failures[first] = firstAnswers;
         if (!grant)
-            _h.FolderPermissionUsers.Add(Other); // a calendar removal takes away an entry the user holds
+            _h.HoldsACalendarEntry(Other); // a calendar removal takes away an entry the user holds, named as the command names them
         using var cancel = new CancellationTokenSource();
         var firstSent = 0;
         using var pool = Pool(observe: (_, call) =>

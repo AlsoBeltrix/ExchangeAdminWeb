@@ -1844,6 +1844,7 @@ https://admin.exchange.microsoft.com/#/migration";
             UnchangedRights = result.UnchangedRights,
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
+            WrittenGrantee = result.WrittenGrantee,
             ServicedNote = servicedSummary,
             RefusedBeforeWrite = result.RefusedBeforeWrite,
         };
@@ -1894,6 +1895,7 @@ https://admin.exchange.microsoft.com/#/migration";
             UnchangedRights = result.UnchangedRights,
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
+            WrittenGrantee = result.WrittenGrantee,
             ServicedNote = result.ServicedNote,
             RefusedBeforeWrite = result.RefusedBeforeWrite,
         };

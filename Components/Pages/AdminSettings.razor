@@ -363,7 +363,7 @@
                     }
                     else
                     {
-                        <small class="text-muted">Read-only AD credential for group and OU checks; while Prevent Self-Grant is on, every grant in Mailbox Permissions and Calendar Permissions is refused without it (a removal is not).</small>
+                        <small class="text-muted">Read-only AD credential for group and OU checks; without it Mailbox Permissions and Calendar Permissions refuse every grant while Prevent Self-Grant is on, and every grant or removal on an on-premises mailbox.</small>
                         @if (ppSecretFallbackId is { } fallbackId)
                         {
                             <small class="text-muted d-block">@SecretFallbackText(fallbackId)</small>

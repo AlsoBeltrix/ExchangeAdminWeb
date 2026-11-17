@@ -47,17 +47,146 @@ internal static class PermissionChangeFailure
         };
     }
 
+    // ---- once the write has returned ---------------------------------------------------------------------------------
+    //
+    // A write that returned has a result, and a throw from a step after it changes nothing of that result: the change
+    // was made, refused or failed as the write reported, and is shown and recorded so - by a single change and by a
+    // CSV row alike. What the throw adds is the step that failed and the notices that were therefore not sent. The
+    // handlers name the step they are at, in the order below; AfterTheWrite is the first, the change's own record.
+
+    /// <summary>The change's ordinary notification to the administrators.</summary>
+    internal const string TellingTheAdministrators = "the notification to the administrators";
+
+    /// <summary>The notice to the grantee - for a CSV row, its place in the run's one mail to them.</summary>
+    internal const string TellingTheGrantee = "the notice to the grantee";
+
+    /// <summary>The notice to the mailbox owner - for a CSV row, its place in the run's one mail to them.</summary>
+    internal const string TellingTheOwner = "the notice to the mailbox owner";
+
+    /// <summary>The mails owed for a Send As that one side of a synced mailbox has and the other does not.</summary>
+    internal const string TheFollowUp = "the follow-up for a Send As written on one side only";
+
+    /// <summary>What is left once every notice has been dealt with: nothing is unsent when it throws.</summary>
+    internal const string Finishing = "the last step (every notice had been dealt with)";
+
+    private static readonly string[] NoticesInOrder = [TellingTheAdministrators, TellingTheGrantee, TellingTheOwner, TheFollowUp];
+
+    /// <summary>The record a later step's failure is written as, beside the change's own: the change's action with this.</summary>
+    internal const string LaterStepRecordSuffix = "_Error";
+
+    /// <summary>What that record is called in the log line written when it cannot be written.</summary>
+    internal const string LaterStepRecord = "the record of a step that failed after the write";
+
+    /// <summary>What a result says when the later step's own record could not be written - not the change's record.</summary>
+    internal const string LaterStepRecordNotWritten = "The record of the step that failed could not be written.";
+
     /// <summary>
-    /// <see cref="Banner(string, Exception)"/> for a change whose write had returned <paramref name="written"/> when the
-    /// throw came - null while it had not. A result in hand stands: a throw after it changes nothing of what is said
-    /// about the write. A change that was made is said as written, in the same words; one that was refused or failed,
-    /// or whose outcome the write itself left unknown, is said in its own words, with nothing claimed as written, and
-    /// the failure of the later step is added to them.
+    /// The notices a change owed that had not been dealt with when a throw came at <paramref name="step"/>: the one in
+    /// hand and those after it, less the ones the change never owed.
     /// </summary>
-    internal static string Banner(string step, Exception ex, PermissionResult? written) =>
-        step == AfterTheWrite && written is { Success: false }
-            ? $"{written.Message.Trim().TrimEnd('.')}. A later step also failed: {Cause(ex)}."
-            : Banner(step, ex);
+    /// <param name="administrators">Whether the change has a notification of its own for the administrators - a CSV row has none: its run has one.</param>
+    /// <param name="people">Whether the grantee and the owner are told of this result.</param>
+    /// <param name="followUp">Whether a Send As of this result is owed on one side.</param>
+    internal static IReadOnlyList<string> NotSent(string step, bool administrators, bool people, bool followUp)
+    {
+        var reached = step == Finishing ? NoticesInOrder.Length : Math.Max(0, Array.IndexOf(NoticesInOrder, step));
+        return NoticesInOrder.Skip(reached).Where(notice => notice switch
+        {
+            TellingTheAdministrators => administrators,
+            TheFollowUp => followUp,
+            _ => people,
+        }).ToList();
+    }
+
+    /// <summary>What a change whose write returned is said, filed and flagged as when a step after the write threw.</summary>
+    /// <param name="Said">The write's result in its own words - "The change was written" only for one that was - the step that failed, and the notices not sent.</param>
+    /// <param name="FiledAs">What the later step's record is filed under: Undetermined when the write left its outcome unknown, else Failed.</param>
+    /// <param name="NotSent">The notices of <see cref="NotSent(string, bool, bool, bool)"/> that <see cref="Said"/> names.</param>
+    internal readonly record struct LaterStepFailure(string Said, AuditResult FiledAs, IReadOnlyList<string> NotSent);
+
+    /// <summary>
+    /// What is said of a change whose write had returned <paramref name="written"/> when a step after it threw at
+    /// <paramref name="step"/>. The result in hand stands: a change that was made is said as written, one that was
+    /// refused or failed, or whose outcome the write left unknown, in its own words with nothing claimed as written.
+    /// </summary>
+    /// <param name="notSent">The notices left unsent (<see cref="NotSent(string, bool, bool, bool)"/>).</param>
+    internal static LaterStepFailure LaterStep(string step, Exception ex, PermissionResult written, IReadOnlyList<string> notSent)
+    {
+        var said = written.Success
+            ? $"The change was written, but {step} failed: {Cause(ex)}."
+            : $"{written.Message.Trim().TrimEnd('.')}. A later step also failed, {step}: {Cause(ex)}.";
+        if (notSent.Count > 0)
+            said += $" Not sent: {string.Join("; ", notSent)}.";
+        return new(said, written.Unconfirmed ? AuditResult.Undetermined : AuditResult.Failed, notSent);
+    }
+
+    /// <summary>
+    /// What a result adds for the records of a change whose later step failed, each named for what it is: the change's
+    /// own record (<paramref name="ownRecordWritten"/>), and the later step's (<paramref name="laterRecordWritten"/>).
+    /// </summary>
+    internal static string RecordNotes(bool ownRecordWritten, bool laterRecordWritten) =>
+        (ownRecordWritten ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten) + (laterRecordWritten ? "" : " " + LaterStepRecordNotWritten);
+
+    /// <summary>
+    /// A single change whose write returned <paramref name="written"/> and one of whose later steps then threw: the
+    /// result to show - the write's own, success or not, saying the step that failed and what was not sent - once the
+    /// later step is recorded (<paramref name="record"/>, given what to say and what to file it under) and, for a change
+    /// whose outcome is unknown and whose administrators had not been told, they are told it is unconfirmed
+    /// (<paramref name="tellAdministratorsUnconfirmed"/>). Never throws: a logger or a record that fails is not let out.
+    /// </summary>
+    internal static async Task<PermissionResult> LaterStepFailedAsync(string step, Exception ex, PermissionResult written, bool ownRecordWritten,
+        bool people, bool followUp, Func<string, AuditResult, JsonlWriteOutcome> record, Func<string, Task> tellAdministratorsUnconfirmed,
+        ILogger logger, string target)
+    {
+        var notSent = NotSent(step, administrators: true, people, followUp);
+
+        // An unconfirmed change's administrators are told here, as unconfirmed, so their notice is not left unsent.
+        var unconfirmedOwed = written.Unconfirmed && notSent.Contains(TellingTheAdministrators);
+        if (unconfirmedOwed)
+            notSent = notSent.Where(notice => notice != TellingTheAdministrators).ToList();
+
+        var later = LaterStep(step, ex, written, notSent);
+        try
+        {
+            logger.LogWarning(ex, "A step after the permission change on {Target} failed ({Step}); the write's own result stands", target, step);
+        }
+        catch (Exception)
+        {
+            // The log is not what the operator is shown: the result below says it.
+        }
+
+        var laterRecorded = SelfGrantRefusalRecord.Recorded(() => record(later.Said, later.FiledAs), logger, target, LaterStepRecord);
+        if (unconfirmedOwed)
+        {
+            try
+            {
+                await tellAdministratorsUnconfirmed(later.Said);
+            }
+            catch (Exception)
+            {
+                // Told or not, the result and the record say the change is unconfirmed.
+            }
+        }
+
+        return written.WithMessage(later.Said + RecordNotes(ownRecordWritten, laterRecorded));
+    }
+
+    /// <summary>
+    /// Whether a notice was owed, as <paramref name="asked"/> answers - whether the grantee and the owner are mailed at
+    /// all, whether the result has anything to tell them. Asked from a catch, so it never throws: a question that
+    /// cannot be answered counts as owed, and a notice is never left out of what a result says was not sent.
+    /// </summary>
+    internal static bool Owed(Func<bool> asked)
+    {
+        try
+        {
+            return asked();
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
 
     // A write never sent is told in its cause's words - the exception the service wrapped, not the wrapper.
     private static string Cause(Exception ex) =>
@@ -131,24 +260,31 @@ internal static class PermissionChangeFailure
     /// the row's outcome unknown: said with <see cref="Banner(string, Exception)"/>, filed Undetermined and flagged
     /// unconfirmed for the run's administrator mail.
     /// </summary>
-    /// <remarks>
-    /// Once the write has returned, <paramref name="written"/> is the row's result and a throw changes nothing of it
-    /// (<see cref="Banner(string, Exception, PermissionResult)"/>): a row that was written stays a success and one that
-    /// was refused or failed stays that, with nothing claimed as written; it is unconfirmed only when the write itself
-    /// left it so; and its record, beside the row's own, is the Failed row of the step that failed after it, as the
-    /// single change's is (<see cref="AuditResultOf"/>).
-    /// </remarks>
-    /// <param name="written">The row's result once its write has returned; null while it has not.</param>
-    internal static (string Said, AuditResult? FiledAs, bool Unconfirmed, string Status) BulkRowThrow(string step, Exception ex,
-        PermissionResult? written = null)
+    /// <remarks>A row whose write has returned is <see cref="BulkRowLaterStep"/>'s: its result stands.</remarks>
+    internal static (string Said, AuditResult? FiledAs, bool Unconfirmed, string Status) BulkRowThrow(string step, Exception ex)
     {
-        if (written is not null)
-            return (Banner(AfterTheWrite, ex, written), null, written.Unconfirmed, written.Success ? "SUCCESS" : "FAILED");
-
         var stage = StageOf(step, ex);
-        return stage is TheWrite or AfterTheWrite
-            ? (Banner(stage, ex), AuditResult.Undetermined, true, "ERROR")
-            : (ex.Message, null, false, "ERROR");
+        return stage is BeforeTheWrite or TheConnection
+            ? (ex.Message, null, false, "ERROR")
+            : (Banner(stage, ex), AuditResult.Undetermined, true, "ERROR");
+    }
+
+    /// <summary>
+    /// A CSV row whose write returned <paramref name="written"/> and one of whose later steps then threw, as the single
+    /// change is said (<see cref="LaterStep"/>): the row stays what its write returned - a success, or the refusal or
+    /// failure it was, unconfirmed only when the write left it so - and says the step that failed and whose notices it
+    /// left out of the run's mails. The later step is recorded beside the row's own record (<paramref name="record"/>,
+    /// given what to say and what to file it under); a record that could not be written is named for which it was, and
+    /// a row is "not recorded" for the run's administrator mail when the one missing is its own.
+    /// </summary>
+    internal static (string Said, string Status, bool Unconfirmed, bool AuditRowNotWritten) BulkRowLaterStep(string step, Exception ex,
+        PermissionResult written, bool ownRecordWritten, bool people, bool followUp, Func<string, AuditResult, JsonlWriteOutcome> record,
+        ILogger logger, string target)
+    {
+        var later = LaterStep(step, ex, written, NotSent(step, administrators: false, people, followUp));
+        var laterRecorded = SelfGrantRefusalRecord.Recorded(() => record(later.Said, later.FiledAs), logger, target, LaterStepRecord);
+        return (later.Said + RecordNotes(ownRecordWritten, laterRecorded), written.Success ? "SUCCESS" : "FAILED", written.Unconfirmed,
+            written.Success && !ownRecordWritten);
     }
 
     // aud-a70 (17). The banner is one line, and so is the record's error it becomes: a cause's line breaks and runs of white

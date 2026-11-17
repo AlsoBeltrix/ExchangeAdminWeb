@@ -69,8 +69,9 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _jdoe = _h.Forest.AddUser("jdoe", upn: Upn, mail: Upn, nickname: Nickname,
             proxies: [$"SMTP:{Upn}", $"smtp:{OnPremAlias}"]);
         _other = _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
-        // They hold an entry on the calendar, as Exchange requires of a permission that is removed.
-        _h.FolderPermissionUsers.Add(Other);
+        // They hold an entry on the calendar, as Exchange requires of a permission that is removed - under what the
+        // command names them by.
+        _h.HoldsACalendarEntry(Other, _other.Guid.ToString("D"));
     }
 
     public void Dispose() => _h.Dispose();
@@ -156,14 +157,20 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
         var unreadable = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe");
 
-        Assert.Equal(UnderAnUnknownDomain(@"NOSUCHDOMAIN\jdoe", "NOSUCHDOMAIN"), noSuchDomain);
+        Assert.Equal(NotInTheForest(@"NOSUCHDOMAIN\jdoe", "NOSUCHDOMAIN"), noSuchDomain);
         Assert.Equal(IncompleteBecause($@"the on-premises directory could not resolve '{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe'"), unreadable);
     }
 
-    // ---- the operator's own account name under another domain half: refused unless the forest names another domain ------
+    // ---- a grantee typed DOMAIN\name: its domain half is read against the forest before anything is compared ------------
 
-    private static string UnderAnUnknownDomain(string grantee, string domain) =>
-        $"{SelfGrantRefusal} '{grantee}' carries your own account name, and the forest holds no domain named '{domain}', so it is taken to be you.";
+    private static string NotInTheForest(string grantee, string domain) =>
+        $"Access denied: '{grantee}' is not an account of this forest: the forest holds no domain named '{domain}', "
+        + "and a grant can be made only to an account or group the checks can examine. Nothing was written. "
+        + "Name the grantee by an address, or by a domain of this forest.";
+
+    private static string Malformed(string grantee) =>
+        $"Access denied: '{grantee}' is not a well-formed DOMAIN\\name: a domain and a name, with no white space beside the backslash "
+        + "and no control characters. Nothing was written.";
 
     private static string OwnDomainDnsName => SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.DomainDn);
 
@@ -206,8 +213,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
 
-        Assert.Equal(UnderAnUnknownDomain(typed, domain), result);
-        Assert.StartsWith(SelfGrantRefusal, result, StringComparison.Ordinal);
+        Assert.Equal(NotInTheForest(typed, domain), result);
 
         // Refused on the name and the forest's own domains, before either side is asked who the grantee is.
         await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
@@ -284,9 +290,10 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     }
 
     [Fact]
-    public async Task TheOperatorsOwnAccountName_UnderAnotherDomain_WhenTheOperatorHasNoOnPremisesAccountToTellItFrom_IsRefusedAsIncomplete()
+    public async Task ADomainOfTheForest_ForAnOperatorWithNoOnPremisesAccount_GoesToTheDirectory_WhichComparesTheAccountOfThatDomain()
     {
-        // A sign-in by a user principal name the forest holds no account for: there is no domain of theirs to compare.
+        // A sign-in by a user principal name the forest holds no account for. The domain half is the forest's, so the
+        // directory keeps the account it names and compares it: there is nothing of the operator's to refuse it for.
         ANamesakeInAnotherDomain();
         var typed = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe";
         var principal = SelfGrantDirectoryStandIn.Principal(Logon, sid: null, upn: "jdoe.claim@contoso.test");
@@ -294,22 +301,190 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, typed);
 
-        Assert.Equal(IncompleteBecause($"'{typed}' carries your own account name, and you have no on-premises account whose domain it could be told from"), result);
+        Assert.Null(result);
+        Assert.NotEmpty(GranteeSearches());
+    }
+
+    public static TheoryData<string, string> SpellingsOfTheOperatorsNameThatAreNotAName => new()
+    {
+        { @"corp\ jdoe", "a space after the backslash" },
+        { @"corp \jdoe", "a space before the backslash" },
+        { "corp\\\tjdoe", "a tab after the backslash" },
+        { "corp\\jd\u0001oe", "a control character inside the name" },
+        { @"corp\jdoe\x", "a second backslash" },
+        { @"\jdoe", "no domain half" },
+        { @"corp\", "no name half" },
+        { @"co rp\jdoe", "a space inside the domain half" },
+        { @"corp\j  doe", "two spaces inside the name half" },
+    };
+
+    [Theory]
+    [MemberData(nameof(SpellingsOfTheOperatorsNameThatAreNotAName))]
+    public async Task AGranteeWhoseBackslashSeparatesNoWellFormedDomainAndName_IsRefusedAsMalformed_BeforeAnythingIsAsked(string typed, string what)
+    {
+        // The string comparison and the directory read such a spelling differently - one as it stood, the other trimmed -
+        // so the operator's own account could be named by it, dropped by the directory and passed by Exchange's answer.
+        Assert.NotEmpty(what);
+        ANamesakeInAnotherDomain();
+        var resolver = ExchangeNamesSomebodyElseAs(typed);
+        var searchesBefore = _h.Forest.Searches.Count;
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+
+        Assert.Equal(Malformed(PermissionValidator.Shown(typed)), result);
+        Assert.DoesNotContain("\u0001", result, StringComparison.Ordinal);
         await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Equal(searchesBefore, _h.Forest.Searches.Count); // neither side was asked anything
+    }
+
+    // ---- a calendar's built-in entries: Default and Anonymous name no account ---------------------------------------------
+
+    [Theory]
+    [InlineData("Default", "Default", true)]
+    [InlineData("anonymous", "Anonymous", true)]
+    [InlineData("Default", "Default", false)]
+    [InlineData("ANONYMOUS", "Anonymous", false)]
+    public async Task ACalendarGrantToABuiltInEntry_IsRefusedWhileSelfGrantsArePrevented_BecauseItGrantsToEveryone_AndNothingIsLookedUpForIt(string typed, string entry, bool prevented)
+    {
+        // The entry stands for everyone, the operator included. With self-grants allowed there is nothing to ask;
+        // either way no directory is asked who it is - it is no account.
+        if (!prevented)
+            _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        var resolver = ExchangeNamesSomebodyElseAs();
+        var searchesBefore = _h.Forest.Searches.Count;
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateCalendarSelfGrantAsync(Jdoe, typed);
+
+        Assert.Equal(prevented
+            ? $"Access denied: '{entry}' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you."
+            : null, result);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Equal(searchesBefore, _h.Forest.Searches.Count);
+        Assert.Equal(0, _h.DirectoryReadFetches);
+    }
+
+    [Fact]
+    public async Task TheCalendarCheck_IsTheOrdinaryCheckForEveryOtherGrantee_AndAMailboxRightToThoseTwoNamesIsCheckedAsAnyName()
+    {
+        // Only a calendar has built-in entries. The operator's own address through the calendar check is the self-grant
+        // it always was; and "Default" as the grantee of a mailbox right is a name like any other - one neither
+        // directory holds.
+        var validator = _h.NothingProtectedValidator(ExchangeNamesSomebodyElseAs());
+
+        var ownByTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, Upn);
+        var ownByTheOrdinaryCheck = await validator.ValidateSelfGrantAsync(Jdoe, Upn);
+        var aMailboxRightToDefault = await validator.ValidateSelfGrantAsync(Jdoe, "Default");
+
+        Assert.NotNull(ownByTheCalendarCheck);
+        Assert.Equal(ownByTheOrdinaryCheck, ownByTheCalendarCheck);
+        Assert.Equal(IncompleteBecause("neither Exchange Online nor the on-premises directory holds 'Default', so whether it is you could not be checked"),
+            aMailboxRightToDefault);
     }
 
     [Theory]
-    [InlineData(@"CONTOSO\jdoe", @"FABRIKAM\jdoe", "FABRIKAM")]
-    [InlineData(@"CONTOSO\jdoe", @"contoso.test\JDOE", "contoso.test")]
-    [InlineData(@"CONTOSO\jdoe", @"contoso.test.\jdoe", "contoso.test.")]
-    [InlineData("jdoe@contoso.test", @"CONTOSO\jdoe", "CONTOSO")]
-    [InlineData(@"CONTOSO\jdoe", @"CONTOSO\jdoe", null)]
-    [InlineData(@"CONTOSO\jdoe", "jdoe", null)]
-    [InlineData(@"CONTOSO\jdoe", @"FABRIKAM\other", null)]
-    [InlineData(@"CONTOSO\jdoe", "other@contoso.test", null)]
-    public void TheDomainHalfTheStringCannotTell_IsThatOfADomainQualifiedGranteeUnderTheLogonNamesOwnName_AndNoOther(
-        string logonName, string grantee, string? domain) =>
-        Assert.Equal(domain, PermissionValidator.DomainTheStringCannotTell(logonName, grantee));
+    [InlineData(@"corp\jdoe ", "corp")]
+    [InlineData(@"  corp\jdoe", "corp")]
+    [InlineData("contoso.test.\\jdoe\t", "contoso.test.")]
+    public async Task WhiteSpaceRoundTheWholeGrantee_IsNotPartOfTheName_SoTheUntrimmedCellOfACsvRowIsReadAsTheNameItIs(string typed, string domain)
+    {
+        // A CSV cell is not trimmed. The string comparison read the name half with its space and the directory without.
+        ANamesakeInAnotherDomain();
+        var resolver = ExchangeNamesSomebodyElseAs(typed);
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+
+        Assert.Equal(NotInTheForest(typed.Trim(), domain), result);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Empty(GranteeSearches());
+    }
+
+    [Theory]
+    [InlineData(@"CONTOSO\john.doe")]
+    [InlineData("john.doe@contoso.test")]
+    public async Task TheOperatorsOwnAccount_IsToldFromTheirEstablishedAccountName_NotFromTheLogonString(string logonName)
+    {
+        // A renamed account, or a sign-in whose name is not the account's sAMAccountName: the logon string does not carry
+        // "jdoe", and the account the SID finds does.
+        ANamesakeInAnotherDomain();
+        var principal = SelfGrantDirectoryStandIn.Principal(logonName, _jdoe.Sid);
+        var own = $@"{OwnDomainDnsName}\JDOE";
+        var unknown = @"corp\jdoe";
+        var resolver = ExchangeNamesSomebodyElseAs(own, unknown);
+        var validator = _h.NothingProtectedValidator(resolver);
+
+        var ownAccount = await validator.ValidateSelfGrantAsync(principal, own);
+        var underAnUnknownDomain = await validator.ValidateSelfGrantAsync(principal, unknown);
+
+        Assert.Equal(SelfGrantRefusal, ownAccount);
+        Assert.Equal(NotInTheForest(unknown, "corp"), underAnUnknownDomain);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Empty(GranteeSearches());
+    }
+
+    [Fact]
+    public async Task AGroupTheOperatorIsIn_UnderADomainHalfTheForestDoesNotMatch_IsRefused_AndUnderItsOwnDomain_IsRefusedAsTheirGroup()
+    {
+        // The directory dropped the group, matched by its account name, for the domain half it could not match - and
+        // with it the membership that makes a grant to it a grant to the operator.
+        ANamesakeInAnotherDomain();
+        _h.Forest.AddGroup("Helpdesk", members: [_jdoe]);
+        var unmatched = @"contoso.test.\Helpdesk";
+        var resolver = ExchangeNamesSomebodyElseAs(unmatched);
+        var validator = _h.NothingProtectedValidator(resolver);
+
+        var underAnUnmatchedDomain = await validator.ValidateSelfGrantAsync(Jdoe, unmatched);
+        var underItsOwnDomain = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.NetBiosName}\Helpdesk");
+
+        Assert.Equal(NotInTheForest(unmatched, "contoso.test."), underAnUnmatchedDomain);
+        Assert.Equal(MemberOf("Helpdesk"), underItsOwnDomain);
+    }
+
+    [Fact]
+    public async Task AnyGranteeUnderADomainHalf_ThatIsNotTheForests_IsRefused_AndThatCannotBeRead_OrWhoseAccountCannotBeRead_IsIncomplete()
+    {
+        // Somebody else's name, not the operator's: the same rule, since an unresolved domain half drops whoever it names.
+        ANamesakeInAnotherDomain();
+        _h.Forest.AddUser("other", upn: "other@fabrikam.test", domainDn: SelfGrantDirectoryStandIn.OtherDomainDn, domainSid: SelfGrantDirectoryStandIn.OtherDomainSid);
+        var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
+        var typed = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\other";
+
+        var allowed = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+        var notTheForests = await validator.ValidateSelfGrantAsync(Jdoe, @"PARTNER\other");
+
+        // The domain is read and is the forest's, and then the search for the account it names fails.
+        _h.Forest.Failures["Get-ADObject (|(userPrincipalName="] = "The server is not operational.";
+        var accountNotRead = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+
+        _h.Forest.Failures.Clear();
+        _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
+        var domainNotRead = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+
+        Assert.Null(allowed);
+        Assert.Equal(NotInTheForest(@"PARTNER\other", "PARTNER"), notTheForests);
+        Assert.Equal(IncompleteBecause($"the on-premises directory could not resolve '{typed}'"), accountNotRead);
+        Assert.Equal(IncompleteBecause($"the on-premises directory could not resolve '{typed}'"), domainNotRead);
+    }
+
+    [Theory]
+    [InlineData("jdoe", "Plain", "", "jdoe")]
+    [InlineData("  jdoe@contoso.test ", "Plain", "", "jdoe@contoso.test")]
+    [InlineData(@"CN=Doe\, John,OU=Staff,DC=contoso,DC=test", "Plain", "", @"CN=Doe\, John,OU=Staff,DC=contoso,DC=test")]
+    [InlineData(@"CONTOSO\jdoe", "DomainQualified", "CONTOSO", "jdoe")]
+    [InlineData(@" contoso.test\Relay Senders ", "DomainQualified", "contoso.test", "Relay Senders")]
+    [InlineData(@"corp\ jdoe", "Malformed", "corp", " jdoe")]
+    [InlineData(@"\jdoe", "Malformed", "", "jdoe")]
+    [InlineData(@"corp\", "Malformed", "corp", "")]
+    public void AGranteeIsReadAsAName_Once_ForEveryReader(string typed, string kind, string domain, string name)
+    {
+        var read = SelfGrantDirectory.ReadName(typed);
+
+        Assert.Equal((Enum.Parse<GranteeNameKind>(kind), domain, name), (read.Kind, read.Domain, read.Name));
+        Assert.Equal(kind == "DomainQualified" ? (domain, name) : null, SelfGrantDirectory.DomainQualified(typed));
+
+        // The string comparison takes the same name half: a spelling the directory would trim is not a different name to it.
+        Assert.True(PermissionValidator.IdentitiesMatch(@"CONTOSO\jdoe", @"corp\ jdoe"));
+        Assert.True(PermissionValidator.IdentitiesMatch("jdoe ", @"CONTOSO\jdoe"));
+    }
 
     [Theory]
     [InlineData(@"CONTOSO\jdoe", @"CONTOSO\jdoe", true)]
@@ -1570,6 +1745,39 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         Assert.Equal(expected, Text(record, "error"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABulkRowWhoseUserCellIsTheOperatorsNameUnderAnUnmatchedDomain_OrMalformed_IsRefused_HoweverTheCellIsSpaced(bool mailbox)
+    {
+        // A cell is taken as it stands in the file: a space after the name, or after the backslash, is in the string
+        // every reader is handed. Exchange Online names somebody else under each, which is what would carry the row through.
+        ANamesakeInAnotherDomain();
+        var (trailingSpace, spaceAfterTheBackslash) = (@"corp\jdoe ", @"corp\ jdoe");
+        var resolver = ExchangeNamesSomebodyElseAs(trailingSpace, spaceAfterTheBackslash);
+        var validator = _h.NothingProtectedValidator(resolver);
+        var rows = new[] { trailingSpace, spaceAfterTheBackslash };
+
+        var bulk = mailbox
+            ? await new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace)
+                .ProcessMailboxPermissionsCsvAsync(
+                    new MemoryStream(Encoding.UTF8.GetBytes("Target,User,FullAccess,SendAs,AutoMapping\n" + string.Concat(rows.Select(user => $"{Target},{user},True,False,False\n")))),
+                    isAdd: true, validator, Logon, _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe)
+            : await new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace)
+                .ProcessCalendarPermissionsCsvAsync(
+                    new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + string.Concat(rows.Select(user => $"{Target},{user},Reviewer\n")))),
+                    isSet: true, validator, Logon, _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe);
+
+        Assert.Equal((0, 2), (bulk.SuccessCount, bulk.FailedCount));
+        Assert.Equal([NotInTheForest(@"corp\jdoe", "corp"), Malformed(@"corp\ jdoe")], bulk.Entries.Select(entry => entry.Message));
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _h.Connects);
+        var records = _h.AuditRows();
+        Assert.Equal(2, records.Count);
+        Assert.All(records, record => Assert.EndsWith("_SelfGrantAttempt", Text(record, "action"), StringComparison.Ordinal));
+        Assert.Equal(bulk.Entries.Select(entry => entry.Message), records.Select(record => Text(record, "error")));
+    }
+
     // aud-a50, part 3: a row that names no user is an invalid row, refused before any check.
 
     private const string NoUser = "No user specified (the User column is empty)";
@@ -1924,11 +2132,14 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     {
         // The pages hand over the token the protected-target check was decided against - SubmitSingle's, and ExecuteOnPrem's
         // own re-check's (aud-a50); the bulk loops the principal they already hold for it. The logon name (currentUser)
-        // stays the audit's actor and nothing more.
+        // stays the audit's actor and nothing more. Calendar Permissions asks the check through its own entry point,
+        // which knows a calendar's built-in entries and hands every other grantee to the same check.
         var path = AuditCategoryFilingTests.FindRepoFile(relativePath.Split('/'));
         var code = RazorSyntax.CommentsBlanked(File.ReadAllText(path));
 
-        var calls = Regex.Matches(code, @"ValidateSelfGrantAsync\(\s*([^,]+?)\s*,").Select(call => call.Groups[1].Value).ToArray();
+        var calls = Regex.Matches(code, @"Validate(?:Calendar)?SelfGrantAsync\(\s*([^,]+?)\s*,").Select(call => call.Groups[1].Value).ToArray();
+        Assert.Equal(relativePath.Contains("Calendar", StringComparison.Ordinal) ? principals.Length : 0,
+            Regex.Matches(code, @"ValidateCalendarSelfGrantAsync\(").Count);
 
         Assert.Equal(principals, calls);
     }

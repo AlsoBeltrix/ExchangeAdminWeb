@@ -85,6 +85,14 @@ public class PermissionResult
             : [];
 
     /// <summary>
+    /// The identity the change's commands named its grantee by, on the side the mailbox lives on - a recipient's GUID in
+    /// Exchange Online, an account's objectGUID on-premises, the SID a removal was typed as - once a command naming it
+    /// was sent. Null when nothing was sent, and for every change that names no grantee. A record carries it beside the
+    /// grantee as typed.
+    /// </summary>
+    public string? WrittenGrantee { get; init; }
+
+    /// <summary>
     /// False when the operation succeeded without changing anything. See
     /// <see cref="NoChange"/>.
     /// </summary>
@@ -156,6 +164,7 @@ public class PermissionResult
                 Changed = Changed,
                 ServicedNote = servicedNote,
                 SendAsSides = SendAsSides,
+                WrittenGrantee = WrittenGrantee,
                 RefusedBeforeWrite = RefusedBeforeWrite,
             };
 
@@ -176,6 +185,7 @@ public class PermissionResult
         Changed = Changed,
         ServicedNote = ServicedNote,
         SendAsSides = SendAsSides,
+        WrittenGrantee = WrittenGrantee,
         RefusedBeforeWrite = RefusedBeforeWrite,
     };
 
@@ -196,6 +206,7 @@ public class PermissionResult
         Changed = Changed,
         ServicedNote = ServicedNote,
         SendAsSides = sides,
+        WrittenGrantee = WrittenGrantee,
         RefusedBeforeWrite = RefusedBeforeWrite,
     };
 
@@ -218,6 +229,30 @@ public class PermissionResult
             Changed = Changed,
             ServicedNote = ServicedNote,
             SendAsSides = SendAsSides,
+            WrittenGrantee = WrittenGrantee,
+            RefusedBeforeWrite = RefusedBeforeWrite,
+        };
+
+    /// <summary>
+    /// The same result naming <paramref name="identity"/> as <see cref="WrittenGrantee"/>, every other field carried as
+    /// it is (<c>PermissionResultCopyTests</c>). Returns this result when there is none to name, or it is named already.
+    /// </summary>
+    public PermissionResult WithWrittenGrantee(string? identity) => string.IsNullOrWhiteSpace(identity) || WrittenGrantee == identity
+        ? this
+        : new()
+        {
+            Success = Success,
+            Message = Message,
+            Detail = Detail,
+            ExcludedTargets = ExcludedTargets,
+            UnverifiedTargets = UnverifiedTargets,
+            AppliedRights = AppliedRights,
+            UnconfirmedRights = UnconfirmedRights,
+            UnchangedRights = UnchangedRights,
+            Changed = Changed,
+            ServicedNote = ServicedNote,
+            SendAsSides = SendAsSides,
+            WrittenGrantee = identity,
             RefusedBeforeWrite = RefusedBeforeWrite,
         };
 }
