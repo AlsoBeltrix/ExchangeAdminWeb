@@ -1349,7 +1349,7 @@ public abstract class ExchangeServiceBase
                 or TimeoutException
                 or System.Management.Automation.Remoting.PSRemotingTransportException
                 || cause is IOException and not (FileNotFoundException or FileLoadException or DirectoryNotFoundException
-                    or DriveNotFoundException or PathTooLongException))
+                    or System.IO.DriveNotFoundException or PathTooLongException))
             {
                 return true;
             }

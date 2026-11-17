@@ -168,7 +168,7 @@ public class LostAnswerRuleTests
     [InlineData(nameof(FileNotFoundException))]
     [InlineData(nameof(FileLoadException))]
     [InlineData(nameof(DirectoryNotFoundException))]
-    [InlineData(nameof(DriveNotFoundException))]
+    [InlineData(nameof(System.IO.DriveNotFoundException))]
     [InlineData(nameof(PathTooLongException))]
     public void AFileThatCouldNotBeFoundOrLoaded_IsNoTransportFailure_ThoughItIsAnIOException(string type)
     {
@@ -177,7 +177,7 @@ public class LostAnswerRuleTests
             nameof(FileNotFoundException) => new FileNotFoundException("Could not load file or assembly 'Microsoft.Exchange.Management.RestApiClient'."),
             nameof(FileLoadException) => new FileLoadException("Could not load file or assembly 'Microsoft.Identity.Client'."),
             nameof(DirectoryNotFoundException) => new DirectoryNotFoundException("Could not find a part of the path."),
-            nameof(DriveNotFoundException) => new DriveNotFoundException("Could not find the drive."),
+            nameof(System.IO.DriveNotFoundException) => new System.IO.DriveNotFoundException("Could not find the drive."),
             _ => new PathTooLongException("The specified path is too long."),
         };
 
