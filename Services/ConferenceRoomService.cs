@@ -1330,7 +1330,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     var existingPerms = InvokeBestEffort(ps, tracker, out var readErrors);
                     removalErrors.AddRange(readErrors);
                     var users = existingPerms
-                        .Select(perm => perm.Properties["User"]?.Value?.ToString() ?? "")
+                        .Select(FolderUser)
                         .Where(user => !user.Equals("Default", StringComparison.OrdinalIgnoreCase)
                             && !user.Equals("Anonymous", StringComparison.OrdinalIgnoreCase))
                         .ToList();
@@ -2789,8 +2789,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     // A calendar permission read back after a command for it was sent and not answered: whether the user holds exactly
     // the rights asked for on the folder, and otherwise what the read showed, in words - what the user holds, that the
-    // user holds no entry, or that the read failed too. Exchange's answer that the user holds no entry is a reading,
-    // told by the piece that recognises it for a Set.
+    // user holds no entry, or that the read failed too. The user's entry is asked for by the identity the command was
+    // sent with, which Exchange resolves. Exchange's answer that the user holds no entry is a reading, told by the
+    // piece that recognises it for a Set. A failure of that read which is not so recognised is not taken for an
+    // unreadable folder on its words: the folder is listed - a read that does not fail for an entry that is not there
+    // - and when it answers, the step says that the folder was read, what Exchange Online answered for the user, and
+    // whose entries the folder holds. Reading the permission back failed only when the folder cannot be listed either,
+    // or the read for the user was not answered at all.
     private static (bool InPlace, string Said) ReadPermissionBack(
         PowerShell ps, ConnectionErrorTracker apply, string calFolderPath, string user, string accessRights)
     {
@@ -2813,13 +2818,45 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
         catch (Exception ex)
         {
-            return (false, $"Reading the permission back failed too: {Sentence(ResolveFailure(ex).primary)}");
+            var failed = Sentence(ResolveFailure(ex).primary);
+            if (ReadFailure(ex, own) != FailureReading.AnswerLost && FolderEntryHolders(ps, apply, calFolderPath) is { } holders)
+            {
+                var held = holders.Count == 0 ? "holds no entries" : $"holds entries for: {string.Join(", ", holders)}";
+                return (false, $"Read back afterwards, Exchange Online did not return the user's entry: {failed} The folder itself was read, and {held}.");
+            }
+            return (false, $"Reading the permission back failed too: {failed}");
         }
         finally
         {
             CalendarPermissionService.Carry(own, apply);
         }
     }
+
+    // The users who hold an entry on a calendar folder, each as Exchange lists it - the read the removal of a room's
+    // existing permissions lists them by, which answers the entries there are and fails for none that is missing. Null
+    // when the folder could not be listed.
+    private static List<string>? FolderEntryHolders(PowerShell ps, ConnectionErrorTracker apply, string calFolderPath)
+    {
+        ps.AddCommand("Get-MailboxFolderPermission")
+          .AddParameter("Identity", calFolderPath)
+          .AddParameter("ErrorAction", "Stop");
+        var own = new ConnectionErrorTracker();
+        try
+        {
+            return [.. Invoke(ps, own).Select(FolderUser).Where(holder => holder.Length > 0)];
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        finally
+        {
+            CalendarPermissionService.Carry(own, apply);
+        }
+    }
+
+    // The user one folder permission row is held by, as Exchange names it.
+    private static string FolderUser(PSObject row) => row.Properties["User"]?.Value?.ToString() ?? "";
 
     // The rights one folder permission row holds, each as its text: Exchange answers them as a collection, and a row
     // that crossed a serialisation boundary may carry them as one text.

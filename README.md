@@ -979,15 +979,27 @@ Room mailbox metadata configuration and booking policy management.
     error from Exchange Online that names one, which the one refusal recorded from production does not - and the
     pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
     "Outcome not known" too.
-  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it: an entry
-    that exists - Default and Anonymous always do - is set, and nothing about that rests on how a refusal is read. Only
-    when Exchange Online answers the Set that the user holds no entry on the folder is `Add-MailboxFolderPermission`
-    sent, and the step then says "Granted by Add-MailboxFolderPermission: ...". Any other refusal of the Set is the
-    permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows it; an Add that is refused
-    keeps both commands' words. A Set or an Add that was sent and not answered is read back
+  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
+    that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
+    one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry
+    on the folder, and that answer is recognised narrowly, by the piece Calendar Permissions recognises it by -
+    Exchange's own sentence ("There is no existing permission entry found for user: ...") or its error type
+    (`UserNotFoundInPermissionEntryException`), and never beside a failure that says its session failed. The step
+    then says "Granted by Add-MailboxFolderPermission: ...". If Exchange Online ever words that answer differently,
+    no Add is sent and nothing more is written: the step says "Whether the permission was set is not known: ..." with
+    what reading the permission back showed, the apply stops there and is filed `Undetermined`, and the grant has to
+    be made in Exchange itself. One case is known to read so today: a grantee whose display name holds a full stop
+    and a space followed by a word a dead session is told by ("Dr. Session Host"). Exchange Online's exact error for
+    a Set on a user with no entry has not been recorded from production: it is a check to make on dev. Any other
+    refusal of the Set is the permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows
+    it; an Add that is refused keeps both commands' words. A Set or an Add that was sent and not answered is read back
     (`Get-MailboxFolderPermission -User`): in place at the rights asked for, the step says the answer was not received
     and that the read shows the permission, and the apply carries on to its end; otherwise the permission is not known,
-    the step says what the read showed, and the apply stops there.
+    the step says what the read showed - the rights the user holds, or that the user holds no entry - and the apply
+    stops there. When that read fails for the user in words the app does not recognise, the folder itself is listed -
+    a read that does not fail for an entry that is not there - and the step says that the folder was read, what
+    Exchange Online answered for the user and whose entries the folder holds; only when the folder cannot be listed
+    either, or the read for the user was not answered at all, does it say that reading the permission back failed.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a

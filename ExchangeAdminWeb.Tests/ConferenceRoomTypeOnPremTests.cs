@@ -876,7 +876,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     // the Add follows all the same.
     [Theory]
     [InlineData("the user asked for")]
+    [InlineData("Session Room Coordinators")]
     [InlineData("Connection Room Coordinators")]
+    [InlineData("Runspace Room Coordinators")]
     [InlineData("session.desk@contoso.test")]
     public async Task ANoEntryAnswer_InTheShapeRecordedFromProduction_IsFollowedByTheAdd_WhateverTheUserIsCalled(string named)
     {
@@ -889,6 +891,135 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Success, result.Message);
         Assert.Equal(SetsThenTheCoordinatorsAdd, FolderWrites());
         Assert.Equal(GrantedByAdd, PermissionSteps(result)[^1].Error);
+    }
+
+    /// <summary>Configures the coordinators' group as <paramref name="address"/>: the address its permission is sent for.</summary>
+    private void TheCoordinatorsGroupIs(string address)
+    {
+        var groups = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        groups["ExecConfCoordinatorsGroup"] = address;
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", groups);
+    }
+
+    [Theory]
+    [InlineData("session")]
+    [InlineData("connection")]
+    [InlineData("runspace")]
+    public async Task AFirstApply_WhoseGranteesAddressHoldsAWordADeadSessionIsToldBy_AddsEachGroup_AndCompletes(string word)
+    {
+        // A fresh room, and a coordinators' group whose address holds the word: Exchange Online quotes it by that address.
+        var grantee = $"{word}.desk@contoso.test";
+        TheCoordinatorsGroupIs(grantee);
+        _h.FolderPermissionUsers.Remove(PreviousEditor);
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        Assert.Equal(
+            WritesExchangeRequires(RoomType.Standard, ["Default", "Anonymous"]).Select(write => write.Replace(Coordinators, grantee, StringComparison.Ordinal)),
+            FolderWrites());
+        Assert.Equal("Editor", Folder[grantee]);
+        Assert.Equal(GrantedByAdd, PermissionSteps(result)[^1].Error);
+    }
+
+    [Fact]
+    public async Task ACeoApply_RemovesTheEntriesTheRoomHeld_ThenAddsTheCeoGroup_WhoseSetWasAnsweredNoEntry_AndCompletes()
+    {
+        // A Standard room becomes a CEO room. The CEO group holds no entry, and Exchange Online quotes it by a name that
+        // holds a word a dead session is told by.
+        TheStandardGroupsHoldEntries();
+        _h.FolderPermissionDisplayNames[Ceo] = "Session Leadership";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            new[] { PreviousEditor, Arbiter, ExecAdmins, ExecVps, Coordinators }.Select(user => $"Remove {user}")
+                .Concat(["Set Anonymous", "Set Default", $"Set {Ceo}", $"Add {Ceo}"]),
+            FolderWrites());
+        Assert.Equal(
+            new[] { ("Anonymous", "None"), ("Default", "None"), (Ceo, "Editor") },
+            _h.FolderPermissionEntries().OrderBy(entry => entry.User, StringComparer.Ordinal));
+        Assert.Equal(GrantedByAdd, PermissionSteps(result)[^1].Error);
+    }
+
+    // ---- read back, "the user holds no entry" is told from "the folder could not be read" by reading the folder ----
+
+    [Theory]
+    [InlineData("the coordinators")]
+    [InlineData("Session Room Coordinators")]
+    [InlineData("Connection Room Coordinators")]
+    [InlineData("Runspace Room Coordinators")]
+    public async Task ASetNotAnswered_ForAUserWhoHoldsNoEntry_IsReadBackAsNoEntry_WhateverTheUserIsCalled_AndNoAddFollows(string named)
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FolderPermissionDisplayNames[Coordinators] = named;
+        _h.FolderPermissionRefusals[$"Set-MailboxFolderPermission|{Coordinators}"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        var step = PermissionSteps(result)[^1];
+        Assert.False(step.Success);
+        Assert.Equal("Whether the permission was set is not known: " + SessionBroke + " Read back afterwards, the user holds no entry on the folder.", step.Error);
+        // One read, of the user's own entry: Exchange Online's answer to it is recognised, so the folder is not listed.
+        Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData("Dr. Session Host", null)]
+    [InlineData("the coordinators", "The user has no permission record on this folder.")]
+    public async Task ANoEntryAnswerThatIsNotRecognised_IsFollowedByNoAdd_AndTheStepSaysTheFolderWasRead_AndWhoseEntriesItHolds(string named, string? worded)
+    {
+        // Exchange Online answers that the user holds no entry in words the recognition does not take - its own sentence
+        // about a name that is cut short at "Dr.", or another sentence altogether - to the Set and to the read of the
+        // user's entry alike.
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FolderPermissionDisplayNames[Coordinators] = named;
+        if (worded is not null)
+        {
+            _h.FolderPermissionRefusals[$"Set-MailboxFolderPermission|{Coordinators}"] = ExchangeWriteHarness.RecordedRefusal(worded);
+            _h.FolderPermissionRefusals[$"Get-MailboxFolderPermission|{Coordinators}"] = ExchangeWriteHarness.RecordedRefusal(worded);
+        }
+        var answered = worded is null ? NoEntryFor(named) : $"||{worded}";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        var step = PermissionSteps(result)[^1];
+        Assert.False(step.Success);
+        Assert.Equal(
+            $"Whether the permission was set is not known: {answered} Read back afterwards, Exchange Online did not return the user's entry: {answered}"
+            + $" The folder itself was read, and holds entries for: Default, Anonymous, {PreviousEditor}, {Arbiter}, {ExecAdmins}, {ExecVps}.",
+            step.Error);
+        Assert.Contains($" Outcome not known: the calendar permission of {Coordinators}.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Check the room in Exchange Online before re-running.", result.Message, StringComparison.Ordinal);
+        // Two reads: the user's entry, then the folder's.
+        var reads = _h.CallsTo("Get-MailboxFolderPermission");
+        Assert.Equal(2, reads.Count);
+        Assert.Equal(Coordinators, Text(ExchangeWriteHarness.Bound(reads[0], "User")));
+        Assert.Null(ExchangeWriteHarness.Bound(reads[1], "User"));
+    }
+
+    [Fact]
+    public async Task AReadBackThatFails_OnAFolderThatCannotBeListedEither_IsAReadBackThatFailed()
+    {
+        // The read of the user's entry fails with an error that names no lost answer, and so does the read of the folder.
+        _h.FailsAfterApplying["Set-MailboxFolderPermission"] = AnswerLost();
+        _h.Failures["Get-MailboxFolderPermission"] = ExchangeWriteHarness.ServiceError("The folder could not be opened.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        var step = Assert.Single(PermissionSteps(result));
+        Assert.False(step.Success);
+        Assert.Equal("Whether the permission was set is not known: " + SessionBroke + " Reading the permission back failed too: The folder could not be opened.", step.Error);
+        Assert.Equal(2, _h.CallsTo("Get-MailboxFolderPermission").Count);
     }
 
     [Fact]
@@ -994,6 +1125,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(step.Success);
         Assert.Equal("Whether the permission was set is not known: " + SessionBroke + " Reading the permission back failed too: The read was not answered either.", step.Error);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        // A read that was not answered at all is not followed by another: the folder is not listed.
+        Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));
     }
 
     [Fact]
