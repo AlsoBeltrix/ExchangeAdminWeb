@@ -1943,14 +1943,14 @@ Null fields are omitted. `error` appears on every result but `Success`.
 |---|---|
 | `Success` | The operation succeeded. |
 | `Failed` | The operation failed or was refused. A refusal is a `Failed` row too; see the conventions below to tell one from a write that failed. |
-| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an on-premises Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made (Send As, an on-premises Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
+| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made (Send As, an Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
 | `Cancelled` | The operator cancelled - a change stopped before its write was sent (nothing written; a Conference Rooms bulk job's row stopped by the job's cancel included), or a read cancelled (Message Analysis, Recipient Lookup). |
 | `Ineligible` | Migration eligibility checks only (`CheckMigrationEligibility`): the check found the mailbox not eligible. |
 
 A search for `result="Failed"` therefore misses changes filed `Undetermined` that may have landed, and cancels. Search
 `result!="Success"` for everything that did not plainly succeed. `error` carries the reason on every value but `Success`.
 
-**What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an on-premises Out of Office change,
+**What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an Out of Office change,
 a Migration batch create and the Exchange Online steps of a Conference Rooms Room Type apply tell a write whose outcome
 is unknown from one that failed. A write command that fails once it was sent is read by what the failure is, never by
 the words in its error text. It is `Failed` only on evidence that it was refused; every other failure is
@@ -1984,7 +1984,7 @@ that breaks once the command was handed to it is `Undetermined`.
 
 The connection pool never sends a write a second time because its answer was lost: it runs a command again only on
 the one error that proves the first attempt never ran, and not when the same failure also shows a lost answer. Some
-writes are also read back once Exchange or the directory accepted them (Send As, an on-premises Out of Office change,
+writes are also read back once Exchange or the directory accepted them (Send As, an Out of Office change,
 a Conference Rooms directory write): a read-back that cannot be made leaves the result `Undetermined` as well. Send As
 in Exchange Online also lets the mailbox settle an error. After an error that names no refusal it is read back up to
 three times, as an accepted write is: the requested state showing confirms the change, and anything else is
@@ -1992,8 +1992,8 @@ three times, as an accepted write is: the requested state showing confirms the c
 read, which is `Undetermined`. A lost answer is `Undetermined` without a read.
 
 The other Exchange Online writes do not make this distinction: a Blocked Senders unblock that fails inside its time
-bound, a cloud Out of Office change, Migration's user actions and its batch actions other than the create, and a
-Conference Rooms Room Finder step in Exchange Online report a command that failed as failed, whatever became of it.
+bound, Migration's user actions and its batch actions other than the create, and a Conference Rooms Room Finder
+step in Exchange Online report a command that failed as failed, whatever became of it.
 
 **How a refusal is recorded - the current conventions.** A refusal (the operation was stopped before its write) is
 filed `Failed`, but its shape differs by page. The shapes in use today:
