@@ -68,16 +68,86 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(EntraGrantRefused, EntraShown(page));
     }
 
+    // The Entra half's service ask: the grant goes while the service is getting the token for the DELETE, after the
+    // page's own ask of it has passed. The object stays, and the retire that was sent keeps its own verdict.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheEntraGrantWithdrawnWhileTheServiceGotItsToken_RemovesNoEntraObject_AndSaysSo(bool byRevokingTheCircuit)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.OnTokenRequest = () =>
+        {
+            if (_h.Graph.Requests.Contains(Retire))
+                _h.Withdraw(byRevokingTheCircuit);
+        };
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        Assert.Equal(2, _h.Graph.TokenRequests);
+
+        var rows = _h.AuditRows();
+        Assert.Equal("Success", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_Retire"), "result"));
+        var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Failed", Text(entra, "result"));
+        Assert.Equal(EntraGrantRefused, Text(entra, "error"));
+        Assert.Equal(EntraGrantRefused, EntraShown(page));
+    }
+
+    // An Entra grant that cannot be read removes nothing either, at the page's ask or the service's, and is said in
+    // full beside the Intune action that did happen.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEntraGrantThatCannotBeRead_RemovesNoEntraObject_AndSaysSo(bool atTheServicesAsk)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        const string unreadable = "the section access store could not be read";
+        if (atTheServicesAsk)
+        {
+            _h.Graph.OnTokenRequest = () =>
+            {
+                if (_h.Graph.Requests.Contains(Retire))
+                    _h.PermissionUnreadable = unreadable;
+            };
+        }
+        else
+        {
+            _h.Graph.OnRequest = sent =>
+            {
+                if (sent == Retire)
+                    _h.PermissionUnreadable = unreadable;
+            };
+        }
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        const string said = "Authorization could not be re-checked. The Entra ID device object was not removed; "
+            + "the Intune action above was unaffected.";
+        var entra = _h.AuditRows().Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Failed", Text(entra, "result"));
+        Assert.Equal(said, Text(entra, "error"));
+        Assert.Equal(said, EntraShown(page));
+    }
+
+    // The order is the rule for the second write as for the first: its token in hand, its own grant asked, then
+    // only the DELETE.
     [Fact]
-    public async Task TheEntraGrantHeld_TheEntraObjectIsRemovedAfterTheIntuneWrite()
+    public async Task TheEntraGrantHeld_IsAskedLastWithTheTokenInHand_AndTheEntraObjectIsRemoved()
     {
         var device = Laptop();
         var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
 
         await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
 
-        Assert.Equal([Retire, RemoveTheEntraObject], _h.Graph.Requests);
-        Assert.Contains("ask IntuneDevicesEntraDelete", _h.Sequence);
+        const string entraAsk = "ask IntuneDevicesEntraDelete";
+        Assert.Equal(
+            [Retire, entraAsk, StandInGraph.TokenRequest, entraAsk, RemoveTheEntraObject],
+            _h.Sequence.SkipWhile(step => step != Retire));
         var entra = _h.AuditRows().Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Success", Text(entra, "result"));
     }
@@ -120,16 +190,48 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The service's own ask: the grant goes while the service is getting its Graph token, after both of the page's
+    // asks have passed. Nothing is sent, and the refusal is the one an operator without the grant gets.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GrantWithdrawnWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = () => _h.Withdraw(byRevokingTheCircuit);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal(1, _h.Graph.TokenRequests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"LAPTOP-FIN-0042 ({DeviceId})", Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+        Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization denied. Retire requires the Intune Devices Privileged permission.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // The order is the rule: the token is in hand before the last ask, and only the request follows it.
     [Fact]
-    public async Task GrantHeldThroughTheProtectionCheck_IsAskedAgainAfterIt_AndTheRetireIsSent()
+    public async Task GrantHeldThroughout_IsAskedLastWithTheTokenInHand_AndTheRetireIsSent()
     {
         var device = Laptop();
         var page = PageConfirmingRetire(device);
 
         await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
 
-        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
-        Assert.Equal([Retire], _h.Graph.Requests);
+        Assert.Equal(
+            [$"ask {Policy}", ProtectionCheck, $"ask {Policy}", StandInGraph.TokenRequest, $"ask {Policy}", Retire],
+            _h.Sequence);
 
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
@@ -139,19 +241,28 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
     }
 
     // A grant that cannot be read is a refusal like any other - nothing was sent - and not a failed action: one row
-    // in the shared piece's words, and no mail. Whichever of the page's two asks it is.
+    // in the shared piece's words, and no mail. Whichever ask it is: the page's two, or the service's.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AGrantThatCannotBeReadAtThePagesAsk_IsRefused_SendsNothing_AndMailsNobody(bool afterTheProtectionCheck)
+    [InlineData("first")]
+    [InlineData("second")]
+    [InlineData("service")]
+    public async Task AGrantThatCannotBeRead_IsRefused_SendsNothing_AndMailsNobody(string atWhichAsk)
     {
         var device = Laptop();
         var page = PageConfirmingRetire(device);
         const string unreadable = "the section access store could not be read";
-        if (afterTheProtectionCheck)
-            _h.DuringTheProtectionCheck = () => _h.PermissionUnreadable = unreadable;
-        else
-            _h.PermissionUnreadable = unreadable;
+        switch (atWhichAsk)
+        {
+            case "first":
+                _h.PermissionUnreadable = unreadable;
+                break;
+            case "second":
+                _h.DuringTheProtectionCheck = () => _h.PermissionUnreadable = unreadable;
+                break;
+            default:
+                _h.Graph.OnTokenRequest = () => _h.PermissionUnreadable = unreadable;
+                break;
+        }
 
         await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
 

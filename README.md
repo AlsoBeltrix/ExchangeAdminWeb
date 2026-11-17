@@ -943,10 +943,11 @@ wipe a device via Microsoft Graph API.
   event rather than silently sending nothing
 - A protected-principal check runs before every write, against the device's primary
   user, with the `ProtectedServicer:IntuneDevices` override
-- The action's permission is checked when the action starts and again after the
-  protected-principal check, immediately before the write; an operator who lost it
-  meanwhile is refused and the refusal is recorded. The Entra ID removal checks its own
-  permission immediately before its own write
+- The action's permission is checked when the action starts, again after the
+  protected-principal check, and a last time once the app holds its Graph sign-in, as
+  the final step before the request is sent; an operator who lost it meanwhile is
+  refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
+  own permission the same way, as the final step before its own request
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and

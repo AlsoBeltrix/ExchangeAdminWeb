@@ -1133,8 +1133,19 @@
                 return;
             }
 
-            // 5. The write. Reachable only with every gate above passed.
-            var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId);
+            // 5. The write. Reachable only with every gate above passed. The service asks the grant
+            //    once more itself, with its Graph client and token in hand, as the last thing it
+            //    awaits before the request; a refusal there sent nothing and is recorded as step
+            //    4's is.
+            var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId,
+                async () => await ActingOperatorAsync() is null ? grantRefused : null);
+            if (applied.RecheckRefusal is { } refusedByTheService)
+            {
+                Refuse(refusedByTheService, GrantAuditOf(refusedByTheService));
+                notifyAdmins = false;
+                return;
+            }
+
             result = applied;
 
             // 6. The Entra ID device object, SECOND and only when the Intune action actually
@@ -1273,6 +1284,8 @@
     /// record must not reach this by ticking a box. The check is of the operator as the circuit holds
     /// them at that moment (<see cref="EntraGrantRefusalAsync"/>): the Intune write before it fetched a
     /// credential and a token and waited on Graph, and a circuit revoked meanwhile removes nothing here.
+    /// The service is handed the same check and asks it once more, with its Graph client and token in
+    /// hand, as the last thing it awaits before the DELETE.
     ///
     /// Never throws. An exception escaping here would reach ExecuteActionAsync's catch, which calls
     /// Refuse and would report the WHOLE action as failed - including an Intune half that already
@@ -1281,18 +1294,21 @@
     /// </remarks>
     private async Task<IntuneDeviceActionResult> RemoveEntraObjectAsync(string? entraDeviceId)
     {
+        // This half's own failed outcome for a refused grant: said in full, since it is shown beside
+        // an Intune action that did happen.
+        static IntuneDeviceActionResult Refused(string refusal) => new(false,
+            refusal == AuthorizationRecheck.UnreadableNothingWritten
+                ? $"{AuthorizationRecheck.Unreadable} The Entra ID device object was not removed; the Intune action above was unaffected."
+                : refusal,
+            null);
+
         try
         {
             if (await AuthorizationRecheck.RefusalAsync(EntraGrantRefusalAsync, Logger, "an Entra ID device removal") is { } refusal)
-            {
-                return new IntuneDeviceActionResult(false,
-                    refusal == AuthorizationRecheck.UnreadableNothingWritten
-                        ? $"{AuthorizationRecheck.Unreadable} The Entra ID device object was not removed; the Intune action above was unaffected."
-                        : refusal,
-                    null);
-            }
+                return Refused(refusal);
 
-            return await IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId);
+            var removed = await IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, EntraGrantRefusalAsync);
+            return removed.RecheckRefusal is { } refusedByTheService ? Refused(refusedByTheService) : removed;
         }
         catch (Exception ex)
         {
@@ -1411,18 +1427,20 @@
 
     /// <summary>
     /// The single Graph write for this action. A switch rather than a direct call so each action
-    /// keeps its own service method and no action can be run through another's endpoint.
+    /// keeps its own service method and no action can be run through another's endpoint. Each is
+    /// handed <paramref name="reauthorize"/>, the action's own grant, to ask as its last step.
     /// </summary>
     private Task<IntuneDeviceActionResult> PerformActionAsync(IntuneDeviceAction action, string deviceId,
-        IntuneWipeOptions? wipeOptions, string? entraDeviceId) => action switch
+        IntuneWipeOptions? wipeOptions, string? entraDeviceId, Func<Task<string?>> reauthorize) => action switch
     {
-        IntuneDeviceAction.Delete => IntuneDeviceService.DeleteDeviceAsync(deviceId),
-        IntuneDeviceAction.Retire => IntuneDeviceService.RetireDeviceAsync(deviceId),
+        IntuneDeviceAction.Delete => IntuneDeviceService.DeleteDeviceAsync(deviceId, reauthorize),
+        IntuneDeviceAction.Retire => IntuneDeviceService.RetireDeviceAsync(deviceId, reauthorize),
         IntuneDeviceAction.Wipe => IntuneDeviceService.WipeDeviceAsync(deviceId,
-            wipeOptions ?? throw new ArgumentNullException(nameof(wipeOptions), "A wipe must carry an explicit flag set.")),
+            wipeOptions ?? throw new ArgumentNullException(nameof(wipeOptions), "A wipe must carry an explicit flag set."),
+            reauthorize),
         // The standalone Entra removal (S5). It reaches this only after step 1 re-checked
         // IntuneDevicesEntraDelete, which PolicyFor maps this action to.
-        IntuneDeviceAction.EntraDelete => IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId),
+        IntuneDeviceAction.EntraDelete => IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, reauthorize),
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown Intune device action.")
     };
 

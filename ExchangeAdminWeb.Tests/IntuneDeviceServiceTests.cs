@@ -93,6 +93,9 @@ public class IntuneDeviceServiceTests
         return (service, handler);
     }
 
+    /// <summary>A write's authorization re-check, answering that the operator may still act.</summary>
+    private static Task<string?> StillAuthorized() => Task.FromResult<string?>(null);
+
     // T7: a failed search must never render as "no devices found."
     [Theory]
     [InlineData(HttpStatusCode.Forbidden)]
@@ -628,7 +631,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var result = await service.DeleteDeviceAsync("dev-1");
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.True(result.Success);
         Assert.Null(result.SafeError);
@@ -643,7 +646,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        await service.DeleteDeviceAsync("dev-1");
+        await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.Equal(HttpMethod.Delete, handler.LastGraphRequestMethod);
         Assert.Equal("/v1.0/deviceManagement/managedDevices/dev-1", handler.LastGraphRequestUri!.AbsolutePath);
@@ -661,7 +664,7 @@ public class IntuneDeviceServiceTests
             Content = new StringContent("""{"error":{"code":"Forbidden","message":"Insufficient privileges."}}""")
         };
 
-        var result = await service.DeleteDeviceAsync("dev-1");
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("403", result.Message);
@@ -675,7 +678,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NotFound);
 
-        var result = await service.DeleteDeviceAsync("dev-1");
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("404", result.Message);
@@ -690,7 +693,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(status);
 
-        var result = await service.DeleteDeviceAsync("dev-1");
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains(((int)status).ToString(), result.Message);
@@ -711,7 +714,7 @@ public class IntuneDeviceServiceTests
         {
             var (service, handler) = CreateService();
             handler.GraphResponse = () => new HttpResponseMessage(status);
-            var result = await service.DeleteDeviceAsync("dev-1");
+            var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
             Assert.False(result.Success);
             messages.Add(result.Message);
         }
@@ -728,7 +731,7 @@ public class IntuneDeviceServiceTests
             Content = new StringContent("<html>gateway exploded, token=abc123</html>")
         };
 
-        var result = await service.DeleteDeviceAsync("dev-1");
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Null(result.SafeError);
@@ -740,7 +743,7 @@ public class IntuneDeviceServiceTests
     {
         var service = new IntuneDeviceService(() => Task.FromResult<GraphTokenClient?>(null));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteDeviceAsync("dev-1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteDeviceAsync("dev-1", StillAuthorized));
     }
 
     // ---- S4: retire ---------------------------------------------------------------------------
@@ -752,7 +755,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var result = await service.RetireDeviceAsync("dev-1");
+        var result = await service.RetireDeviceAsync("dev-1", StillAuthorized);
 
         Assert.True(result.Success);
         Assert.Contains("Queued retire", result.Message);
@@ -767,7 +770,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        await service.RetireDeviceAsync("dev-1");
+        await service.RetireDeviceAsync("dev-1", StillAuthorized);
 
         Assert.Equal(HttpMethod.Post, handler.LastGraphRequestMethod);
         Assert.Equal("/v1.0/deviceManagement/managedDevices/dev-1/retire", handler.LastGraphRequestUri!.AbsolutePath);
@@ -783,7 +786,7 @@ public class IntuneDeviceServiceTests
             Content = new StringContent("""{"error":{"code":"Forbidden","message":"Missing PrivilegedOperations."}}""")
         };
 
-        var result = await service.RetireDeviceAsync("dev-1");
+        var result = await service.RetireDeviceAsync("dev-1", StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("DeviceManagementManagedDevices.PrivilegedOperations.All", result.Message);
@@ -802,7 +805,7 @@ public class IntuneDeviceServiceTests
         {
             var (service, handler) = CreateService();
             handler.GraphResponse = () => new HttpResponseMessage(status);
-            var result = await service.RetireDeviceAsync("dev-1");
+            var result = await service.RetireDeviceAsync("dev-1", StillAuthorized);
             Assert.False(result.Success);
             messages.Add(result.Message);
         }
@@ -818,7 +821,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var result = await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions());
+        var result = await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), StillAuthorized);
 
         Assert.True(result.Success);
         Assert.Contains("Queued wipe", result.Message);
@@ -831,7 +834,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions());
+        await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), StillAuthorized);
 
         Assert.Equal(HttpMethod.Post, handler.LastGraphRequestMethod);
         Assert.Equal("/v1.0/deviceManagement/managedDevices/dev-1/wipe", handler.LastGraphRequestUri!.AbsolutePath);
@@ -908,7 +911,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.Forbidden);
 
-        var result = await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions());
+        var result = await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("DeviceManagementManagedDevices.PrivilegedOperations.All", result.Message);
@@ -926,7 +929,7 @@ public class IntuneDeviceServiceTests
         {
             var (service, handler) = CreateService();
             handler.GraphResponse = () => new HttpResponseMessage(status);
-            var result = await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions());
+            var result = await service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), StillAuthorized);
             Assert.False(result.Success);
             messages.Add(result.Message);
         }
@@ -939,8 +942,62 @@ public class IntuneDeviceServiceTests
     {
         var service = new IntuneDeviceService(() => Task.FromResult<GraphTokenClient?>(null));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RetireDeviceAsync("dev-1"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.WipeDeviceAsync("dev-1", new IntuneWipeOptions()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RetireDeviceAsync("dev-1", StillAuthorized));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), StillAuthorized));
+    }
+
+    // The re-check is each write's own last step: refused, withheld or failing, it sends nothing and says so.
+    [Theory]
+    [MemberData(nameof(EveryWriteWithEveryRecheckThatDoesNotAllowIt))]
+    public async Task AWrite_WhoseRecheckDoesNotAllowIt_SendsNothing_AndReturnsTheRefusal(string write, string recheck)
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
+        Func<Task<string?>>? reauthorize = recheck switch
+        {
+            "refused" => () => Task.FromResult<string?>("Authorization denied."),
+            "throws" => () => throw new InvalidOperationException("the permission could not be read"),
+            _ => null,
+        };
+
+        var result = await (write switch
+        {
+            "delete" => service.DeleteDeviceAsync("dev-1", reauthorize),
+            "retire" => service.RetireDeviceAsync("dev-1", reauthorize),
+            "wipe" => service.WipeDeviceAsync("dev-1", new IntuneWipeOptions(), reauthorize),
+            _ => service.RemoveEntraDeviceAsync(EntraDeviceId, reauthorize),
+        });
+
+        Assert.Equal(0, handler.GraphRequestCount);
+        Assert.False(result.Success);
+        var expected = recheck == "refused" ? "Authorization denied." : AuthorizationRecheck.UnreadableNothingWritten;
+        Assert.Equal(expected, result.RecheckRefusal);
+        Assert.Equal(expected, result.Message);
+    }
+
+    public static TheoryData<string, string> EveryWriteWithEveryRecheckThatDoesNotAllowIt()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (var write in new[] { "delete", "retire", "wipe", "entra" })
+        {
+            foreach (var recheck in new[] { "refused", "none", "throws" })
+                cases.Add(write, recheck);
+        }
+
+        return cases;
+    }
+
+    [Fact]
+    public async Task AWriteThatWasSent_CarriesNoRecheckRefusal()
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.Forbidden);
+
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
+
+        Assert.Equal(1, handler.GraphRequestCount);
+        Assert.False(result.Success);
+        Assert.Null(result.RecheckRefusal);
     }
 
     /// <summary>The exact JSON body a wipe put on the wire for these options.</summary>
@@ -949,7 +1006,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        await service.WipeDeviceAsync("dev-1", options);
+        await service.WipeDeviceAsync("dev-1", options, StillAuthorized);
 
         Assert.NotNull(handler.LastGraphRequestBody);
         return handler.LastGraphRequestBody!;
@@ -972,7 +1029,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        await service.RemoveEntraDeviceAsync(EntraDeviceId);
+        await service.RemoveEntraDeviceAsync(EntraDeviceId, StillAuthorized);
 
         Assert.Equal(HttpMethod.Delete, handler.LastGraphRequestMethod);
         Assert.Equal($"/v1.0/devices(deviceId='{EntraDeviceId}')", handler.LastGraphRequestUri!.AbsolutePath);
@@ -996,7 +1053,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var result = await service.RemoveEntraDeviceAsync(EntraDeviceId);
+        var result = await service.RemoveEntraDeviceAsync(EntraDeviceId, StillAuthorized);
 
         Assert.True(result.Success);
         Assert.Null(result.SafeError);
@@ -1013,7 +1070,7 @@ public class IntuneDeviceServiceTests
             Content = new StringContent("""{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges."}}""")
         };
 
-        var result = await service.RemoveEntraDeviceAsync(EntraDeviceId);
+        var result = await service.RemoveEntraDeviceAsync(EntraDeviceId, StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("403", result.Message);
@@ -1028,7 +1085,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NotFound);
 
-        var result = await service.RemoveEntraDeviceAsync(EntraDeviceId);
+        var result = await service.RemoveEntraDeviceAsync(EntraDeviceId, StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("404", result.Message);
@@ -1051,7 +1108,7 @@ public class IntuneDeviceServiceTests
         {
             var (service, handler) = CreateService();
             handler.GraphResponse = () => new HttpResponseMessage(status);
-            var result = await service.RemoveEntraDeviceAsync(EntraDeviceId);
+            var result = await service.RemoveEntraDeviceAsync(EntraDeviceId, StillAuthorized);
             Assert.False(result.Success);
             messages.Add(result.Message);
         }
@@ -1072,7 +1129,7 @@ public class IntuneDeviceServiceTests
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NoContent);
 
-        var result = await service.RemoveEntraDeviceAsync(azureAdDeviceId);
+        var result = await service.RemoveEntraDeviceAsync(azureAdDeviceId, StillAuthorized);
 
         Assert.False(result.Success);
         Assert.Contains("no usable Entra ID device id", result.Message);
@@ -1111,7 +1168,7 @@ public class IntuneDeviceServiceTests
     {
         var service = new IntuneDeviceService(() => Task.FromResult<GraphTokenClient?>(null));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RemoveEntraDeviceAsync(EntraDeviceId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RemoveEntraDeviceAsync(EntraDeviceId, StillAuthorized));
     }
 
     [Fact]
@@ -1327,7 +1384,7 @@ public class IntuneDeviceServiceTests
 
         Assert.False(service.IsAvailable);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SearchDevicesAsync("laptop-1"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteDeviceAsync("dev-1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteDeviceAsync("dev-1", StillAuthorized));
     }
 
     /// <summary>
