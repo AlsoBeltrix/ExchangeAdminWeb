@@ -611,9 +611,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   to be Failed); a refusal for an object counts only when the object the error names is one the command sent;
   the pre-flight error is read from the failure in hand; a declared read (`RunPooledReadAsync`) is run again
   on the pre-flight error whatever else it shows, and nothing that can carry a write is. B10 not borne out by
-  the module's proxy script (no change). One blind review with the misreported-outcome lens dispatched
-  2026-11-17 (the Send As "in place after an error" reading is new behaviour). AGENT-REPORTED, to settle after
-  that review: the Exchange Online module re-sends a request by itself up to five times on 401/503/504 and
+  the module's proxy script (no change). One blind review with the misreported-outcome lens (Opus,
+  2026-11-17): no CRITICAL or HIGH; MEDIUM - the Send As "found in place after an error" outcome is told
+  truthfully only in a synced mailbox's banner: on a cloud-only mailbox it is "has been granted", the audit
+  row and the administrators' mail lose Exchange's error and the grantee and owner are mailed as for a new
+  grant; a bulk row says "already had ... (Exchange reported nothing to grant)"; the half-owed mails say "this
+  change wrote nothing"; a calendar removal answered "no entry" is filed Failed though the module's own
+  re-send may have removed it; the object rule compares nested argument values as type names; LOW items -
+  `.agents/review/reviewer-comparison.md`. SECOND ROUND C1-C7 sent to the agent (resumed in worktree `lost3`,
+  branch `fix/lost-answer-followups-2`, from master a747f144; scratchpad `brief-lost3.md`; closes on guard
+  proofs): found-in-place is its own outcome on every surface; a refusal that means the state asked for
+  already holds states that end state and claims nothing about cause (C4 - which result such a flow FILES is
+  not changed without coming back as a question); the retry gate for a call that may write reads the failure
+  in hand. AGENT-REPORTED: the Exchange Online module re-sends a request by itself up to five times on 401/503/504 and
   five named transient errors, so an "already exists" refusal can follow a change its own first attempt made -
   a recognised `ResourceExists` refusal would then be filed Failed while the change exists (Send As is
   covered by the read-back; other writes are not); the Send As note is not carried into the audit row for a
