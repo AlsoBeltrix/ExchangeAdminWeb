@@ -619,3 +619,33 @@ bulk counts come from stored rows. Findings, triaged by the supervisor from the 
 
 Sent back to the agent (R1-R13), resumed in a new worktree (`cr3`); the notice labels wait for the shared mail
 shape another branch adds. Not part of the like-for-like tally.
+
+## Lost-answer repair-round merge d946a51e - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's own commits in 8e8e0797..06ee78a8,
+2026-11-17, one pass: no CRITICAL. It took as its premise the one Exchange Online refusal shape recorded from
+production (a rethrown RuntimeException, category NotSpecified, reason "Exception", an id of response ids and
+no type), which the tightened rule now reads Undecided. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH, ON MASTER until repaired, confirmed by two independent passes (this one and the Conference Rooms
+  review): the Conference Rooms room-type apply sends `Add-MailboxFolderPermission` first; Anonymous and
+  Default always exist; the Add's refusal reads Undecided; the apply stops at the first permission on every
+  run (a CEO conversion has by then removed the other editors). The tests pass only because the refusal
+  stand-ins were given `-Category InvalidArgument`, which production has never been seen to carry.
+- MEDIUM: a Migration create refused for a name that already exists is "could not be confirmed" and tells the
+  operator the batch listed under that name "is the batch that was asked for" - it is somebody else's;
+  "from the far end" is read from records the module's own proxy builds, so a local post-response failure
+  may pass as a refusal (unconfirmed); refusal marks are not tied to the write's own target, so a later step
+  of a multi-effect cmdlet failing can file a committed change as Failed (unconfirmed); Send As's ANSWERED
+  refusal path is still judged by one immediate read; nothing in the module suites drives the recorded shape.
+- LOW: the calendar Set -> Add fallback reads dead-session words in text that quotes the grantee, so a
+  grantee named with "session" or "connection" never gets an Add; the pool's retry is withheld for a READ
+  when a transport type appears in a pre-flight failure; stream records skip the throw-statement guard; a
+  stale pre-flight flag makes an undecided failure "known" (latent); a Send As confirmed by read-back drops
+  the error and mails an already-present state as new; four seconds of read-backs on every undecided Send As
+  error; README overstates in three places; the language-mode refusal is still matched by words.
+
+Sent to three agents: the lost-answer agent (B1-B10, new worktree `lost2`, including tests of every module's
+ordinary flows under the recorded shape - the rule "no normal path may depend on a refusal being recognised"),
+the Migration agent (the name collision, G9), the Conference Rooms agent (R1 sharpened). Not part of the
+like-for-like tally.

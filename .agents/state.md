@@ -570,8 +570,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   verified by diff; the supervisor's own full run rides with the next trial merge). A refusal now needs BOTH far-end
   origin AND a refusal category or type; response ids alone decide nothing; Send As reads an undecided error back
   three times and is unknown if not shown; the pool never re-sends a lost answer (two lines in
-  `ExoConnectionPool.cs`). One blind review of the repair commits dispatched (it fixes a HIGH on a shared rule) - NOT
-  YET BACK. NOISE, told to the owner: the only Exchange Online refusal on record carries no category and no type, so
+  `ExoConnectionPool.cs`). One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; it
+  confirms the Conference Rooms stall as HIGH and ON MASTER (the Add-first permission step under the recorded
+  production shape; repair R1 in worktree `cr3`); MEDIUM and LOW items - `.agents/review/reviewer-comparison.md`.
+  Follow-ups B1-B10 sent to the lost-answer agent (worktree `lost2`, branch `fix/lost-answer-followups`); the
+  Migration name collision (G9) to the Migration agent. NOISE, told to the owner: the only Exchange Online refusal on record carries no category and no type, so
   until a dev check shows otherwise EVERY real Exchange Online refusal of a covered write (Full Access, calendar
   Set/Add/Remove, Migration create steps, cloud Out of Office, the Conference Rooms room-type apply) will read
   "could not be confirmed" and be mailed UNCONFIRMED. RULE for all briefs from now: no NORMAL path may depend on a
