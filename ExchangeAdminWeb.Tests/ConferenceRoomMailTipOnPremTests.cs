@@ -30,7 +30,6 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     private const string Tag = ConferenceRoomService.RoomTypeAttribute;
     private const string VideoTip = "This is a video conference room.";
     private const string SetRemote = "Set-RemoteMailbox";
-    private const string ExistingEntry = "An existing permission entry was found for user.";
 
     private static readonly string TagNote =
         $"The room type was written on-premises, read back from {ExchangeWriteHarness.DomainController("contoso.test")}, and will show in Exchange Online after the next directory sync (typically ~30 min).";
@@ -561,9 +560,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     [Fact]
     public async Task AFailedExchangeOnlineStep_DoesNotHoldTheMailTipBack_AndWithholdsTheTag_AndTheMessageSaysEach()
     {
-        // Every permission exists already and Exchange Online refuses each Set: the booking policy is in place, the
-        // configuration is not complete.
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        // Exchange Online refuses each permission's Set: the booking policy is in place, the configuration is not complete.
         _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
 
         var result = await Apply(new Service(_h), Synced());

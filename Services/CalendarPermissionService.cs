@@ -286,7 +286,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// answer whatever else the error shows - and nothing in it shows the answer was lost. Not the pre-flight error either,
     /// which proves no cmdlet ran.
     /// </summary>
-    private static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set) =>
+    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set) =>
         NamesNoPermissionEntry(setFailure)
         && !set.HasRetriablePrecheckError
         && ReadFailure(setFailure, set) != FailureReading.AnswerLost;

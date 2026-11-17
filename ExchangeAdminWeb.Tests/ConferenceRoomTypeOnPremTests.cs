@@ -447,9 +447,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_AreCounted_OnBothSidesOfTheLedger()
     {
-        // Every permission exists already, so each is decided by its Set: Exchange Online refuses one of the six. The apply
-        // goes on, and stops at the working hours.
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        // Each permission is decided by its Set: Exchange Online refuses one of the six. The apply goes on, and stops at
+        // the working hours.
         _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
         _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
 
@@ -464,13 +463,12 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             result.Message);
         var refused = Assert.Single(PermissionSteps(result), s => !s.Success);
         Assert.Equal("Permission: Default -> LimitedDetails", refused.Stage);
-        Assert.Equal("The permission could not be set.", refused.Error);
+        Assert.Equal("Set-MailboxFolderPermission was refused: The permission could not be set.", refused.Error);
     }
 
     [Fact]
     public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_MakeTheApplyPartial_AndTheCountIsInWhatWasWritten()
     {
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
         _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = "The permission could not be set.";
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -538,8 +536,6 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         string unanswered, RoomType type, bool somethingWritten, string said)
     {
         _h.Failures[unanswered] = AnswerLost();
-        // The permission exists already, so its Add is refused and its Set is the write that decides it.
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
 
         var result = await Apply(new Service(_h), CloudOnly(), type);
 
@@ -667,45 +663,25 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("False", Field(row, "mutationAttempted"));
     }
 
-    // ---- a calendar permission is decided from what Exchange Online granted: the Add's answer is read, then the Set's ----
+    // ---- a calendar permission is set first, and added only when Exchange Online answers that the user holds no entry ----
 
-    /// <summary>Exchange Online's refusal of an Add for a user who already holds an entry on the folder.</summary>
-    private const string ExistingEntry = "An existing permission entry was found for user.";
+    /// <summary>The coordinators' group every type but CEO grants Editor: the last permission a Standard room is given.</summary>
+    private const string Coordinators = "execconfcoordinatorsgroup@contoso.test";
 
     private static List<RoomOperationStep> PermissionSteps(RoomOperationResult result) =>
         result.Steps.Where(s => s.Stage.StartsWith("Permission: ", StringComparison.Ordinal)).ToList();
 
-    [Fact]
-    public async Task APermissionTheAddGranted_IsWritten_ThoughTheSetThatFollowedItWasRefused()
-    {
-        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
+    private List<string> PermissionCommands => _h.Commands.Where(c => c is "Add-MailboxFolderPermission" or "Set-MailboxFolderPermission").ToList();
 
+    [Fact]
+    public async Task APermissionThatExists_IsSetAlone_AndNoAddIsSent()
+    {
+        // Every entry exists, as Default and Anonymous always do: nothing is refused, so nothing rests on how a refusal is read.
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal("Configured as Standard.", result.Message);
-        var permissions = PermissionSteps(result);
-        Assert.Equal(6, permissions.Count);
-        Assert.All(permissions, step =>
-        {
-            Assert.True(step.Success);
-            Assert.Equal("Granted by Add-MailboxFolderPermission. The Set-MailboxFolderPermission that followed was refused: Exchange Online refused the change.", step.Error);
-        });
-        Assert.Equal(6, _h.CallsTo("Add-MailboxFolderPermission").Count);
         Assert.Equal(6, _h.CallsTo("Set-MailboxFolderPermission").Count);
-    }
-
-    [Fact]
-    public async Task APermissionThatExists_IsDecidedByItsSet_AndItsAddIsStillSentFirst()
-    {
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
-
-        var result = await Apply(new Service(_h), CloudOnly());
-
-        Assert.True(result.Success, result.Message);
-        var sent = _h.Commands.Where(c => c is "Add-MailboxFolderPermission" or "Set-MailboxFolderPermission").ToList();
-        Assert.Equal(12, sent.Count);
-        Assert.All(sent.Chunk(2), pair => Assert.Equal(["Add-MailboxFolderPermission", "Set-MailboxFolderPermission"], pair));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         Assert.All(PermissionSteps(result), step =>
         {
             Assert.True(step.Success);
@@ -714,9 +690,48 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     }
 
     [Fact]
-    public async Task APermissionThatExists_WhoseSetIsRefused_IsNotWritten()
+    public async Task APermissionWithNoEntry_IsAddedOnceTheSetAnsweredThatThereIsNone_AndTheStepSaysWhichCommandGrantedIt()
     {
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
+        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        // The Set first, for every permission; the one Add follows its own user's Set, and nothing follows the Add.
+        var sent = PermissionCommands;
+        Assert.Equal(7, sent.Count);
+        Assert.All(sent.Take(6), command => Assert.Equal("Set-MailboxFolderPermission", command));
+        Assert.Equal("Add-MailboxFolderPermission", sent[6]);
+        var add = Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Equal(Coordinators, Text(ExchangeWriteHarness.Bound(add, "User")));
+        Assert.Equal("Editor", Text(ExchangeWriteHarness.Bound(add, "AccessRights")));
+        var steps = PermissionSteps(result);
+        Assert.Equal(6, steps.Count);
+        Assert.All(steps, step => Assert.True(step.Success));
+        Assert.All(steps.Take(5), step => Assert.Null(step.Error));
+        Assert.Equal("Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder.", steps[5].Error);
+    }
+
+    [Fact]
+    public async Task ANoEntryAnswerThatCarriesNoMarkOfAnAnswer_IsStillFollowedByTheAdd()
+    {
+        // Exchange's "no existing permission entry" as bare text: nothing in it but its words says Exchange answered.
+        // It is recognised by what only an Exchange that processed the Set says, so the Add follows all the same.
+        _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: the user asked for.";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        var sent = PermissionCommands;
+        Assert.Equal(12, sent.Count);
+        Assert.All(sent.Chunk(2), pair => Assert.Equal(["Set-MailboxFolderPermission", "Add-MailboxFolderPermission"], pair));
+        Assert.All(PermissionSteps(result), step => Assert.True(step.Success));
+    }
+
+    [Fact]
+    public async Task ASetExchangeOnlineRefusesForAnotherReason_IsThePermissionsAnswer_AndNoAddFollowsIt()
+    {
         _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -724,18 +739,58 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
+        Assert.Equal(6, _h.CallsTo("Set-MailboxFolderPermission").Count);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         Assert.All(PermissionSteps(result), step =>
         {
             Assert.False(step.Success);
-            Assert.Equal("Exchange Online refused the change.", step.Error);
+            Assert.Equal("Set-MailboxFolderPermission was refused: Exchange Online refused the change.", step.Error);
         });
         Assert.EndsWith(" Written in Exchange Online: the booking policy, the room type tag, the time zone, the working hours.", result.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task APermissionTheAddGranted_WhoseSetWasNotAnswered_IsWritten_AndTheApplyStopsThere_WithNoOutcomeUnknown()
+    public async Task ASetSentAndNotAnswered_LeavesThePermissionNotKnown_AndNoAddFollowsIt()
     {
         _h.Failures["Set-MailboxFolderPermission"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(" Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        var step = Assert.Single(PermissionSteps(result));
+        Assert.False(step.Success);
+        Assert.Equal("Whether the permission was set is not known: " + SessionBroke, step.Error);
+    }
+
+    [Fact]
+    public async Task AnAddSentAndNotAnswered_LeavesThePermissionNotKnown_AndTheApplyStopsThere()
+    {
+        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        _h.Failures["Add-MailboxFolderPermission"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.True(result.Partial);
+        Assert.Contains(
+            " Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions."
+            + $" Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        var step = PermissionSteps(result)[^1];
+        Assert.False(step.Success);
+        Assert.Equal("Whether the permission was added is not known: " + SessionBroke, step.Error);
+    }
+
+    [Fact]
+    public async Task AnAddExchangeOnlineRefuses_AfterTheSetAnsweredNoEntry_IsNotWritten_AndTheApplyGoesOn()
+    {
+        _h.FolderPermissionsWithNoEntry.Add(Coordinators);
+        _h.FolderPermissionRefusals[$"Add-MailboxFolderPermission|{Coordinators}"] = "The group cannot be given calendar permissions.";
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -743,33 +798,12 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
-            + " Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions."
-            + " Not written: the other 5 calendar permission(s), the time zone, the working hours. Re-run after fixing the cause.",
+            $"Partially configured as Standard. 1 step(s) failed: Permission: {Coordinators} -> Editor. "
+            + "Written in Exchange Online: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone, the working hours.",
             result.Message);
-        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
-        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
-        var step = Assert.Single(PermissionSteps(result));
-        Assert.True(step.Success);
-        Assert.Equal("Granted by Add-MailboxFolderPermission. The Set-MailboxFolderPermission that followed was not answered: " + SessionBroke, step.Error);
+        var step = Assert.Single(PermissionSteps(result), s => !s.Success);
+        Assert.StartsWith("Add-MailboxFolderPermission was refused: The group cannot be given calendar permissions.", step.Error, StringComparison.Ordinal);
     }
-
-    [Fact]
-    public async Task AnAddSentAndNotAnswered_LeavesThePermissionNotKnown_AndNoSetFollowsIt()
-    {
-        _h.Failures["Add-MailboxFolderPermission"] = AnswerLost();
-
-        var result = await Apply(new Service(_h), CloudOnly());
-
-        Assert.True(result.Undetermined);
-        Assert.Contains(" Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.", result.Message, StringComparison.Ordinal);
-        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
-        Assert.Empty(_h.CallsTo("Set-MailboxFolderPermission"));
-        var step = Assert.Single(PermissionSteps(result));
-        Assert.False(step.Success);
-        Assert.Equal("Whether the permission was set is not known: " + SessionBroke, step.Error);
-    }
-
     // ---- one rule for the status: partial when something was written and something was not, on either side ----
 
     [Fact]
@@ -795,8 +829,6 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         string failing, RoomType type, string written)
     {
         _h.Failures[failing] = ExchangeWriteHarness.Refused("Exchange Online refused the change.");
-        // Each permission exists already, so its Add is refused and its Set is the write that decides it.
-        _h.Refusals["Add-MailboxFolderPermission"] = ExistingEntry;
         var room = Synced();
 
         var result = await Apply(new Service(_h), room, type);
