@@ -1,8 +1,8 @@
 # Session re-check: a failed membership read tries a second domain controller before it counts
 
-Status: In progress
+Status: Implemented
 Owner: Michael
-Last verified against code: master `28282aaa` merged into the branch / 2026-11-17
+Last verified against code: the branch `fix/session-recheck-dc-retry` at its hand-back, master merged / 2026-11-17
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/SectionAccessGroupDirectory.cs`,
 `Authorization/CircuitMembershipRevalidator.cs`, `.agents/state.md` section 5 (the domain controller finding).
 Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: owner ruling 2026-11-13,
@@ -32,7 +32,10 @@ permission. A read still has the same 60 seconds in total; the second try uses w
 **Biggest risk.** The app now asks Windows for a controller before each read, which it did not do before on
 this path. If that question fails on your servers where a plain read would have worked, sessions could end.
 The plan guards against it: when Windows cannot name any controller, the app makes the read exactly as it does
-today (by the domain's name) and says so in the log. The off switch for the whole re-check is unchanged.
+today (by the domain's name) and says so in the log. It does not guard against a controller that Windows names
+but that the read cannot then reach by that name: nothing suggests this can happen where a read by the domain's
+name works, and it is the first thing the dev check must show. The off switch for the whole re-check is
+unchanged.
 
 **What is not covered.** A controller that neither answers nor refuses for the full 60 seconds leaves no time
 for the second try; that read fails as it does today. Two controllers that disagree because a change has not
@@ -87,7 +90,10 @@ the wording in README, and the tests. Nothing else.
 ### 2. The route lookups
 
 - `ResolveDomainServer` takes the caller's token and an optional server, and runs both commands through the
-  stoppable overload where the session has one.
+  stoppable overload where the session has one. Running a command under a token, and having a cancel stop the
+  command that is running, are each one shared piece now (`DirectoryCommandInvocation`: `InvokeCancellable`,
+  `StopWhenCancelled`); the membership read, the group lookup and the site read (`AdSiteDirectory`) call them
+  in place of their own copies.
 - Same exposure inside the membership read: with no `-Server` they are answered by a controller of the host's
   own domain that Windows picks, and they run whenever the mapping is not cached (the first read of a domain
   after start, and the first read after a failed one). There they get the same treatment: each attempt asks a
@@ -105,6 +111,13 @@ the wording in README, and the tests. Nothing else.
   command session and disposes it.
 - No attempt has a bound of its own. The re-check's `LookupTimeout` covers the whole read: worst case 60
   seconds before, 60 seconds after. A cancel between or during attempts starts nothing further.
+- What does change inside that bound: a check whose first controller fails now goes on to the second where it
+  used to answer at once from the recorded answer, so such a check can take longer than it did - never longer
+  than the 60 seconds every consumer already allows for.
+- Not done, and a choice for later: a bound on the first attempt alone, so that a controller which neither
+  answers nor refuses still leaves time for the second. A stopped directory command is not known to return
+  promptly, so the second attempt would have to start while the first still holds its session, which changes
+  what the limit of four reads at once means.
 
 ### 4. What counts
 
@@ -137,6 +150,12 @@ controllers: <host>, <host>.`
 
 - `Services/ConferenceRoomService.cs`, `LocateDomainController`.
 - `Services/ADAttributeEditorService.cs`, `DiscoverWritableDomainController` (inside `PinDomainController`).
+- `Services/DhcpAuthorizationService.cs`, `DiscoverDomainController`: the same discovery with a credential and
+  no domain named, and a fall-back to listing the domain's controllers.
+
+Each runs the discovery on a PowerShell session of its own, so moving them means either running it through the
+command seam or taking `DomainControllerLocator.DiscoveryParameters` and the host-name reading onto their
+session.
 
 ## Tests (fakes only; no directory is contacted)
 
