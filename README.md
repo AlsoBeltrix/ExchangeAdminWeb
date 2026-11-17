@@ -742,29 +742,55 @@ Room mailbox metadata configuration and booking policy management.
 
 Rapidly disable a compromised user account across on-prem AD and Entra ID with session revocation.
 
-- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; a cloud-only
-  account is also disabled in Entra ID in the same run
+- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; an account whose
+  cloud copy is not synced is also disabled in Entra ID in the same run
+- **The cloud account is bound, not named.** Before anything is written the run reads the cloud account and shows
+  it to be the validated on-premises account's own: the on-premises SID Entra ID reports for it
+  (`onPremisesSecurityIdentifier`) must be the account's, or - with no SID to compare - it must be the object the
+  lookup bound the account to. Another account's object under the same name, one with nothing to compare, one Entra
+  ID does not hold, and a sync state Entra ID does not report (never read as "cloud-only") all refuse the disable
+  before any write. Every cloud write then goes to that object by its id
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
   its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
   on how the environment signs in, and how long on its sync; the app knows neither and assumes neither), and a
-  session obtained in that window is not covered by the revoke made at the disable. Such a run is not shown as complete:
-  the steps carry a `SecondSignOut` row marked OWED, the page shows a warning in place of the green banner, the audit
-  log gets an `EmergencyDisable_SecondSignOutOwed` row beside the disable's own, and the security team and the
-  administrators get a follow-up mail naming the account and what to do. A cloud-only account, and a synced account
-  the cloud already showed disabled, owe nothing
-- **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket): reads
-  the cloud account's state and revokes its sessions again only when the cloud shows it disabled. While the cloud
-  still shows it enabled, or the state cannot be read, nothing is revoked and the page says the second sign-out is
-  still owed. Every run is audited: `EmergencyDisable_SecondSignOut` for a run that sent the revoke, and
-  `EmergencyDisable_SecondSignOut_Refused`, naming the step, for one that sent none (a missing ticket, a protected
-  account, an unavailable Graph secret, a cloud state that is still enabled or unreadable); a run that sent a
-  revoke is mailed as a disable is. It runs under the module's permission, protected-principal check and Graph secret. Nothing runs it
-  unattended: the app has no background worker, so the second sign-out is an operator's action
-- Notice on every disable action to the security team (`NotifySecurityTeam`) and to the administrators
-  (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list may be comma- or
-  semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result, that the security team
-  is not notified; the administrators are
+  session obtained in that window is not covered by the revoke made at the disable. Whether that window is open is
+  decided on the cloud state read again after the on-premises disable; a read that fails counts as open
+- **A run that leaves a sign-out owed is not reported as finished.** The steps carry a `SecondSignOut` row marked
+  OWED; the page shows a warning in place of the green banner; the audit log gets an
+  `EmergencyDisable_SecondSignOutOwed` row beside the disable's own. The disable's own row is still filed Success
+  when every step it made worked - it records what was done, with `secondSignOut` and `revoke` saying what was not -
+  and its notice is NOT sent as a success: the subject, header and Status row state
+  `INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED`, and it carries what to do. One mail carries both; there is no
+  separate follow-up
+- **A run whose own sign-out was not made** (Entra ID refused the revoke, it was never sent, or it was sent and not
+  answered) left the account's existing sessions running, which no sync ends. The step row, the owed row, the
+  notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to
+  use Sign out again now, not after the sync. A revoke sent and not answered is an UNDETERMINED step, not a failed
+  one, and a run in which only that is in doubt is filed Undetermined; one never sent says so
+- **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
+  write with a confirmation of its own. The button reads the account's state - the cloud account, bound as above,
+  and, while the cloud still shows it enabled, the on-premises account, with the module's own directory secret -
+  and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
+  - the cloud shows the account disabled: its sessions are revoked and the sign-out is done;
+  - disabled on-premises, the cloud still enabled: its sessions are revoked now, which ends every session there is,
+    and a further sign-out stays owed until the cloud shows it disabled. That run is never reported as done: its
+    own audit action is `EmergencyDisable_SignOutNow`, an owed row follows it, and its notice states
+    `SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED`;
+  - enabled on-premises and in the cloud, or a cloud-only account that is enabled: refused - the control signs out
+    an account that has been disabled and is no general sign-out;
+  - a state that cannot be read, on either side: nothing is sent.
+  Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke
+  (filed Undetermined when it was not answered), and `EmergencyDisable_SecondSignOut_Refused`, naming the step, for
+  one that sent none - at the button or at the confirm - including the page's own authorization re-check and an
+  error that stops the run. A run that sent a revoke is mailed. It runs under the module's permission,
+  protected-principal check and secrets. Nothing runs it unattended: the app has no background worker, so the
+  sign-out is an operator's action
+- Notice on every disable and on every sign-out that sent a revoke, to the security team (`NotifySecurityTeam`) and
+  to the administrators (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list
+  may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
+  that the security team is not notified; the administrators are. A notice that is not sent leaves a gap row of its
+  own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it was
 - **Lockdown OU** (`LockdownOuDn`, optional): the OU a disabled account is moved into, where delegation does not allow routine re-enablement; blank makes the step unavailable.
   The field offers the OU browser. **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A6,
   slice V4) checks it as the step does, with `Get-ADOrganizationalUnit`: an OU is **verified**; nothing there, or a
