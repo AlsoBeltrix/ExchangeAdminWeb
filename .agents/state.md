@@ -488,8 +488,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the in-session callback of `GetOnPremMailboxSizeAsync` is handed the sizes; `MailboxPermissionService`'s
   Send As holder pieces. One blind review of the round (Opus, 2026-11-17): no CRITICAL or HIGH; MEDIUM - a
   taken name is recorded and mailed like a create that was sent and refused; LOW items -
-  `.agents/review/reviewer-comparison.md`. THIRD ROUND N1-N8 sent to the agent (resumed in `h6`, fast-forwarded
-  to a7216972; scratchpad `brief-h6-r3.md`); it closes on guard proofs. N6 changes behaviour: a create is not
+  `.agents/review/reviewer-comparison.md`. THIRD ROUND N1-N8 MERGED 7e524c89, app 2.37.27 at 1b494bb5 by the
+  supervisor (2026-11-17; Migration 1.27.17, Mailbox Permissions 1.8.10). The branch had merged master 47f03663
+  into itself and passed there: 10962 xUnit (10925 + 37), 19 warnings, format, diff-check, ASCII clean,
+  AGENT-RUN; master had gained only records since and its code after the merge is identical to that tree
+  (verified by diff); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges 922ef783..d976f705` (13). It closes on guard proofs, EXCEPT N6 and N8,
+  which change behaviour and are put into the scope of the blind review that follows the third permissions
+  round's merge (same file, same write path). A taken name is a refusal before any write (`PermissionResult`
+  gained `RefusedBeforeWrite`; the row has `mutationAttempted` false and `refusedAt` BatchNameCheck; the mail
+  says Applied = Nothing); "free" and "taken" are about the name asked (`ExchangeServiceBase.IsNotFoundOf`); a
+  throw once sent keeps what the create recorded, the exclusions and the time; the hover tip, README and the
+  taken-name text no longer overstate. Scratchpad `brief-h6-r3.md` was the brief. N6 changes behaviour: a create is not
   sent when the name read shows the session dead (nothing sent, said as that). N8 gives Mailbox Permissions'
   Send As read-back the same Deny weighing (the finding below), done last because other branches edit that
   file. Dev checks to add: the not-found text of `Get-MigrationBatch -Identity` (if unrecognised, every create
@@ -963,7 +973,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.26). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.27). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
