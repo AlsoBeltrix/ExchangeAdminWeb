@@ -153,26 +153,44 @@ public static class SecondSignOutText
         ? "Whether this run's sign-out was made could not be confirmed, so the account's refresh tokens and session cookies may still be valid"
         : "This run's sign-out was NOT made, so the account's refresh tokens and session cookies are still valid";
 
-    /// <summary>What is owed after a disable, and when: the step row, the audit row and the mail all say this.</summary>
-    public static string For(SecondSignOutState state, RevokeOutcome revoke) => state switch
+    /// <summary>
+    /// What stays true for a cloud account that is not synced from on-premises and was left enabled - its cloud
+    /// disable was needed and was not made: no sync will disable it, so it stays enabled until someone does.
+    /// </summary>
+    public const string NotSyncedLeftEnabled =
+        "The cloud account is not synced from on-premises and is still ENABLED: no sync will disable it, and new sign-in may remain possible. "
+        + "Disable it in Entra ID, or run the disable again.";
+
+    public const string OwedNotSynced =
+        NotSyncedLeftEnabled + " A sign-out is OWED once it is disabled: look the account up on the Emergency Disable page and use " + Control + ".";
+
+    /// <summary>
+    /// What is owed after a disable, and when: the step row, the audit row and the mail all say this. A cloud
+    /// account left enabled is owed whichever way it would have been disabled: a synced one once the sync has
+    /// disabled it, one that is not synced once someone has.
+    /// </summary>
+    public static string For(SecondSignOutState state, RevokeOutcome revoke, bool synced = true) => state switch
     {
-        SecondSignOutState.Owed => Owed,
+        SecondSignOutState.Owed => synced ? Owed : OwedNotSynced,
         SecondSignOutState.OwedNow =>
             $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW.",
-        SecondSignOutState.OwedNowAndAfterSync =>
+        SecondSignOutState.OwedNowAndAfterSync when synced =>
             $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW, not after the sync. "
             + $"{Window} A further sign-out is OWED once the cloud shows the account disabled.",
+        SecondSignOutState.OwedNowAndAfterSync =>
+            $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW. "
+            + $"{NotSyncedLeftEnabled} A further sign-out is OWED once it is disabled.",
         _ => "",
     };
 
     /// <summary>The page's headline for a disable that leaves a sign-out owed: what is done, then what is not.</summary>
-    public static string Headline(string displayName, SecondSignOutState state, RevokeOutcome revoke) =>
+    public static string Headline(string displayName, SecondSignOutState state, RevokeOutcome revoke, bool synced = true) =>
         state == SecondSignOutState.Owed
-            ? $"Account {displayName} is disabled on-premises. NOT COMPLETE in the cloud: {Owed}"
-            : $"Account {displayName} is disabled, and NOT signed out: {For(state, revoke)}";
+            ? $"Account {displayName} is disabled on-premises. NOT COMPLETE in the cloud: {For(state, revoke, synced)}"
+            : $"Account {displayName} is disabled, and NOT signed out: {For(state, revoke, synced)}";
 
-    public static string OwedFor(string upn, SecondSignOutState state, RevokeOutcome revoke) =>
-        $"{(state == SecondSignOutState.Owed ? "Second sign-out" : "Sign-out")} owed for {upn}. {For(state, revoke)}";
+    public static string OwedFor(string upn, SecondSignOutState state, RevokeOutcome revoke, bool synced = true) =>
+        $"{(state == SecondSignOutState.Owed ? "Second sign-out" : "Sign-out")} owed for {upn}. {For(state, revoke, synced)}";
 
     /// <summary>A run that sent nothing: why, that no session was ended by it, and that the sign-out stays owed.</summary>
     public static string StillOwed(string reason) =>
@@ -723,7 +741,10 @@ public sealed record EmergencyDisableResult(
     // The account as the run left it, for a run that got as far as its writes: the same account, under the
     // distinguished name it has now. A lockdown move changes that name, and whoever holds the account for a
     // later action - the page, for Sign out again - must hold it as it is.
-    ResolvedDirectoryPrincipal? Target = null);
+    ResolvedDirectoryPrincipal? Target = null,
+    // Whether the cloud account the run wrote is synced from on-premises: what is owed for one it left enabled
+    // is said differently for each.
+    bool CloudSynced = true);
 
 /// <summary>
 /// Outcome of the lockdown-OU move. Only <see cref="NotRequested"/>, <see cref="Moved"/> and
@@ -1141,13 +1162,12 @@ public class EmergencyDisableService
             var cloudEnabledNow = isSynced
                 ? cloudEnabledAtTheRevoke
                 : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
-            secondSignOut = DecideSecondSignOut(
-                isSynced, disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
+            secondSignOut = DecideSecondSignOut(disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
             if (secondSignOut != SecondSignOutState.NotNeeded)
             {
                 _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName,
                     details: new Dictionary<string, object?> { ["owed"] = secondSignOut.ToString(), ["revoke"] = revokeOutcome.ToString() });
-                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.For(secondSignOut, revokeOutcome)));
+                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)));
             }
         }
 
@@ -1198,14 +1218,14 @@ public class EmergencyDisableService
         // owed too; the disable's own row already says it in its extra.
         if (secondSignOut != SecondSignOutState.NotNeeded)
             TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
-                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome));
+                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced));
 
         // 9. Send security team notification. One notice: for a run that leaves a sign-out owed, or whose
         // own sign-out is unconfirmed, it is not sent as a plain SUCCESS or FAILED - its subject, header and
         // status say what is not finished, and it carries what to do - so no second mail is needed to say so.
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
             moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome, revokeUnconfirmedOnly,
-            incompleteInTheCloud ? overallError : null, lookup.Kind);
+            incompleteInTheCloud ? overallError : null, lookup.Kind, isSynced);
 
         // An emergency disable the security team never heard about is exactly what someone
         // will later go looking for, so the gap is recorded durably rather than only shown
@@ -1221,7 +1241,7 @@ public class EmergencyDisableService
             : target;
         opScope.Complete(overallSuccess, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome,
-            lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow);
+            lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow, cloud is null || isSynced);
     }
 
     /// <summary>
@@ -1738,10 +1758,12 @@ public class EmergencyDisableService
     /// made; for an account that is not synced, whether this run's own cloud disable left it enabled.
     /// </param>
     /// <param name="revokeConfirmed">Whether Entra ID answered that this run's revoke was made.</param>
-    internal static SecondSignOutState DecideSecondSignOut(
-        bool isSynced, bool disableAdSucceeded, bool cloudStillEnabled, bool revokeConfirmed)
+    internal static SecondSignOutState DecideSecondSignOut(bool disableAdSucceeded, bool cloudStillEnabled, bool revokeConfirmed)
     {
-        var windowOpen = isSynced && disableAdSucceeded && cloudStillEnabled;
+        // A cloud account left enabled after the on-premises disable is owed a sign-out once it is disabled,
+        // whichever way that comes: by the next sync for a synced account, by a person for one that is not
+        // synced and whose cloud disable this run did not make. No sync will ever close the second.
+        var windowOpen = disableAdSucceeded && cloudStillEnabled;
         var disabledSomewhere = disableAdSucceeded || !cloudStillEnabled;
 
         if (!revokeConfirmed && disabledSomewhere)
@@ -2890,7 +2912,9 @@ public class EmergencyDisableService
         // Set for a run whose on-premises steps are done and whose cloud account was left untouched: its result.
         string? incompleteInTheCloud = null,
         // How the cloud side stood at the write: what is to be done about an untouched account follows from it.
-        CloudLookupKind cloud = CloudLookupKind.Bound)
+        CloudLookupKind cloud = CloudLookupKind.Bound,
+        // Whether the cloud account is synced from on-premises: what is owed for one left enabled differs with it.
+        bool cloudSynced = true)
     {
         try
         {
@@ -2911,7 +2935,7 @@ public class EmergencyDisableService
 
             // What is still to be done for the account, in a row of its own under the steps.
             if (secondSignOut != SecondSignOutState.NotNeeded)
-                stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke);
+                stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
             else if (steps.Any(step => step is { Step: "CloudAccount", Status: "NOT TOUCHED" }))
                 stepDetails["What to do"] = CloudLookupText.WhatToDo(cloud);
 

@@ -89,6 +89,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool _revokeAnswers = true;
     private HttpStatusCode? _revokeStatus;
 
+    // What Entra ID answers the cloud disable when it does not make it; unset, it is made.
+    private HttpStatusCode? _cloudDisableStatus;
+
     // The revoke's request is taken and no answer comes back: the connection drops. Or the send fails as a test says.
     private bool _revokeConnectionDrops;
     private Exception? _revokeSendFails;
@@ -1362,27 +1365,73 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Theory]
-    // synced, disabled on-premises, cloud still enabled, this run's revoke confirmed
-    [InlineData(true, true, true, true, SecondSignOutState.Owed)]
-    [InlineData(true, true, false, true, SecondSignOutState.NotNeeded)]
-    [InlineData(false, true, false, true, SecondSignOutState.NotNeeded)]
-    [InlineData(false, true, true, true, SecondSignOutState.NotNeeded)]
-    [InlineData(true, false, true, true, SecondSignOutState.NotNeeded)]
-    // The run's own revoke not confirmed, for an account it left disabled somewhere: owed now, and after the sync too
-    // where the cloud will take the disable only then.
-    [InlineData(true, true, true, false, SecondSignOutState.OwedNowAndAfterSync)]
-    [InlineData(true, true, false, false, SecondSignOutState.OwedNow)]
-    [InlineData(false, true, false, false, SecondSignOutState.OwedNow)]
-    [InlineData(false, true, true, false, SecondSignOutState.OwedNow)]
-    [InlineData(false, false, false, false, SecondSignOutState.OwedNow)]
-    [InlineData(true, false, false, false, SecondSignOutState.OwedNow)]
+    // disabled on-premises, cloud still enabled, this run's revoke confirmed
+    // A cloud account left enabled is owed a sign-out once it is disabled, synced or not: no sync closes one that is not.
+    [InlineData(true, true, true, SecondSignOutState.Owed)]
+    [InlineData(true, false, true, SecondSignOutState.NotNeeded)]
+    [InlineData(false, false, true, SecondSignOutState.NotNeeded)]
+    [InlineData(false, true, true, SecondSignOutState.NotNeeded)]
+    // The run's own revoke not confirmed, for an account it left disabled somewhere: owed now, and again once the
+    // cloud account that was left enabled is disabled.
+    [InlineData(true, true, false, SecondSignOutState.OwedNowAndAfterSync)]
+    [InlineData(true, false, false, SecondSignOutState.OwedNow)]
+    [InlineData(false, false, false, SecondSignOutState.OwedNow)]
     // Disabled nowhere: the run failed, and nothing is owed for an account that is not disabled.
-    [InlineData(true, false, true, false, SecondSignOutState.NotNeeded)]
-    [InlineData(false, false, true, false, SecondSignOutState.NotNeeded)]
+    [InlineData(false, true, false, SecondSignOutState.NotNeeded)]
     public void WhatIsOwedAfterADisable_FollowsFromWhereTheAccountIsDisabled_AndWhetherTheRunsOwnSignOutWasMade(
-        bool synced, bool disabledOnPremises, bool cloudStillEnabled, bool revokeConfirmed, SecondSignOutState expected)
+        bool disabledOnPremises, bool cloudStillEnabled, bool revokeConfirmed, SecondSignOutState expected)
     {
-        Assert.Equal(expected, EmergencyDisableService.DecideSecondSignOut(synced, disabledOnPremises, cloudStillEnabled, revokeConfirmed));
+        Assert.Equal(expected, EmergencyDisableService.DecideSecondSignOut(disabledOnPremises, cloudStillEnabled, revokeConfirmed));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task ACloudAccountThatIsNotSynced_WhoseCloudDisableWasNotMade_IsLeftOwed_WithWhatToDo(HttpStatusCode answered)
+    {
+        // Not synced, so no sync will ever disable it; this run's own cloud disable is refused or fails.
+        _synced = false;
+        _cloudDisableStatus = answered;
+        const string owed =
+            "The cloud account is not synced from on-premises and is still ENABLED: no sync will disable it, and new sign-in may remain possible. "
+            + "Disable it in Entra ID, or run the disable again. A sign-out is OWED once it is disabled: look the account up on the Emergency "
+            + "Disable page and use Sign out again.";
+
+        var result = await DisableAsShown(Account);
+
+        Assert.False(result.Success);
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.False(result.CloudSynced);
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", owed), result.Steps[^1]);
+
+        // The owed row, the mail and the page's headline agree, and none of them speaks of a sync that will not come.
+        var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal($"Second sign-out owed for {Account.UserPrincipalName}. {owed}", Text(owedRow, "error"));
+        Assert.Equal("Owed", Text(Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable"), "secondSignOut"));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal(new ModuleNoticeState("FAILED - SECOND SIGN-OUT OWED", IsFailure: true), mail.State);
+            Assert.Equal(owed, mail.Details["What to do"]);
+        });
+        Assert.Equal(
+            $"Account {Account.DisplayName} is disabled on-premises. NOT COMPLETE in the cloud: {owed}",
+            SecondSignOutText.Headline(Account.DisplayName, result.SecondSignOut, result.Revoke, result.CloudSynced));
+        Assert.DoesNotContain("next directory sync", owed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ThePage_AfterADisableWhoseCloudDisableWasNotMade_OffersSignOutAgain_AndSaysWhatIsOwed()
+    {
+        _synced = false;
+        _cloudDisableStatus = HttpStatusCode.Forbidden;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.True(PageSaysASignOutIsOwed(page));
+        Assert.Contains(SecondSignOutText.NotSyncedLeftEnabled, Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+        Assert.Single(SignOutAgainButton.Matches(await Drawn(page)));
     }
 
     [Theory]
@@ -3017,7 +3066,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         if (request.Method == HttpMethod.Patch)
         {
             _graphCalls.Add("PATCH user");
-            return new HttpResponseMessage(HttpStatusCode.NoContent);
+            return new HttpResponseMessage(_cloudDisableStatus ?? HttpStatusCode.NoContent);
         }
 
         _graphCalls.Add("GET user");
