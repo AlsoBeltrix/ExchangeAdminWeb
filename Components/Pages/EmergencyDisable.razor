@@ -95,6 +95,11 @@
                             <div class="col-sm-6"><small class="text-muted">sAMAccountName</small><br />@(resolvedPrincipal.SamAccountName ?? "—")</div>
                             <div class="col-sm-6"><small class="text-muted">DN</small><br /><small>@(resolvedPrincipal.DistinguishedName ?? "—")</small></div>
                         </div>
+                        @* The cloud side as the lookup found it: which cloud account a run will act on, and how it
+                           is tied to this account - shown before anything is confirmed. *@
+                        <div class="row mt-2">
+                            <div class="col-12"><small>@CloudLookupText.Shown(cloudShown, EmergencyDisableService.NameOnlyMatches)</small></div>
+                        </div>
                     </div>
                 </div>
             }
@@ -147,10 +152,20 @@
                        check read that state, this says what confirming will do, and nothing is sent until then. *@
                     <div class="card-header bg-warning"><strong>Confirm Sign-Out</strong></div>
                     <div class="card-body">
-                        <p class="mb-3">@signOutPlan</p>
+                        <p class="mb-2">@signOutPlan</p>
+                        <p class="mb-3"><small>@CloudLookupText.Shown(signOutShown, EmergencyDisableService.NameOnlyMatches)</small></p>
+                        @if (NameOnlyMatchOffered(signOutShown) is { } signedOutByName)
+                        {
+                            @* Nothing but its name ties this cloud account to the account on the page, so it is
+                               signed out only when the operator, shown it, says so. *@
+                            <div class="mb-3 form-check">
+                                <input type="checkbox" class="form-check-input" id="chkNameOnlySignOut" @bind="includeNameOnlyMatchInSignOut" disabled="@isDisabling" />
+                                <label class="form-check-label" for="chkNameOnlySignOut">Sign out the cloud account @signedOutByName.Named, which is matched to this account by name only</label>
+                            </div>
+                        }
                         <button class="btn btn-warning w-100" @onclick="SignOutAgain"
                                 title="Revokes the sign-in sessions of @resolvedPrincipal.DisplayName as described above."
-                                disabled="@isDisabling">
+                                disabled="@(isDisabling || (NameOnlyMatchOffered(signOutShown) is not null && !includeNameOnlyMatchInSignOut))">
                             Confirm sign-out
                         </button>
                         <button class="btn btn-outline-secondary w-100 mt-2" @onclick="CancelSignOut"
@@ -168,8 +183,12 @@
                         <ul class="mb-3" style="font-size: 0.9em;">
                             <li>Disable the AD account</li>
                             <li>Reset password to random value</li>
-                            <li>Revoke its Entra ID sign-in sessions (refresh tokens and session cookies; access already issued can last until it expires)</li>
-                            <li>Disable Entra ID sign-in (a synced account: at the next directory sync)</li>
+                            @* What will be done in the cloud is what the lookup found and what is included below:
+                               exactly that, never a promise the plan does not hold. *@
+                            @foreach (var inTheCloud in CloudLookupText.WillDoInTheCloud(cloudShown, includeNameOnlyMatch, EmergencyDisableService.NameOnlyMatches))
+                            {
+                                <li>@inTheCloud</li>
+                            }
                             @if (moveToLockdownOu)
                             {
                                 <li>Move the account to the lockdown OU</li>
@@ -182,8 +201,17 @@
                         </div>
                         <div class="mb-3 form-check">
                             <input type="checkbox" class="form-check-input" id="chkConfirm" @bind="confirmed" disabled="@isDisabling" />
-                            <label class="form-check-label" for="chkConfirm">I understand this disables <strong>@resolvedPrincipal.DisplayName</strong> on-premises at once, and in the cloud at once or, for a synced account, at the next directory sync</label>
+                            <label class="form-check-label" for="chkConfirm">I understand this disables <strong>@resolvedPrincipal.DisplayName</strong> on-premises at once, and does in the cloud what is listed above and nothing else</label>
                         </div>
+                        @if (NameOnlyMatchOffered(cloudShown) is { } byName)
+                        {
+                            @* Unticked by default: nothing but its name ties this cloud account to the account being
+                               disabled, so it is written only when the operator, shown it, includes it. *@
+                            <div class="mb-3 form-check">
+                                <input type="checkbox" class="form-check-input" id="chkNameOnly" @bind="includeNameOnlyMatch" disabled="@isDisabling" />
+                                <label class="form-check-label" for="chkNameOnly">Also @(byName.IsSynced ? "sign out" : "disable and sign out") the cloud account @byName.Named, which is matched to this account by name only</label>
+                            </div>
+                        }
                         <div class="mb-3 form-check">
                             <input type="checkbox" class="form-check-input" id="chkLockdown" @bind="moveToLockdownOu"
                                    disabled="@(isDisabling || !lockdownOuConfigured)" />
@@ -327,6 +355,23 @@
     // What confirming Sign out again will do for the account as the check just read it. Set, the confirmation
     // is shown in place of the card's other controls; nothing is sent until it is confirmed.
     private string? signOutPlan;
+
+    // The cloud side of the account on the page, as the lookup found it and as the page shows it before a
+    // disable is confirmed - and whether the operator included a cloud account matched by its name only.
+    // What is confirmed is what was shown: the disable is handed both, and writes in the cloud only that.
+    private CloudLookup? cloudShown;
+    private bool includeNameOnlyMatch;
+
+    // The same for Sign out again: the cloud account its check read and showed, and the operator's inclusion
+    // of one matched by name only. Both belong to one staged confirmation and are cleared with it.
+    private CloudLookup? signOutShown;
+    private bool includeNameOnlyMatchInSignOut;
+
+    /// <summary>The cloud account a tick is asked for: one matched by its name only, while such a match is offered to the operator.</summary>
+    private static CloudAccount? NameOnlyMatchOffered(CloudLookup? shown) =>
+        EmergencyDisableService.NameOnlyMatches == NameOnlyMatchRule.Offered && shown is { Kind: CloudLookupKind.MatchedByName }
+            ? shown.Account
+            : null;
 
     // What became of the disable's notice, naming it: the module sends another for each Sign out again, and
     // "notified" alone does not say of which. The notice of a run that leaves a sign-out owed carries that too.
@@ -488,13 +533,20 @@
 
                 // TRUE: the lookup finished, and "this account is protected" is its answer.
                 // ADAttributeEditor.PerformSearch's IsReadOnly path, same ruling.
+                // A servicer reaches the write controls, so is shown the cloud account they would act on.
+                if (!protectedBlocked)
+                    cloudShown = await DisableService.LookUpCloudAccountAsync(resolved);
+
                 completed = (true, protectedBlocked
                     ? $"{resolved.DisplayName} is a protected principal."
                     : $"{resolved.DisplayName} is protected; servicing applies.");
                 return;
             }
 
+            // The cloud side is looked up with the account, so the confirmation can say which cloud account a
+            // disable will act on and how it is tied to this one. It does not throw: unreadable is its answer.
             resolvedPrincipal = resolved;
+            cloudShown = await DisableService.LookUpCloudAccountAsync(resolved);
             completed = (true, $"{resolved.DisplayName} resolved.");
         }
         catch (Exception ex)
@@ -530,6 +582,9 @@
         var ticket = ticketNumber;
         var moveToLockdown = moveToLockdownOu;
 
+        // And what was shown of the cloud and included by the operator: the run writes in the cloud only that.
+        var confirmedCloud = CloudConfirmation.Of(cloudShown, includeNameOnlyMatch);
+
         isDisabling = true;
         operationResult = null;
 
@@ -563,7 +618,7 @@
                 "Emergency Disable", $"Disabling {principal.DisplayName}", ActivitySize.Unknown);
 
             handedToTheService = true;
-            disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, moveToLockdown);
+            disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, confirmedCloud, moveToLockdown);
 
             // The account as the run left it. A lockdown move gives it a new distinguished name, and what the
             // page holds is what Sign out again is run on - its protection check reads group and OU rules from
@@ -683,7 +738,12 @@
             activity.Complete(confirmable, confirmable ? null : check.Message);
 
             if (confirmable)
+            {
+                // Staged with what the check read of the cloud, shown beside it; a match by name only starts left out.
                 signOutPlan = check.Message;
+                signOutShown = check.Cloud;
+                includeNameOnlyMatchInSignOut = false;
+            }
             else
                 operationResult = (false, check.Message);
         }
@@ -704,7 +764,12 @@
     }
 
     /// <summary>Leaves the staged sign-out unconfirmed: nothing was sent, and nothing is.</summary>
-    private void CancelSignOut() => signOutPlan = null;
+    private void CancelSignOut()
+    {
+        signOutPlan = null;
+        signOutShown = null;
+        includeNameOnlyMatchInSignOut = false;
+    }
 
     /// <summary>
     /// The confirmed sign-out: revokes the sessions of the account on the page, as the staged confirmation
@@ -724,9 +789,15 @@
         var principal = resolvedPrincipal;
         var ticket = ticketNumber;
 
+        // What the staged confirmation showed of the cloud, and whether a match by name only was included: the
+        // run sends its revoke only to that, read above the yield with the account and the ticket.
+        var confirmedCloud = CloudConfirmation.Of(signOutShown, includeNameOnlyMatchInSignOut);
+
         isDisabling = true;
         operationResult = null;
         signOutPlan = null;
+        signOutShown = null;
+        includeNameOnlyMatchInSignOut = false;
         await Task.Yield();
 
         var handedToTheService = false;
@@ -746,7 +817,7 @@
                 "Emergency Disable", $"Signing out {principal.DisplayName} again", ActivitySize.Unknown);
 
             handedToTheService = true;
-            var result = await DisableService.SignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User);
+            var result = await DisableService.SignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User, confirmedCloud);
             activity.Complete(result.SessionsRevoked, result.Message);
 
             // The notification sentence only for a run that sent a revoke; the others mailed nobody and say so by saying nothing.
@@ -816,6 +887,10 @@
         secondSignOutDone = false;
         cloudNotice = null;
         signOutPlan = null;
+        cloudShown = null;
+        includeNameOnlyMatch = false;
+        signOutShown = null;
+        includeNameOnlyMatchInSignOut = false;
         confirmed = false;
         ticketNumber = "";
         moveToLockdownOu = LockdownDefaultArmed && lockdownOuConfigured;

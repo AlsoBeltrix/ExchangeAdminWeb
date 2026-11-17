@@ -295,8 +295,50 @@ public static class SessionRevokeText
         $"Whether the sessions were revoked could not be confirmed: Entra ID answered {status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $" ({graphError})")}, which does not say whether the revoke was made.";
 }
 
-/// <summary>The cloud account a run writes to: the object Entra ID holds for this account, addressed by its object id.</summary>
-public sealed record CloudAccount(string ObjectId, bool Enabled, bool IsSynced);
+/// <summary>
+/// The cloud account a run writes to: the object Entra ID holds for this account, addressed by its object id -
+/// with what names it to a person who has to say whether it is this account's.
+/// </summary>
+public sealed record CloudAccount(
+    string ObjectId, bool Enabled, bool IsSynced,
+    string? DisplayName = null, string? UserPrincipalName = null, DateTimeOffset? Created = null)
+{
+    /// <summary>The account as an operator is shown it: its display name, its user principal name and the day it was created.</summary>
+    public string Named =>
+        $"{(string.IsNullOrWhiteSpace(DisplayName) ? "(no display name)" : DisplayName)} <{(string.IsNullOrWhiteSpace(UserPrincipalName) ? "no user principal name" : UserPrincipalName)}>, "
+        + (Created is { } at
+            ? $"created {at.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}"
+            : "creation date not reported");
+}
+
+/// <summary>What a run does with a cloud account that is matched to the on-premises account by its name only.</summary>
+public enum NameOnlyMatchRule
+{
+    /// <summary>Shown to the operator before the run, and written only when the operator includes it by an explicit tick.</summary>
+    Offered,
+
+    /// <summary>Never written: the on-premises steps run, and the run is incomplete.</summary>
+    NeverTouched,
+
+    /// <summary>Written without asking the operator.</summary>
+    WrittenWithoutAsking
+}
+
+/// <summary>
+/// The cloud side of an account as the operator was shown it before confirming a run: how it was found, which
+/// object, and - for an account matched by its name only - whether the operator included it. A run writes in
+/// the cloud only what this says, and only to the object it names.
+/// </summary>
+public sealed record CloudConfirmation(CloudLookupKind Kind, string? ObjectId, bool NameOnlyMatchIncluded)
+{
+    /// <summary>Nothing was shown, so nothing in the cloud was confirmed and nothing is written there.</summary>
+    public static readonly CloudConfirmation Nothing = new(CloudLookupKind.Unreadable, null, false);
+
+    /// <summary>What the operator confirmed, from what the page showed and the tick it offered for a match by name only.</summary>
+    public static CloudConfirmation Of(CloudLookup? shown, bool nameOnlyMatchIncluded) => shown is null
+        ? Nothing
+        : new(shown.Kind, shown.Account?.ObjectId, nameOnlyMatchIncluded && shown.Kind == CloudLookupKind.MatchedByName);
+}
 
 /// <summary>
 /// How the cloud side of an account stands for a run. It decides what is written in the cloud and what the
@@ -308,10 +350,23 @@ public enum CloudLookupKind
     Bound,
 
     /// <summary>
-    /// The tenant's account under this account's exact name, with no on-premises identifier on it: this
-    /// account's cloud identity by name. It is written as such, and the run says it was matched by name.
+    /// The tenant's account under this account's exact name, with no on-premises identifier on it. Nothing
+    /// but the name ties it to this account, so whether it is written is not the lookup's to say
+    /// (<see cref="NameOnlyMatchRule"/>): at a write this kind stands only for a match the run may write.
     /// </summary>
     MatchedByName,
+
+    /// <summary>
+    /// A cloud account matched by its name only that the run does not write: the operator did not include
+    /// it, or the rule never touches one. Nothing is written to it, and the run is incomplete.
+    /// </summary>
+    NameOnlyNotIncluded,
+
+    /// <summary>
+    /// What Entra ID holds at the write is not what the operator was shown and confirmed - another object,
+    /// or found another way. Nothing is written in the cloud, and the run says the plan changed.
+    /// </summary>
+    PlanChanged,
 
     /// <summary>
     /// A cloud account is there under the name and it is not shown to be this account's - it carries another
@@ -340,13 +395,107 @@ public static class CloudLookupText
         $"The cloud account was matched by its name ({upn}), not by its sync anchor: Entra ID reports no on-premises identifier for it.";
 
     public const string AnotherAccounts =
-        "The cloud account under this name carries another on-premises account's SID, so it belongs to that account and was NOT touched.";
+        "The cloud account under this name carries another on-premises account's SID, so it belongs to that account and is NOT touched.";
 
     public const string NotComparable =
-        "The cloud account under this name carries an on-premises identifier that could not be compared with this account's, so it was NOT touched.";
+        "The cloud account under this name carries an on-premises identifier that could not be compared with this account's, so it is NOT touched.";
 
     public const string NotTheBoundObject =
-        "The cloud account found for this account is not the one its lookup bound it to, so it was NOT touched.";
+        "The cloud account found for this account is not the one its lookup bound it to, so it is NOT touched.";
+
+    /// <summary>What a run that writes a match by name only adds to how it was matched: who decided it.</summary>
+    public const string NameOnlyMatchConfirmed = "The operator was shown this cloud account and included it before the run.";
+
+    /// <summary>A cloud account matched by its name only that the run did not write, named so a person can find it.</summary>
+    public static string NameOnlyNotIncluded(CloudAccount found) =>
+        $"A cloud account under this name was found ({found.Named}; object id {found.ObjectId}). Nothing ties it to this account but its name, "
+        + "it was not included when the run was confirmed, and it is NOT touched.";
+
+    /// <summary>
+    /// What Entra ID holds at the write is not what was shown and confirmed: nothing is written in the cloud,
+    /// and the run says what is there now.
+    /// </summary>
+    public static string PlanChanged(CloudLookup found) =>
+        "What Entra ID holds for this account is not what was shown when the run was confirmed, so nothing is written in the cloud. Found now: "
+        + found.Kind switch
+        {
+            CloudLookupKind.Bound when found.Account is { } bound =>
+                $"a cloud account that carries this account's on-premises SID ({bound.Named}; object id {bound.ObjectId}).",
+            CloudLookupKind.MatchedByName when found.Account is { } byName =>
+                $"a cloud account matched by its name only ({byName.Named}; object id {byName.ObjectId}).",
+            _ => found.Detail ?? "nothing that was shown.",
+        };
+
+    /// <summary>What to do about a cloud account a run did not write, by why it did not.</summary>
+    public static string WhatToDo(CloudLookupKind kind) => kind switch
+    {
+        CloudLookupKind.PlanChanged =>
+            "Look the account up again: the page shows what Entra ID holds now, and the run can be confirmed and made again for the cloud.",
+        CloudLookupKind.NameOnlyNotIncluded =>
+            "If that cloud account is this person's, disable it and sign it out in Entra ID - or look the account up again and include it.",
+        _ => WhatToDoNotTouched,
+    };
+
+    /// <summary>
+    /// The cloud side as the operator is shown it before confirming: which cloud account a run will act on and
+    /// how it was found, or why it will act on none.
+    /// </summary>
+    public static string Shown(CloudLookup? shown, NameOnlyMatchRule rule) => shown switch
+    {
+        null => "Cloud account: not looked up. Nothing will be written in the cloud.",
+        { Kind: CloudLookupKind.Bound, Account: { } bound } =>
+            $"Cloud account: {bound.Named} (object id {bound.ObjectId}; {(bound.IsSynced ? "synced" : "not synced")}), found by this account's on-premises SID.",
+        { Kind: CloudLookupKind.MatchedByName, Account: { } byName } =>
+            $"Cloud account found by NAME ONLY: {byName.Named} (object id {byName.ObjectId}; {(byName.IsSynced ? "synced" : "not synced")}). "
+            + "Nothing but its name ties it to this account. "
+            + rule switch
+            {
+                NameOnlyMatchRule.Offered => "It is written only if you include it below; left out, it is not touched and the run is incomplete.",
+                NameOnlyMatchRule.NeverTouched => "It will NOT be touched, and the run will be incomplete.",
+                _ => "It will be written as this account's.",
+            },
+        { Kind: CloudLookupKind.None } none => $"Cloud account: none found. {none.Detail}",
+        { Kind: CloudLookupKind.Unreadable } unread =>
+            $"Cloud account: could not be read ({unread.Detail}). A disable is refused while the cloud state cannot be read: look the account up again.",
+        { } other => $"Cloud account: nothing will be written to it. {other.Detail}",
+    };
+
+    /// <summary>
+    /// What a disable will do in the cloud for the plan shown, as the lines of its confirmation: exactly that,
+    /// and nothing it does not hold.
+    /// </summary>
+    public static IReadOnlyList<string> WillDoInTheCloud(CloudLookup? shown, bool nameOnlyMatchIncluded, NameOnlyMatchRule rule)
+    {
+        var writes = shown is { Account: not null } && shown.Kind switch
+        {
+            CloudLookupKind.Bound => true,
+            CloudLookupKind.MatchedByName => rule == NameOnlyMatchRule.WrittenWithoutAsking
+                || (rule == NameOnlyMatchRule.Offered && nameOnlyMatchIncluded),
+            _ => false,
+        };
+
+        if (!writes)
+        {
+            return shown switch
+            {
+                { Kind: CloudLookupKind.MatchedByName, Account: { } leftOut } =>
+                    [$"NOT touch the cloud account {leftOut.Named}, matched to this account by name only: the run will be INCOMPLETE"],
+                { Kind: CloudLookupKind.Unreadable } => ["Nothing at all while the cloud state cannot be read: the disable is refused"],
+                { Kind: CloudLookupKind.None } => ["Nothing in the cloud: no cloud account was found"],
+                null => ["Nothing in the cloud: the cloud account was not looked up"],
+                _ => ["Nothing in the cloud: the cloud account found is not shown to be this account's, and the run will be INCOMPLETE"],
+            };
+        }
+
+        var written = shown!.Account!;
+        return
+        [
+            $"Revoke the sign-in sessions of the cloud account {written.Named} (refresh tokens and session cookies; access already issued can last until it expires)",
+            written.IsSynced
+                ? "Leave its cloud disable to the next directory sync: Entra ID refuses a direct disable of a synced account"
+                : "Disable that cloud account",
+        ];
+    }
 
     /// <summary>What follows from there being no cloud account: nothing to write, and nothing owed.</summary>
     public const string NothingInTheCloud =
@@ -369,7 +518,7 @@ public static class CloudLookupText
         $"The search of Entra ID for this account's on-premises SID was not answered: {reason.Trim().TrimEnd('.')}.";
 
     public const string MoreThanOneUnderTheSid =
-        "Entra ID holds more than one account under this account's on-premises SID, so which is this account's cannot be said and none was touched.";
+        "Entra ID holds more than one account under this account's on-premises SID, so which is this account's cannot be said and none is touched.";
 
     public const string ListedAndThenNotFound =
         "Entra ID listed a cloud account under this account's on-premises SID and then answered that it holds no such object.";
@@ -379,8 +528,8 @@ public static class CloudLookupText
         "Check it in Entra ID: a cloud account that is this person's is to be disabled and its sessions revoked there; for one that is another person's, nothing more is owed in the cloud for this account.";
 
     /// <summary>The result of a disable whose on-premises steps are done and whose cloud side was left untouched.</summary>
-    public static string Incomplete(string detail) =>
-        $"INCOMPLETE: the account is disabled on-premises. {detail} {WhatToDoNotTouched}";
+    public static string Incomplete(string detail, CloudLookupKind kind = CloudLookupKind.NotTouched) =>
+        $"INCOMPLETE: the account is disabled on-premises. {detail} {WhatToDo(kind)}";
 }
 
 /// <summary>
@@ -430,6 +579,12 @@ public enum SecondSignOutOutcome
     CloudAccountNotFound,
     CloudAccountNotBound,
 
+    /// <summary>The cloud account is matched by its name only and the run may not write it: not included by the operator, or never touched by rule.</summary>
+    CloudAccountNotIncluded,
+
+    /// <summary>What Entra ID holds at the confirmed run is not what the check showed: nothing is sent.</summary>
+    CloudPlanChanged,
+
     /// <summary>The cloud shows the account enabled and its on-premises state could not be read.</summary>
     OnPremisesStateUnreadable,
 
@@ -471,7 +626,10 @@ public sealed record SecondSignOutResult(
     SecondSignOutOutcome Outcome,
     string Message,
     // Attempted only when a revoke was sent; the runs that stop before it mail nobody.
-    SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted)
+    SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted,
+    // For a check that awaits confirmation: the cloud account it read and how it is matched - what the
+    // operator is shown, and what the confirmed run is then held to.
+    CloudLookup? Cloud = null)
 {
     public bool Done => Outcome == SecondSignOutOutcome.Done;
 
@@ -516,6 +674,9 @@ public sealed record SignOutPlan(
 
     /// <summary>The on-premises account as it was read, for the notice: null for an account with no on-premises half.</summary>
     public string? OnPremises { get; init; }
+
+    /// <summary>The cloud lookup as it was read, before it was held to any confirmation: what a check shows the operator.</summary>
+    public CloudLookup? Shown { get; init; }
 
     /// <summary>
     /// The distinguished name the on-premises account has now, when the assessment read it: the read is by
@@ -656,9 +817,13 @@ public class EmergencyDisableService
     /// same reason <paramref name="actingUser"/> is: a default quietly turns every caller that
     /// forgot it into a caller with different security behaviour.
     /// </param>
+    /// <param name="confirmedCloud">
+    /// The cloud side as the operator was shown it and confirmed it. Required and NOT defaulted, for the same
+    /// reason: the cloud writes go only to what it names, and a default would be a write nobody confirmed.
+    /// </param>
     public async Task<EmergencyDisableResult> DisableAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, bool moveToLockdownOu)
+        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation confirmedCloud, bool moveToLockdownOu)
     {
         // Decision 2026-11-09: the ticket is judged, traced and recorded sanitized - control and format characters
         // removed, then trimmed.
@@ -808,6 +973,12 @@ public class EmergencyDisableService
             LogRefusal(target, performedBy, ip, ticket, "ReadEntraPreState", msg);
             return new EmergencyDisableResult(false, msg, null, steps);
         }
+
+        // What is there now is held to what the operator was shown and confirmed: the cloud writes go only to
+        // that object, found that way, and a match by name only is written only as its rule says. Anything
+        // else leaves the cloud untouched - the on-premises steps run as they do for any untouched account -
+        // and the run says so.
+        lookup = HoldToWhatWasConfirmed(lookup, confirmedCloud, NameOnlyMatches);
 
         var cloud = lookup.Account;
         var preEntraEnabled = cloud?.Enabled ?? false;
@@ -996,7 +1167,7 @@ public class EmergencyDisableService
         // The on-premises half is judged by itself too: with no cloud account of this one there are no cloud
         // steps to judge, and a cloud account left untouched leaves the run incomplete whatever the rest did.
         var onPremisesDone = IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, "OK", "SKIPPED", lockdownOutcome);
-        var cloudLeftUntouched = lookup.Kind == CloudLookupKind.NotTouched;
+        var cloudLeftUntouched = lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged;
         var allMutationsSucceeded = cloud is null
             ? onPremisesDone && !cloudLeftUntouched
             : IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, revokeResult.Status, disableEntraResult.Status, lockdownOutcome);
@@ -1012,7 +1183,7 @@ public class EmergencyDisableService
 
         var overallSuccess = allMutationsSucceeded;
         var overallError = allMutationsSucceeded ? null
-            : incompleteInTheCloud ? CloudLookupText.Incomplete(lookup.Detail!)
+            : incompleteInTheCloud ? CloudLookupText.Incomplete(lookup.Detail!, lookup.Kind)
             : revokeUnconfirmedOnly ? RevokeUnconfirmedError
             : "One or more steps failed. Review step details and escalate for manual follow-up.";
 
@@ -1034,7 +1205,7 @@ public class EmergencyDisableService
         // status say what is not finished, and it carries what to do - so no second mail is needed to say so.
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
             moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome, revokeUnconfirmedOnly,
-            incompleteInTheCloud ? overallError : null);
+            incompleteInTheCloud ? overallError : null, lookup.Kind);
 
         // An emergency disable the security team never heard about is exactly what someone
         // will later go looking for, so the gap is recorded durably rather than only shown
@@ -1060,7 +1231,8 @@ public class EmergencyDisableService
     private static DisableStepResult? CloudAccountStep(CloudLookup lookup) => lookup.Kind switch
     {
         CloudLookupKind.MatchedByName => new DisableStepResult("CloudAccount", "MATCHED BY NAME", lookup.Detail),
-        CloudLookupKind.NotTouched => new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
+        CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged =>
+            new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
         CloudLookupKind.None => new DisableStepResult("CloudAccount", "NONE", lookup.Detail),
         _ => null,
     };
@@ -1257,7 +1429,7 @@ public class EmergencyDisableService
         "Entra ID did not report whether this account is synced from on-premises, and it is not assumed to be cloud-only.";
 
     /// <summary>One cloud object as Entra ID answered for it: what a run needs to know of it, and nothing decided yet.</summary>
-    private sealed record CloudObject(string Id, bool Enabled, bool IsSynced, string? OnPremisesSid);
+    private sealed record CloudObject(CloudAccount Account, string? OnPremisesSid);
 
     private enum CloudReadStatus
     {
@@ -1288,7 +1460,7 @@ public class EmergencyDisableService
         try
         {
             (doc, status) = await graphClient.GetWithStatusAsync(
-                $"/users/{Uri.EscapeDataString(address)}?$select=id,accountEnabled,onPremisesSyncEnabled,onPremisesSecurityIdentifier");
+                $"/users/{Uri.EscapeDataString(address)}?$select=id,accountEnabled,onPremisesSyncEnabled,onPremisesSecurityIdentifier,displayName,userPrincipalName,createdDateTime");
         }
         catch (Exception ex)
         {
@@ -1330,9 +1502,21 @@ public class EmergencyDisableService
                 ? sidProp.GetString()
                 : null;
 
+            // What names the object to a person, read with it: each is said as it was given, or left out.
+            string? Text(string name) =>
+                root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            var created = DateTimeOffset.TryParse(
+                Text("createdDateTime"), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                    ? at
+                    : (DateTimeOffset?)null;
+
             return new CloudObjectRead(
                 CloudReadStatus.Read,
-                new CloudObject(id, enabledProp.GetBoolean(), syncState == CloudPasswordResetService.SyncState.Synced, cloudSid),
+                new CloudObject(
+                    new CloudAccount(id, enabledProp.GetBoolean(), syncState == CloudPasswordResetService.SyncState.Synced,
+                        Text("displayName"), Text("userPrincipalName"), created),
+                    cloudSid),
                 null);
         }
     }
@@ -1388,7 +1572,7 @@ public class EmergencyDisableService
                         : listed.Problem);
                 }
 
-                return ClassifyCloudObject(target, own.Id, own.Enabled, own.IsSynced, own.OnPremisesSid);
+                return ClassifyCloudObject(target, own.Account, own.OnPremisesSid);
             }
         }
 
@@ -1405,7 +1589,69 @@ public class EmergencyDisableService
         if (read.Object is not { } found)
             return new CloudLookup(CloudLookupKind.Unreadable, null, read.Problem);
 
-        return ClassifyCloudObject(target, found.Id, found.Enabled, found.IsSynced, found.OnPremisesSid);
+        return ClassifyCloudObject(target, found.Account, found.OnPremisesSid);
+    }
+
+    /// <summary>
+    /// What a run does with a cloud account matched to the on-premises account by its name only. One switch:
+    /// the three answers are <see cref="NameOnlyMatchRule"/>'s, and every path that meets such an account
+    /// reads it here.
+    /// </summary>
+    internal static readonly NameOnlyMatchRule NameOnlyMatches = NameOnlyMatchRule.Offered;
+
+    /// <summary>
+    /// The cloud side of an account, looked up for the page to show before anything is confirmed: which cloud
+    /// account a run would act on and how it is found, or why it would act on none. It reads and writes
+    /// nothing else, and does not throw: a module with no Graph credential, or a lookup that fails, is a cloud
+    /// state that could not be read.
+    /// </summary>
+    public async Task<CloudLookup> LookUpCloudAccountAsync(ResolvedDirectoryPrincipal target)
+    {
+        try
+        {
+            var graphClient = (await _graphClients.GetClientAsync("EmergencyDisable")).Client;
+            return graphClient is null
+                ? new CloudLookup(CloudLookupKind.Unreadable, null, GraphCredentialsUnavailable())
+                : await FindCloudAccountAsync(target, graphClient);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The cloud account of {Upn} could not be looked up", target.UserPrincipalName);
+            return new CloudLookup(CloudLookupKind.Unreadable, null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Holds what a run finds in the cloud at its write to what the operator was shown and confirmed. Pure for
+    /// testing.
+    /// </summary>
+    /// <remarks>
+    /// A run writes in the cloud only to the object the operator was shown, found the way it was shown:
+    /// another object, or another kind of match, is a plan that changed, and nothing is written for it. A
+    /// match by name only is written only as the rule says - offered, it needs the operator's explicit
+    /// inclusion - and is otherwise left untouched. A state that could not be read is not this piece's to
+    /// judge: it is handed back as it is.
+    /// </remarks>
+    internal static CloudLookup HoldToWhatWasConfirmed(CloudLookup found, CloudConfirmation confirmed, NameOnlyMatchRule rule)
+    {
+        if (found.Kind == CloudLookupKind.Unreadable)
+            return found;
+
+        var asShown = found.Kind == confirmed.Kind
+            && string.Equals(found.Account?.ObjectId, confirmed.ObjectId, StringComparison.OrdinalIgnoreCase);
+        if (!asShown)
+            return new CloudLookup(CloudLookupKind.PlanChanged, null, CloudLookupText.PlanChanged(found));
+
+        if (found.Kind != CloudLookupKind.MatchedByName)
+            return found;
+
+        return rule switch
+        {
+            NameOnlyMatchRule.WrittenWithoutAsking => found,
+            NameOnlyMatchRule.Offered when confirmed.NameOnlyMatchIncluded =>
+                found with { Detail = $"{found.Detail} {CloudLookupText.NameOnlyMatchConfirmed}" },
+            _ => new CloudLookup(CloudLookupKind.NameOnlyNotIncluded, null, CloudLookupText.NameOnlyNotIncluded(found.Account!)),
+        };
     }
 
     /// <summary>
@@ -1417,7 +1663,7 @@ public class EmergencyDisableService
     {
         var again = await ReadCloudObjectAsync(graphClient, cloud.ObjectId, target.UserPrincipalName);
         if (again.Object is { } now)
-            return now.Enabled;
+            return now.Account.Enabled;
 
         _logger.LogWarning(
             "The cloud state of {Upn} could not be read after the on-premises disable ({Status}: {Problem}); a second sign-out is taken as owed",
@@ -1433,15 +1679,14 @@ public class EmergencyDisableService
     /// positive evidence that the object is another account's, whatever name they share - and that one is never
     /// written. Without that, the object the lookup bound the account to is the account's, and another object
     /// than that one is not. An object with NO on-premises identifier, for an account the lookup bound to
-    /// nothing, gives no evidence against it: it is the tenant's account under this account's exact name,
-    /// which is this account's cloud identity by name - written as it always was, and said to be matched by
-    /// name. An identifier on the cloud object that cannot be compared - this account's SID was not read, or
+    /// nothing, gives no evidence against it and none for it: it is the tenant's account under this account's
+    /// exact name, matched by name only - whether that is written is the operator's to say, on what the
+    /// object is (<see cref="HoldToWhatWasConfirmed"/>). An identifier on the cloud object that cannot be compared - this account's SID was not read, or
     /// the identifier is not a SID - is not evidence of ownership either way, so that object is not written.
     /// </remarks>
-    internal static CloudLookup ClassifyCloudObject(
-        ResolvedDirectoryPrincipal target, string cloudObjectId, bool enabled, bool synced, string? cloudOnPremisesSid)
+    internal static CloudLookup ClassifyCloudObject(ResolvedDirectoryPrincipal target, CloudAccount account, string? cloudOnPremisesSid)
     {
-        var account = new CloudAccount(cloudObjectId, enabled, synced);
+        var cloudObjectId = account.ObjectId;
         var wanted = ProtectedPrincipalIdEntry.CanonicalSid(target.ObjectSid);
         var reported = ProtectedPrincipalIdEntry.CanonicalSid(cloudOnPremisesSid);
 
@@ -1998,10 +2243,14 @@ public class EmergencyDisableService
     /// servicing checks as the disable.
     /// </remarks>
     /// <param name="actingUser">The operator, for the protected-principal servicer decision; required, as on the disable.</param>
+    /// <param name="confirmedCloud">
+    /// The cloud account as the check showed it and the operator confirmed it. Required: the revoke goes only
+    /// to that object, found that way, and a match by name only is signed out only when it was included.
+    /// </param>
     public Task<SecondSignOutResult> SignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser) =>
-        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmed: true);
+        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation confirmedCloud) =>
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmedCloud);
 
     /// <summary>
     /// The check before the confirmation: the same ticket, protection and credential gates and the same reads
@@ -2018,12 +2267,14 @@ public class EmergencyDisableService
     public Task<SecondSignOutResult> CheckSignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
         System.Security.Claims.ClaimsPrincipal? actingUser) =>
-        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmed: false);
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmedCloud: null);
 
+    /// <param name="confirmedCloud">What the operator confirmed, for the run that sends; null for the check, which sends nothing.</param>
     private async Task<SecondSignOutResult> RunSignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, bool confirmed)
+        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation? confirmedCloud)
     {
+        var confirmed = confirmedCloud is not null;
         ticket = TicketGate.Sanitize(ticket);
         var upn = target.UserPrincipalName;
 
@@ -2079,7 +2330,7 @@ public class EmergencyDisableService
                     SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
 
             stage = "ReadState";
-            var plan = await AssessSignOutAsync(target, graphClient);
+            var plan = await AssessSignOutAsync(target, graphClient, confirmedCloud);
 
             // The on-premises account was read by its object GUID, and the directory said where it is now. An
             // account that has moved since it was looked up - into the lockdown OU by a disable, for one - is
@@ -2107,7 +2358,7 @@ public class EmergencyDisableService
             if (!confirmed)
             {
                 opScope.Complete(true, null);
-                return settled = new SecondSignOutResult(SecondSignOutOutcome.AwaitingConfirmation, plan.Text);
+                return settled = new SecondSignOutResult(SecondSignOutOutcome.AwaitingConfirmation, plan.Text, Cloud: plan.Shown);
             }
 
             stage = "RevokeEntraSessions";
@@ -2223,11 +2474,31 @@ public class EmergencyDisableService
     /// (<see cref="ReadAdEnabledState"/>). A cloud account that does not exist is said as that - there is
     /// nothing to sign out, and nothing left owed for it - and one that is another account's is not acted on.
     /// </remarks>
-    private async Task<SignOutPlan> AssessSignOutAsync(ResolvedDirectoryPrincipal target, GraphTokenClient graphClient)
+    /// <param name="heldTo">
+    /// For the confirmed run, what the operator was shown and confirmed: the revoke goes only to that. Null for
+    /// the check, which shows what is there.
+    /// </param>
+    private async Task<SignOutPlan> AssessSignOutAsync(
+        ResolvedDirectoryPrincipal target, GraphTokenClient graphClient, CloudConfirmation? heldTo)
     {
         var upn = target.UserPrincipalName;
 
-        var lookup = await FindCloudAccountAsync(target, graphClient);
+        var found = await FindCloudAccountAsync(target, graphClient);
+
+        // The confirmed run is held to what was shown: another object, or another kind of match, sends nothing,
+        // and a match by name only is signed out only when it was included. The check shows what is there -
+        // except a match by name only that the rule never touches, which there is nothing to confirm for.
+        var lookup = heldTo is not null
+            ? HoldToWhatWasConfirmed(found, heldTo, NameOnlyMatches)
+            : found.Kind == CloudLookupKind.MatchedByName && NameOnlyMatches == NameOnlyMatchRule.NeverTouched
+                ? new CloudLookup(CloudLookupKind.NameOnlyNotIncluded, null, CloudLookupText.NameOnlyNotIncluded(found.Account!))
+                : found;
+        if (lookup.Kind == CloudLookupKind.PlanChanged)
+            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudPlanChanged, "ReadEntraState",
+                $"{lookup.Detail} Nothing was sent. Use {SecondSignOutText.Control} once more to see what Entra ID holds now.");
+        if (lookup.Kind == CloudLookupKind.NameOnlyNotIncluded)
+            return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotIncluded, "ReadEntraState",
+                $"{lookup.Detail} Nothing was sent. {CloudLookupText.WhatToDo(CloudLookupKind.NameOnlyNotIncluded)}");
         if (lookup.Kind == CloudLookupKind.None)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState", $"{lookup.Detail} Nothing was sent.");
         if (lookup.Kind == CloudLookupKind.NotTouched)
@@ -2301,6 +2572,7 @@ public class EmergencyDisableService
 
         return plan with
         {
+            Shown = found,
             CurrentDn = onPremises?.DistinguishedName,
             OnPremises = !hasOnPremises ? null : onPremises is null ? $"Not read: {notRead}" : onPremises.Enabled ? "ENABLED" : "Disabled",
         };
@@ -2576,6 +2848,10 @@ public class EmergencyDisableService
         // How the cloud side stood: bound by its sync anchor, matched by name, left untouched, or none. A
         // successful row has a null error, so a cloud account matched by name reaches the row here.
         extra["cloudAccount"] = cloud.ToString();
+        // A cloud account matched by its name only was written because the operator, shown it, included it:
+        // the row names that operator and the time, and this says the match was theirs to make.
+        if (cloud == CloudLookupKind.MatchedByName && NameOnlyMatches == NameOnlyMatchRule.Offered)
+            extra["nameOnlyMatchIncludedByOperator"] = true;
 
         // The operation trace already records a "Serviced" step, but the trace is diagnostic and
         // the audit log is the durable record - different stores, different retention, different
@@ -2612,7 +2888,9 @@ public class EmergencyDisableService
         RevokeOutcome revoke = RevokeOutcome.Revoked,
         bool revokeUnconfirmedOnly = false,
         // Set for a run whose on-premises steps are done and whose cloud account was left untouched: its result.
-        string? incompleteInTheCloud = null)
+        string? incompleteInTheCloud = null,
+        // How the cloud side stood at the write: what is to be done about an untouched account follows from it.
+        CloudLookupKind cloud = CloudLookupKind.Bound)
     {
         try
         {
@@ -2635,14 +2913,14 @@ public class EmergencyDisableService
             if (secondSignOut != SecondSignOutState.NotNeeded)
                 stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke);
             else if (steps.Any(step => step is { Step: "CloudAccount", Status: "NOT TOUCHED" }))
-                stepDetails["What to do"] = CloudLookupText.WhatToDoNotTouched;
+                stepDetails["What to do"] = CloudLookupText.WhatToDo(cloud);
 
             var errorDetail = success ? null
                 : incompleteInTheCloud ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
                 : "One or more steps failed. Manual follow-up required.");
 
             return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail,
-                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly, incompleteInTheCloud is not null));
+                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly, incompleteInTheCloud is not null, cloud));
         }
         catch (Exception ex)
         {
@@ -2670,7 +2948,9 @@ public class EmergencyDisableService
     /// </remarks>
     internal static ModuleNoticeState? DisableNoticeState(
         bool success, SecondSignOutState secondSignOut, RevokeOutcome revoke, bool revokeUnconfirmedOnly,
-        bool incompleteInTheCloud = false) => incompleteInTheCloud ? new ModuleNoticeState(IncompleteInTheCloudNotice) : secondSignOut switch
+        bool incompleteInTheCloud = false, CloudLookupKind cloud = CloudLookupKind.NotTouched) => incompleteInTheCloud
+            ? new ModuleNoticeState(cloud == CloudLookupKind.PlanChanged ? CloudPlanChangedNotice : IncompleteInTheCloudNotice)
+            : secondSignOut switch
         {
             SecondSignOutState.Owed when success => new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"),
             SecondSignOutState.Owed => new ModuleNoticeState("FAILED - SECOND SIGN-OUT OWED", IsFailure: true),
@@ -2691,6 +2971,9 @@ public class EmergencyDisableService
 
     /// <summary>What the notice states for a run that disabled the account on-premises and left a cloud account under its name untouched.</summary>
     internal const string IncompleteInTheCloudNotice = "INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED";
+
+    /// <summary>What the notice states for a run that disabled the account on-premises and wrote nothing in the cloud because what it found there was not what had been confirmed.</summary>
+    internal const string CloudPlanChangedNotice = "INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED";
 
     /// <summary>What the notice of one run of Sign out again states in place of SUCCESS or FAILED, or null. Pure.</summary>
     internal static ModuleNoticeState? SignOutNoticeState(SecondSignOutOutcome outcome) => outcome switch

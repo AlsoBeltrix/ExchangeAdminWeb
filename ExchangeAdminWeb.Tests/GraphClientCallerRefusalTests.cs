@@ -85,7 +85,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             "Test", "First Account", "first.account@contoso.test", "first.account", "first.account@contoso.test",
             "CN=First Account,DC=contoso,DC=test", "11111111-2222-4333-8444-555555555555", null);
 
-        var result = await service.DisableAsync(account, "INC0001", "CONTOSO\\operator", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(account, "INC0001", "CONTOSO\\operator", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         // The refusal says how it leaves the on-premises account, which this run stopped before reading.
         const string refusal = "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. "

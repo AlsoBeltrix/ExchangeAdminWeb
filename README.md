@@ -1006,20 +1006,34 @@ Room mailbox metadata configuration and booking policy management.
 
 Rapidly disable a compromised user account across on-prem AD and Entra ID with session revocation.
 
-- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; an account whose
-  cloud copy is not synced is also disabled in Entra ID in the same run
+- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; a cloud account
+  that is not synced is also disabled in Entra ID in the same run - when it is shown to be this account's, or the
+  operator included it (below)
 - **Which cloud account is written.** Before anything is written the run looks for the cloud account: first by the
   account's on-premises SID (a search of users filtered to `onPremisesSecurityIdentifier`, with the module's own
   Graph app - it needs `User.Read.All`, which its read of the account needs already), which finds the synced object
   whatever its cloud name is; and by the account's name only when that search answers in full that nothing is under
   the SID. What it finds decides what is written in the cloud, by object id - never whether the on-premises steps
   run: the disable, the password reset and the lockdown move do not wait on it
+  - **shown before Confirm, and held to at the write.** The lookup is made when the account is looked up, and the
+    page shows what it found before anything is confirmed: which cloud account a run will act on and how it was
+    found, with its display name, user principal name, creation date, sync state and object id. The confirmation
+    lists exactly what will be done in the cloud for that, and nothing else. At the write the lookup is made
+    again, and the cloud writes go only to the object that was shown, found the same way: another object, or
+    another kind of match, writes nothing in the cloud - the on-premises steps run and the run is INCOMPLETE
+    (`INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED`, `cloudAccount: PlanChanged`), saying to
+    look the account up again;
   - it carries this account's on-premises SID (`onPremisesSecurityIdentifier`), or is the object the lookup bound
-    the account to: it is the account's own;
+    the account to: it is the account's own, and nothing more is asked;
   - it carries no on-premises identifier (an account outside the sync whose cloud account was created in the cloud,
-    or a synced object Entra ID reports no SID for): it is the tenant's account under this exact name and is written
-    as the account's own. The result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`)
-    and the notice say it was matched by name, not by its sync anchor;
+    or a synced object Entra ID reports no SID for): it is matched BY NAME ONLY. Nothing but its name ties it to
+    this account - a name that was reused is another person's account - so it is written only when the operator
+    ticks the box that names it, unticked by default. Left out, the on-premises steps run, it is not touched and the
+    run is INCOMPLETE (`cloudAccount: NameOnlyNotIncluded`), naming the account and saying what to do. Included, the
+    result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`,
+    `nameOnlyMatchIncludedByOperator`) and the notice say it was matched by name and that the operator included
+    it. One switch, `EmergencyDisableService.NameOnlyMatches`, decides whether such a match is offered to the
+    operator (as shipped), never touched, or written without asking;
   - the account under the name carries another on-premises account's SID, or more than one account is under this
     account's SID: nothing is written to it. The on-premises steps are done and the run is INCOMPLETE - a warning on
     the page, a row filed Failed with `cloudAccount: NotTouched`, a notice stating
@@ -1061,7 +1075,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   NOW`, red, as the page and the audit row are
 - **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
   write with a confirmation of its own. The button reads the account's state - the cloud account, found as above
-  (one that is another account's is not signed out; one matched by name is, and the run says so),
+  (the confirmation shows the cloud account and how it is matched; one that is another account's is not signed
+  out; one matched by name only is signed out only when its box is ticked; and a confirmed run that finds another
+  object, or another kind of match, than the one shown sends nothing and says so),
   and the on-premises account, whichever way the cloud stands, with the module's own directory secret -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
   - the cloud shows the account disabled, and so does the directory (or the account has no on-premises half): its
