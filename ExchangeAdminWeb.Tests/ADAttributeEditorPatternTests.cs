@@ -38,7 +38,7 @@ public sealed class ADAttributeEditorPatternTests : IDisposable
         _h.Service.SaveAsync(
             AttributeEditorHarness.PrincipalFor(user),
             new Dictionary<string, string?> { ["title"] = title },
-            "EXAMPLE\\operator", "10.0.0.5", Ticket, AttributeEditorHarness.Operator());
+            "EXAMPLE\\operator", "10.0.0.5", Ticket, AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
     private static string Text(JsonElement record, string property) =>
         record.GetProperty(property).GetString() ?? "";

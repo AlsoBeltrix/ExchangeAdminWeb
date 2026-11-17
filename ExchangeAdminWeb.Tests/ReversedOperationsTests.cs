@@ -102,7 +102,7 @@ public sealed class ReversedOperationsTests : IDisposable
     private Task<UndoResult> Undo(LocalAd.User user) =>
         _h.CreateUndoService().ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(user, "title", from: "Analyst", to: "Lead Analyst"),
-            "EXAMPLE\\operator", "10.0.0.5", "CHG0300", AttributeEditorHarness.Operator());
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0300", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
     private HashSet<string> FromRecords() =>
         ReversedOperations.From(

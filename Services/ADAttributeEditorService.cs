@@ -34,10 +34,15 @@ public sealed record AttributeChange(string Name, string Label, string? OldValue
 
 public sealed record AttributeLegendEntry(string Description, string? Note = null, string? Source = null);
 
+/// <param name="ReauthorizationRefused">
+/// The save was refused by the authorization re-check asked immediately before the write: the object had been
+/// re-read and nothing was sent. Recorded as a refusal and, unlike every other result, announced to nobody.
+/// </param>
 public sealed record AttributeSaveResult(
     bool Success,
     string? Error,
-    List<AttributeChange>? AppliedChanges);
+    List<AttributeChange>? AppliedChanges,
+    bool ReauthorizationRefused = false);
 
 /// <summary>
 /// How one allowlist save from the Module Configuration page ended (aud-a28f). Whatever it says, the
@@ -979,7 +984,7 @@ public class ADAttributeEditorService
     }
 
     /// <summary>
-    /// The runspace the lookup and save paths open (PerformLookup, PerformSave).
+    /// The runspace the lookup and save paths open (PerformLookup, PrepareSave).
     /// </summary>
     /// <remarks>
     /// Internal virtual as a TEST SEAM, the shape of <c>Comms10kService.CreateReplaceRunspace</c>:
@@ -1038,6 +1043,10 @@ public class ADAttributeEditorService
     /// Dispatch used to live in the page, so each caller had to remember it and the undo path
     /// did not (aud-a26); a caller now gets the notice by calling this and cannot forget it. An
     /// exception that escapes is not announced here; both callers' catches announce it.
+    ///
+    /// One result is not announced: a save refused by the authorization re-check asked immediately
+    /// before the write (<see cref="AttributeSaveResult.ReauthorizationRefused"/>). It is recorded as
+    /// the refusal a page's own authorization check records, and that refusal mails nobody.
     /// </remarks>
     public async Task<AttributeSaveResult> SaveAsync(
         ResolvedDirectoryPrincipal target,
@@ -1049,12 +1058,17 @@ public class ADAttributeEditorService
         // would silently make every caller that forgot it unable to service - or invite an ambient
         // lookup, which attributes a bypass to whoever is on the thread. Null refuses.
         System.Security.Claims.ClaimsPrincipal? actingUser,
+        // REQUIRED and not defaulted: the caller's authorization re-check, asked once the object has been
+        // re-read and verified, as the last thing awaited before the write is sent. It answers null while the
+        // operator may still make the change, otherwise the refusal. Null, or one that throws, refuses.
+        Func<Task<string?>>? reauthorize,
         int? maxLevel = null,
         // Set by the undo path only, so the notice reads as a reversal rather than another update.
         AttributeEditReversal? reversal = null)
     {
-        var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, maxLevel);
-        await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
+        var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, reauthorize, maxLevel);
+        if (!result.ReauthorizationRefused)
+            await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
         return result;
     }
 
@@ -1065,6 +1079,7 @@ public class ADAttributeEditorService
         string ip,
         string ticket,
         System.Security.Claims.ClaimsPrincipal? actingUser,
+        Func<Task<string?>>? reauthorize,
         int? maxLevel)
     {
         var allowlist = GetAllowlist();
@@ -1156,7 +1171,25 @@ public class ADAttributeEditorService
 
         try
         {
-            return await Task.Run(() => PerformSave(target, proposedValues, creds.Value, allowlist, performedBy, ip, ticket, servicedNote));
+            // Two halves on the pool, both blocking on the directory, with the throttle held across them. The first
+            // prepares: it opens the session, re-reads and verifies the object and works out the changes. Between
+            // them the operator's authorization is asked once more - after everything that takes time or can change
+            // the outcome, as the last thing awaited before the write is sent.
+            var (ended, prepared) = await Task.Run(() =>
+                PrepareSave(target, proposedValues, creds.Value, allowlist, performedBy, ip, ticket, servicedNote));
+            if (prepared is null)
+                return ended ?? throw new InvalidOperationException("The save's preparation ended with neither a result nor a write to make.");
+
+            using (prepared)
+            {
+                if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an attribute write") is { } denied)
+                {
+                    LogRefusal(target, performedBy, ip, ticket, "Authorization", denied);
+                    return new(false, denied, null, ReauthorizationRefused: true);
+                }
+
+                return await Task.Run(() => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, servicedNote));
+            }
         }
         finally
         {
@@ -1324,7 +1357,69 @@ public class ADAttributeEditorService
     private static string DescribeFailedBases(IEnumerable<(string SearchBase, string Reason)> failedBases) =>
         string.Join("; ", failedBases.Select(f => $"search base '{f.SearchBase}' failed ({f.Reason})"));
 
-    private AttributeSaveResult PerformSave(
+    /// <summary>
+    /// The directory session of one save: its runspace and its pipeline. Closed when the half that opened it ends,
+    /// unless that half hands it on to the write half, which then closes it.
+    /// </summary>
+    private sealed class SaveSession(Runspace runspace) : IDisposable
+    {
+        private bool _handedOn;
+
+        public Runspace Runspace { get; } = runspace;
+        public PowerShell Shell { get; } = PowerShell.Create();
+
+        /// <summary>Leaves the session open past the scope that opened it; whoever holds it then closes it.</summary>
+        public SaveSession HandOn()
+        {
+            _handedOn = true;
+            return this;
+        }
+
+        public void Close()
+        {
+            Shell.Dispose();
+            Runspace.Dispose();
+        }
+
+        /// <summary>Closes the session unless it was handed on.</summary>
+        public void Dispose()
+        {
+            if (!_handedOn)
+                Close();
+        }
+    }
+
+    /// <summary>
+    /// What the prepare half of a save hands its write half: the open directory session, where the chain is pinned,
+    /// the object as re-read and the changes the write will make. Disposing it closes the session.
+    /// </summary>
+    private sealed class PreparedSave(
+        SaveSession session,
+        PSCredential credential,
+        string? server,
+        bool pinned,
+        string? objectGuid,
+        List<AttributeChange> changes,
+        IReadOnlyDictionary<string, ReadBackSyntax> syntaxes) : IDisposable
+    {
+        public PowerShell Shell => session.Shell;
+        public PSCredential Credential { get; } = credential;
+        public string? Server { get; } = server;
+        public bool Pinned { get; } = pinned;
+        public string? ObjectGuid { get; } = objectGuid;
+        public List<AttributeChange> Changes { get; } = changes;
+        public IReadOnlyDictionary<string, ReadBackSyntax> Syntaxes { get; } = syntaxes;
+
+        public void Dispose() => session.Close();
+    }
+
+    /// <summary>
+    /// The prepare half of a save: opens the session, pins a domain controller, re-reads the object and verifies it
+    /// is the one looked up, reads the schema and works out the changes. Sends no write. Answers with the save's
+    /// result when it ends here - a refusal, a failed re-read, nothing to change - and the session closed; otherwise
+    /// with the write to make, the session left open for <see cref="WritePrepared"/>.
+    /// </summary>
+    private (AttributeSaveResult? Ended, PreparedSave? Prepared) PrepareSave(
         ResolvedDirectoryPrincipal target,
         Dictionary<string, string?> proposedValues,
         (string username, string password, string domain) creds,
@@ -1357,10 +1452,13 @@ public class ADAttributeEditorService
                 target.UserPrincipalName);
         }
 
-        using var runspace = CreateDirectoryRunspace();
-        using var ps = PowerShell.Create();
+        // Closed on every way out of this half but the last, which hands it on to the write half.
+        using var session = new SaveSession(CreateDirectoryRunspace());
+        var ps = session.Shell;
         PSCredential credential;
         System.Collections.ObjectModel.Collection<PSObject> reReadResult;
+
+        (AttributeSaveResult? Ended, PreparedSave? Prepared) Ended(AttributeSaveResult result) => (result, null);
 
         // aud-a28c: under -ErrorAction Stop everything before the write fails by THROWING - the
         // module missing, a domain controller unreachable, access denied, and an object moved or
@@ -1369,8 +1467,8 @@ public class ADAttributeEditorService
         // failed record the checks below write, and a failed result SaveAsync announces.
         try
         {
-            runspace.Open();
-            ps.Runspace = runspace;
+            session.Runspace.Open();
+            ps.Runspace = session.Runspace;
 
             ActiveDirectoryModuleImport.Import(ps);
 
@@ -1392,14 +1490,14 @@ public class ADAttributeEditorService
         {
             var reReadMsg = $"Target object could not be re-read before the write: {ex.InnerException?.Message ?? ex.Message}";
             LogAudit(target, [], performedBy, ip, ticket, false, reReadMsg);
-            return new(false, reReadMsg, null);
+            return Ended(new(false, reReadMsg, null));
         }
 
         if (reReadResult.Count == 0)
         {
             const string notFoundMsg = "Target object no longer exists or could not be re-read.";
             LogAudit(target, [], performedBy, ip, ticket, false, notFoundMsg);
-            return new(false, notFoundMsg, null);
+            return Ended(new(false, notFoundMsg, null));
         }
 
         var reReadUser = reReadResult[0];
@@ -1408,7 +1506,7 @@ public class ADAttributeEditorService
         {
             const string mismatchMsg = "Bound-object mismatch: the resolved object no longer matches the lookup snapshot.";
             LogAudit(target, [], performedBy, ip, ticket, false, mismatchMsg);
-            return new(false, mismatchMsg, null);
+            return Ended(new(false, mismatchMsg, null));
         }
 
         var reReadDn = reReadUser.Properties["DistinguishedName"]?.Value?.ToString();
@@ -1416,7 +1514,7 @@ public class ADAttributeEditorService
         {
             const string boundaryMsg = "Target is outside the configured search base boundaries. The account may have been moved since lookup.";
             LogAudit(target, [], performedBy, ip, ticket, false, boundaryMsg);
-            return new(false, boundaryMsg, null);
+            return Ended(new(false, boundaryMsg, null));
         }
 
         // aud-a26o. Each attribute is read as the read-back reads it (ReadDirectoryValue): a one-element collection is its
@@ -1430,7 +1528,7 @@ public class ADAttributeEditorService
         if (notSingleText != null)
         {
             LogAudit(target, [], performedBy, ip, ticket, false, notSingleText);
-            return new(false, notSingleText, null);
+            return Ended(new(false, notSingleText, null));
         }
 
         // Sweep-f item 27. Each proposed attribute's syntax, from the schema the pinned DC holds, so a value is judged by
@@ -1442,8 +1540,30 @@ public class ADAttributeEditorService
         {
             // aud-a26d: SaveAsync announces this result too, so it needs a record to answer to.
             LogNoChangeAudit(target, performedBy, ip, ticket, servicedNote);
-            return new(true, "No changes to apply.", changes);
+            return Ended(new(true, "No changes to apply.", changes));
         }
+
+        return (null, new PreparedSave(session.HandOn(), credential, server, pinned, reReadGuid, changes, syntaxes));
+    }
+
+    /// <summary>
+    /// The write half of a save: sends the one write <see cref="PrepareSave"/> worked out, reads it back and records
+    /// the outcome. Run only once the caller's authorization re-check has passed; nothing is read between that
+    /// check and the write this sends.
+    /// </summary>
+    private AttributeSaveResult WritePrepared(
+        PreparedSave prepared,
+        ResolvedDirectoryPrincipal target,
+        List<EditableAttribute> allowlist,
+        string performedBy,
+        string ip,
+        string ticket,
+        string? servicedNote)
+    {
+        var ps = prepared.Shell;
+        var credential = prepared.Credential;
+        var server = prepared.Server;
+        var changes = prepared.Changes;
 
         var replace = new Dictionary<string, object?>();
         var clear = new List<string>();
@@ -1503,7 +1623,7 @@ public class ADAttributeEditorService
         // the value written. A save not confirmed is recorded failed with no old/new pair - the event log
         // offers no Undo of a change its record cannot vouch for - and a confirmed one is recorded with the
         // values read: what the directory holds, not what was proposed.
-        var (confirmError, asRead) = ConfirmWrite(ps, target, reReadGuid, changes, allowlist, server, credential, syntaxes, pinned);
+        var (confirmError, asRead) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes, prepared.Pinned);
         if (confirmError != null)
         {
             // aud-a28o. What it tried is recorded as attempted_<name>, old and proposed, not as old_/new_ pairs:
@@ -1576,7 +1696,7 @@ public class ADAttributeEditorService
 
     // aud-a26j. The written attributes, read back by the objectGUID the re-read returned for the DN the
     // write named, so the read sees that object and no other - and, since aud-a26l, sent to the server the
-    // write was sent to, so it asks where the write went (PerformSave's DC-affinity assumption); with no
+    // write was sent to, so it asks where the write went (the save's DC-affinity assumption); with no
     // server, unrouted as the write was. In the shape of aud-a2p's read: an error record fails it - after a
     // read, whatever left one, the answer is not known good - and exactly one object, the one written, must
     // answer.

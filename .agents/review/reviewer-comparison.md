@@ -377,3 +377,84 @@ ticket and protection unchanged in place. Findings, triaged by the supervisor fr
 
 Sent back to the slice's agent (F1-F14), resumed on the same branch; the shared lost-answer rule is queued
 separately. Overlap: the unknown-create message and the words rule by both. Not part of the like-for-like tally.
+
+## Hybrid slice 5 merge e23c9d06 (Out of Office) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over a785b652..e35a0ec8, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both found no path that reports a
+refused, unsent or unknown write as a success; the owner mailed only on success; "Nothing was written" never
+said after a send; the location read, previous-state read, write and read-back all on the validated GUID on
+the side the location read found; nothing read on-premises before the ticket, protection and authorization
+checks pass; the credential the module's own, with no fallback; the moved base helpers byte-identical for their
+existing callers. The Constitution does not require a separate on-premises permission (general pass). Findings,
+triaged by the supervisor from the reviewers' quoted code:
+
+- MEDIUM (both): the read-back's message comparison decodes entities and then strips `<[^>]+>`, so a message
+  with a lone "<" compares different and an applied write is filed Failed, the owner never told.
+- MEDIUM (narrow) / LOW (general): a read-back that differs after Exchange accepted the write is filed Failed,
+  which elsewhere means nothing was written, while the auto-reply is already on.
+- LOW: the write-that-throws row carries `writtenIdentity` and no `mutationAttempted:false` for a change never
+  sent (both); a cloud write whose session breaks after sending is plain Failed (older); the comparison is also
+  too loose (all white space and markup removed; a markup-only message equals an empty body); a missing
+  `AutoReplyState` defaults to Disabled and can confirm a Disable; a blank External box leaves the old external
+  message live and the external audience is never set or compared (older); the authorization re-check now sits
+  minutes before the write (three on-premises sessions follow it); the owner's notice goes to the typed string,
+  and a new test pins that (older); zone-less schedule times would make every on-premises schedule
+  Undetermined (unconfirmed, a dev check); README silent on one refusal; test gaps.
+
+Sent back to the slice's agent (O1-O11), resumed on the same branch. Overlap: the lone "<", the Failed filing
+of a differing read-back and the write-that-throws row by both. Not part of the like-for-like tally.
+
+## Re-check-before-the-write merge 6862b375 (first batch) - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..5e42be17, 2026-11-16: a general
+defect hunt and the narrow write-path pass. No CRITICAL or HIGH from either. Both found no production path in
+the six places that writes without the new check, no always-allow delegate outside tests, no answer inverted,
+ignored or cached; a null, throwing or cancelled delegate refuses; the AD save's halves close the session and
+release the throttle on every exit; refusals recorded and shown as refusals with nothing sent. Findings,
+triaged by the supervisor from the reviewers' quoted code:
+
+- MEDIUM (general): the Event Log undo's re-check asks only the Event Log's own permissions - the AD Attribute
+  Editor's permission, enablement and the attribute's level are decided once before minutes of waits; the
+  forward save's level and servicer grants likewise; Intune's Entra removal checks a principal captured before
+  the Intune write's awaits; "immediately before" is not met inside the services of Blocked Senders (a pool
+  borrow of up to two minutes and a connect after the last ask), Risky Users, Intune and each MFA delete (vault
+  and token fetches after the ask); the spec and guide now claim only three modules differ, which is false
+  (Cloud Password Reset and Group Management also do; more unverified).
+- MEDIUM (narrow) / LOW (general), older: an MFA reset that throws after some deletes loses the removed count.
+- LOW: "Not removed" mixes never-attempted, refused, already-gone and unknown; same-type methods
+  indistinguishable; a second ask that throws on three pages is filed and mailed as a failed action; the undo
+  refusal writes a row under the editor's category; MFA authorization refusal rows lack `refusedAt` /
+  `mutationAttempted`; the delegate has no time bound while a throttle slot is held; a transient store read
+  denies mid-reset indistinguishably; README's "in one operation"; no test proves the operator is read afresh,
+  and the tripwire reads page text only.
+
+Sent back to the batch's agent (K1-K15), resumed on the same branch, with a read-only survey of every mutating
+module's last ask as the second batch's work list. Overlap: the MFA throw mid-loop, the "Not removed" grouping
+and the throwing second ask by both. Not part of the like-for-like tally.
+
+## Third permissions round merge ec08796f - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..6f860029, 2026-11-16: a general
+defect hunt (told the self-grant check is security-sensitive) and the narrow write-path pass. No CRITICAL or
+HIGH from either. The narrow pass found no reachable path that misreports a write: every refusal of a Full
+Access-only change returns before a credential or session, the unknown Exchange Online side carries what its
+command named, every row adds one entry and one count. Findings, triaged by the supervisor from the reviewers'
+quoted code:
+
+- MEDIUM (general), security: the new self-grant pre-check can be skipped - its string gate does not trim
+  where the directory parser does (`corp\ jdoe`, or a trailing space in an untrimmed CSV cell), it compares
+  with the logon string rather than the account's real sAMAccountName, and a group the operator belongs to
+  under an unresolved domain is not covered. It bites on writes that hand the typed string to Exchange.
+- MEDIUM (general): Full Access alone on a synced on-premises mailbox can no longer be removed for a grantee
+  the host-forest lookup cannot find (an orphaned SID entry of a deleted account, a trusted-forest principal).
+- LOW (both): a written change followed by a later throw is a red failure on a single change and a SUCCESS row
+  in a CSV run - the write was made, so the CSV is the truthful one; both stay silent about the notices
+  skipped. The whole path needs the record guard's own logger to throw (latent).
+- LOW: the Full Access row does not name the bound account; the confirmation note exceeds 350 characters for
+  a long target and its test measures source text; the "audit row" note and NOT RECORDED flag in the CSV
+  catches can refer to the wrong record; one directory refusal no longer exercised by a test; a namesake grant
+  from an operator with no on-premises account is refused (not reachable today).
+
+Sent back to the round's agent (V1-V8), resumed on the same branch, with the root cause named: the write must
+name the object the self-grant check examined on every path. Not part of the like-for-like tally.

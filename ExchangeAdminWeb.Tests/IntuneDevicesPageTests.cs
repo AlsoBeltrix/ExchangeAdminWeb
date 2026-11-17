@@ -199,6 +199,15 @@ public class IntuneDevicesPageTests
         Assert.True(authIndex >= 0, "ExecuteActionAsync does not re-check the granular policy.");
         Assert.True(WriteIndex(body) > authIndex, "the granular re-check does not precede the Graph write.");
         Assert.Contains("PolicyFor(action)", body);
+
+        // And it is asked again after the protected-principal check, which takes time: the last ask before the write
+        // must follow that check. IntuneDevicesRecheckBeforeWriteTests runs the withdrawal; this pins the order.
+        var code = ProgressScan.CodeView(body);
+        var protectionIndex = code.IndexOf("ProtectedPrincipalServicing.ForCloudUserAsync(", StringComparison.Ordinal);
+        Assert.True(protectionIndex >= 0, "ExecuteActionAsync no longer runs the protected-principal check.");
+        var lastAsk = code.LastIndexOf("await ActingOperatorAsync()", WriteIndex(body), StringComparison.Ordinal);
+        Assert.True(lastAsk > protectionIndex,
+            "the granular policy is not asked again after the protected-principal check, immediately before the Graph write.");
     }
 
     [Fact]
@@ -262,11 +271,10 @@ public class IntuneDevicesPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
-        // Ten: authorization, ticket presence, ticket validation, the typed device name of a wipe
-        // (kd-4), unavailable-or-ambiguous resolution, CheckFailed and unserviced-protected on each of
-        // the two resolution branches, and the fail-closed catch for a throwing check.
+        // Six: authorization, the ticket, the typed device name of a wipe, a refused protection check, the
+        // fail-closed catch for a throwing check, and authorization again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(5, returns.Count);
+        Assert.Equal(6, returns.Count);
 
         var previousExit = 0;
         foreach (Match exit in returns)
@@ -753,7 +761,7 @@ public class IntuneDevicesPageTests
     {
         var body = MethodBody("ExecuteActionAsync");
 
-        var entraIndex = body.IndexOf("RemoveEntraObjectAsync(authState.User, entraDeviceId)", StringComparison.Ordinal);
+        var entraIndex = body.IndexOf("RemoveEntraObjectAsync(writingOperator, entraDeviceId)", StringComparison.Ordinal);
         Assert.True(entraIndex > WriteIndex(body), "the Entra removal does not run after the Intune action.");
         // Conditional on the first step succeeding: the operator's intent was conditional, and
         // removing the directory object after a failed retire leaves a device that cannot
