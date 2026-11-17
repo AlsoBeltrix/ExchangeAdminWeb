@@ -1233,6 +1233,23 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(said, row.MailTipAction);
     }
 
+    [Theory]
+    [InlineData(RoomType.Video)]
+    [InlineData(RoomType.Standard)]
+    public void ThePreviewOfARoomWhoseSyncStateWasNotRead_PlansNothingForItsMailTip_AndSaysTheApplyWillRefuseTheRow(RoomType type)
+    {
+        // Exchange Online did not say whether the room is synchronized from on-premises: the apply refuses such a room,
+        // so the preview does not plan it as a room that is not synced.
+        var room = new RoomInfo { Email = "room1@contoso.test", MailTip = HandWritten, MailTipReported = true, Synced = null };
+
+        var row = new Service(_h).BuildTypePreview("room1@contoso.test", "Room 1", type, "GMT Standard Time", "none", "", false, room);
+
+        Assert.Equal("Not known: whether the room is synchronized from on-premises was not read", row.MailTipAction);
+        Assert.Contains(
+            "Whether the room is synchronized from on-premises was not read, so where its room type and mail tip would be written is not known: the apply will refuse this row.",
+            row.Warnings);
+    }
+
     [Fact]
     public void ThePreviewOfARowWhoseRoomWasNotRead_ShowsTheTypesOwnMailTip()
     {

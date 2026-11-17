@@ -2492,10 +2492,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var customAttr9 = BuildCustomAttribute9(type, site);
         var mailTip = GetMailTipForType(type, site) ?? "";
         var additional = GetAdditionalResponseForType(type, site) ?? "";
+        // A room whose sync state was not read is refused by the apply: where its tag and mail tip would be written is
+        // not known, so nothing is planned for it here either - it is not taken for a room that is not synced.
+        var syncStateNotRead = room is { Synced: null };
         var mailTipAction = room is null
             ? mailTip
-            : PlanMailTip(type, site, room.MailTip, room.MailTipReported, onPremises: room.Synced == true).Planned
-                + (room.Synced == true ? " - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises" : "");
+            : syncStateNotRead
+                ? "Not known: whether the room is synchronized from on-premises was not read"
+                : PlanMailTip(type, site, room.MailTip, room.MailTipReported, onPremises: room.Synced == true).Planned
+                    + (room.Synced == true ? " - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises" : "");
 
         var preview = new RoomTypePreviewRow
         {
@@ -2520,6 +2525,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         preview.BookInPolicyGroups = GetBookInPolicyGroups(type, site, arbiterGroup);
         preview.CalendarPermissions = GetCalendarPermissionPreviews(type, site, arbiterGroup);
 
+        if (syncStateNotRead)
+            preview.Warnings.Add("Whether the room is synchronized from on-premises was not read, so where its room type and mail tip would be written is not known: the apply will refuse this row.");
         if (type == RoomType.CEO)
             preview.Warnings.Add("CEO type always removes all existing calendar permissions.");
         if (removeExisting && type != RoomType.CEO)
