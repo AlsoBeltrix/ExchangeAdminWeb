@@ -371,7 +371,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.8",
+            Version = "1.5.9",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -479,7 +479,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.11",
+            Version = "1.6.12",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -670,7 +670,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.10",
+            Version = "1.6.11",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -807,7 +807,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.10",
+            Version = "1.6.11",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -897,7 +897,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.19",
+            Version = "1.7.20",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -946,7 +946,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.8",
+            Version = "1.5.9",
             MainPermission = new(
                 "Access",
                 "EventLog",
