@@ -392,20 +392,94 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(["CONTOSO\\zed"], checkedRows.EligibilityResults[1].SendAs!.Holders);
     }
 
+    // The Send As read failing the ways a read fails - the cmdlet refuses, the session has no such cmdlet, on-premises
+    // Exchange holds no such mailbox - is its own answer, beside sizes that were read and stand.
     [Theory]
-    [InlineData("OnPrem Get-ADPermission", "the on-premises read failed: " + Refusal)]
-    [InlineData("OnPrem Credentials on-prem Send As holders read", Refusal)]
-    public async Task AnOnPremisesReadThatFails_IsSaidAsNotRead_AndDoesNotBlock(string step, string reason)
+    [InlineData("refused")]
+    [InlineData("no such cmdlet")]
+    [InlineData("no such mailbox")]
+    public async Task AnOnPremisesSendAsReadThatFails_IsSaidAsNotRead_DoesNotBlock_AndLosesNoSize(string how)
     {
-        _exchange.Failures[step] = Refusal;
+        if (how == "refused")
+            _exchange.Failures["OnPrem Get-ADPermission"] = Refusal;
+        else if (how == "no such cmdlet")
+            _exchange.Missing.Add("OnPrem Get-ADPermission");
 
-        var result = await ToCloud();
+        var result = how == "no such mailbox"
+            ? await _exchange.Service().CheckMigrationEligibilityAsync(Address, MigrationDirection.ToCloud)
+            : await ToCloud();
 
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         Assert.Empty(result.IneligibilityReasons);
+        Assert.Null(result.MailboxSizeUnreadable);
+        Assert.Null(result.ArchiveSizeUnreadable);
+        Assert.Equal((2.5, 0.5), (result.MailboxSizeGB, result.ArchiveSizeGB));
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
         Assert.Null(sendAs.Holders);
-        Assert.StartsWith($"Who holds Send As on this mailbox on-premises could not be read: {reason}. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.StartsWith("Who holds Send As on this mailbox on-premises could not be read: the on-premises read failed: ", sendAs.Notice, StringComparison.Ordinal);
+        if (how == "refused")
+            Assert.Contains(Refusal, sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // ---- one on-premises session for a mailbox's sizes and its Send As ---------------------------
+
+    [Fact]
+    public async Task AMoveToExchangeOnline_ReadsItsSizesAndItsSendAs_InOneOnPremisesSession()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+
+        var result = await ToCloud();
+
+        Assert.Equal(1, _exchange.OnPremSessions);
+        Assert.Equal(["CONTOSO\\carol"], result.SendAs!.Holders);
+        Assert.Equal(
+            [$"OnPrem Get-MailboxStatistics {Address}", $"OnPrem Get-MailboxStatistics -Archive {Address}", $"OnPrem Get-Mailbox {Address}", $"OnPrem Get-ADPermission {Address}"],
+            _exchange.CallList().Where(call => call.StartsWith("OnPrem ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task ABulkFile_OpensOneOnPremisesSessionPerMailbox()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremMailboxes[Other] = Row(("Identity", Other));
+
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes($"EmailAddress\n{Address}\n{Other}\n"));
+        var checkedRows = await _exchange.Service().CheckBulkMigrationEligibilityAsync(csv, MigrationDirection.ToCloud);
+
+        Assert.Equal(2, checkedRows.EligibleUsers);
+        Assert.Equal(2, _exchange.OnPremSessions);
+    }
+
+    // A size that could not be read does not lose the Send As read made in the same session after it.
+    [Theory]
+    [InlineData("OnPrem Get-MailboxStatistics")]
+    [InlineData("OnPrem Get-MailboxStatistics -Archive")]
+    public async Task ASizeThatCouldNotBeRead_DoesNotLoseTheSendAsRead(string sizeRead)
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+        _exchange.Failures[sizeRead] = Refusal;
+
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address);
+
+        Assert.NotNull(sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable);
+        Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
+        Assert.Equal(1, _exchange.OnPremSessions);
+    }
+
+    // No session, so neither read: the Send As answer says so, with the reason the sizes give, and is never "no one".
+    [Fact]
+    public async Task WhenNoOnPremisesSessionCouldBeOpened_TheSendAsAnswerSaysSo()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.Failures["OnPrem Connect"] = Refusal;
+
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address);
+
+        Assert.Equal(Refusal, sizes.MailboxUnreadable);
+        Assert.Null(sendAs.Holders);
+        Assert.Equal($"the on-premises session it is read in was not opened: {Refusal}", sendAs.Unreadable);
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("OnPrem Get-ADPermission", StringComparison.Ordinal));
     }
 
     // ---- what the rows say: nothing named for an environment ------------------------------------

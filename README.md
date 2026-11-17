@@ -44,7 +44,9 @@ Check migration eligibility and create move batches between Exchange Online and 
 - Checks on-prem mailbox and archive size before cloud migrations. The `CloudQuotaGB` limit applies to the primary mailbox and the archive separately; their combined size is not a criterion
 - **A move does not carry Send As, so the check warns who holds it.** For a mailbox the check finds eligible it reads the
   Send As entries on the side the mailbox lives on today: on-premises for a move to Exchange Online
-  (`Get-Mailbox | Get-ADPermission`, in an on-premises session of its own under the module's on-premises credential),
+  (`Get-Mailbox | Get-ADPermission`, in the one on-premises session the mailbox's sizes are read in, under the module's
+  on-premises credential - one session and one of the server's two slots per mailbox; a size that could not be read
+  does not lose the Send As read, nor the reverse),
   Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
   row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,

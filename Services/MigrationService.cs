@@ -188,6 +188,7 @@ public class MigrationService : ExchangeServiceBase
             }
         }
 
+        MigrationSendAsHolders? onPremSendAs = null;
         if (result.Status == MigrationStatus.Eligible)
         {
             try
@@ -198,7 +199,8 @@ public class MigrationService : ExchangeServiceBase
                     // Undetermined, in the base's words - no batch can be created from it - and a known reason (a size that was
                     // read and is over the quota) stands. It read an unparseable size as 0, which passed any quota, and filed
                     // every other failure as Ineligible "(on-prem connection unavailable)", a cause the base never reported.
-                    var size = await GetOnPremMailboxSizeAsync(emailAddress);
+                    // One on-premises session for the mailbox: its sizes here, and who holds Send As on it, used below.
+                    (var size, onPremSendAs) = await ReadOnPremSizesAndSendAsAsync(emailAddress);
                     result.MailboxSizeGB = size.MailboxGB;
                     result.ArchiveSizeGB = size.ArchiveGB;
                     result.MailboxSizeUnreadable = size.MailboxUnreadable;
@@ -264,9 +266,9 @@ public class MigrationService : ExchangeServiceBase
 
         // A move does not carry Send As to the other side, so who holds it where the mailbox lives today is read for a
         // mailbox that can be moved, and shown as a warning. It is never part of the verdict: a read that fails says so
-        // and leaves the mailbox Eligible.
+        // and leaves the mailbox Eligible. On-premises it was read in the session the sizes were read in.
         if (result.Status == MigrationStatus.Eligible)
-            result.SendAs = await ReadSendAsHoldersAsync(emailAddress, direction);
+            result.SendAs = onPremSendAs ?? await ReadSendAsHoldersAsync(emailAddress, direction);
 
         // Flag protected principals as a separate axis from the Ex/AD verdict. A protected
         // target keeps its real Eligible/Ineligible status but must be escalated outside this
@@ -301,7 +303,7 @@ public class MigrationService : ExchangeServiceBase
         try
         {
             return direction == MigrationDirection.ToCloud
-                ? await ReadOnPremSendAsHoldersAsync(emailAddress, cancellationToken)
+                ? (await ReadOnPremSizesAndSendAsAsync(emailAddress, cancellationToken)).SendAs
                 : await ReadCloudSendAsHoldersAsync(emailAddress, cancellationToken);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -357,39 +359,42 @@ public class MigrationService : ExchangeServiceBase
             }
         }, allowRetry: true, cancellationToken);
 
-    private async Task<MigrationSendAsHolders> ReadOnPremSendAsHoldersAsync(string emailAddress, CancellationToken cancellationToken)
+    /// <summary>
+    /// What a move to Exchange Online reads on-premises about one mailbox, in ONE on-premises session: its sizes, and
+    /// who holds Send As on it. The session is the size read's (<see cref="ExchangeServiceBase.GetOnPremMailboxSizeAsync"/>),
+    /// and the Send As read is made in it once the sizes are settled, so a mailbox holds one of the on-premises
+    /// server's two slots once, not twice.
+    /// </summary>
+    /// <remarks>
+    /// Neither read can lose the other's result. The Send As read is made whatever the sizes came to, and its failure
+    /// is its own answer, "could not be read" (<see cref="ReadOnPremSendAsHoldersIn"/>), beside sizes that stand. When
+    /// no session was opened - no server configured, no credentials, a connect that failed - neither was read, and the
+    /// Send As answer says so with the reason the sizes give.
+    /// </remarks>
+    internal async Task<(MailboxSizes Sizes, MigrationSendAsHolders SendAs)> ReadOnPremSizesAndSendAsAsync(string emailAddress, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_onPremServerUri))
-            return MigrationSendAsHolders.NotRead(SendAsOnPremises, OnPremNotConfigured);
+        MigrationSendAsHolders? sendAs = null;
+        var sizes = await GetOnPremMailboxSizeAsync(emailAddress, cancellationToken,
+            (ps, session) => sendAs = ReadOnPremSendAsHoldersIn(ps, session, emailAddress));
+        return (sizes, sendAs ?? MigrationSendAsHolders.NotRead(SendAsOnPremises,
+            $"the on-premises session it is read in was not opened: {sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable ?? "no reason was given"}"));
+    }
 
-        var creds = await GetModuleCredentialsAsync("on-prem Send As holders read", cancellationToken);
-        if (creds is null)
-            return MigrationSendAsHolders.NotRead(SendAsOnPremises, OnPremCredentialsUnavailable);
-
-        return await ThrottledAsync(() => Task.Run(() =>
+    // The Send As read, in a session that is already open. Every failure is its answer, a cancellation-type one included
+    // (ReadSendAsHoldersAsync): nothing it throws reaches the size read it follows.
+    private MigrationSendAsHolders ReadOnPremSendAsHoldersIn(PowerShell ps, object? session, string emailAddress)
+    {
+        try
         {
-            using var runspace = OpenOnPremRunspace(cancellationToken);
-            using var ps = PowerShell.Create();
-            ps.Runspace = runspace;
-
-            try
-            {
-                ConnectOnPrem(ps, creds.Value.username, creds.Value.password, creds.Value.domain);
-                var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
-                ps.Streams.Warning.Clear();
-                AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
-                return WithWarnings(ps, HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps))));
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex, "The on-premises Send As entries of {Email} could not be read", emailAddress);
-                return MigrationSendAsHolders.NotRead(SendAsOnPremises, $"the on-premises read failed: {ResolveFailure(ex).primary}");
-            }
-            finally
-            {
-                RemoveOnPremSession(ps);
-            }
-        }), _onPremThrottle, cancellationToken);
+            ps.Streams.Warning.Clear();
+            AddOnPremRead(ps, session, MailboxPermissionService.OnPremMailboxPermissionEntriesCommand, emailAddress);
+            return WithWarnings(ps, HoldersRead(SendAsOnPremises, MailboxPermissionService.OnPremSendAsHolders(Invoke(ps))));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises Send As entries of {Email} could not be read", emailAddress);
+            return MigrationSendAsHolders.NotRead(SendAsOnPremises, $"the on-premises read failed: {ResolveFailure(ex).primary}");
+        }
     }
 
     // sweep-c item 14. The warm directory sessions the excluded-group check is lent: the protected-principal check's
