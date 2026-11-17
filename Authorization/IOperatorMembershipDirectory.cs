@@ -44,3 +44,67 @@ public interface IOperatorMembershipDirectory
     /// <exception cref="DirectoryUnavailableException">The translation could not be performed.</exception>
     string? TranslateGroupName(string groupName);
 }
+
+/// <summary>
+/// What one membership read has asked so far: which attempt it is on, and the domain controllers it has asked.
+/// </summary>
+/// <remarks>
+/// For the caller that stops waiting. A read that fails says in its own failure which controllers it asked; a read
+/// the caller gave up on - its time ran out - says nothing, and this is where the caller reads how far it got.
+/// Written by the read's worker and read by the caller at any moment, so every member is safe to use from both.
+/// </remarks>
+public sealed class MembershipReadReport
+{
+    private readonly object _sync = new();
+    private readonly List<string> _asked = [];
+    private int _attempts;
+
+    /// <summary>How many attempts the read has started.</summary>
+    public int Attempts
+    {
+        get
+        {
+            lock (_sync)
+                return _attempts;
+        }
+    }
+
+    /// <summary>The domain controllers asked so far, in the order they were first asked, each once.</summary>
+    public IReadOnlyList<string> ControllersAsked
+    {
+        get
+        {
+            lock (_sync)
+                return _asked.ToArray();
+        }
+    }
+
+    /// <summary>Records that another attempt has started.</summary>
+    public void AttemptStarted()
+    {
+        lock (_sync)
+            _attempts++;
+    }
+
+    /// <summary>Records that <paramref name="controller"/> is being asked.</summary>
+    public void Asking(string controller)
+    {
+        lock (_sync)
+        {
+            if (!_asked.Contains(controller, StringComparer.OrdinalIgnoreCase))
+                _asked.Add(controller);
+        }
+    }
+}
+
+/// <summary>Opt-in: a membership directory that says which domain controllers a read asked.</summary>
+public interface IReportingOperatorMembershipDirectory : IOperatorMembershipDirectory
+{
+    /// <summary>
+    /// <see cref="IOperatorMembershipDirectory.GetMembershipAsync"/>, keeping <paramref name="report"/> current
+    /// while the read runs.
+    /// </summary>
+    /// <exception cref="DirectoryUnavailableException">The lookup could not be performed.</exception>
+    Task<OperatorDirectoryMembership> GetMembershipAsync(
+        string userSid, string? netBiosDomain, MembershipReadReport report, CancellationToken cancellationToken);
+}
