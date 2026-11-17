@@ -47,8 +47,20 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private readonly List<string> _directoryCalls = [];
     private readonly List<string> _graphCalls = [];
 
-    // Each Graph request as it was addressed: the method and the path.
+    // Each Graph request made of one user - a read or a write - as it was addressed: the method and the path.
     private readonly List<string> _graphPaths = [];
+
+    // The searches of users by on-premises SID, each as its query was asked; and every Graph request in the order it
+    // was sent, a search as "SEARCH by SID" and the others as they are in _graphPaths.
+    private readonly List<string> _sidSearches = [];
+    private readonly List<string> _graphRequests = [];
+
+    // What the search answers when it is not what a tenant holds: a status in place of a list, or a body a test gives.
+    private HttpStatusCode? _sidSearchStatus;
+    private string? _sidSearchBody;
+
+    // Addresses - a user principal name or an object id - a read of one user answers 404 for, whatever the tenant holds.
+    private readonly HashSet<string> _notFoundAt = new(StringComparer.OrdinalIgnoreCase);
 
     // The cloud account as Graph answers it. A null enabled state is a read Graph refuses.
     private bool? _cloudEnabled = true;
@@ -314,8 +326,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(result.IncompleteInTheCloud);
         Assert.Equal(
             "INCOMPLETE: the account is disabled on-premises. The cloud account under this name carries another on-premises account's SID, "
-            + "so it belongs to that account and was NOT touched. If that cloud account is this person's, disable it and revoke its sessions "
-            + "in Entra ID; if it is another person's, nothing more is owed in the cloud for this account.",
+            + "so it belongs to that account and was NOT touched. Check it in Entra ID: a cloud account that is this person's is to be "
+            + "disabled and its sessions revoked there; for one that is another person's, nothing more is owed in the cloud for this account.",
             result.Error);
         Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
 
@@ -517,10 +529,133 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains($"PATCH /v1.0/users/{CloudId}", _graphPaths);
     }
 
+    // What a run says of an account Entra ID holds nothing for, concluded from both answers: the search by the account's
+    // on-premises SID and the read by its name.
     private const string NoCloudAccountByName =
-        "Entra ID holds no account under the name alex.doe@example.test: there is no cloud account to disable, there are no cloud "
-        + "sessions to revoke, and no sign-out is owed. It was looked for by that name only, so a cloud account under another name "
-        + "would not be found this way.";
+        "Entra ID holds no account under this account's on-premises SID and none under the name alex.doe@example.test: there is no "
+        + "cloud account to disable, there are no cloud sessions to revoke, and no sign-out is owed.";
+
+    // ---- the cloud account is looked for by the account's on-premises SID first ------------------------
+
+    [Fact]
+    public async Task TheCloudAccount_IsFoundByTheAccountsOnPremisesSid_EvenWhenItsCloudNameDiffers()
+    {
+        // The synced cloud object answers to another name than the on-premises account's: a read by name finds nothing.
+        _notFoundAt.Add(Account.UserPrincipalName);
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(CloudLookupKind.Bound, result.Cloud);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+
+        // The search first, by the SID, among users; then the object it lists, by its id - and never the name.
+        Assert.Equal(
+            $"?$filter=onPremisesSecurityIdentifier eq '{AccountSid}'&$select=id,onPremisesSecurityIdentifier",
+            Assert.Single(_sidSearches));
+        Assert.Equal("SEARCH by SID", _graphRequests[0]);
+        Assert.Equal($"GET /v1.0/users/{CloudId}", _graphRequests[1]);
+        Assert.Contains($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphRequests);
+        Assert.DoesNotContain(_graphPaths, path => path.Contains(Uri.EscapeDataString(Account.UserPrincipalName), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task TheNameIsRead_OnlyAfterTheSearchAnswersInFullThatNothingIsUnderTheSid()
+    {
+        // Not synced: nothing carries the account's SID, and the tenant's account under the name is read next.
+        _synced = false;
+
+        await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.Equal(
+            ["SEARCH by SID", $"GET /v1.0/users/{Uri.EscapeDataString(Account.UserPrincipalName)}"],
+            _graphRequests.Take(2));
+    }
+
+    [Theory]
+    [InlineData("429", "Graph answered 429 for the search of users by on-premises SID")]
+    [InlineData("503", "Graph answered 503 for the search of users by on-premises SID")]
+    [InlineData("""{"value":[],"@odata.nextLink":"https://graph.example.test/next"}""", "Graph's answer to the search of users by on-premises SID was not whole")]
+    [InlineData("""{"nothing":true}""", "Graph's answer to the search of users by on-premises SID could not be read")]
+    [InlineData("""{"value":[{"id":"9a3b2c1d-0e4f-4a5b-8c6d-7e8f9a0b1c2d","onPremisesSecurityIdentifier":"S-1-5-21-1000000000-1000000000-1000000000-2208"}]}""",
+        "Graph answered the search of users with an entry that has no object id or is under another SID")]
+    public async Task ASearchThatIsNotAnsweredInFull_IsNotNoCloudAccount_TheCloudStateIsUnreadable_AndTheNameIsNotReadInItsPlace(
+        string answered, string why)
+    {
+        if (int.TryParse(answered, out var status))
+            _sidSearchStatus = (HttpStatusCode)status;
+        else
+            _sidSearchBody = answered;
+        _cloudEnabled = false;
+
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudStateUnreadable, signOut.Outcome);
+        Assert.Equal(
+            $"The cloud state of {Account.UserPrincipalName} could not be read: The search of Entra ID for this account's on-premises SID "
+            + $"was not answered: {why}. Nothing was sent, so no session was ended by this run; the sign-out is still owed.",
+            signOut.Message);
+
+        var disable = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(disable.Success);
+        Assert.StartsWith(
+            $"Failed to read Entra pre-state: The search of Entra ID for this account's on-premises SID was not answered: {why}.",
+            disable.Error, StringComparison.Ordinal);
+
+        // Two searches, and nothing else: no read by name, no write.
+        Assert.Equal(["SEARCH by SID", "SEARCH by SID"], _graphRequests);
+    }
+
+    [Fact]
+    public async Task MoreThanOneCloudAccountUnderTheSid_IsNotWritten_TheOnPremisesStepsRun_AndTheRunIsIncomplete()
+    {
+        _sidSearchBody = $$"""
+            {"value":[{"id":"{{CloudId}}","onPremisesSecurityIdentifier":"{{AccountSid}}"},
+                      {"id":"00000000-0000-4000-8000-000000000002","onPremisesSecurityIdentifier":"{{AccountSid}}"}]}
+            """;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Equal(["SEARCH by SID"], _graphRequests);
+        Assert.Equal(CloudLookupKind.NotTouched, result.Cloud);
+        Assert.True(result.IncompleteInTheCloud);
+        Assert.Equal(CloudLookupText.Incomplete(CloudLookupText.MoreThanOneUnderTheSid), result.Error);
+        Assert.Equal(
+            "Entra ID holds more than one account under this account's on-premises SID, so which is this account's cannot be said and none was touched.",
+            CloudLookupText.MoreThanOneUnderTheSid);
+    }
+
+    [Fact]
+    public async Task ACloudAccountTheSearchListsAndTheReadThenDoesNotFind_IsAStateThatCouldNotBeRead_NotNoCloudAccount()
+    {
+        _notFoundAt.Add(CloudId);
+        _cloudEnabled = false;
+
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudStateUnreadable, signOut.Outcome);
+        Assert.Contains(CloudLookupText.ListedAndThenNotFound, signOut.Message, StringComparison.Ordinal);
+        Assert.Equal(["SEARCH by SID", $"GET /v1.0/users/{CloudId}"], _graphRequests);
+    }
+
+    [Fact]
+    public async Task AnAccountWithNoSidToSearchBy_IsLookedForByNameOnly_AndNoCloudAccountIsSaidWithThatLimit()
+    {
+        _cloudExists = false;
+        var withoutASid = Account with { ObjectSid = null };
+
+        var result = await Service().DisableAsync(withoutASid, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Empty(_sidSearches);
+        Assert.Equal(
+            "Entra ID holds no account under the name alex.doe@example.test: there is no cloud account to disable, there are no cloud "
+            + "sessions to revoke, and no sign-out is owed. It was looked for by that name only, so a cloud account under another name "
+            + "would not be found this way.",
+            result.CloudDetail);
+    }
 
     [Fact]
     public async Task AnAccountEntraHoldsNoCloudAccountFor_IsDisabledOnPremises_AndTheRunSaysThereIsNoneAndNothingIsOwed()
@@ -1000,9 +1135,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [Fact]
     public async Task ARevokeThatWasNeverSent_IsARefusal_NothingWasWritten_AndNobodyIsMailed()
     {
-        // The read is answered; the token for the revoke is not, so the revoke never leaves.
+        // The search and the read are answered; the token for the revoke is not, so the revoke never leaves.
         _cloudEnabled = false;
-        _tokensBeforeTheEndpointRefuses = 1;
+        _tokensBeforeTheEndpointRefuses = 2;
 
         var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
@@ -1034,7 +1169,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 _revokeConnectionDrops = true;
                 break;
             case "never sent":
-                _tokensBeforeTheEndpointRefuses = 1;
+                // The search and the read each get their token; the revoke's is refused.
+                _tokensBeforeTheEndpointRefuses = 2;
                 break;
             default:
                 _revokeAnswers = false;
@@ -1913,7 +2049,26 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private HttpResponseMessage? AnswerGraph(HttpRequestMessage request)
     {
         var path = request.RequestUri!.AbsolutePath;
+
+        // The search of users by on-premises SID. A tenant lists the object that carries the SID asked for, if it holds one.
+        if (request.Method == HttpMethod.Get && path == "/v1.0/users")
+        {
+            var asked = Uri.UnescapeDataString(request.RequestUri.Query);
+            _sidSearches.Add(asked);
+            _graphRequests.Add("SEARCH by SID");
+            if (_sidSearchStatus is { } notAnswered)
+                return new HttpResponseMessage(notAnswered);
+            if (_sidSearchBody is { } body)
+                return Json(body);
+            var listed = _cloudExists && CloudSid is { } carried
+                && asked.Contains($"onPremisesSecurityIdentifier eq '{carried}'", StringComparison.Ordinal);
+            return Json(listed
+                ? $$"""{"value":[{"id":"{{CloudId}}","onPremisesSecurityIdentifier":"{{CloudSid}}"}]}"""
+                : """{"value":[]}""");
+        }
+
         _graphPaths.Add($"{request.Method} {path}");
+        _graphRequests.Add($"{request.Method} {path}");
 
         if (request.Method == HttpMethod.Post && path.EndsWith("/revokeSignInSessions", StringComparison.Ordinal))
         {
@@ -1934,7 +2089,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
 
         _graphCalls.Add("GET user");
-        if (!_cloudExists)
+        if (!_cloudExists || _notFoundAt.Contains(Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..])))
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         var answered = _cloudEnabledByRead is { } byRead ? byRead[Math.Min(_cloudReads, byRead.Length - 1)] : _cloudEnabled;
         _cloudReads++;

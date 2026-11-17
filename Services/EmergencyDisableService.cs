@@ -307,9 +307,23 @@ public static class CloudLookupText
         ? $"Entra ID does not hold the cloud account the lookup bound {upn} to: {NothingInTheCloud}."
         : $"Entra ID holds no account under the name {upn}: {NothingInTheCloud}. It was looked for by that name only, so a cloud account under another name would not be found this way.";
 
+    /// <summary>The same, concluded from both answers: none under this account's on-premises SID, and none under its name.</summary>
+    public static string NoCloudAccountBySidOrName(string upn) =>
+        $"Entra ID holds no account under this account's on-premises SID and none under the name {upn}: {NothingInTheCloud}.";
+
+    /// <summary>A search by on-premises SID that was not answered in full: the cloud state is not known.</summary>
+    public static string SidSearchNotAnswered(string reason) =>
+        $"The search of Entra ID for this account's on-premises SID was not answered: {reason.Trim().TrimEnd('.')}.";
+
+    public const string MoreThanOneUnderTheSid =
+        "Entra ID holds more than one account under this account's on-premises SID, so which is this account's cannot be said and none was touched.";
+
+    public const string ListedAndThenNotFound =
+        "Entra ID listed a cloud account under this account's on-premises SID and then answered that it holds no such object.";
+
     /// <summary>What to do about a cloud account a run did not touch: only a person can say whose it is.</summary>
     public const string WhatToDoNotTouched =
-        "If that cloud account is this person's, disable it and revoke its sessions in Entra ID; if it is another person's, nothing more is owed in the cloud for this account.";
+        "Check it in Entra ID: a cloud account that is this person's is to be disabled and its sessions revoked there; for one that is another person's, nothing more is owed in the cloud for this account.";
 
     /// <summary>The result of a disable whose on-premises steps are done and whose cloud side was left untouched.</summary>
     public static string Incomplete(string detail) =>
@@ -1038,19 +1052,67 @@ public class EmergencyDisableService
     /// Finds the cloud side of the validated account: the object to write to, or why there is none.
     /// </summary>
     /// <remarks>
-    /// The account is read by the object id the lookup bound it to, when it holds one, and otherwise by its
+    /// By the account's on-premises SID first: the cloud object synced from this account carries it whatever
+    /// its name in the cloud is, so the search finds an account whose cloud name differs, and a name alone
+    /// would not. It is asked with the module's own Graph client, of users only. Only when that search
+    /// answers in full that Entra ID holds no object under the SID - or the account has no SID to search by -
+    /// is the account read by the object id the lookup bound it to, when it holds one, and otherwise by its
     /// user principal name; what the object under that address is to this account is
-    /// <see cref="ClassifyCloudObject"/>'s to say. The answer is about the cloud side only. Whatever it is,
-    /// short of a state that could not be read, the on-premises steps of a disable run.
+    /// <see cref="ClassifyCloudObject"/>'s to say. "No cloud account" is concluded only from a full answer to
+    /// both: a search or a read that was not answered is a state that could not be read. The answer is about
+    /// the cloud side only. Whatever it is, short of a state that could not be read, the on-premises steps
+    /// of a disable run.
     /// </remarks>
     private async Task<CloudLookup> FindCloudAccountAsync(ResolvedDirectoryPrincipal target, GraphTokenClient graphClient)
     {
-        var byObjectId = !string.IsNullOrWhiteSpace(target.EntraObjectId);
-        var address = byObjectId ? target.EntraObjectId! : target.UserPrincipalName;
+        var upn = target.UserPrincipalName;
+        var sid = ProtectedPrincipalIdEntry.CanonicalSid(target.ObjectSid);
 
-        var read = await ReadCloudObjectAsync(graphClient, address, target.UserPrincipalName);
+        if (sid is not null)
+        {
+            IReadOnlyList<string>? underTheSid;
+            string? notAnswered;
+            try
+            {
+                (underTheSid, _, notAnswered) = await GraphOnPremisesSidSource.SearchBySidAsync(graphClient, sid, groups: false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "The search of Entra ID by the on-premises SID of {Upn} failed", upn);
+                return new CloudLookup(CloudLookupKind.Unreadable, null, CloudLookupText.SidSearchNotAnswered(ex.Message));
+            }
+
+            if (underTheSid is null)
+                return new CloudLookup(CloudLookupKind.Unreadable, null, CloudLookupText.SidSearchNotAnswered(notAnswered!));
+
+            // More than one object under one SID: which of them is this account's cannot be said, so none is written.
+            if (underTheSid.Count > 1)
+                return new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.MoreThanOneUnderTheSid);
+
+            if (underTheSid.Count == 1)
+            {
+                var listed = await ReadCloudObjectAsync(graphClient, underTheSid[0], upn);
+                if (listed.Object is not { } own)
+                {
+                    return new CloudLookup(CloudLookupKind.Unreadable, null, listed.Status == CloudReadStatus.NotFound
+                        ? CloudLookupText.ListedAndThenNotFound
+                        : listed.Problem);
+                }
+
+                return ClassifyCloudObject(target, own.Id, own.Enabled, own.IsSynced, own.OnPremisesSid);
+            }
+        }
+
+        var byObjectId = !string.IsNullOrWhiteSpace(target.EntraObjectId);
+        var address = byObjectId ? target.EntraObjectId! : upn;
+
+        var read = await ReadCloudObjectAsync(graphClient, address, upn);
         if (read.Status == CloudReadStatus.NotFound)
-            return new CloudLookup(CloudLookupKind.None, null, CloudLookupText.NoCloudAccount(target.UserPrincipalName, byObjectId));
+        {
+            return new CloudLookup(CloudLookupKind.None, null, sid is not null && !byObjectId
+                ? CloudLookupText.NoCloudAccountBySidOrName(upn)
+                : CloudLookupText.NoCloudAccount(upn, byObjectId));
+        }
         if (read.Object is not { } found)
             return new CloudLookup(CloudLookupKind.Unreadable, null, read.Problem);
 

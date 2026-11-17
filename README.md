@@ -860,24 +860,29 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 
 - Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; an account whose
   cloud copy is not synced is also disabled in Entra ID in the same run
-- **Which cloud account is written.** Before anything is written the run reads the cloud account under the
-  account's name. What it finds decides what is written in the cloud, by object id - never whether the on-premises
-  steps run: the disable, the password reset and the lockdown move do not wait on it
+- **Which cloud account is written.** Before anything is written the run looks for the cloud account: first by the
+  account's on-premises SID (a search of users filtered to `onPremisesSecurityIdentifier`, with the module's own
+  Graph app - it needs `User.Read.All`, which its read of the account needs already), which finds the synced object
+  whatever its cloud name is; and by the account's name only when that search answers in full that nothing is under
+  the SID. What it finds decides what is written in the cloud, by object id - never whether the on-premises steps
+  run: the disable, the password reset and the lockdown move do not wait on it
   - it carries this account's on-premises SID (`onPremisesSecurityIdentifier`), or is the object the lookup bound
     the account to: it is the account's own;
   - it carries no on-premises identifier (an account outside the sync whose cloud account was created in the cloud,
     or a synced object Entra ID reports no SID for): it is the tenant's account under this exact name and is written
     as the account's own. The result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`)
     and the notice say it was matched by name, not by its sync anchor;
-  - it carries another on-premises account's SID: nothing is written to it. The on-premises steps are done and the
-    run is INCOMPLETE - a warning on the page, a row filed Failed with `cloudAccount: NotTouched`, a notice stating
-    `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying whose it is and what to do;
-  - Entra ID answers that it holds none (a definite answer, not a failed read): the on-premises steps run and
-    nothing is written in the cloud. The run is a success and says so - disabled on-premises, no cloud account, no
-    cloud sessions to revoke, no sign-out owed (`CloudAccount` row NONE) - and that it looked by name, so a cloud
-    account under another name would not be found this way;
-  - it cannot be read, or Entra ID does not report whether it is synced (never read as "cloud-only"): the disable
-    is refused before any write
+  - the account under the name carries another on-premises account's SID, or more than one account is under this
+    account's SID: nothing is written to it. The on-premises steps are done and the run is INCOMPLETE - a warning on
+    the page, a row filed Failed with `cloudAccount: NotTouched`, a notice stating
+    `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying why and what to do;
+  - Entra ID answers that it holds nothing under the SID and nothing under the name (definite answers, not failed
+    reads): the on-premises steps run and nothing is written in the cloud. The run is a success and says so -
+    disabled on-premises, no cloud account, no cloud sessions to revoke, no sign-out owed (`CloudAccount` row NONE).
+    An account with no SID to search by is looked for by name only, and the run says a cloud account under another
+    name would not be found that way;
+  - the search or the read is not answered, or Entra ID does not report whether the account is synced (never read
+    as "cloud-only"): the cloud state is not known, and the disable is refused before any write
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
   its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
