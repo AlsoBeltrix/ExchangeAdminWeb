@@ -462,8 +462,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   MEDIUM: a cancellation-type exception from the Send As read fails a whole bulk file; LOW items -
   `.agents/review/reviewer-comparison.md`. Repairs F1-F14 merged 2026-11-16 (Migration 1.27.14, app 2.37.18; the agent merged master first; trial-merged and
   gated by the supervisor: 10364 xUnit, 19 warnings, format, diff-check, ASCII clean; master's tree identical to the
-  gated tree; worktree `h6` kept). One blind review of the repair commits dispatched (they fix a HIGH and change
-  reading pieces Mailbox Permissions shares) - NOT YET BACK. OWNER DECISION ASKED 2026-11-16, not answered: holders
+  gated tree; worktree `h6` kept). One blind review of the repair commits (Opus, 2026-11-16): no CRITICAL or
+  HIGH; the Mailbox Permissions read-back changed only toward the right answer; MEDIUM: an inherited Deny drops a
+  trustee whose explicit allow wins (a false "no one") - `.agents/review/reviewer-comparison.md`. Second repair
+  round G1-G7 sent to the agent (resumed, `h6`); it closes on guard proofs. FINDING for its own slice: Mailbox
+  Permissions' `SendAsReading.Grants` is blind to the same order (explicit allow beside inherited Deny reads not
+  confirmed); the changed reading has no Mailbox Permissions version bump yet. OWNER DECISION ASKED 2026-11-16, not answered: holders
   of full control of the account are now listed in a second sentence, so every on-premises mailbox shows Domain
   Admins and the like and "no one holds Send As" never appears on-premises - keep, or list only holders granted
   Send As by name (recommended). Dev checks to add: what `Get-ADPermission` delivers through the restricted
