@@ -3247,23 +3247,23 @@ public class EmergencyDisableService
             // not a plain SUCCESS, which would say more of the cloud than the lookup knows.
             : success && cloud == CloudLookupKind.None ? new ModuleNoticeState(NoCloudAccountFoundNotice)
             : secondSignOut switch
-        {
-            SecondSignOutState.Owed when success => new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"),
-            SecondSignOutState.Owed => new ModuleNoticeState("FAILED - SECOND SIGN-OUT OWED", IsFailure: true),
-            SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync when revoke != RevokeOutcome.Undetermined =>
-                new ModuleNoticeState("NOT SIGNED OUT - SIGN OUT AGAIN NOW", IsFailure: true),
+            {
+                SecondSignOutState.Owed when success => new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"),
+                SecondSignOutState.Owed => new ModuleNoticeState("FAILED - SECOND SIGN-OUT OWED", IsFailure: true),
+                SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync when revoke != RevokeOutcome.Undetermined =>
+                    new ModuleNoticeState("NOT SIGNED OUT - SIGN OUT AGAIN NOW", IsFailure: true),
 
-            // The revoke's answer is missing. Alone, that is an outcome not known and not a failure. Beside a
-            // step that did fail the run is a failure, and the notice says both: the page is red and the row
-            // is filed Failed, and a notice that said only "not confirmed" would say less than either.
-            SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync => revokeUnconfirmedOnly
-                ? new ModuleNoticeState("SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW")
-                : new ModuleNoticeState("FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", IsFailure: true),
-            _ when revoke == RevokeOutcome.Undetermined => revokeUnconfirmedOnly
-                ? new ModuleNoticeState("UNDETERMINED - SIGN-OUT NOT CONFIRMED")
-                : new ModuleNoticeState("FAILED - SIGN-OUT NOT CONFIRMED", IsFailure: true),
-            _ => null,
-        };
+                // The revoke's answer is missing. Alone, that is an outcome not known and not a failure. Beside a
+                // step that did fail the run is a failure, and the notice says both: the page is red and the row
+                // is filed Failed, and a notice that said only "not confirmed" would say less than either.
+                SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync => revokeUnconfirmedOnly
+                    ? new ModuleNoticeState("SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW")
+                    : new ModuleNoticeState("FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", IsFailure: true),
+                _ when revoke == RevokeOutcome.Undetermined => revokeUnconfirmedOnly
+                    ? new ModuleNoticeState("UNDETERMINED - SIGN-OUT NOT CONFIRMED")
+                    : new ModuleNoticeState("FAILED - SIGN-OUT NOT CONFIRMED", IsFailure: true),
+                _ => null,
+            };
 
     /// <summary>What the notice states for a run that disabled the account on-premises and left a cloud account under its name untouched.</summary>
     internal const string IncompleteInTheCloudNotice = "INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED";
