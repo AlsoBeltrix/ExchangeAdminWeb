@@ -54,7 +54,11 @@ Check migration eligibility and create move batches between Exchange Online and 
     the mailbox itself, and of each entry the mailbox inherits from a container above it - a group or service account
     granted Send As on the container that holds the mailboxes - marked `(inherited)` (the entry's own `IsInherited`;
     the rows do not say which container). A trustee with both is listed once, unmarked. "No one holds Send As" is said
-    only when no allowing entry applies. Not listed: a Deny
+    only when no allowing entry applies
+  - **A Deny.** A trustee a Deny entry names is not a holder, whatever allows they also have, of their own or
+    inherited: the Deny overrides them, as Mailbox Permissions' own reading has it, so they cannot send and lose nothing
+    at the move. They are not listed apart for that reason. A Deny on a group is not applied to its members, whose
+    membership the check does not read: a member with an allow of their own stays listed
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
     on-premises when the value arrives with its properties, or a trustee that is itself a SID - against the SID Windows

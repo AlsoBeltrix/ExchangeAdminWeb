@@ -601,23 +601,29 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <remarks>
     /// An allowing entry lets its trustee send as the mailbox whether it is written on the mailbox or inherited from a
     /// container above it (<c>IsInherited</c>), so both are holders, the inherited one marked. Left out, each by what
-    /// the row itself says: a Deny, and the mailbox's own entry (<see cref="SendAsTrustee.IsTheMailboxItself"/>). Every
-    /// other trustee is a holder, Windows' own groups among them. A row that names no trustee is counted as one the
-    /// side could not name, never dropped: a holder nobody can read is still a holder.
+    /// the rows themselves say: the mailbox's own entry (<see cref="SendAsTrustee.IsTheMailboxItself"/>), and a trustee
+    /// a Deny entry names - a Deny overrides every allow of theirs, as <see cref="SendAsReading.Grants"/> has it, so they
+    /// cannot send and have nothing to lose at the move. Every other trustee is a holder, Windows' own groups among
+    /// them. A row that names no trustee is counted as one the side could not name, never dropped - and never matched
+    /// with a Deny that names nobody either: a holder nobody can read is still a holder.
     /// </remarks>
     /// <param name="trusteeOf">The trustee of one row, as that side's rows give it.</param>
     /// <param name="selfName">The name the mailbox's own entry goes by where a row gives no SID; null when it is not known.</param>
     internal static IReadOnlyList<SendAsHolder> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs,
         Func<PSObject, SendAsTrustee> trusteeOf, string? selfName)
     {
+        var entries = rows.Where(namesSendAs).Select(row => (Kind: KindOf(row, isDeny), Trustee: trusteeOf(row))).ToList();
+        var denied = entries
+            .Where(entry => entry.Kind == SendAsEntryKind.Deny && entry.Trustee.Shown != UnnamedSendAsHolder)
+            .Select(entry => entry.Trustee.Shown)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var holders = new List<SendAsHolder>();
-        foreach (var row in rows.Where(namesSendAs))
+        foreach (var (kind, trustee) in entries)
         {
-            var kind = KindOf(row, isDeny);
-            if (kind == SendAsEntryKind.Deny)
+            if (kind == SendAsEntryKind.Deny || denied.Contains(trustee.Shown))
                 continue;
 
-            var trustee = trusteeOf(row);
             if (trustee.IsTheMailboxItself(selfName))
                 continue;
 

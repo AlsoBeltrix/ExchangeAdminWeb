@@ -251,6 +251,36 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
     // ---- what the rows say: nothing named for an environment ------------------------------------
 
+    // A Deny overrides every allow of the trustee it names, of their own or inherited and wherever it is reported, as
+    // the module's own reading of one grantee's entries has it: they cannot send, so they are not a holder.
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void ATrusteeWithADenyBesideTheirAllow_IsNotAHolder(bool allowInherited, bool denyInherited, bool denyFirst)
+    {
+        var allow = OnPremEntry("CONTOSO\\frank", inherited: allowInherited);
+        var deny = OnPremEntry("contoso\\FRANK", inherited: denyInherited, deny: true);
+        PSObject[] rows = denyFirst ? [deny, allow, OnPremEntry("CONTOSO\\carol")] : [allow, OnPremEntry("CONTOSO\\carol"), deny];
+
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders(rows));
+        Assert.False(MailboxPermissionService.OnPremReading([allow, deny]).Grants); // the module's own reading of the same two rows
+
+        var cloudAllow = CloudEntry("frank@contoso.test", inherited: allowInherited);
+        var cloudDeny = CloudEntry("frank@contoso.test", inherited: denyInherited, type: "Deny");
+        Assert.Equal(["carol@contoso.test"], CloudHolders(denyFirst ? [cloudDeny, cloudAllow, CloudEntry("carol@contoso.test")] : [cloudAllow, CloudEntry("carol@contoso.test"), cloudDeny]));
+    }
+
+    // A Deny that names nobody cannot be matched with an allow that names nobody: they may be two principals, so the
+    // allow is still listed. A Deny that does not apply to the account denies nothing on it.
+    [Fact]
+    public void ADenyThatCannotBeMatched_OrDoesNotApplyToTheAccount_RemovesNoHolder()
+    {
+        Assert.Equal([MailboxPermissionService.UnnamedSendAsHolder], OnPremHolders([OnPremEntry(""), OnPremEntry("", deny: true)]));
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([OnPremEntry("CONTOSO\\carol"), OnPremEntry("CONTOSO\\carol", deny: true, applies: "Descendents")]));
+    }
+
     // The name a server whose Windows is not English gives the mailbox's own entry, as a stand-in: no name is written
     // in the reading, so this one is as good as any.
     private const string SelfElsewhere = "NT-AUTORITAET\\SELBST";
