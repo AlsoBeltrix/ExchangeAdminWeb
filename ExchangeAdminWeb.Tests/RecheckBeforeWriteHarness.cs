@@ -43,6 +43,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         _protection = new ScriptedProtection(_vault, () =>
         {
             Asked.Add(ProtectionCheck);
+            Sequence.Add(ProtectionCheck);
             DuringTheProtectionCheck?.Invoke();
         });
         _servicers = new ProtectedPrincipalServicerService(
@@ -50,17 +51,51 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
                 new SectionAccessRepository(TestConfigStore.Create(_vault.Root))),
             NullLogger<ProtectedPrincipalServicerService>.Instance);
 
-        _authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"))));
+        // The circuit's operator as it stands at each read, and an authorization service that answers for the principal
+        // it is handed: a check made on a principal captured before the circuit was revoked would still pass here.
+        _authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(CurrentOperator)));
         _authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(call =>
             {
-                Asked.Add(call.ArgAt<string>(2));
+                var asked = call.ArgAt<ClaimsPrincipal>(0);
+                var policy = call.ArgAt<string>(2);
+                Asked.Add(policy);
+                Sequence.Add($"ask {policy}");
                 if (PermissionUnreadable is { } unreadable)
                     throw new InvalidOperationException(unreadable);
-                return Task.FromResult(Permitted ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+                var holds = Permitted && asked.Identity?.IsAuthenticated == true;
+                return Task.FromResult(holds ? AuthorizationResult.Success() : AuthorizationResult.Failed());
             });
+        Graph.Seen += Sequence.Add;
     }
+
+    /// <summary>The operator the circuit holds now: the signed-in operator, until <see cref="RevokeTheCircuit"/>.</summary>
+    public ClaimsPrincipal CurrentOperator { get; private set; } =
+        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"));
+
+    /// <summary>
+    /// The circuit is revoked, as the membership revalidation does it: the authentication state is replaced with an
+    /// anonymous principal. The permission itself is untouched, so only a check that reads the operator afresh refuses.
+    /// </summary>
+    public void RevokeTheCircuit() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity());
+
+    /// <summary>
+    /// The operator stops being allowed, one of the two ways it happens: the permission is taken away, or the circuit
+    /// is revoked and the operator it holds is no longer the one who signed in.
+    /// </summary>
+    public void Withdraw(bool byRevokingTheCircuit)
+    {
+        if (byRevokingTheCircuit)
+            RevokeTheCircuit();
+        else
+            Permitted = false;
+    }
+
+    /// <summary>
+    /// Everything the handler asked or sent, in order: "ask {policy}" for each permission check, each Graph request as
+    /// "METHOD path", and <see cref="StandInGraph.TokenRequest"/> for each token request.
+    /// </summary>
+    public List<string> Sequence { get; } = [];
 
     /// <summary>The entry <see cref="Asked"/> holds for the protected-principal check.</summary>
     public const string ProtectionCheck = "protection";
@@ -182,10 +217,28 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     {
         private readonly Dictionary<string, (HttpStatusCode Status, string Body)> _answers = new(StringComparer.Ordinal);
 
+        /// <summary>What a token request is called where requests are listed in order.</summary>
+        public const string TokenRequest = "TOKEN";
+
         public List<string> Requests { get; } = [];
+
+        /// <summary>How many access tokens were asked for.</summary>
+        public int TokenRequests { get; private set; }
 
         /// <summary>Run as each request arrives, with its "METHOD path": where a test withdraws the permission mid-way.</summary>
         public Action<string>? OnRequest { get; set; }
+
+        /// <summary>Run as each token request arrives: where a test withdraws the permission while a service gets its token.</summary>
+        public Action? OnTokenRequest { get; set; }
+
+        /// <summary>How long a token it issues lasts. A client renews one with five minutes or less left, so 60 is renewed before every request.</summary>
+        public int TokenLifetimeSeconds { get; set; } = 3600;
+
+        /// <summary>Each request and each token request as it arrives, for the harness's ordered record.</summary>
+        public event Action<string>? Seen;
+
+        /// <summary>When set for a request, that request throws this instead of being answered: sent, and no answer came back.</summary>
+        public Dictionary<string, Exception> Faults { get; } = new(StringComparer.Ordinal);
 
         /// <summary>The answer to a request, named "METHOD path" with the path as Graph's caller wrote it, unescaped.</summary>
         public (HttpStatusCode Status, string Body) this[string request]
@@ -197,12 +250,20 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         {
             var uri = request.RequestUri!;
             if (uri.AbsoluteUri.Contains("/oauth2/v2.0/token", StringComparison.Ordinal))
-                return Task.FromResult(Answer(HttpStatusCode.OK, """{"access_token":"t","expires_in":3600}"""));
+            {
+                TokenRequests++;
+                Seen?.Invoke(TokenRequest);
+                OnTokenRequest?.Invoke();
+                return Task.FromResult(Answer(HttpStatusCode.OK, $$"""{"access_token":"t","expires_in":{{TokenLifetimeSeconds}}}"""));
+            }
 
             var sent = $"{request.Method} {Uri.UnescapeDataString(uri.PathAndQuery).Replace("/v1.0", "", StringComparison.Ordinal)}";
             lock (Requests)
                 Requests.Add(sent);
+            Seen?.Invoke(sent);
             OnRequest?.Invoke(sent);
+            if (Faults.TryGetValue(sent, out var fault))
+                return Task.FromException<HttpResponseMessage>(fault);
             return Task.FromResult(_answers.TryGetValue(sent, out var answer)
                 ? Answer(answer.Status, answer.Body)
                 : Answer(HttpStatusCode.NotFound, "{}"));
