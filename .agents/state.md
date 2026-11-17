@@ -460,7 +460,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   auto-complete were not sent; LOW items. General pass back: one HIGH from the supervisor's own brief - inherited Send As
   holders are left out, so the check can say "No one holds Send As" when a group granted on the container does;
   MEDIUM: a cancellation-type exception from the Send As read fails a whole bulk file; LOW items -
-  `.agents/review/reviewer-comparison.md`. Repairs F1-F14 sent to the agent, resumed on the same branch (`h6`). Agent choices told to the owner: Partial is filed Failed with an
+  `.agents/review/reviewer-comparison.md`. Repairs F1-F14 merged 2026-11-16 (Migration 1.27.14, app 2.37.18; the agent merged master first; trial-merged and
+  gated by the supervisor: 10364 xUnit, 19 warnings, format, diff-check, ASCII clean; master's tree identical to the
+  gated tree; worktree `h6` kept). One blind review of the repair commits (Opus, 2026-11-16): no CRITICAL or
+  HIGH; the Mailbox Permissions read-back changed only toward the right answer; MEDIUM: an inherited Deny drops a
+  trustee whose explicit allow wins (a false "no one") - `.agents/review/reviewer-comparison.md`. Second repair
+  round G1-G7 sent to the agent (resumed, `h6`); it closes on guard proofs. FINDING for its own slice: Mailbox
+  Permissions' `SendAsReading.Grants` is blind to the same order (explicit allow beside inherited Deny reads not
+  confirmed); the changed reading has no Mailbox Permissions version bump yet. OWNER DECISION ASKED 2026-11-16, not answered: holders
+  of full control of the account are now listed in a second sentence, so every on-premises mailbox shows Domain
+  Admins and the like and "no one holds Send As" never appears on-premises - keep, or list only holders granted
+  Send As by name (recommended). Dev checks to add: what `Get-ADPermission` delivers through the restricted
+  endpoint (`User` as text or with a SID; rights and inheritance by name or number; the shape of a full-control
+  entry); `Get-RecipientPermission` rows carry `TrusteeSidString` and write no routine warning; on-premises
+  Exchange and the app host name the mailbox's own entry (S-1-5-10) the same. Agent choices told to the owner: Partial is filed Failed with an
   `outcome` extra; each eligible move to Exchange Online opens a second on-premises session (bulk checks take
   about twice as long on-premises). Noticed: `ExtendedLogServiceTests` has load-sensitive tests (two different
   ones failed once each in agents' runs); a create that throws before any write leaves no audit row or mail.
@@ -572,7 +585,6 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
-  `h6` `fix/hybrid-6-migration` - slice 6's review repairs F1-F14 (the agent resumed on its branch, fast-forwarded to db91238f);
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
   `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
@@ -598,7 +610,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.17). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.18). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

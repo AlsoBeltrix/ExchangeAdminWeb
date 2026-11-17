@@ -98,10 +98,10 @@ internal sealed class MigrationStubExchange : IDisposable
     public Hashtable SendAsEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// On-premises Get-ADPermission answers these for whatever mailbox is piped to it: every permission entry of the
-    /// account, Send As or not.
+    /// On-premises Get-ADPermission answers these: the Identity of the mailbox piped to it to the list of that account's
+    /// permission entries, Send As or not; none for a mailbox it holds no entries for.
     /// </summary>
-    public ArrayList OnPremPermissionEntries { get; } = ArrayList.Synchronized(new ArrayList());
+    public Hashtable OnPremPermissionEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Switches: SetBatchChangesNothing - Set-MigrationBatch reports success and writes nothing; ReadBackRefused (a factory) -
@@ -515,9 +515,14 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($OnPremRemoteMailboxes.ContainsKey($Identity)) { return [pscustomobject]@{ RecipientType = 'MailUser'; RecipientTypeDetails = 'RemoteUserMailbox' } }
             {{Lookup}}
             """),
-        // Every permission entry of the mailbox piped in (OnPremPermissionEntries), as Get-Mailbox | Get-ADPermission reads them.
+        // The permission entries of the mailbox piped in, by its Identity (OnPremPermissionEntries), as
+        // Get-Mailbox | Get-ADPermission reads them: another mailbox's entries are never answered.
+        // OnPremSendAsReadThrows (an exception): thrown as it is. OnPremSendAsReadWarns (text): a warning written.
         ("Get-ADPermission", "[Parameter(ValueFromPipeline = $true)] $InputObject", """
-            foreach ($row in @($OnPremPermissionEntries)) { $row }
+            if ($null -ne $Behaviour['OnPremSendAsReadThrows']) { throw $Behaviour['OnPremSendAsReadThrows'] }
+            if ($null -ne $Behaviour['OnPremSendAsReadWarns']) { Write-Warning ([string]$Behaviour['OnPremSendAsReadWarns']) }
+            $account = [string]$InputObject.Identity
+            if ($account -and $OnPremPermissionEntries.ContainsKey($account)) { foreach ($row in @($OnPremPermissionEntries[$account])) { $row } }
             """),
     ];
 
@@ -753,8 +758,19 @@ internal sealed class MigrationStubExchange : IDisposable
             """),
         ("Start-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
         // Exchange Online's Send As entries of a mailbox: the rows held for it in SendAsEntries, none when it holds none.
-        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee", """
-            if ($SendAsEntries.ContainsKey($Identity)) { foreach ($row in @($SendAsEntries[$Identity])) { $row } }
+        // SendAsReadThrows (an exception): thrown as it is. SendAsDefaultResultSize (a number): asked without
+        // -ResultSize Unlimited, the list is cut at that many rows with a warning and no error, as the cmdlet cuts one
+        // at its default. SendAsReadWarns (text): a warning written whatever was asked.
+        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee, [string] $ResultSize", """
+            if ($null -ne $Behaviour['SendAsReadThrows']) { throw $Behaviour['SendAsReadThrows'] }
+            if ($null -ne $Behaviour['SendAsReadWarns']) { Write-Warning ([string]$Behaviour['SendAsReadWarns']) }
+            $rows = @(if ($SendAsEntries.ContainsKey($Identity)) { foreach ($row in @($SendAsEntries[$Identity])) { $row } })
+            $limit = $Behaviour['SendAsDefaultResultSize']
+            if ($null -ne $limit -and $ResultSize -ne 'Unlimited' -and $rows.Count -gt $limit) {
+                Write-Warning 'There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter.'
+                $rows = @($rows | Select-Object -First $limit)
+            }
+            $rows
             """),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
@@ -791,7 +807,8 @@ internal sealed class MigrationStubExchange : IDisposable
     // Logs the step, then fails as the table says - a string thrown, a factory's record written - or answers. aud-a23o: the
     // step is logged under its label when it has one ("OnPrem Get-Mailbox"). kd-58: Behaviour["Cancel <step>"], a
     // CancellationTokenSource, is cancelled as the step runs - the operator's cancel arriving while that command is in flight,
-    // which then runs to its end.
+    // which then runs to its end. A failure that is an array of factories is a command that wrote each one's record as an
+    // error of its own and then failed with the first: the rest are the further lines Exchange wrote.
     private static string Stub(string name, string parameters, string answer, string? label = null) => $$"""
         [CmdletBinding()]
         param({{parameters}})
@@ -802,6 +819,7 @@ internal sealed class MigrationStubExchange : IDisposable
         $failure = $Failures["$step $Identity"]
         if ($null -eq $failure) { $failure = $Failures[$step] }
         if ($null -ne $failure) {
+            if ($failure -is [array]) { foreach ($entry in $failure) { Write-Error -ErrorRecord ($entry.Invoke([string]$Identity)) -ErrorAction Continue }; $PSCmdlet.WriteError($failure[0].Invoke([string]$Identity)); return }
             if ($failure -is [string] -or $failure -is [System.Exception]) { throw $failure; return }
             $PSCmdlet.WriteError($failure.Invoke([string]$Identity)); return
         }

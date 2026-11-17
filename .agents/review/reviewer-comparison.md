@@ -533,3 +533,30 @@ refused with no mail; a header-only operator still triggers the directory lookup
 go to ..."; two-sentence permission descriptions; README's Background Jobs section does not mention
 job-required granulars; the drawing conditions are source assertions; an error is logged on every page open
 until Trace Search has a group. Not part of the like-for-like tally.
+
+## Hybrid slice 6 repair-round merge 02a6d2a0 - same-family only (no agy run)
+
+codereview Claude Opus (blind, read-only, same-family) over the branch's 18 own commits in db91238f..e8912699,
+2026-11-16, one pass (the round fixed a HIGH and changed reading pieces Mailbox Permissions shares): no CRITICAL
+or HIGH. Mailbox Permissions regression check: every changed helper compared row shape by row shape - the
+read-back changes only toward the right answer (a remoted child-only inheritance no longer applies; a remoted
+Deny now reads Deny; remoted extended-right items now read by name); no shape gains a false allow or loses a
+real one. The shared on-premises session: no leak, no effect on sizes or verdicts. Findings, triaged by the
+supervisor from the quoted code:
+
+- MEDIUM, from the supervisor's repair instruction: any Deny, inherited or not, drops the trustee from the
+  holders list, though an explicit allow beats an inherited Deny - "deny on the container, allow the exception
+  on the mailbox" gives a false "no one". Mailbox Permissions' own `SendAsReading.Grants` has the same order
+  blindness (an explicit grant beside an inherited Deny is reported not confirmed when it works) - older, the
+  safe direction, a finding for its own slice.
+- LOW: merging a trustee's entries loses the "(inherited)" mark; "no one is granted by name" stated on an
+  incomplete list; the bulk mail says "not as requested" for an undetermined create; a throw after a write may
+  have been sent shows a plain failure on the page while the record is Undetermined (believed unreachable);
+  the Send As read runs and is waited on for mailboxes then found ineligible; the page note overclaims; the
+  full-control sentence on nearly every on-premises mailbox (put to the owner); no Mailbox Permissions version
+  bump for the changed reading.
+- Unverified assumptions about real `Get-ADPermission` / `Get-RecipientPermission` output, listed for the dev
+  check (eight).
+
+Sent back to the agent (G1-G7; G8 held for the owner). This second repair round closes on guard proofs and is
+not re-reviewed. Not part of the like-for-like tally.

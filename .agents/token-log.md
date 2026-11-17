@@ -546,3 +546,5 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 lost-answer rule merged c110ca19 (agent total 773,680 tokens, 318 tool calls); review dispatched. Message Trace permission split: one Fable agent, 603,153 tokens, 321 tool calls; handed back; blind review 232,413 tokens, 58 tool calls, clean of CRITICAL/HIGH; trial merge in progress.
 - 2026-11-16 lost-answer rule blind review: two Opus passes (general 282,213 tokens, 44 tool calls; narrow 263,562 tokens, 36 tool calls). One HIGH (unconfirmed shape), MEDIUM items; repairs sent. Message Analysis permission split merged c0b897c4.
 - 2026-11-16 hybrid slice 5 repairs: the same agent resumed, 748,318 tokens in total, 385 tool calls; merged (Out of Office 1.2.1); not re-reviewed (MEDIUM/LOW repairs).
+- 2026-11-16 hybrid slice 6 repairs: the same agent resumed, 749,471 tokens in total, 466 tool calls; merged (Migration 1.27.14); one blind review of the repair commits dispatched.
+- 2026-11-16 hybrid slice 6 repair review: one Opus pass, 273,489 tokens, 53 tool calls. No CRITICAL or HIGH; one MEDIUM.
