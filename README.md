@@ -894,7 +894,9 @@ Room mailbox metadata configuration and booking policy management.
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
-    UNKNOWN. The tag shows in Exchange Online after the next directory sync.
+    UNKNOWN. A Room Finder row that stops at City/State/Country, or at the time zone, names what it did not go on to:
+    "Not attempted after it: the time zone and working hours, adding the room to room list '<list>'." The tag shows in
+    Exchange Online after the next directory sync.
   - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
     synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
