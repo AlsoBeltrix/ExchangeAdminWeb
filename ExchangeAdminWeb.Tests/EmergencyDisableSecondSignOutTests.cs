@@ -82,6 +82,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool _directoryCannotBeRead;
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
 
+    // What the mail relay does with each notice: one address asked, one delivered - or, in a test, none.
+    private NotificationDispatch _mailDispatch = new(1, 1, null);
+
     public EmergencyDisableSecondSignOutTests()
     {
         _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
@@ -115,12 +118,18 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         };
 
+        // Both shapes of the notice - a plain success or failure, and a stated outcome - are taken or refused alike.
         _email.AdminRecipients.Returns([Administrators]);
         _email.SendModuleNotificationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string?>())
-            .Returns(Task.FromResult(new NotificationDispatch(1, 1, null)));
+            .Returns(_ => Task.FromResult(_mailDispatch));
+        _email.SendModuleNotificationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<ModuleNoticeState>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string?>())
+            .Returns(_ => Task.FromResult(_mailDispatch));
     }
 
     public void Dispose() => _h.Dispose();
@@ -160,19 +169,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("Owed", Text(owedRow, "secondSignOut"));
         Assert.Equal("Revoked", Text(owedRow, "revoke"));
 
-        // The disable's notice says it, and the follow-up mail goes to the administrators and the security team.
+        // One notice, to the administrators and to the security team, and it is not sent as a success: its stated
+        // outcome is that the cloud is not done and a second sign-out is owed, and it carries what to do.
         var mails = Mails();
-        Assert.All(mails.Where(mail => mail.Action == "EmergencyDisable"),
-            mail => Assert.StartsWith("OWED - ", mail.Details["SecondSignOut"], StringComparison.Ordinal));
-        var followUps = mails.Where(mail => mail.Action == "EmergencyDisable_SecondSignOutOwed").ToList();
-        Assert.Equal([Administrators, SecurityTeam], followUps.Select(mail => mail.Recipients));
-        Assert.All(followUps, mail =>
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
         {
-            Assert.False(mail.Success);
+            Assert.Equal("EmergencyDisable", mail.Action);
+            Assert.Null(mail.Success);
+            Assert.Equal(new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"), mail.State);
             Assert.Equal(Account.UserPrincipalName, mail.Details["Target UPN"]);
+            Assert.StartsWith("OWED - ", mail.Details["SecondSignOut"], StringComparison.Ordinal);
             Assert.Equal(SecondSignOutText.Owed, mail.Details["What to do"]);
             Assert.Contains(SecondSignOutText.Control, mail.Details["What to do"], StringComparison.Ordinal);
-        });
+            Assert.Null(mail.Error);
+        }
+
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
     }
 
     [Fact]
@@ -193,11 +206,17 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var rows = AuditRows(_h.Root);
         Assert.Equal("NotNeeded", Text(Assert.Single(rows), "secondSignOut"));
-        Assert.All(Mails(), mail =>
+        // The plain notice, as before: a success, with no stated outcome in its place and nothing left to do.
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
         {
             Assert.Equal("EmergencyDisable", mail.Action);
+            Assert.True(mail.Success);
+            Assert.Null(mail.State);
             Assert.DoesNotContain("SecondSignOut", mail.Details.Keys);
-        });
+            Assert.DoesNotContain("What to do", mail.Details.Keys);
+        }
     }
 
     [Fact]
@@ -226,7 +245,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
         Assert.DoesNotContain(result.Steps, step => step.Step == "SecondSignOut");
         Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
-        Assert.DoesNotContain(Mails(), mail => mail.Action == "EmergencyDisable_SecondSignOutOwed");
+
+        // The notice is the plain failure: nothing is owed for an account that is not disabled.
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
+        {
+            Assert.False(mail.Success);
+            Assert.Null(mail.State);
+            Assert.DoesNotContain("What to do", mail.Details.Keys);
+        }
     }
 
     [Theory]
@@ -438,13 +466,17 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal($"Sign-out owed for {Account.UserPrincipalName}. {what}", Text(owedRow, "error"));
         Assert.Equal("OwedNowAndAfterSync", Text(owedRow, "secondSignOut"));
         Assert.Equal(outcome.ToString(), Text(owedRow, "revoke"));
-        var owedMails = Mails().Where(mail => mail.Action == "EmergencyDisable_SecondSignOutOwed").ToList();
-        Assert.Equal([Administrators, SecurityTeam], owedMails.Select(mail => mail.Recipients));
-        Assert.All(owedMails, mail =>
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
         {
-            Assert.Equal("OWED NOW", mail.Details["Second sign-out"]);
+            Assert.Equal("EmergencyDisable", mail.Action);
+            Assert.Null(mail.Success);
+            Assert.Equal(revoke == "refused"
+                ? new ModuleNoticeState("NOT SIGNED OUT - SIGN OUT AGAIN NOW", IsFailure: true)
+                : new ModuleNoticeState("SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW"), mail.State);
             Assert.Equal(what, mail.Details["What to do"]);
-        });
+        }
         Assert.Equal(
             $"Account {Account.DisplayName} is disabled, and NOT signed out: {what}",
             SecondSignOutText.Headline(Account.DisplayName, result.SecondSignOut, result.Revoke));
@@ -513,14 +545,18 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("Failed", Text(rows[1], "result"));
         Assert.Equal(result.Message, Text(rows[1], "error"));
 
+        // The notice is not a success's: its stated outcome is that the account was signed out now and more is owed.
         var mails = Mails();
         Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
-        Assert.All(mails, mail =>
+        foreach (var mail in mails)
         {
             Assert.Equal("EmergencyDisable_SignOutNow", mail.Action);
+            Assert.Null(mail.Success);
+            Assert.Equal(new ModuleNoticeState("SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED"), mail.State);
             Assert.Equal("STILL OWED", mail.Details["Second sign-out"]);
             Assert.Equal("Enabled", mail.Details["Cloud account"]);
-        });
+            Assert.Equal(result.Message, mail.Error);
+        }
     }
 
     [Fact]
@@ -641,12 +677,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var mails = Mails();
         Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
-        Assert.All(mails, mail =>
+        foreach (var mail in mails)
         {
             Assert.Equal("EmergencyDisable_SecondSignOut", mail.Action);
             Assert.True(mail.Success);
+            Assert.Null(mail.State);
             Assert.Equal("DONE", mail.Details["Second sign-out"]);
-        });
+        }
     }
 
     [Fact]
@@ -670,12 +707,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(result.Message, Text(row, "error"));
         Assert.Equal("NotDone", Text(row, "secondSignOut"));
         Assert.False(row.TryGetProperty("refusedAt", out _));
-        Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
-        Assert.All(Mails(), mail =>
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
         {
             Assert.False(mail.Success);
+            Assert.Null(mail.State);
             Assert.Equal("STILL OWED", mail.Details["Second sign-out"]);
-        });
+        }
     }
 
     // ---- a revoke that was sent and not answered is not one that was never sent -------------------------
@@ -702,9 +741,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("RevokeUndetermined", Text(row, "outcome"));
         Assert.False(row.TryGetProperty("refusedAt", out _));
 
+        // And the mail says which it was: not a failure, an outcome that is not known.
         var mails = Mails();
         Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
-        Assert.All(mails, mail => Assert.Equal("NOT CONFIRMED", mail.Details["Second sign-out"]));
+        foreach (var mail in mails)
+        {
+            Assert.Null(mail.Success);
+            Assert.Equal(new ModuleNoticeState("UNDETERMINED - SIGN-OUT NOT CONFIRMED"), mail.State);
+            Assert.Equal("NOT CONFIRMED", mail.Details["Second sign-out"]);
+        }
     }
 
     [Fact]
@@ -831,6 +876,198 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Empty(Mails());
     }
 
+    // ---- the notices -----------------------------------------------------------------------------------
+
+    [Theory]
+    // success, what is owed, the run's own revoke, only the revoke unconfirmed -> the stated outcome, and whether it is a failure's
+    [InlineData(true, SecondSignOutState.NotNeeded, RevokeOutcome.Revoked, false, null, false)]
+    [InlineData(false, SecondSignOutState.NotNeeded, RevokeOutcome.Revoked, false, null, false)]
+    [InlineData(true, SecondSignOutState.Owed, RevokeOutcome.Revoked, false, "INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED", false)]
+    [InlineData(false, SecondSignOutState.Owed, RevokeOutcome.Revoked, false, "FAILED - SECOND SIGN-OUT OWED", true)]
+    [InlineData(false, SecondSignOutState.OwedNow, RevokeOutcome.Refused, false, "NOT SIGNED OUT - SIGN OUT AGAIN NOW", true)]
+    [InlineData(false, SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.NotSent, false, "NOT SIGNED OUT - SIGN OUT AGAIN NOW", true)]
+    [InlineData(false, SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined, true, "SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW", false)]
+    [InlineData(false, SecondSignOutState.NotNeeded, RevokeOutcome.Undetermined, true, "UNDETERMINED - SIGN-OUT NOT CONFIRMED", false)]
+    public void TheDisablesNotice_IsAPlainSuccessOrFailure_OnlyWhenThatIsTheWholeTruth(
+        bool success, SecondSignOutState owed, RevokeOutcome revoke, bool revokeUnconfirmedOnly, string? stated, bool asAFailure)
+    {
+        var state = EmergencyDisableService.DisableNoticeState(success, owed, revoke, revokeUnconfirmedOnly);
+
+        Assert.Equal(stated is null ? null : new ModuleNoticeState(stated, asAFailure), state);
+    }
+
+    [Theory]
+    [InlineData(SecondSignOutOutcome.Done, null)]
+    [InlineData(SecondSignOutOutcome.RevokeFailed, null)]
+    [InlineData(SecondSignOutOutcome.SignedOutNowStillOwed, "SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED")]
+    [InlineData(SecondSignOutOutcome.RevokeUndetermined, "UNDETERMINED - SIGN-OUT NOT CONFIRMED")]
+    public void TheNoticeOfASignOut_IsNeverASuccess_WhenMoreIsOwedOrTheOutcomeIsUnknown(SecondSignOutOutcome outcome, string? stated)
+    {
+        Assert.Equal(stated is null ? null : new ModuleNoticeState(stated), EmergencyDisableService.SignOutNoticeState(outcome));
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> NoticeDetails =
+        new Dictionary<string, string> { ["Target UPN"] = "alex.doe@example.test", ["DisableAD"] = "OK" };
+
+    /// <summary>A notice's body with its timestamp taken out, so two can be compared.</summary>
+    private static string Timeless(string body) =>
+        System.Text.RegularExpressions.Regex.Replace(body, @"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", "TIMESTAMP");
+
+    /// <summary>The module notice as every caller's mail was before a stated outcome existed: the shape other modules still send.</summary>
+    private static string PlainNotice(bool success, string errorRow)
+    {
+        var colour = success ? "#28a745" : "#dc3545";
+        var mark = success ? "✓" : "✗";
+        var status = success ? "SUCCESS" : "FAILED";
+        return $$"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <style>
+                    body { font-family: Arial, sans-serif; }
+                    .header { background: {{colour}}; color: white; padding: 10px; }
+                    .content { padding: 20px; }
+                    table { border-collapse: collapse; width: 100%; }
+                    td { padding: 8px; border-bottom: 1px solid #ddd; }
+                    td:first-child { font-weight: bold; width: 150px; }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <h2>{{mark}} EmergencyDisable</h2>
+                </div>
+                <div class="content">
+                    <table>
+                        <tr><td>Ticket Number</td><td><strong>INC0001</strong></td></tr>
+                        <tr><td>Action</td><td>EmergencyDisable</td></tr>
+                        <tr><td>Status</td><td>{{status}}</td></tr>
+                        <tr><td>Target UPN</td><td>alex.doe@example.test</td></tr>
+            <tr><td>DisableAD</td><td>OK</td></tr>
+                        <tr><td>Performed By</td><td>operator</td></tr>
+                        <tr><td>IP Address</td><td>10.0.0.1</td></tr>
+                        <tr><td>Timestamp (UTC)</td><td>TIMESTAMP</td></tr>
+                        {{errorRow}}
+                    </table>
+                </div>
+            </body>
+            </html>
+            """;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThePlainNotice_IsWhatEveryCallerSentBeforeAStatedOutcomeExisted(bool success)
+    {
+        var error = success ? null : "One or more steps failed.";
+
+        var (subject, body) = EmailService.ModuleNotificationMail(
+            "operator", "10.0.0.1", "EmergencyDisable", success, Ticket, NoticeDetails, error);
+
+        Assert.Equal($"[Admin] EmergencyDisable - {(success ? "SUCCESS" : "FAILED")} - Ticket #{Ticket}", subject);
+        Assert.Equal(
+            PlainNotice(success, success ? "" : "<tr><td>Error</td><td style=\"color: red;\">One or more steps failed.</td></tr>"),
+            Timeless(body));
+    }
+
+    [Fact]
+    public void AStatedOutcome_StandsInTheSubjectTheHeaderAndTheStatusRow_WhereSuccessOrFailedStands()
+    {
+        const string stated = "INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED";
+
+        var (subject, body) = EmailService.ModuleNotificationMail(
+            "operator", "10.0.0.1", "EmergencyDisable", new ModuleNoticeState(stated), Ticket, NoticeDetails, null);
+
+        Assert.Equal($"[Admin] EmergencyDisable - {stated} - Ticket #{Ticket}", subject);
+        Assert.Contains($"<h2>! EmergencyDisable - {stated}</h2>", body, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Status</td><td>{stated}</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains(".header { background: #b8860b; color: white; padding: 10px; }", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("SUCCESS", subject + body, StringComparison.Ordinal);
+        Assert.DoesNotContain("#28a745", body, StringComparison.Ordinal);
+
+        // Everything else is the plain notice's: the two differ in those three places and the header's colour only.
+        var plain = PlainNotice(success: true, errorRow: "");
+        Assert.Equal(
+            plain.Replace("#28a745", "#b8860b", StringComparison.Ordinal)
+                .Replace("<h2>✓ EmergencyDisable</h2>", $"<h2>! EmergencyDisable - {stated}</h2>", StringComparison.Ordinal)
+                .Replace("<td>SUCCESS</td>", $"<td>{stated}</td>", StringComparison.Ordinal),
+            Timeless(body));
+
+        // A stated outcome that is a failure's is drawn as one.
+        var (_, failure) = EmailService.ModuleNotificationMail(
+            "operator", "10.0.0.1", "EmergencyDisable", new ModuleNoticeState("NOT SIGNED OUT - SIGN OUT AGAIN NOW", IsFailure: true),
+            Ticket, NoticeDetails, null);
+        Assert.Contains(".header { background: #dc3545; color: white; padding: 10px; }", failure, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("the disable's", "EmergencyDisable_NotificationGap", "EmergencyDisable", "the disable and the sign-out it leaves owed")]
+    [InlineData("a sign-out that is done", "EmergencyDisable_SecondSignOut_NotificationGap", "EmergencyDisable_SecondSignOut", "this sign-out")]
+    [InlineData("a sign-out with more owed", "EmergencyDisable_SignOutNow_NotificationGap", "EmergencyDisable_SignOutNow", "this sign-out")]
+    public async Task ANoticeThatIsNotSent_LeavesAGapRowOfItsOwn_NamingWhichNoticeItWas(string notice, string action, string named, string said)
+    {
+        _mailDispatch = new NotificationDispatch(1, 0, "smtp refused");
+
+        SecurityNotificationOutcome outcome;
+        switch (notice)
+        {
+            case "the disable's":
+                outcome = (await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false)).Notification;
+                break;
+            case "a sign-out that is done":
+                _cloudEnabled = false;
+                outcome = (await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null)).Notification;
+                break;
+            default:
+                _enabledOnPremises = false;
+                outcome = (await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null)).Notification;
+                break;
+        }
+
+        Assert.Equal(SecurityNotificationOutcome.Failed, outcome);
+        var gap = Assert.Single(AuditRows(_h.Root), row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal));
+        Assert.Equal(action, Text(gap, "action"));
+        Assert.Equal(named, Text(gap, "notice"));
+        Assert.Equal("Failed", Text(gap, "notification"));
+        Assert.Equal("Failed", Text(gap, "result"));
+        Assert.Equal($"SECURITY TEAM NOT NOTIFIED of {said}: sending failed. Tell them manually.", Text(gap, "error"));
+    }
+
+    [Theory]
+    [InlineData(SecurityNotificationOutcome.Sent, "Security team notified of this sign-out.")]
+    [InlineData(SecurityNotificationOutcome.PartiallySent, "SECURITY TEAM ONLY PARTIALLY NOTIFIED of this sign-out: some recipients did not receive it. Confirm manually.")]
+    [InlineData(SecurityNotificationOutcome.NotConfigured, "SECURITY TEAM NOT NOTIFIED of this sign-out: no NotifySecurityTeam recipient is configured for this module. Tell them manually.")]
+    [InlineData(SecurityNotificationOutcome.Failed, "SECURITY TEAM NOT NOTIFIED of this sign-out: sending failed. Tell them manually.")]
+    [InlineData(SecurityNotificationOutcome.NotAttempted, "No notice of this sign-out was attempted.")]
+    public void TheSentenceAboutANotice_NamesTheNoticeItSpeaksOf(SecurityNotificationOutcome outcome, string said)
+    {
+        Assert.Equal(said, SecurityNotificationText.For(outcome, SecurityNotificationText.SignOutNotice));
+        Assert.Equal("the disable", SecurityNotificationText.DisableNoticeFor(SecondSignOutState.NotNeeded));
+        Assert.Equal("the disable and the sign-out it leaves owed", SecurityNotificationText.DisableNoticeFor(SecondSignOutState.Owed));
+        Assert.Equal("the disable and the sign-out it leaves owed", SecurityNotificationText.DisableNoticeFor(SecondSignOutState.OwedNow));
+    }
+
+    [Fact]
+    public void ThePage_SaysWhichNoticeWasNotSent()
+    {
+        _mailDispatch = new NotificationDispatch(1, 0, "smtp refused");
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.EndsWith(
+            " SECURITY TEAM NOT NOTIFIED of the disable and the sign-out it leaves owed: sending failed. Tell them manually.",
+            Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+
+        _cloudEnabled = false;
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        var answer = Field<(bool success, string message)?>(page, "operationResult");
+        Assert.True(answer!.Value.success);
+        Assert.EndsWith(
+            " SECURITY TEAM NOT NOTIFIED of this sign-out: sending failed. Tell them manually.", answer.Value.message, StringComparison.Ordinal);
+    }
+
     // ---- the page --------------------------------------------------------------------------------------
 
     [Fact]
@@ -843,7 +1080,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
         var notice = Field<string>(page, "secondSignOutNotice");
         Assert.Equal(
-            $"Account {Account.DisplayName} is disabled on-premises. NOT COMPLETE in the cloud: {SecondSignOutText.Owed} Security team notified.",
+            $"Account {Account.DisplayName} is disabled on-premises. NOT COMPLETE in the cloud: {SecondSignOutText.Owed} Security team notified of the disable and the sign-out it leaves owed.",
             notice);
         Assert.Contains(SecondSignOutText.Window, notice, StringComparison.Ordinal);
 
@@ -853,7 +1090,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
         Assert.Equal(
-            $"{SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced: true)} Security team notified.",
+            $"{SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced: true)} Security team notified of this sign-out.",
             Field<string>(page, "secondSignOutNotice"));
         Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
         Assert.False(Field<bool>(page, "secondSignOutDone"));
@@ -864,7 +1101,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var answer = Field<(bool success, string message)?>(page, "operationResult");
         Assert.True(answer!.Value.success);
-        Assert.Equal($"{SecondSignOutText.Done(Account.UserPrincipalName)} Security team notified.", answer.Value.message);
+        Assert.Equal($"{SecondSignOutText.Done(Account.UserPrincipalName)} Security team notified of this sign-out.", answer.Value.message);
         Assert.Null(Field<string>(page, "secondSignOutNotice"));
         Assert.True(Field<bool>(page, "secondSignOutDone"));
     }
@@ -879,7 +1116,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var banner = Field<(bool success, string message)?>(page, "operationResult");
         Assert.True(banner!.Value.success);
-        Assert.Equal($"Account {Account.DisplayName} has been disabled. Security team notified.", banner.Value.message);
+        Assert.Equal($"Account {Account.DisplayName} has been disabled. Security team notified of the disable.", banner.Value.message);
         Assert.Null(Field<string>(page, "secondSignOutNotice"));
     }
 
@@ -920,13 +1157,19 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     // ---- stand-ins -------------------------------------------------------------------------------------
 
-    private sealed record Mail(string Recipients, string Action, bool Success, IReadOnlyDictionary<string, string> Details);
+    /// <summary>
+    /// One notice as it was handed to the mail service. <see cref="Success"/> is set for a plain success or failure,
+    /// <see cref="State"/> for a notice sent with a stated outcome in their place - never both.
+    /// </summary>
+    private sealed record Mail(
+        string Recipients, string Action, bool? Success, ModuleNoticeState? State, IReadOnlyDictionary<string, string> Details, string? Error);
 
     private List<Mail> Mails() =>
         _email.ReceivedCalls()
             .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync))
             .Select(call => call.GetArguments())
-            .Select(a => new Mail((string)a[0]!, (string)a[3]!, (bool)a[4]!, (IReadOnlyDictionary<string, string>)a[6]!))
+            .Select(a => new Mail((string)a[0]!, (string)a[3]!, a[4] as bool?, a[4] as ModuleNoticeState,
+                (IReadOnlyDictionary<string, string>)a[6]!, (string?)a[7]))
             .ToList();
 
     /// <summary>Graph as these tests need it: the user's state, the revoke, the cloud disable. Each call is noted.</summary>

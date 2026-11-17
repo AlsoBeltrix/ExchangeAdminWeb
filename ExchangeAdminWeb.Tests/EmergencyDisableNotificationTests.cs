@@ -144,7 +144,8 @@ public class EmergencyDisableNotificationTests : IDisposable
 
         Assert.DoesNotContain("Security team has been notified.", page, StringComparison.Ordinal);
         Assert.DoesNotContain("disabled. Security team notified.", page, StringComparison.Ordinal);
-        Assert.Contains("SecurityNotificationText.For(disableResult.Notification)", page, StringComparison.Ordinal);
+        // The sentence names the notice it speaks of - the page sends for more than one - and is still the service's.
+        Assert.Contains("SecurityNotificationText.For(disableResult.Notification, ", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -158,7 +159,8 @@ public class EmergencyDisableNotificationTests : IDisposable
             File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "EmergencyDisableService.cs")),
             "public async Task<EmergencyDisableResult> DisableAsync");
 
-        Assert.Contains("LogNotificationGap(target, performedBy, ip, ticket, notification)", body, StringComparison.Ordinal);
+        // The gap row names the notice it is about: the disable's own action, and the notice as it is said.
+        Assert.Contains("LogNotificationGap(target, performedBy, ip, ticket, notification, \"EmergencyDisable\", disableNotice)", body, StringComparison.Ordinal);
 
         // And it is gated on the outcome, not written unconditionally.
         Assert.Contains("if (notification != SecurityNotificationOutcome.Sent)", body, StringComparison.Ordinal);

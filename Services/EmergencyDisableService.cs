@@ -60,6 +60,31 @@ public static class SecurityNotificationText
             "SECURITY TEAM NOT NOTIFIED: sending failed. Tell them manually.",
         _ => "Security team notification was not attempted.",
     };
+
+    /// <summary>The notices the module sends, as the sentence names them.</summary>
+    public const string DisableNotice = "the disable";
+    public const string DisableOwedNotice = "the disable and the sign-out it leaves owed";
+    public const string SignOutNotice = "this sign-out";
+
+    /// <summary>The disable's notice by what it carried: the sign-out a run leaves owed is part of it.</summary>
+    public static string DisableNoticeFor(SecondSignOutState secondSignOut) =>
+        secondSignOut == SecondSignOutState.NotNeeded ? DisableNotice : DisableOwedNotice;
+
+    /// <summary>
+    /// The same sentence, naming the notice it speaks of. The module sends more than one - the disable's, and
+    /// one for each Sign out again - and "notified" alone does not say of what.
+    /// </summary>
+    public static string For(SecurityNotificationOutcome outcome, string notice) => outcome switch
+    {
+        SecurityNotificationOutcome.Sent => $"Security team notified of {notice}.",
+        SecurityNotificationOutcome.PartiallySent =>
+            $"SECURITY TEAM ONLY PARTIALLY NOTIFIED of {notice}: some recipients did not receive it. Confirm manually.",
+        SecurityNotificationOutcome.NotConfigured =>
+            $"SECURITY TEAM NOT NOTIFIED of {notice}: no NotifySecurityTeam recipient is configured for this module. Tell them manually.",
+        SecurityNotificationOutcome.Failed =>
+            $"SECURITY TEAM NOT NOTIFIED of {notice}: sending failed. Tell them manually.",
+        _ => $"No notice of {notice} was attempted.",
+    };
 }
 
 /// <summary>
@@ -697,20 +722,18 @@ public class EmergencyDisableService
             LogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
                 SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome));
 
-        // 9. Send security team notification
+        // 9. Send security team notification. One notice: for a run that leaves a sign-out owed, or whose
+        // own sign-out is unconfirmed, it is not sent as a plain SUCCESS or FAILED - its subject, header and
+        // status say what is not finished, and it carries what to do - so no second mail is needed to say so.
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
-            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome);
+            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome, revokeUnconfirmedOnly);
 
         // An emergency disable the security team never heard about is exactly what someone
         // will later go looking for, so the gap is recorded durably rather than only shown
         // once on a page the operator may already have closed.
+        var disableNotice = SecurityNotificationText.DisableNoticeFor(secondSignOut);
         if (notification != SecurityNotificationOutcome.Sent)
-            LogNotificationGap(target, performedBy, ip, ticket, notification);
-
-        // The follow-up mail, separate from the disable's notice so it is not read as part of a
-        // finished run: it names the account and what is to be done.
-        if (secondSignOut != SecondSignOutState.NotNeeded)
-            await SendSecondSignOutOwedMailAsync(target, performedBy, ip, ticket, secondSignOut, revokeOutcome);
+            LogNotificationGap(target, performedBy, ip, ticket, notification, "EmergencyDisable", disableNotice);
 
         // 10. Return result
         opScope.Complete(overallSuccess, overallError);
@@ -1526,9 +1549,10 @@ public class EmergencyDisableService
             ["Second sign-out"] = done ? "DONE" : revoke == RevokeOutcome.Undetermined ? "NOT CONFIRMED" : "STILL OWED",
         };
         var notification = await DispatchNoticeAsync(
-            target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message);
+            target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message,
+            SignOutNoticeState(outcome));
         if (notification != SecurityNotificationOutcome.Sent)
-            LogNotificationGap(target, performedBy, ip, ticket, notification);
+            LogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
 
         opScope.Complete(revoked, revoked ? null : message);
         return new SecondSignOutResult(outcome, message, notification);
@@ -1839,7 +1863,11 @@ public class EmergencyDisableService
         List<DisableStepResult> steps,
         bool lockdownRequested,
         LockdownOutcome lockdownOutcome,
-        LockdownStampOutcome lockdownStampOutcome)
+        LockdownStampOutcome lockdownStampOutcome,
+        // Defaulted to a run that owes nothing and whose own sign-out was made: the plain notice.
+        SecondSignOutState secondSignOut = SecondSignOutState.NotNeeded,
+        RevokeOutcome revoke = RevokeOutcome.Revoked,
+        bool revokeUnconfirmedOnly = false)
     {
         try
         {
@@ -1858,9 +1886,16 @@ public class EmergencyDisableService
                 stepDetails[step.Step] = step.Status + (step.Detail != null ? $" - {step.Detail}" : "");
             }
 
-            var errorDetail = success ? null : "One or more steps failed. Manual follow-up required.";
+            // What is still to be done for the account, in a row of its own under the steps.
+            if (secondSignOut != SecondSignOutState.NotNeeded)
+                stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke);
 
-            return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail);
+            var errorDetail = success ? null
+                : revokeUnconfirmedOnly ? RevokeUnconfirmedError
+                : "One or more steps failed. Manual follow-up required.";
+
+            return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail,
+                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly));
         }
         catch (Exception ex)
         {
@@ -1874,9 +1909,38 @@ public class EmergencyDisableService
         step is "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove" or "LockdownStamp" or "SecondSignOut";
 
     /// <summary>
+    /// What the disable's notice states in place of SUCCESS or FAILED, or null when one of those is the truth.
+    /// Pure for testing.
+    /// </summary>
+    /// <remarks>
+    /// A run whose steps all worked and which leaves a sign-out owed is not a success to the reader of the
+    /// mail: sent as one - green header, "Status SUCCESS" - the lag was one row in the body. A run whose own
+    /// sign-out was not made is not just "failed" either: the one thing to do about it, now, is its headline.
+    /// </remarks>
+    internal static ModuleNoticeState? DisableNoticeState(
+        bool success, SecondSignOutState secondSignOut, RevokeOutcome revoke, bool revokeUnconfirmedOnly) => secondSignOut switch
+        {
+            SecondSignOutState.Owed when success => new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"),
+            SecondSignOutState.Owed => new ModuleNoticeState("FAILED - SECOND SIGN-OUT OWED", IsFailure: true),
+            SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync => revoke == RevokeOutcome.Undetermined
+                ? new ModuleNoticeState("SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN NOW")
+                : new ModuleNoticeState("NOT SIGNED OUT - SIGN OUT AGAIN NOW", IsFailure: true),
+            _ => revokeUnconfirmedOnly ? new ModuleNoticeState("UNDETERMINED - SIGN-OUT NOT CONFIRMED") : null,
+        };
+
+    /// <summary>What the notice of one run of Sign out again states in place of SUCCESS or FAILED, or null. Pure.</summary>
+    internal static ModuleNoticeState? SignOutNoticeState(SecondSignOutOutcome outcome) => outcome switch
+    {
+        SecondSignOutOutcome.SignedOutNowStillOwed => new ModuleNoticeState("SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED"),
+        SecondSignOutOutcome.RevokeUndetermined => new ModuleNoticeState("UNDETERMINED - SIGN-OUT NOT CONFIRMED"),
+        _ => null,
+    };
+
+    /// <summary>
     /// Sends one of the module's notices to the security team and to the administrators, and says what
-    /// happened to the security team's copy. The disable's notice, the owed second sign-out and the second
-    /// sign-out itself all go to the same two recipient sets through here.
+    /// happened to the security team's copy. The disable's notice and the notice of each Sign out again go
+    /// to the same two recipient sets through here. With a <paramref name="state"/>, both copies state it in
+    /// place of SUCCESS or FAILED.
     /// </summary>
     private async Task<SecurityNotificationOutcome> DispatchNoticeAsync(
         ResolvedDirectoryPrincipal target,
@@ -1886,10 +1950,16 @@ public class EmergencyDisableService
         bool success,
         string ticket,
         Dictionary<string, string> stepDetails,
-        string? errorDetail)
+        string? errorDetail,
+        ModuleNoticeState? state = null)
     {
         try
         {
+            // One place where the mail is handed over: the plain notice as every caller sends it, or the stated one.
+            Task<NotificationDispatch> SendTo(string recipients) => state is null
+                ? _email.SendModuleNotificationAsync(recipients, performedBy, ip, action, success, ticket, stepDetails, errorDetail)
+                : _email.SendModuleNotificationAsync(recipients, performedBy, ip, action, state, ticket, stepDetails, errorDetail);
+
             var notifyEmail = _moduleConfig.GetValue("EmergencyDisable", "NotifySecurityTeam");
 
             // sweep-d item 32: BOTH recipient sets, never either. A27 made the configured address the
@@ -1903,8 +1973,7 @@ public class EmergencyDisableService
                 .ToList();
             if (administrators.Count > 0)
             {
-                var adminDispatch = await _email.SendModuleNotificationAsync(
-                    string.Join(";", administrators), performedBy, ip, action, success, ticket, stepDetails, errorDetail);
+                var adminDispatch = await SendTo(string.Join(";", administrators));
                 if (!adminDispatch.AllDelivered)
                     _logger.LogWarning(
                         "{Action} notice for {Target}: {Delivered} of {Requested} administrator address(es) received it",
@@ -1922,15 +1991,7 @@ public class EmergencyDisableService
                 return SecurityNotificationOutcome.NotConfigured;
             }
 
-            var dispatch = await _email.SendModuleNotificationAsync(
-                string.Join(";", securityTeam),
-                performedBy,
-                ip,
-                action,
-                success,
-                ticket,
-                stepDetails,
-                errorDetail);
+            var dispatch = await SendTo(string.Join(";", securityTeam));
 
             if (dispatch.AllDelivered)
                 return SecurityNotificationOutcome.Sent;
@@ -1946,7 +2007,7 @@ public class EmergencyDisableService
         }
     }
 
-    /// <summary>The audit action of the record that a second sign-out is owed, and of the mail that says so.</summary>
+    /// <summary>The audit action of the record that a sign-out is owed.</summary>
     internal const string SecondSignOutOwedAction = "EmergencyDisable_SecondSignOutOwed";
 
     /// <summary>The audit action of one run of the second sign-out, and of its mail.</summary>
@@ -1977,55 +2038,39 @@ public class EmergencyDisableService
     }
 
     /// <summary>
-    /// Mails the security team and the administrators that a sign-out is owed, naming the account, when it
-    /// is owed and what to do. A send that fails is logged and changes nothing: the audit row is the record.
-    /// </summary>
-    private async Task SendSecondSignOutOwedMailAsync(
-        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
-        SecondSignOutState state, RevokeOutcome revoke)
-    {
-        var details = new Dictionary<string, string>
-        {
-            ["Target UPN"] = target.UserPrincipalName,
-            ["Target DN"] = target.DistinguishedName ?? "(unknown)",
-            ["Second sign-out"] = state == SecondSignOutState.Owed ? "OWED" : "OWED NOW",
-            ["What to do"] = SecondSignOutText.For(state, revoke),
-        };
-
-        var outcome = await DispatchNoticeAsync(
-            target, performedBy, ip, SecondSignOutOwedAction, success: false, ticket, details,
-            SecondSignOutText.OwedFor(target.UserPrincipalName, state, revoke));
-        if (outcome != SecurityNotificationOutcome.Sent)
-            _logger.LogWarning("The owed second sign-out for {Target} was not mailed to the security team: {Outcome}",
-                target.UserPrincipalName, outcome);
-    }
-
-    /// <summary>
-    /// Records that the security team was not told about a disable that happened.
+    /// Records that the security team was not told of something the module did: a disable, or one run of
+    /// Sign out again.
     /// </summary>
     /// <remarks>
     /// Audit finding A27. Separate from the operation audit record, which is written before
     /// the notification is attempted and so cannot carry its outcome. Reordering the two to
     /// fold it in would put a sent notification ahead of the durable record of the operation,
     /// which is the wrong way round.
+    /// Each notice has its own gap row: the action is the notice's own with "_NotificationGap" - the
+    /// disable's is EmergencyDisable_NotificationGap, as it always was - and the row names the notice in its
+    /// text and in <c>notice</c>, so a sign-out the security team never heard of is not filed as a disable's.
     /// </remarks>
+    /// <param name="noticeAction">The action the notice was sent under.</param>
+    /// <param name="notice">The notice as the sentence names it (<see cref="SecurityNotificationText"/>).</param>
     private void LogNotificationGap(
         ResolvedDirectoryPrincipal target,
         string performedBy,
         string ip,
         string ticket,
-        SecurityNotificationOutcome outcome)
+        SecurityNotificationOutcome outcome,
+        string noticeAction,
+        string notice)
     {
         _audit.LogModuleAction(
             performedBy,
             ip,
-            "EmergencyDisable_NotificationGap",
+            noticeAction + "_NotificationGap",
             "EmergencyDisable",
             target.UserPrincipalName,
             false,
             ticket,
-            SecurityNotificationText.For(outcome),
-            new Dictionary<string, object?> { ["notification"] = outcome.ToString() });
+            SecurityNotificationText.For(outcome, notice),
+            new Dictionary<string, object?> { ["notification"] = outcome.ToString(), ["notice"] = noticeAction });
     }
 
     /// <summary>

@@ -197,17 +197,17 @@
                         @if (disableResult.Success && SecondSignOutOwed)
                         {
                             <p class="text-warning"><strong>Disabled on-premises. Not complete in the cloud.</strong></p>
-                            <p class="text-muted">@SecondSignOutText.Window @SecurityNotificationText.For(disableResult.Notification) A snapshot has been saved for potential re-enablement.</p>
+                            <p class="text-muted">@SecondSignOutText.Window @DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
                         }
                         else if (disableResult.Success)
                         {
                             <p class="text-success"><strong>Account disabled successfully.</strong></p>
-                            <p class="text-muted">@SecurityNotificationText.For(disableResult.Notification) A snapshot has been saved for potential re-enablement.</p>
+                            <p class="text-muted">@DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
                         }
                         else
                         {
                             <p class="text-danger"><strong>Operation failed or partially completed.</strong></p>
-                            <p class="text-muted">@SecurityNotificationText.For(disableResult.Notification) Review the step results. Manual follow-up may be required for failed steps.</p>
+                            <p class="text-muted">@DisableNoticeSentence Review the step results. Manual follow-up may be required for failed steps.</p>
                         }
                         @if (SecondSignOutOwed)
                         {
@@ -288,6 +288,12 @@
     // since been done on this page. Both belong to one operation and are cleared with it.
     private string? secondSignOutNotice;
     private bool secondSignOutDone;
+
+    // What became of the disable's notice, naming it: the module sends another for each Sign out again, and
+    // "notified" alone does not say of which. The notice of a run that leaves a sign-out owed carries that too.
+    private string DisableNoticeSentence => disableResult is null
+        ? ""
+        : SecurityNotificationText.For(disableResult.Notification, SecurityNotificationText.DisableNoticeFor(disableResult.SecondSignOut));
 
     // Owed after the sync, owed now because the run's own sign-out was not made, or both: the button is offered for each.
     private bool SecondSignOutOwed =>
@@ -513,7 +519,7 @@
             // Said whether or not the run succeeded: the account is disabled, and what is owed for it - after
             // the sync, or now when this run's own sign-out was not made.
             if (owed)
-                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)} {SecurityNotificationText.For(disableResult.Notification)}";
+                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)} {DisableNoticeSentence}";
 
             if (!disableResult.Success)
             {
@@ -522,7 +528,7 @@
             else if (!owed)
             {
                 // Green only for a disable with nothing left to do; an owed second sign-out is the notice above.
-                operationResult = (true, $"Account {principal.DisplayName} has been disabled. {SecurityNotificationText.For(disableResult.Notification)}");
+                operationResult = (true, $"Account {principal.DisplayName} has been disabled. {DisableNoticeSentence}");
             }
         }
         catch (Exception ex)
@@ -577,7 +583,7 @@
             // The notification sentence only for a run that sent a revoke; the others mailed nobody and say so by saying nothing.
             var said = result.Notification == SecurityNotificationOutcome.NotAttempted
                 ? result.Message
-                : $"{result.Message} {SecurityNotificationText.For(result.Notification)}";
+                : $"{result.Message} {SecurityNotificationText.For(result.Notification, SecurityNotificationText.SignOutNotice)}";
 
             if (result.Done)
             {

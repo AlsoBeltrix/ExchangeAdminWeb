@@ -24,6 +24,12 @@ public sealed record NotificationDispatch(int Requested, int Delivered, string? 
     public bool AllDelivered => Requested > 0 && Delivered == Requested;
 }
 
+/// <summary>
+/// A module notification's stated outcome when it is neither SUCCESS nor FAILED: the words its subject, its header
+/// and its Status row carry. <see cref="IsFailure"/> draws the header as a failure's; otherwise it is amber.
+/// </summary>
+public sealed record ModuleNoticeState(string Label, bool IsFailure = false);
+
 public class EmailService
 {
     private readonly IConfiguration _config;
@@ -197,7 +203,7 @@ public class EmailService
     /// unconditionally. Per-recipient failures are aggregated, not collapsed into one bool -
     /// Known Failure Class 2.
     /// </remarks>
-    public virtual async Task<NotificationDispatch> SendModuleNotificationAsync(
+    public virtual Task<NotificationDispatch> SendModuleNotificationAsync(
         string recipients,
         string performedBy,
         string ipAddress,
@@ -205,14 +211,77 @@ public class EmailService
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
-        string? errorDetail = null)
+        string? errorDetail = null) =>
+        SendModuleNoticeAsync(recipients, action,
+            () => ModuleNotificationMail(performedBy, ipAddress, action, success, ticketNumber, details, errorDetail));
+
+    /// <summary>
+    /// The same notification for an outcome that is neither SUCCESS nor FAILED: <paramref name="state"/>'s words
+    /// stand where those stand - in the subject, beside the action in the header, and in the Status row.
+    /// </summary>
+    /// <remarks>
+    /// For a run whose steps all worked and which is still not finished, or whose outcome is unknown: sent under
+    /// SUCCESS it reads as done, and under FAILED as not done at all. The header is amber, or a failure's when the
+    /// state says it is one. Every other caller sends what it sent before, through the overload above.
+    /// </remarks>
+    public virtual Task<NotificationDispatch> SendModuleNotificationAsync(
+        string recipients,
+        string performedBy,
+        string ipAddress,
+        string action,
+        ModuleNoticeState state,
+        string ticketNumber,
+        IReadOnlyDictionary<string, string> details,
+        string? errorDetail = null) =>
+        SendModuleNoticeAsync(recipients, action,
+            () => ModuleNotificationMail(performedBy, ipAddress, action, state, ticketNumber, details, errorDetail));
+
+    /// <summary>The module notification of a success or a failure as it is sent: its subject and its body.</summary>
+    internal static (string Subject, string Body) ModuleNotificationMail(
+        string performedBy,
+        string ipAddress,
+        string action,
+        bool success,
+        string ticketNumber,
+        IReadOnlyDictionary<string, string> details,
+        string? errorDetail) =>
+        BuildModuleNotificationMail(performedBy, ipAddress, action,
+            success ? "SUCCESS" : "FAILED",
+            success ? "#28a745" : "#dc3545",
+            $"{(success ? "✓" : "✗")} {WebUtility.HtmlEncode(action ?? "")}",
+            ticketNumber, details, errorDetail);
+
+    /// <summary>The module notification of a stated outcome as it is sent: its subject and its body.</summary>
+    internal static (string Subject, string Body) ModuleNotificationMail(
+        string performedBy,
+        string ipAddress,
+        string action,
+        ModuleNoticeState state,
+        string ticketNumber,
+        IReadOnlyDictionary<string, string> details,
+        string? errorDetail) =>
+        BuildModuleNotificationMail(performedBy, ipAddress, action,
+            state.Label,
+            state.IsFailure ? "#dc3545" : "#b8860b",
+            $"! {WebUtility.HtmlEncode(action ?? "")} - {WebUtility.HtmlEncode(state.Label)}",
+            ticketNumber, details, errorDetail);
+
+    /// <summary>
+    /// The one shape both are: <paramref name="status"/> is the stated outcome, <paramref name="headerHtml"/> the
+    /// header line, already encoded.
+    /// </summary>
+    private static (string Subject, string Body) BuildModuleNotificationMail(
+        string performedBy,
+        string ipAddress,
+        string action,
+        string status,
+        string headerColour,
+        string headerHtml,
+        string ticketNumber,
+        IReadOnlyDictionary<string, string> details,
+        string? errorDetail)
     {
-        var addresses = SplitAddresses(recipients);
-
-        if (addresses.Count == 0)
-            return NotificationDispatch.NoRecipient;
-
-        var subject = $"[Admin] {action} - {(success ? "SUCCESS" : "FAILED")} - Ticket #{ticketNumber}";
+        var subject = $"[Admin] {action} - {status} - Ticket #{ticketNumber}";
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
 
         var detailRows = string.Join("\n", details.Select(kv =>
@@ -223,7 +292,7 @@ public class EmailService
 <head>
     <style>
         body {{ font-family: Arial, sans-serif; }}
-        .header {{ background: {(success ? "#28a745" : "#dc3545")}; color: white; padding: 10px; }}
+        .header {{ background: {headerColour}; color: white; padding: 10px; }}
         .content {{ padding: 20px; }}
         table {{ border-collapse: collapse; width: 100%; }}
         td {{ padding: 8px; border-bottom: 1px solid #ddd; }}
@@ -232,13 +301,13 @@ public class EmailService
 </head>
 <body>
     <div class=""header"">
-        <h2>{(success ? "✓" : "✗")} {h(action)}</h2>
+        <h2>{headerHtml}</h2>
     </div>
     <div class=""content"">
         <table>
             <tr><td>Ticket Number</td><td><strong>{h(ticketNumber)}</strong></td></tr>
             <tr><td>Action</td><td>{h(action)}</td></tr>
-            <tr><td>Status</td><td>{(success ? "SUCCESS" : "FAILED")}</td></tr>
+            <tr><td>Status</td><td>{h(status)}</td></tr>
             {detailRows}
             <tr><td>Performed By</td><td>{h(performedBy)}</td></tr>
             <tr><td>IP Address</td><td>{h(ipAddress)}</td></tr>
@@ -248,6 +317,19 @@ public class EmailService
     </div>
 </body>
 </html>";
+
+        return (subject, body);
+    }
+
+    private async Task<NotificationDispatch> SendModuleNoticeAsync(
+        string recipients, string action, Func<(string Subject, string Body)> mail)
+    {
+        var addresses = SplitAddresses(recipients);
+
+        if (addresses.Count == 0)
+            return NotificationDispatch.NoRecipient;
+
+        var (subject, body) = mail();
 
         var delivered = 0;
         string? firstError = null;
