@@ -314,7 +314,8 @@ public sealed class ModuleCatalog
                 new("Search", "MessageTraceSearch",
                     "Search message traces: read any user's senders, recipients, subjects, delivery status and IP addresses across Exchange Online and the on-premises transport logs, each message's delivery trail, and every operator's detail exports. Works only for members who also hold Header Analysis above.",
                     FailClosed: true,
-                    DisplayName: "Trace Search")
+                    DisplayName: "Trace Search",
+                    RequiredByJobs: true)
             ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by message tracking", Required: false)

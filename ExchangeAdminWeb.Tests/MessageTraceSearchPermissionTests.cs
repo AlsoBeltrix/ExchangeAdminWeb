@@ -173,6 +173,7 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
                 var job = Assert.Single(_repository.GetActive());
                 var snapshot = JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson)!;
                 Assert.Equal([JobAuthorizationStores.GroupSid], Assert.Single(snapshot.Granular!, entry => entry.Key == Search).Value);
+                Assert.Null(_stores.Authorization.Check(job));
                 break;
         }
     }

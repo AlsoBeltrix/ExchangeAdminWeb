@@ -130,9 +130,10 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         Assert.Null(stores.Authorization.Check(job));
     }
 
-    // The two decisions are captured apart: a group that opens the module is not recorded as one that grants trace search.
+    // The two decisions are captured apart: a group that opens the module is not recorded as one that grants trace
+    // search, and the runner refuses the job for it.
     [Fact]
-    public void TheDetailExportOfAnOperatorOnlyTheModulesGroupAuthorizes_RecordsNoGroupForTraceSearch()
+    public void TheDetailExportOfAnOperatorOnlyTheModulesGroupAuthorizes_RecordsNoGroupForTraceSearch_AndTheRunnerRefusesIt()
     {
         using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         stores.Allow(Search, OtherSid);
@@ -142,14 +143,15 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
         Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
         Assert.Empty(Assert.Single(snapshot.Granular!, entry => entry.Key == Search).Value);
+        Assert.Equal(JobRefusal.AccessRemoved, stores.Authorization.Check(job));
     }
 
     [Theory]
-    [InlineData("MessageTrace", "MessageTrace")]
-    [InlineData("Migration", "MigrationCheck")]
-    public void TheJobOfAnOperatorNoAllowedGroupAuthorizes_CarriesASnapshotTheRunnerRefuses(string module, string section)
+    [InlineData("MessageTrace", "MessageTrace", Search)]
+    [InlineData("Migration", "MigrationCheck", null)]
+    public void TheJobOfAnOperatorNoAllowedGroupAuthorizes_CarriesASnapshotTheRunnerRefuses(string module, string section, string? granular)
     {
-        using var stores = new JobAuthorizationStores(module, section);
+        using var stores = new JobAuthorizationStores(module, section, granular);
 
         var job = Queue(module, stores, Operator(OtherSid));
 

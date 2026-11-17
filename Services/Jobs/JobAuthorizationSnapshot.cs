@@ -110,12 +110,25 @@ public sealed class JobAuthorizationSnapshot
     /// Fails closed when nothing was captured or the authorizing group was removed from config. This
     /// is the per-row gate the runner applies before any write.
     /// </summary>
-    public bool IsStillAuthorized(IReadOnlyList<string> allowedGroupsForSection)
+    public bool IsStillAuthorized(IReadOnlyList<string> allowedGroupsForSection) =>
+        StillAllowed(AuthorizedGroups, allowedGroupsForSection);
+
+    /// <summary>
+    /// <see cref="IsStillAuthorized"/> for the granular permission <paramref name="granularSection"/>,
+    /// against the groups allowed for it now. Fails closed when the job captured no decision for that
+    /// permission - a job queued before its module's jobs needed it - or captured no group.
+    /// </summary>
+    public bool IsStillAuthorizedFor(string granularSection, IReadOnlyList<string> allowedGroupsForGranular) =>
+        Granular is not null
+        && Granular.TryGetValue(granularSection, out var captured)
+        && StillAllowed(captured, allowedGroupsForGranular);
+
+    private static bool StillAllowed(IReadOnlyList<string>? capturedGroups, IReadOnlyList<string>? allowedNow)
     {
-        if (AuthorizedGroups is null || AuthorizedGroups.Count == 0 || allowedGroupsForSection is null)
+        if (capturedGroups is null || capturedGroups.Count == 0 || allowedNow is null)
             return false;
-        return AuthorizedGroups.Any(captured =>
-            allowedGroupsForSection.Any(current => current.Equals(captured, StringComparison.OrdinalIgnoreCase)));
+        return capturedGroups.Any(captured =>
+            allowedNow.Any(current => current.Equals(captured, StringComparison.OrdinalIgnoreCase)));
     }
 
     public string ToJson() => JsonSerializer.Serialize(this);

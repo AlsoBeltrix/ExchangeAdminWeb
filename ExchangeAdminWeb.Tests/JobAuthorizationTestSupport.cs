@@ -40,6 +40,7 @@ internal sealed class JobAuthorizationStores : IDisposable
     private readonly TempDir _temp = new();
     private readonly string _moduleId;
     private readonly string _section;
+    private readonly string? _granular;
     private readonly Dictionary<string, string[]> _access = new();
     private readonly SectionAccessRepository _sections;
     private readonly ModuleEnablementRepository _enablement;
@@ -55,6 +56,7 @@ internal sealed class JobAuthorizationStores : IDisposable
     {
         _moduleId = moduleId;
         _section = section;
+        _granular = granular;
         var config = new ConfigurationBuilder().Build();
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(_temp.Path);
@@ -90,9 +92,17 @@ internal sealed class JobAuthorizationStores : IDisposable
         return provider.GetRequiredService<IAuthorizationService>();
     }
 
-    /// <summary>The snapshot an enqueuer saves for a submitter the section's one group authorized.</summary>
-    public string Snapshot() =>
-        new JobAuthorizationSnapshot { Section = _section, RoleClaims = [GroupSid], AuthorizedGroups = [GroupSid] }.ToJson();
+    /// <summary>
+    /// The snapshot an enqueuer saves for a submitter the section's one group authorized - and, when the
+    /// stores were built with a granular permission, the same group for that permission.
+    /// </summary>
+    public string Snapshot() => new JobAuthorizationSnapshot
+    {
+        Section = _section,
+        RoleClaims = [GroupSid],
+        AuthorizedGroups = [GroupSid],
+        Granular = _granular is null ? null : new Dictionary<string, IReadOnlyList<string>> { [_granular] = [GroupSid] },
+    }.ToJson();
 
     public void DisableModule() => _enablement.SaveAll(Enabled(false));
 
@@ -105,6 +115,9 @@ internal sealed class JobAuthorizationStores : IDisposable
 
     /// <summary>The section now allows another group only: the submitter's access is gone.</summary>
     public void RemoveAccess() => Allow(_section, "S-1-5-21-100-200-300-4002");
+
+    /// <summary>The granular permission now allows another group only; the section's own access stays.</summary>
+    public void RemoveGranularAccess() => Allow(_granular!, "S-1-5-21-100-200-300-4002");
 
     /// <summary>Drops the table behind the enablement store, or the one behind section access, so its next read fails.</summary>
     public void BreakStore(bool enablement)

@@ -289,6 +289,22 @@ public class ModuleCatalogTests
     }
 
     [Fact]
+    public void Catalog_TraceSearch_IsTheOnePermissionAModulesJobsNeedBesideItsMainPermission()
+    {
+        // The detail-export job does trace search's work off the page, so the job runner re-checks
+        // it against MessageTraceSearch as well as the module's own permission (JobAuthorization).
+        // Every other module's jobs need their main permission only; a flag set on one by accident
+        // would refuse every job that module has queued, and one cleared here would let an export
+        // run for an operator the module's permission alone authorized.
+        var required = _catalog.GetAll()
+            .SelectMany(module => module.GranularPermissions.Where(permission => permission.RequiredByJobs)
+                .Select(permission => $"{module.Id}.{permission.PolicyAlias}"));
+
+        Assert.Equal(["MessageTrace.MessageTraceSearch"], required);
+        Assert.DoesNotContain(_catalog.GetAll(), module => module.MainPermission.RequiredByJobs);
+    }
+
+    [Fact]
     public void Catalog_MessageTrace_DescriptionsSayWhatEachGrantGives_NowThePagesEnforceTheSplit()
     {
         // These two sentences are rendered beside the grants on the Module Config Access tab, and
