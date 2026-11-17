@@ -956,8 +956,19 @@
             }
 
             // 5. The write. Reachable only with every gate above passed, and one Graph call per
-            //    user (S5) - so this outcome names exactly one user.
-            var applied = await RiskyUsersService.ApplyActionAsync(userId, action);
+            //    user (S5) - so this outcome names exactly one user. The service asks the grant
+            //    once more itself, with its Graph client and token in hand, as the last thing it
+            //    awaits before the request; a refusal there sent nothing and is recorded as step
+            //    4's is.
+            var applied = await RiskyUsersService.ApplyActionAsync(userId, action,
+                async () => await RemediatingOperatorAsync() is null ? grantRefused : null);
+            if (applied.RecheckRefusal is { } refusedByTheService)
+            {
+                Refuse(refusedByTheService, GrantAuditOf(refusedByTheService));
+                notifyAdmins = false;
+                return;
+            }
+
             result = applied;
             SetOutcome(userId, upn, applied.Success, applied.Message);
 

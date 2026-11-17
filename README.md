@@ -866,9 +866,10 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
 - A protected-principal check runs before every write, on the risky user's Entra object
   id (see "Entra users" under Security & Compliance); the `ProtectedServicer:RiskyUsers`
   override applies
-- The remediate permission is checked when the action starts and again after the
-  protected-principal check, immediately before the write; an operator who lost it
-  meanwhile is refused and the refusal is recorded
+- The remediate permission is checked when the action starts, again after the
+  protected-principal check, and a last time once the app holds its Graph sign-in, as
+  the final step before the request is sent; an operator who lost it meanwhile is
+  refused, nothing is sent and the refusal is recorded
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
