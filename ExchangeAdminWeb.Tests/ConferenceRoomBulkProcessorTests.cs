@@ -406,6 +406,49 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
                 && !e.ContainsKey(ValidatedMailbox.DirectoryAuditKey)));
     }
 
+    [Fact]
+    public async Task ATypeRowWhoseMailTipWasNotReadOnPremises_IsAPartialRow_NotAnUnknownOne_AndItsAuditRowsSayNotRead()
+    {
+        // The mail tip of a synced room could not be read on-premises, so it was not checked: the row is partial, as any
+        // row with a step that did not complete, and is not labelled as one whose outcome is not known - nothing was sent.
+        const string NotChecked = "The mail tip was not checked - it could not be read on-premises: stand-in. Exchange Online currently shows none; it can be behind. "
+            + "Re-apply once on-premises Exchange answers for the room.";
+        const string Said = "Configured as Standard in Exchange Online. " + NotChecked + " The room type was written on-premises.";
+        const string Written = "5a5a5a5a-0000-4000-8000-000000000001";
+        var f = CreateFixture();
+        f.Rooms.Result = email => new RoomOperationResult
+        {
+            Email = email,
+            Success = false,
+            Partial = true,
+            Message = Said,
+            MailTip = new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true),
+            MailTipOutcome = RoomMailTipOutcome.NotKnown,
+            OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, NotChecked, null),
+            OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written),
+        };
+
+        var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
+
+        Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
+        Assert.Equal(Said, outcome.Message);
+        // The row's own audit row carries the result's message, and is not filed Undetermined.
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", false, "INC1", errorDetail: Said, oldValues: Arg.Is<Dictionary<string, object?>?>(o => o == null),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && !n.ContainsKey(ConferenceRoomService.MailTipAuditKey)),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e == null || (!e.ContainsKey("result") && !e.ContainsKey(ConferenceRoomService.SideAuditKey))));
+        // The mail tip's own row: not read, nothing sent, whether a change was due not known, and no mail tip value.
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", false, "INC1", errorDetail: NotChecked, oldValues: Arg.Is<Dictionary<string, object?>?>(o => o == null),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && !n.ContainsKey(ConferenceRoomService.MailTipAuditKey)),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null
+                && (string?)e[ConferenceRoomService.SideWriteAuditKey] == ConferenceRoomService.MailTipSideWrite
+                && (string?)e[ConferenceRoomService.SideStateAuditKey] == "NotRead"
+                && (string?)e[ConferenceRoomService.MailTipChangeAuditKey] == "NotKnown"
+                && Equals(e["mutationAttempted"], false)
+                && !e.ContainsKey("result")));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

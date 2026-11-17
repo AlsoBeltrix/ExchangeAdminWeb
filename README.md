@@ -963,13 +963,17 @@ Room mailbox metadata configuration and booking policy management.
     proven before any of them is sent. The mail tip refuses nothing. It needs on-premises Exchange -
     `OnPremExchange:ServerUri` set to an http or https address, a session that opens with the module's credential, and
     exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. When any of that is
-    wanting, the mail tip is the part that is not done: the Exchange Online steps and the tag are written as for any
-    synced room, and the result is Partial with a failed step "Mail tip on-premises": "The mail tip could not be read or
-    written on-premises: <reason> <what was to be done>" - the type's mail tip was to be set, the mail tip Exchange
-    Online shows was to be replaced or cleared, or it could not be determined. What was to be done is told from the
-    copy of the mail tip Exchange Online shows, which decides nothing that is written; where that copy leaves nothing to
-    do - none to clear, one that would be left, the type's own already there - the apply is complete and says "The
-    room's mail tip could not be read on-premises: <reason> Exchange Online shows ...".
+    wanting, the room's mail tip there could not be read, so the mail tip is **not checked**: nothing of it is read or
+    written, and whether one was to be set, replaced or cleared is not known. The Exchange Online steps and the tag
+    are written as for any synced room, and the result is Partial - never a success and never "nothing to clear",
+    whatever Exchange Online shows - with a failed step "Mail tip on-premises": "The mail tip was not checked - it
+    could not be read on-premises: <cause> Exchange Online currently shows '<text>'; it can be behind. Re-apply once
+    on-premises Exchange answers for the room." The sentence is the same whatever the cause, and names it: the server
+    not configured, the session not opened, the recipient not found, ambiguous or not readable. The copy of the mail
+    tip Exchange Online shows ("shows none" when it holds none, "did not report the room's mail tip either" when it
+    did not say) is quoted as information only: it is a synced copy, can be behind what the room holds on-premises,
+    and decides nothing. When the apply stops at an Exchange Online step instead, the result says "The mail tip was
+    not attempted, because the Exchange Online changes did not complete, and was not read on-premises: <cause>".
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
@@ -1018,15 +1022,21 @@ Room mailbox metadata configuration and booking policy management.
   - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row with an outcome that is not
     known, on either side, is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
-    counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too.
+    counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
+    mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
   - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. The mail tip values
+    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. An apply that could not
+    read the room's mail tip on-premises has a mail tip row with `sideState` = `NotRead`, `mutationAttempted` false,
+    `mailTipChange` = `NotKnown` and its reason in `error`, and no mail tip values: none was read there, and the copy
+    Exchange Online shows is never recorded as the room's old value. The apply's own row carries the result's message,
+    which says the same. The mail tip values
     (`old_mailTip`, `new_mailTip`) are the change as the apply planned it - a tip set on a room that held none records
     `new_mailTip` too - on whichever row the mail tip is written on, whatever became of it; `mailTipChange` beside them
-    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown`. On the apply's own row
+    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown` (sent with its outcome not known,
+    or not read on-premises). On the apply's own row
     `writtenDirectoryObject` is the tag's alone, so it is absent beside a tag withheld, not written or only confirmed
     in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
