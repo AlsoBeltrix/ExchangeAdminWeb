@@ -998,8 +998,9 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     }
 
     // The page note says what the check lists - accounts and groups granted Send As, a group's members not expanded, and
-    // the holders of full control apart when they are listed - never "everyone who can send". It keeps to the note's
-    // limits whichever way the switch stands: three sentences, under 350 characters.
+    // apart from them, when they are listed, the holders of the two rights that list is made of: full control of the
+    // account, and every extended right on it - never "everyone who can send". It keeps to the note's limits whichever
+    // way the switch stands: three sentences, under 350 characters.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1009,7 +1010,8 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
         Assert.Contains("names each account or group granted Send As where it lives today, by its own or an inherited entry", note, StringComparison.Ordinal);
         Assert.Contains("a group's members are not listed", note, StringComparison.Ordinal);
-        Assert.Equal(listsHoldersThroughTheAccount, note.Contains("apart from them who holds full control of its account", StringComparison.Ordinal));
+        Assert.Equal(listsHoldersThroughTheAccount, note.Contains("apart from them who holds full control or all extended rights of its account", StringComparison.Ordinal));
+        Assert.Equal(listsHoldersThroughTheAccount, note.Contains("full control", StringComparison.Ordinal));
         Assert.DoesNotContain("everyone", note, StringComparison.OrdinalIgnoreCase);
         Assert.True(note.Length < 350, $"the note is {note.Length} characters");
         Assert.Equal(3, note.Split(". ", StringSplitOptions.RemoveEmptyEntries).Length);
@@ -1043,11 +1045,20 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(["CONTOSO\\carol (inherited)"], byNameOnly.Holders);
         Assert.Empty(byNameOnly.ThroughTheAccount);
         Assert.DoesNotContain("full control", byNameOnly.Notice, StringComparison.Ordinal);
+        // A list with holders says it is of holders by name only, as a list with none does.
+        Assert.Equal("Send As on this mailbox is granted by name on-premises to: CONTOSO\\carol (inherited). Only holders granted it by name are listed. "
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
+            byNameOnly.Notice);
+        Assert.DoesNotContain("is held", byNameOnly.Notice, StringComparison.Ordinal);
 
         var none = MigrationService.HoldersRead("on-premises", [holders[1]], listThroughTheAccount: false);
         Assert.Equal("No one is granted Send As by name on this mailbox on-premises.", none.Notice);
         Assert.False(none.HasSomethingToSay);
         Assert.Equal("no", none.HeldByName);
+
+        // And of a list read in part with none: what was not read is a holder by name, the only kind looked for.
+        var inPart = none with { Incomplete = "a warning" };
+        Assert.StartsWith("No holder granted Send As by name on this mailbox on-premises was read, but the list may not be complete: a warning.", inPart.Notice, StringComparison.Ordinal);
     }
 
     [Fact]

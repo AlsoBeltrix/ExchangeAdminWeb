@@ -226,8 +226,19 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     }
 
     // What a create is told when a batch already goes by its name.
+    // It says what is known - it was there before this attempt, and nothing was sent - and never that it is not the
+    // operator's: after an earlier attempt whose answer was lost, it may be the batch that attempt made.
     private static string Taken(string reported) =>
-        $"A migration batch named '{BatchName}' already exists ({reported}). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+        $"A migration batch named '{BatchName}' was already there before this attempt ({reported}), and nothing was sent to Exchange. "
+        + "If an earlier attempt of yours under this name could not be confirmed, that batch may be the one it made: "
+        + "check it in Migration Status by its creation time and its mailboxes. Otherwise choose another batch name.";
+
+    [Fact]
+    public void ATakenName_IsNotSaidToBeSomebodyElses()
+    {
+        Assert.Equal(Taken("status Synced"), MigrationService.BatchNameTaken(BatchName, "status Synced"));
+        Assert.DoesNotContain("not this one", MigrationService.BatchNameTaken(BatchName, "status Synced"), StringComparison.OrdinalIgnoreCase);
+    }
 
     // The mark that nothing was sent is the result's own, and the exclusions re-wrap carries it: a taken name with a
     // protected mailbox left out is still a create stopped before any write.

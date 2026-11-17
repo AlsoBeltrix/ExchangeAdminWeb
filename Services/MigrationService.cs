@@ -346,12 +346,13 @@ public class MigrationService : ExchangeServiceBase
     /// <summary>
     /// The single check's page note on Send As: what the check lists, and no more than it lists. Each account or group
     /// an entry grants Send As, the entry its own or an inherited one - not everyone who can send, since a group's
-    /// members are not looked up - and, when they are listed, the holders of full control of the account, apart.
-    /// Three short sentences, under the page-note limit either way.
+    /// members are not looked up - and, when they are listed, apart from them the holders of full control of the
+    /// account or of every extended right on it, the two rights that list is made of. Three short sentences, under the
+    /// page-note limit either way.
     /// </summary>
     internal static string SendAsPageNote(bool listsHoldersThroughTheAccount) =>
         "A move does not carry Send As. For a mailbox that can be moved, the check names each account or group granted Send As where it lives today, by its own or an inherited entry"
-        + (listsHoldersThroughTheAccount ? ", and apart from them who holds full control of its account" : "")
+        + (listsHoldersThroughTheAccount ? ", and apart from them who holds full control or all extended rights of its account" : "")
         + "; a group's members are not listed. Grant it again after the move with Mailbox Permissions.";
 
     /// <summary>
@@ -1349,8 +1350,14 @@ https://admin.exchange.microsoft.com/#/migration";
         new() { Success = false, Message = message, RefusedBeforeWrite = BatchNameCheckStep };
 
     /// <summary>The refusal of a create whose name a batch already goes by: nothing was sent, and what to do.</summary>
+    /// <remarks>
+    /// It says what is known - a batch of that name was there before this attempt - and not whose it is: after an
+    /// earlier attempt under the same name whose answer was lost, the batch found may be the one that attempt made.
+    /// </remarks>
     internal static string BatchNameTaken(string batchName, string existing) =>
-        $"A migration batch named '{batchName}' already exists ({existing}). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+        $"A migration batch named '{batchName}' was already there before this attempt ({existing}), and nothing was sent to Exchange. "
+        + "If an earlier attempt of yours under this name could not be confirmed, that batch may be the one it made: "
+        + "check it in Migration Status by its creation time and its mailboxes. Otherwise choose another batch name.";
 
     /// <summary>What a create's result says when the name could not be checked before it was sent.</summary>
     internal static string BatchNameNotChecked(string batchName, string why) =>

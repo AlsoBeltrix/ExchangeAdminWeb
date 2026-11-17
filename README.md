@@ -70,8 +70,12 @@ Check migration eligibility and create move batches between Exchange Online and 
     only holders the check says "No one is granted Send As by name" and names them, without the word Warning, and
     records and mails them under names of their own (`sendAsThroughTheAccount`, a `Send As through the account` row):
     on most directories they are the administrators' and the system's own entries, which every account carries.
-    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`); off,
-    the check answers of holders by name only and says so. Unverified against a live server: if on-premises Exchange
+    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`). On,
+    the page note says the check names, apart from the holders by name, "who holds full control or all extended
+    rights of its account". Off, the note leaves that out and the check answers of holders by name only, and says so
+    whatever it found: "Send As on this mailbox is granted by name ... to: ... Only holders granted it by name are
+    listed.", or "No one is granted Send As by name on this mailbox ..." - never "No one holds Send As", which
+    nobody looked for. Unverified against a live server: if on-premises Exchange
     reports such an entry in another shape, it is not recognised and its trustee is not listed. Exchange Online has no
     such route
   - **The read never changes a verdict or stops a check.** Every failure of it is "could not be read" for that
@@ -123,8 +127,11 @@ Check migration eligibility and create move batches between Exchange Online and 
   - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
     whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
     the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
-    batch that is found refuses the create with nothing sent: "A migration batch named '...' already exists (status
-    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." The refusal never rests
+    batch that is found refuses the create with nothing sent, saying what is known and not whose the batch is: "A
+    migration batch named '...' was already there before this attempt (status ...), and nothing was sent to
+    Exchange. If an earlier attempt of yours under this name could not be confirmed, that batch may be the one it
+    made: check it in Migration Status by its creation time and its mailboxes. Otherwise choose another batch
+    name." The refusal never rests
     on recognising Exchange's own, because the create is never sent. It is recorded, mailed and shown as the module
     does every refusal before a write: the `MigrationBatch` record is filed `Failed` with `mutationAttempted` false
     and `refusedAt` `BatchNameCheck`, the mail has an `Options requested` row and `Applied: Nothing: nothing was sent
@@ -138,7 +145,7 @@ Check migration eligibility and create move batches between Exchange Online and 
     (`refusedAt` `BatchNameCheck`). Only a read that came back with an error that is neither of these nor Exchange's
     "no such batch" lets the create go on: whatever that create comes to, a success included, says "Whether a batch
     named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch Name
-    says the name is checked
+    says a create is refused when Exchange shows that a batch already goes by the name
   - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
