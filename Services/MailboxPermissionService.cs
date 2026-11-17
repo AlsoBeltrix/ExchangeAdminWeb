@@ -141,7 +141,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                           .AddParameter("AccessRights", "SendAs")
                           .AddParameter("Confirm", false);
                         Invoke(ps, own);
-                    })));
+                    }, readBackDecides: true)));
                 }
 
                 written = outcomes;
@@ -235,7 +235,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                           .AddParameter("AccessRights", "SendAs")
                           .AddParameter("Confirm", false);
                         Invoke(ps, own);
-                    })));
+                    }, readBackDecides: true)));
                 }
 
                 written = outcomes;
@@ -1330,7 +1330,14 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// right Exchange said changed nothing is a success marked <see cref="RightOutcome.Unchanged"/> - still applied for every
     /// reader of the result, and left out of a bulk run's notices (<see cref="ExchangeNoChangeWarning"/>).
     /// </remarks>
-    internal static RightOutcome TryRight(PowerShell ps, ConnectionErrorTracker operation, string right, Action<ConnectionErrorTracker> apply)
+    /// <param name="readBackDecides">
+    /// For a right that is read back once it is written - Send As in Exchange Online. An error that shows neither Exchange's
+    /// answer nor a lost one stays a failed right for that read-back to judge: the requested state showing, or a read that
+    /// cannot be made, leaves it unconfirmed there. Unconfirmed here only when the read-back has nothing to go by: the
+    /// error's structure shows the answer was lost, or its session is flagged dead, so a read on it would fail too.
+    /// </param>
+    internal static RightOutcome TryRight(PowerShell ps, ConnectionErrorTracker operation, string right, Action<ConnectionErrorTracker> apply,
+        bool readBackDecides = false)
     {
         var own = new ConnectionErrorTracker();
         try
@@ -1341,7 +1348,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         catch (Exception ex)
         {
-            return OutcomeUnknown(ex, own) ? RightOutcome.Unanswered(right, ex.Message) : RightOutcome.Failed(right, ex.Message);
+            var unknown = OutcomeUnknown(ex, own)
+                && (!readBackDecides || own.HasConnectionError || ReadFailure(ex, own) == FailureReading.AnswerLost);
+            return unknown ? RightOutcome.Unanswered(right, ex.Message) : RightOutcome.Failed(right, ex.Message);
         }
         finally
         {
@@ -1917,7 +1926,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                       .AddParameter("AccessRights", "SendAs")
                       .AddParameter("Confirm", false);
                     Invoke(ps, own);
-                }));
+                }, readBackDecides: true));
                 return ExchangeOnlineSide(written, notes.FirstOrDefault()) with { DirectoryObject = identity, Grantee = trustee };
             }, cancellationToken: firstWrite);
         }

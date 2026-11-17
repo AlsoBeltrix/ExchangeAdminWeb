@@ -64,7 +64,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
     public async Task AWriteRefusedForTheGuid_SaysSo_ForThatRight()
     {
         // The read-back takes the GUID; the write's cmdlet does not.
-        _h.Failures["Add-RecipientPermission"] = NotFound(Guid_);
+        _h.Failures["Add-RecipientPermission"] = ExchangeWriteHarness.Refused(NotFound(Guid_));
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
             fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken);
@@ -78,7 +78,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
     [Fact]
     public async Task ATrusteeNotFound_IsExchangesOwnWords_NotTheGuidRefusal()
     {
-        _h.Failures["Add-MailboxPermission"] = NotFound(Trustee);
+        _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.Refused(NotFound(Trustee));
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
             fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);

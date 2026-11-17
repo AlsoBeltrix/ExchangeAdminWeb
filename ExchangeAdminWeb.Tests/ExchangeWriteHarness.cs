@@ -118,6 +118,32 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The error id a refusal carries: what Exchange puts on an error it answers a command with - the server, request id
+    /// and time stamp of its response. It is how the services tell Exchange's refusal from a command that got no answer:
+    /// by the error's structure, whatever its words. A failure thrown through <see cref="Failures"/> carries none.
+    /// </summary>
+    public const string AnsweredErrorId = "[Server=STANDIN,RequestId=00000000-0000-0000-0000-000000000001,TimeStamp=stand-in]";
+
+    /// <summary>
+    /// A failure for <see cref="Failures"/> that is Exchange's own answer to the command - a refusal - thrown as it is,
+    /// <paramref name="message"/> its words: it holds the server's exception, as the exception the Exchange Online module
+    /// builds from an error response does. A bare string in <see cref="Failures"/> holds nothing of the kind: thrown, it
+    /// is a failure that does not say what became of the command.
+    /// </summary>
+    public static Exception Refused(string message)
+    {
+        var refusal = new Exception(message);
+        refusal.Data[ExchangeServiceBase.ServerExceptionDataKey] = message;
+        return refusal;
+    }
+
+    /// <summary>
+    /// <see cref="Refused"/> for a command run in the on-premises session: on-premises Exchange's own answer, as remoting
+    /// hands back an error of the far end - a <see cref="RemoteException"/>, <paramref name="message"/> its words.
+    /// </summary>
+    public static Exception RefusedOnPrem(string message) => new RemoteException(message);
+
+    /// <summary>
     /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
     /// and suppresses an error of a cmdlet it runs in its own body, so the call is flagged as having errors whatever the
     /// caller's <c>-ErrorAction</c>, with nothing thrown and no record left. In its own body because that is where
@@ -1100,6 +1126,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("DirectoryObjects", DirectoryObjects);
         rs.SessionStateProxy.SetVariable("Failures", Failures);
         rs.SessionStateProxy.SetVariable("Refusals", Refusals);
+        rs.SessionStateProxy.SetVariable("AnsweredErrorId", AnsweredErrorId);
         rs.SessionStateProxy.SetVariable("Flagged", Flagged);
         rs.SessionStateProxy.SetVariable("Warnings", Warnings);
         rs.SessionStateProxy.SetVariable("SendAsEntries", SendAsEntries);
@@ -1185,7 +1212,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
             # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
             $refusal = $global:Refusals[$Command]
-            if ($refusal) { Write-Error "$refusal" }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }
@@ -1504,12 +1531,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
             }
         }
         # The account an on-premises write is bound to, by its objectGUID: a remote mailbox's user object, which the
-        # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet.
+        # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet - Exchange's
+        # own answer, under the id an answered error carries: a write piped from it was refused, not left unknown.
         function global:Get-User {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-User' $PSBoundParameters
             $entry = $global:OnPremAccounts["$Identity"]
-            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
+            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId; return }
             New-Object psobject -Property $entry
         }
         # As on-premises Exchange answers: the right is written 'Send As' and read back 'Send-As'.

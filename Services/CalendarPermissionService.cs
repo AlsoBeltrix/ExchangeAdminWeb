@@ -40,7 +40,7 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         string? calendarPath = null;
         string? resolvedMailbox = null;
-        ConnectionErrorTracker? attempt = null;
+        var unanswered = false; // the write command's own failure left its outcome unknown (OutcomeUnknown)
         var cancelledBeforeTheSet = false; // kd-81: the look inside the call saw the operator's cancel
         var setChangedNothing = false; // sweep item 21: Exchange warned the Set changed nothing
 
@@ -54,7 +54,6 @@ public class CalendarPermissionService : ExchangeServiceBase
             cancellationToken.ThrowIfCancellationRequested();
             var setResult = await RunAsync((ps, tracker) =>
             {
-                attempt = tracker; // aud-a70 (14): what this attempt's invokes, and RunAsync's own catch, read its failure as
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
                 ValidateRecipient(ps, user);
 
@@ -81,8 +80,9 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("AccessRights", level)
                   .AddParameter("ErrorAction", "Stop");
                 submission.Submitting(); // aud-a76: the write command is invoked next
-                // kd-43. The Set and its Add fallback each read their own failure, on a tracker of their own, carried to the
-                // attempt's tracker - which the pool reads to discard the connection, and Unanswered to read the outcome.
+                // The Set and its Add fallback each read their own failure, on a tracker of their own: carried to the attempt's
+                // tracker, which the pool reads to discard the connection, and asked whether the command's outcome is unknown,
+                // which Unanswered reads.
                 var set = new ConnectionErrorTracker();
                 try
                 {
@@ -93,7 +93,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     Invoke(ps, set);
                     setChangedNothing = ExchangeNoChangeWarning.SaysNothingChanged(ps);
                 }
-                catch (Exception setFailure) when (!OutcomeUnknown(setFailure, set) && NamesNoPermissionEntry(setFailure))
+                catch (Exception setFailure) when (AnsweredNoPermissionEntry(setFailure, set))
                 {
                     // Exchange answered that the user holds no entry on the folder to set: add one. The one refusal an Add
                     // follows - any other is the write's own answer.
@@ -109,7 +109,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     {
                         Invoke(ps, add);
                     }
-                    catch (Exception addFailure) when (!OutcomeUnknown(addFailure, add))
+                    catch (Exception addFailure) when (!(unanswered = OutcomeUnknown(addFailure, add)))
                     {
                         // Sweep-f item 25: Exchange's refusal of the Add, said as the Add's, after the Set's "no entry".
                         throw new InvalidOperationException(
@@ -120,7 +120,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                         Carry(add, tracker);
                     }
                 }
-                catch (Exception setFailure) when (!OutcomeUnknown(setFailure, set))
+                catch (Exception setFailure) when (!(unanswered = OutcomeUnknown(setFailure, set)))
                 {
                     // Sweep-f item 25. Any other refusal of the Set is its own answer, reported as the Set's, in Exchange's words:
                     // no Add is sent (it would meet the same refusal, or hide it). It read as the bare error text, nothing saying
@@ -143,7 +143,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken);
             return setResult.Success && setChangedNothing ? setResult.WithUnchangedRights([CalendarRight]) : setResult;
         });
-        return Unanswered(result, submission, attempt, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed");
+        return Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed");
     }
 
     /// <param name="mailbox">As on <see cref="SetCalendarPermissionAsync"/>: null refuses.</param>
@@ -161,7 +161,7 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         string? calendarPath = null;
         string? resolvedMailbox = null;
-        ConnectionErrorTracker? attempt = null;
+        var unanswered = false; // as the Set's: the removal command's own failure left its outcome unknown
         var cancelledBeforeTheRemoval = false; // kd-81: as the Set's
 
         // kd-58 A7 (E4). The token the removal's borrow takes: the caller's, until the removal claims its send - then none. The
@@ -193,7 +193,6 @@ public class CalendarPermissionService : ExchangeServiceBase
             cancellationToken.ThrowIfCancellationRequested(); // kd-81 (kd-76's shape): a token already cancelled starts nothing
             var removal = await RunAsync((ps, tracker) =>
             {
-                attempt = tracker; // aud-a70 (14): as SetCalendarPermissionAsync's; a retry's attempt replaces the first's
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
                 ValidateRecipient(ps, user);
 
@@ -221,7 +220,17 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("User", user)
                   .AddParameter("Confirm", false);
                 submission.Submitting(); // aud-a76: the write command is invoked next
-                Invoke(ps, tracker);
+                try
+                {
+                    Invoke(ps, tracker);
+                }
+                catch (Exception removalFailure)
+                {
+                    // Whether this attempt's command left its outcome unknown, for Unanswered: a retry's attempt replaces
+                    // the first's, which the pool retries only on the pre-flight error. The failure goes on as it is.
+                    unanswered = OutcomeUnknown(removalFailure, tracker);
+                    throw;
+                }
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,
                 cancellationToken: beforeTheClaim.Token); // kd-58 A7 (E4): the wait for a connection takes the token until the claim
 
@@ -229,7 +238,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken); // kd-81: as the Set's, inside the mark: nothing was sent
             return removal;
         });
-        return Unanswered(result, submission, attempt, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed");
+        return Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed");
     }
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
@@ -271,6 +280,17 @@ public class CalendarPermissionService : ExchangeServiceBase
         return false;
     }
 
+    /// <summary>
+    /// Whether a failed Set is Exchange's answer that the user holds no entry, so an Add may follow: it names that
+    /// refusal (<see cref="NamesNoPermissionEntry"/>) - which only an Exchange that processed the Set says, so it is an
+    /// answer whatever else the error shows - and nothing in it shows the answer was lost. Not the pre-flight error either,
+    /// which proves no cmdlet ran.
+    /// </summary>
+    private static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set) =>
+        NamesNoPermissionEntry(setFailure)
+        && !set.HasRetriablePrecheckError
+        && ReadFailure(setFailure, set) != FailureReading.AnswerLost;
+
     private static readonly string[] NoPermissionEntryMarks =
         ["UserNotFoundInPermissionEntry", "no existing permission entry", "no permission entry"];
 
@@ -285,13 +305,14 @@ public class CalendarPermissionService : ExchangeServiceBase
         new() { Success = false, Message = message, Detail = detail, UnconfirmedRights = [CalendarRight] };
 
     /// <summary>
-    /// aud-a70 (14). A cloud write's result as its outcome reads. Once its command was sent (the aud-a76 mark), a failure the
-    /// attempt reads as its session's - a dead or broken connection, not the pre-flight error that proves nothing ran - leaves
-    /// the folder permission unconfirmed: <paramref name="whether"/>, the session's words, and what to do. Exchange's own
-    /// refusal, and every other result, stand as they are.
+    /// A cloud write's result as its outcome reads. Once its command was sent (the mark), a failure of that command whose
+    /// outcome is unknown (<paramref name="unanswered"/>, from <see cref="ExchangeServiceBase.OutcomeUnknown"/>: no answer
+    /// came back, or nothing says Exchange answered - never the pre-flight error that proves nothing ran) leaves the folder
+    /// permission unconfirmed: <paramref name="whether"/>, the error's words, and what to do. Exchange's own refusal -
+    /// whatever its words - and every other result stand as they are.
     /// </summary>
-    private static PermissionResult Unanswered(PermissionResult result, PermissionWriteSubmission submission, ConnectionErrorTracker? attempt, string whether) =>
-        !result.Success && submission.Submitted && attempt is { HasConnectionError: true, HasRetriablePrecheckError: false }
+    private static PermissionResult Unanswered(PermissionResult result, PermissionWriteSubmission submission, bool unanswered, string whether) =>
+        !result.Success && submission.Submitted && unanswered
             ? NotConfirmed($"{whether}: {result.Message.Trim().TrimEnd('.')}. Check the permissions before trying again.", result.Detail)
             : result;
 
@@ -678,7 +699,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     Invoke(ps, sent);
                 }
-                catch (Exception setFailure) when (!OutcomeUnknown(setFailure, sent) && NamesNoPermissionEntry(setFailure))
+                catch (Exception setFailure) when (AnsweredNoPermissionEntry(setFailure, sent))
                 {
                     // The one refusal an Add follows; a Set whose session failed once sent is followed by nothing.
                     ps.Commands.Clear();
