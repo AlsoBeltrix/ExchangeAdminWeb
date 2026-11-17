@@ -75,15 +75,19 @@
                             {
                                 <h6>Internal Message</h6>
                                 <div class="border rounded p-2 mb-3 bg-light" style="max-height:200px;overflow:auto">
-                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.StripHtml(checkResult.InternalMessage)</pre>
+                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.VisibleText(checkResult.InternalMessage, keepLineBreaks: true)</pre>
                                 </div>
                             }
                             @if (!string.IsNullOrWhiteSpace(checkResult.ExternalMessage))
                             {
                                 <h6>External Message</h6>
                                 <div class="border rounded p-2 bg-light" style="max-height:200px;overflow:auto">
-                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.StripHtml(checkResult.ExternalMessage)</pre>
+                                    <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.VisibleText(checkResult.ExternalMessage, keepLineBreaks: true)</pre>
                                 </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(checkResult.ExternalAudience))
+                            {
+                                <p class="mt-3 mb-0" title="Which external senders get the external message: None, Known (the owner's contacts) or All."><strong>External audience:</strong> @checkResult.ExternalAudience</p>
                             }
                             @if (checkResult.State == "Disabled")
                             {
@@ -154,10 +158,12 @@
                         <div class="col-md-6">
                             <label class="form-label">Internal Message</label>
                             <textarea class="form-control" rows="4" @bind="internalMessage" placeholder="Message for internal senders" disabled="@isSetting"></textarea>
+                            <div class="form-text">Sent to Exchange as HTML: plain text is fine, anything in &lt;...&gt; is markup a recipient does not see as text, and a message with no visible text is refused.</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">External Message</label>
                             <textarea class="form-control" rows="4" @bind="externalMessage" placeholder="Message for external senders (optional)" disabled="@isSetting"></textarea>
+                            <div class="form-text">Optional: left blank, the mailbox's existing external message stays as it is, and external senders get a reply only as the mailbox's external audience allows, which this page does not change.</div>
                         </div>
                     </div>
                 }
@@ -410,7 +416,10 @@
         setValidationError = null;
         setResult = null;
 
-        setValidationError = ValidateOofSchedule(request.State, request.StartTime, request.EndTime, request.ScheduleZone);
+        // A message with no visible text is refused here, as a schedule that names no moment is: before anything is
+        // read, audited, notified or written. The service refuses the same request again at the write.
+        setValidationError = ValidateOofSchedule(request.State, request.StartTime, request.EndTime, request.ScheduleZone)
+            ?? OutOfOfficeService.MessageRefusal(request);
         if (setValidationError != null)
         {
             isSetting = false;
@@ -430,9 +439,9 @@
         // seconds. Leaving that above the Begin is exactly the PARTIAL shape
         // docs/ProgressCoverage-Plan.md records against MfaReset.ExecuteReset.
         //
-        // Six steps, because the sequence is fixed once the operation proceeds. A refusal
+        // Seven steps, because the sequence is fixed once the operation proceeds. A refusal
         // completes early at the step it reached, which is what happened, not a lie about size.
-        using var activity = Progress.Begin("Out of Office", oofLabel, ActivitySize.Steps(6));
+        using var activity = Progress.Begin("Out of Office", oofLabel, ActivitySize.Steps(7));
 
         // The try starts HERE, above the target check, not below it. isSetting is raised before
         // the awaited protected-principal check, so that check has two ways out of this method:
@@ -541,34 +550,61 @@
             // Fetch current state before mutation for audit trail - of the mailbox the write is
             // bound to, so the state recorded belongs to the mailbox changed.
             string previousState = "Unknown";
+            OutOfOfficeResult? currentOof = null;
             try
             {
                 activity.Step("reading the current auto-reply state");
-                var currentOof = await OofService.GetOutOfOfficeAsync(protectedValidation.Mailbox, location);
+                currentOof = await OofService.GetOutOfOfficeAsync(protectedValidation.Mailbox, location);
                 if (currentOof != null && currentOof.Error == null)
                     previousState = currentOof.State ?? "Unknown";
             }
             catch (Exception ex) { Logger.LogWarning(ex, "Could not retrieve current OOF state for {Target} before mutation", target); }
 
+            // Checked again here, immediately before the write. The location read and the read of the state before
+            // each take a connection - for a mailbox that lives on-premises a session of its own, which can wait
+            // minutes - so the check above can be that old by now. A denial, and a check that could not be made,
+            // refuse with nothing written.
+            activity.Step("checking your permission again");
+            if (await ReauthorizeAsync() is { } denied)
+            {
+                setResult = PermissionResult.Fail(denied);
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, denied,
+                        SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to write audit log for the OOF authorization refusal at the write on {Target}", target);
+                }
+                return;
+            }
+
             // The write takes the mailbox the check validated, never request.Mailbox: the
             // captured address is what the operator asked for, the validation's mailbox is what it is.
             activity.Step(request.State == "Disabled" ? "disabling the auto-reply" : "writing the auto-reply");
-            bool? sent;
+            OutOfOfficeWrite write;
             try
             {
-                var write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location);
-                setResult = write.Result;
-                sent = write.Sent;
+                write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location);
             }
             catch (Exception writeEx)
             {
-                // A write that throws is a failed change like one Exchange refused: it takes the same audit row and
-                // the same administrator mail below. The catch at the end of this handler records a throw and
-                // mails no one, so the write's throw must not reach it.
+                // The service turns every throw it can place into a result - not sent, or outcome unknown - so a
+                // write that still throws is one whose outcome is unknown. It takes the same audit row and the same
+                // administrator mail below; the catch at the end of this handler records a throw and mails no one,
+                // so the write's throw must not reach it.
                 Logger.LogError(writeEx, "The auto-reply write for {Target} threw", target);
-                setResult = PermissionResult.Fail(writeEx.Message);
-                sent = null;
+                write = OutOfOfficeService.Threw(target, writeEx);
             }
+            setResult = write.Result;
+
+            // A change that turned the auto-reply on says what became of the external reply: a blank External box
+            // leaves the mailbox's external message as it is, and who gets one is the mailbox's external audience,
+            // read before the write and never changed here.
+            if (setResult.Success && OutOfOfficeService.ExternalNote(request, currentOof) is { } externalNote)
+                setResult = setResult.WithMessage($"{setResult.Message} {externalNote}");
 
             var action = side + (request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set");
             var extra = new Dictionary<string, object?>
@@ -585,10 +621,14 @@
 
             // The identity written rides beside them; `target` stays the address as typed. A change the service
             // says was never sent names no identity written, and says nothing was attempted.
-            if (sent == false)
+            if (write.Sent == false)
                 extra["mutationAttempted"] = false;
             else
                 ValidatedMailbox.WithWrittenIdentity(extra, protectedValidation.Mailbox);
+
+            // A change Exchange accepted that is in place with a difference is recorded as the partial outcome it
+            // is: what is in place, and which settings are and are not as asked.
+            OutOfOfficeService.RecordInPlace(extra, write.InPlace);
 
             try
             {
@@ -610,7 +650,9 @@
                 var mailAction = side + (request.State == "Disabled" ? "DisableOutOfOffice" : $"SetOutOfOffice_{request.State}");
                 await Email.SendAdminNotificationAsync(
                     currentUser, clientIpAddress,
-                    setResult.Unconfirmed ? mailAction + PermissionChangeNotifier.UnconfirmedSuffix : mailAction,
+                    setResult.Unconfirmed ? mailAction + PermissionChangeNotifier.UnconfirmedSuffix
+                        : write.InPlace is not null ? mailAction + OutOfOfficeService.PartialSuffix
+                        : mailAction,
                     setResult.Success, request.Ticket,
                     new Dictionary<string, string> { ["Mailbox"] = target },
                     setResult.Success ? null : setResult.Message);
@@ -620,14 +662,26 @@
                 Logger.LogWarning(ex, "Failed to send admin notification for SetOutOfOffice on {Target}", target);
             }
 
-            if (setResult.Success)
+            // The mailbox owner is told of a change that succeeded, and of one in place with a difference when the
+            // auto-reply is in the state asked for - then of what is in place, as the service gives it.
+            var ownerNotice = setResult.Success ? request : write.OwnerNotice;
+
+            // Sent to the validated mailbox's own address - the mailbox that was checked and written - never to the
+            // string typed, which mail routing may deliver to another mailbox. With no address for the validated
+            // mailbox the notice is not sent, and that is logged; it is never sent to the typed string instead.
+            var ownerAddress = protectedValidation.Mailbox?.PrimarySmtpAddress;
+            if (ownerNotice is not null && ownerAddress is null)
+            {
+                Logger.LogWarning("No address is known for the validated mailbox of {Target}; its owner was not notified of the auto-reply change", target);
+            }
+            else if (ownerNotice is not null)
             {
                 try
                 {
                     // The captured request, not a two-way "enabled"/"disabled" word - a
                     // Scheduled write is reported to the mailbox owner as scheduled, with its window.
                     await Email.SendOofNotificationAsync(
-                        target, currentUser, request);
+                        ownerAddress!, currentUser, ownerNotice);
                 }
                 catch (Exception ex)
                 {
@@ -662,6 +716,25 @@
             activity.Complete(setResult?.Success ?? false, setResult?.Message);
         }
     }
+
+    // Null when the operator may still use the module, else the refusal, in the words the permission pages' own
+    // re-check refuses with. A check that throws refuses too: an answer that could not be read is not a yes.
+    private async Task<string?> ReauthorizeAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "OutOfOffice");
+            return authCheck.Succeeded ? null : SelfGrantRefusalRecord.ReauthorizationDenied;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "The authorization re-check before the auto-reply write could not be made");
+            return AuthorizationNotRead;
+        }
+    }
+
+    private const string AuthorizationNotRead = "Your permission could not be checked again before the write. Nothing was written.";
 
     private static string GetStateBadge(string state) => state switch
     {

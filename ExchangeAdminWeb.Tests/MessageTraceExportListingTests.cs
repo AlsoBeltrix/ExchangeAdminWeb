@@ -234,17 +234,55 @@ public sealed class MessageTraceExportListingTests : IDisposable
         Assert.False(items[failedId].CanDownload);
     }
 
-    [Fact]
-    public void ARefusedJob_IsNotProduced_NotExpired()
+    [Theory]
+    [InlineData(BulkJobStatus.Completed, "export refused: Authorization denied.")]
+    [InlineData(BulkJobStatus.Completed, "export refused: Message Analysis is currently disabled.")]
+    [InlineData(BulkJobStatus.Cancelled, "Cancelled before it started. export refused: Authorization denied.")]
+    [InlineData(BulkJobStatus.Interrupted, "Interrupted by application restart. export refused: Authorization denied.")]
+    public void ARefusedJob_IsDenied_NotExpiredAndNotNotProduced(BulkJobStatus status, string message)
     {
         // A job the runner refused wrote no export. Without its marker the missing file would read
-        // as ordinary retention.
-        var refusedId = SeedExport(message: $"{MessageTraceExportListing.RefusedMarker}: Authorization denied.");
+        // as ordinary retention; listed Not produced it would read as a job that did not finish.
+        Assert.Contains(MessageTraceExportListing.RefusedMarker, message, StringComparison.Ordinal);
+        var refusedId = SeedExport(status, message);
 
         var item = CreateListing().GetExports().Single(i => i.JobId == refusedId);
 
-        Assert.Equal(MessageTraceExportState.NotProduced, item.State);
+        Assert.Equal(MessageTraceExportState.Denied, item.State);
         Assert.False(item.CanDownload);
+        Assert.Null(item.FullPath);
+    }
+
+    [Fact]
+    public void Denied_ReadsDifferentlyToTheOperatorFromEveryOtherState()
+    {
+        var others = Enum.GetValues<MessageTraceExportState>().Where(state => state != MessageTraceExportState.Denied);
+
+        Assert.Equal("Denied", MessageTraceExportListing.ShortStatus(MessageTraceExportState.Denied));
+        Assert.StartsWith("Denied - the job was refused when it ran", MessageTraceExportListing.Describe(MessageTraceExportState.Denied));
+        Assert.All(others, state =>
+        {
+            Assert.NotEqual(MessageTraceExportListing.ShortStatus(MessageTraceExportState.Denied), MessageTraceExportListing.ShortStatus(state));
+            Assert.NotEqual(MessageTraceExportListing.Describe(MessageTraceExportState.Denied), MessageTraceExportListing.Describe(state));
+        });
+    }
+
+    [Fact]
+    public async Task DownloadOfADeniedExport_IsRefused_EvenWithAFileAtItsPath_AndReadsNothing()
+    {
+        // The refused job's completion writes no file. Were one there all the same - written by a later
+        // defect, or left by hand - the record still says the job was refused, and nothing is served.
+        var refusedId = SeedExport(message: $"{MessageTraceExportListing.RefusedMarker}: Authorization denied.");
+        WriteExportFile(refusedId);
+        var listing = new ReadSpyListing(_jobs, _store);
+
+        var result = await listing.TryDownloadAsync(refusedId, "INC1");
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Bytes);
+        Assert.Equal(MessageTraceExportListing.Describe(MessageTraceExportState.Denied), result.Error);
+        Assert.Equal(MessageTraceExportState.Denied, result.Item!.State);
+        Assert.Equal(0, listing.Reads);
     }
 
     [Fact]

@@ -82,13 +82,14 @@ Check migration eligibility and create move batches between Exchange Online and 
 
 Analyze message headers and search mail flow across Exchange Online and on-premises transport logs.
 
+- **Two permissions.** The module's own permission (`MessageTrace`, headed Header Analysis on the module's Access tab) opens the page and analyses headers, which reads nothing from Exchange. Trace Search (`MessageTraceSearch`), held as well, is what searches traces, reads a message's delivery detail, takes either export, queues a detail-export job and opens Downloadable Reports; held without the module's own permission it opens nothing. An operator without Trace Search is not shown the Trace Search tab or the Fill Trace Form and Run Trace Now buttons. Each of those operations asks for the permission again as it starts, so an operator whose Trace Search was removed while the page was open is refused before anything is read, as is every operator while section access cannot be read: the page says "Authorization denied. Message trace search, delivery detail and exports require the Trace Search permission." (Downloadable Reports: "Authorization denied. The trace exports require the Trace Search permission.", and its list is cleared) and the refusal is audited as a failed row with `refusedAt` `Authorization`. No grant is copied from one permission to the other: a group searches traces only once it is added to Trace Search
 - Trace queries both Exchange Online message trace and on-premises message tracking logs. On-premises, every transport server's log is searched. If the list of transport servers cannot be read or names none, the search still runs against the connected server alone, the result carries the warning "On-prem message tracking searched one server only", and the application log has the reason. Like any warning on a trace, it files that search's audit row as Failed with the warning as its detail
 - **Any range up to 90 days is searched in the app and rendered on the page.** Exchange Online accepts a maximum span of 10 days per call, so a wider range is split into contiguous windows and queried in sequence; on-premises is queried once for the whole range. The operator never sees the limit. 90 days is the hard ceiling because that is Exchange Online's retention
 - If one window fails, the whole Exchange Online result is reported as failed rather than returned with an invisible hole in the middle of the range
 - Optional ticket number is recorded in audit logs only; it does not call ServiceNow
 - Header Analysis is the primary workflow and supports pasted headers plus `.eml` and `.msg` uploads
 - Extracts Message-ID, sender, recipient, subject, routing hops, authentication details, spam/filtering clues, delivery-failure evidence, and all parsed header values
-- Header analysis can populate or immediately run a trace using the parsed Message-ID and date window
+- Header analysis can populate or immediately run a trace using the parsed Message-ID and date window, for an operator who holds Trace Search
 - The results table renders the first 50 rows and states the true total. This is a fixed boundary, not a setting: Blazor Server renders rows server-side and holds them in circuit memory, so a large table degrades other operators' sessions too
 - **Two different exports, and they are not interchangeable:**
 
@@ -101,15 +102,15 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
   Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10
 - Subject and Message ID filters work on every range, including a 90-day one
 - Per-message delivery-detail exports above the live threshold run as background jobs. The notification email carries a link to the Downloadable Reports page (`/message-analysis/reports`), never the export itself, so the data stays behind the login gate
-- A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation). If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Not produced. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before
+- A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation), against Trace Search as well as the module's own permission: it runs only while a group that gave its operator Trace Search when it was queued is still allowed for Trace Search. If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Denied, which is never downloadable. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before. A detail export queued before Trace Search was enforced carries no record of it and is refused the same way
 - The notification recipient box is pre-filled with the operator's own address and is freely editable: any address may be added, and clearing it entirely is valid and means no email is sent. The export is still produced and still listed on the Downloadable Reports page. Administrators are never added to the recipient set
-- Downloadable Reports lists those exports with who requested what; downloading requires Message Analysis access and a ticket number, which is recorded with the download for audit
-- Exports are kept for 30 days. The app deletes expired ones itself at startup, in the same pass that prunes old job records — there is nothing to install and no scheduled task. A row whose export could not be saved shows as Failed, distinct from an expired one
+- Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit
+- Exports are kept for 30 days. The app deletes expired ones itself at startup, in the same pass that prunes old job records — there is nothing to install and no scheduled task. A row whose export could not be saved shows as Failed, distinct from an expired one, and a refused job's row as Denied
 - **Leaving the page** during a search, a delivery detail or a detail download cancels it at its next step: while it waits
   for a free Exchange Online connection or for the on-premises server, between a wide search's windows, as its on-premises
   session opens, between connect attempts, or between its on-premises reads. It is filed `Cancelled`, "Cancelled by the
   operator". A read already sent to Exchange finishes first.
-- Section access key: `MessageTrace`
+- Section access keys: `MessageTrace`, `MessageTraceSearch`
 
 ### Recipient Lookup (`/recipient-lookup`)
 
@@ -198,31 +199,54 @@ lives first, and reads or writes on that side.
   Online does not hold. On Set / Clear it is asked by the GUID of the mailbox the protection check validated, never by
   the address typed. A location that cannot be read - either side failing to answer - refuses, with nothing read or
   written; it is never taken for a cloud mailbox. A mailbox neither side holds is refused the same way.
-- **A cloud mailbox** is read and written in Exchange Online, and opens no on-premises session.
+- **A cloud mailbox** is read and written in Exchange Online, and opens no on-premises session. Its write is not read
+  back.
 - **A mailbox that lives on-premises** is read with `Get-MailboxAutoReplyConfiguration` and written with
   `Set-MailboxAutoReplyConfiguration` on on-premises Exchange, bound to that same GUID, in a session of the module's
-  own credential. The write is read back in the same session and is a success only when the read-back shows what was
-  sent: the state, each message sent (compared as text, without the HTML Exchange wraps it in) and, for a schedule,
-  both times to the minute. A read-back that shows something else is a failed change ("... is not confirmed ...").
-  A session that breaks once the write was sent, a read-back that cannot be made, and a schedule read back with no
-  time zone leave the outcome unknown: the page says so and tells the operator to check the mailbox before trying
-  again.
+  own credential. The write is read back in the same session and is a success only when the read-back shows
+  everything that was sent: the state, each message sent and, for a schedule, both times to the minute.
+- **In place with a difference.** A write Exchange accepted whose read-back shows something else is neither a success
+  nor a change that was not made. The result begins "Partial:" and says what is in place: the state, each setting
+  that is not as asked (both values for a time) and each that is. A time read back with no time zone, with nothing
+  else differing, leaves the outcome unknown instead.
+- **A write that did not succeed says what is known of it,** on either side: refused before the command was sent
+  (no connection, no session, no credential) - "... was not changed: ... Nothing was written."; refused by Exchange -
+  a failed change; or sent with its answer lost, or accepted and not readable back - "Whether the auto-reply ... was
+  changed could not be confirmed", and the operator is told to check the mailbox before trying again.
+- **Messages are HTML,** as Exchange takes them: plain text is fine and tags format it. What is required, compared
+  and shown on Check Status is the text a recipient reads - the stored document's body with its markup out and its
+  entities then decoded. A `<` that opens no tag ("Back <3pm") is text; anything in `<...>` that starts with a letter
+  is markup and is not seen by a recipient, an address in angle brackets included. A message with no visible text
+  (only markup, entities or white space) is refused before anything is read or written. Formatting is not compared.
+- **The external reply.** The External box is optional: left blank, no external message is sent and the one the
+  mailbox holds stays as it is. Who gets an external message is the mailbox's external audience (None, Known, All),
+  which the page reads and never changes. The result of a change that turns the auto-reply on says which of these
+  applies - plainly when the audience is None and the external message will reach nobody - and Check Status shows
+  the audience.
 - **Until the module is set up for on-premises**, a mailbox Exchange Online does not hold is refused in words that say
   what is missing: `OnPremExchange:ServerUri` not set, no `DelineaSecretId` in the Out of Office Module Config, the
   module's configuration unreadable, or the vault returning no credential for the ID - each in its own words. Nothing
   is written, and no other module's credential is used.
 - **Permission:** the one `OutOfOffice` permission covers both sides; there is no separate on-premises permission.
   The ticket check, the protected-principal check and the authorization re-check run where they did, before the
-  location is read.
+  location is read; and authorization is checked a second time immediately before the write, after the location and
+  the state before have been read. A denial there, or a check that could not be made, refuses with nothing written.
 - **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
   `OnPrem_OutOfOffice_Disable` (a cloud one as `OutOfOffice_Set` or `OutOfOffice_Disable`), with `previousState`,
   `newState` and `writtenIdentity`, the GUID written. An unknown outcome is filed `Undetermined`. A change that was
-  never sent carries `mutationAttempted` `false` and no `writtenIdentity`. A refusal at the location read is an
-  `OutOfOffice_Denied` row with `refusedAt` `MailboxLocation` and `mutationAttempted` `false`.
-- **Mail:** the administrators are mailed for every change that reaches the write, a failed one and one whose write
-  throws included; the action starts `OnPrem_` for an on-premises mailbox and ends `_UNCONFIRMED` for an unknown
-  outcome. The mailbox owner is mailed only for a change that succeeded.
-- **Check Status** reads the same way, by the address typed, and marks a mailbox read on-premises "On-premises".
+  never sent carries `mutationAttempted` `false` and no `writtenIdentity`. A change in place with a difference is
+  filed `Failed` with `outcome` `Partial`, an error beginning `Partial:`, `stateInPlace`, `stepsDone` (the settings in
+  place as asked) and `stepsDiffering`. Refusals are `OutOfOffice_Denied` rows with `mutationAttempted` `false` and
+  `refusedAt`: `MailboxLocation` for a location that could not be read, `MailboxIdentity` when the check validated no
+  mailbox to write to (no mail is sent for it), `Authorization` for the check before the write.
+- **Mail:** the administrators are mailed for every change that reaches the write; the action starts `OnPrem_` for an
+  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome or `_PARTIAL` for a change in place with a
+  difference. The mailbox owner is mailed for a change that succeeded and, for a change in place with a difference,
+  when the auto-reply is in the state asked for - then with what is in place, a schedule with the window in place.
+  The owner's notice goes to the primary address of the mailbox that was checked and written, never to the address
+  typed; with no address for it, no notice is sent.
+- **Check Status** reads the same way, by the address typed, and marks a mailbox read on-premises "On-premises". A
+  state Exchange did not report is shown as not known, never as Disabled.
 - **Requires:** the Exchange Online connection; for on-premises mailboxes, `OnPremExchange:ServerUri` and the module's
   own on-premises Exchange credential (`DelineaSecretId`: an account that may read and set auto-replies there).
 - Section access key: `OutOfOffice`
