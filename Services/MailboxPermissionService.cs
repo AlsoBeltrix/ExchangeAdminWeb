@@ -610,18 +610,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// The authorization re-check asked immediately before a side is written: null when the operator may still make the
     /// change, otherwise the refusal. A re-check that throws refuses - it is never read as "still authorized".
     /// </summary>
-    private async Task<string?> ReauthorizationRefusalAsync(Func<Task<string?>> reauthorize)
-    {
-        try
-        {
-            return await reauthorize();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "The authorization re-check before a Send As write could not be made - refusing");
-            return "Authorization could not be re-checked. Nothing was written.";
-        }
-    }
+    private Task<string?> ReauthorizationRefusalAsync(Func<Task<string?>> reauthorize) =>
+        AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "a Send As write");
 
     /// <summary>The <c>extra</c> keys a Send As side is recorded under: which side the row is for, and what became of it.</summary>
     internal const string SendAsSideAuditKey = "sendAsSide";
