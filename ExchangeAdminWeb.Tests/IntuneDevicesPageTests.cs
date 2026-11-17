@@ -205,9 +205,31 @@ public class IntuneDevicesPageTests
         var code = ProgressScan.CodeView(body);
         var protectionIndex = code.IndexOf("ProtectedPrincipalServicing.ForCloudUserAsync(", StringComparison.Ordinal);
         Assert.True(protectionIndex >= 0, "ExecuteActionAsync no longer runs the protected-principal check.");
-        var lastAsk = code.LastIndexOf("await ActingOperatorAsync()", WriteIndex(body), StringComparison.Ordinal);
+        var lastAsk = code.LastIndexOf("await AskGrantAsync()", WriteIndex(body), StringComparison.Ordinal);
         Assert.True(lastAsk > protectionIndex,
             "the granular policy is not asked again after the protected-principal check, immediately before the Graph write.");
+
+        // The service is handed the same check to ask as its own last step, and what it refuses is recorded as a
+        // refusal before anything else is done with the result.
+        var write = code[WriteIndex(body)..];
+        Assert.StartsWith(
+            "PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId, async () => await ActingOperatorAsync() is null ? grantRefused : null);",
+            Regex.Replace(write, @"\s+", " "));
+        const string refusedByTheService = "if (applied.RecheckRefusal is { } refusedByTheService)";
+        var refused = write.IndexOf(refusedByTheService, StringComparison.Ordinal);
+        Assert.True(refused >= 0, "a write the service's re-check refused is no longer read from its result.");
+        Assert.True(refused < write.IndexOf("result = applied;", StringComparison.Ordinal),
+            "the service's refusal must be recorded before the result is taken as an outcome.");
+        Assert.StartsWith(
+            "{ Refuse(refusedByTheService, GrantAuditOf(refusedByTheService)); notifyAdmins = false; return; }",
+            Regex.Replace(write[(refused + refusedByTheService.Length)..], @"\s+", " ").TrimStart());
+
+        // Every service write is handed that check, whichever action it is.
+        var perform = Regex.Replace(ProgressScan.CodeView(MethodBody("PerformActionAsync")), @"\s+", " ");
+        Assert.Contains("IntuneDeviceService.DeleteDeviceAsync(deviceId, reauthorize)", perform);
+        Assert.Contains("IntuneDeviceService.RetireDeviceAsync(deviceId, reauthorize)", perform);
+        Assert.Contains("reauthorize), ", perform[perform.IndexOf("IntuneDeviceService.WipeDeviceAsync(deviceId,", StringComparison.Ordinal)..]);
+        Assert.Contains("IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, reauthorize)", perform);
     }
 
     [Fact]
@@ -761,7 +783,7 @@ public class IntuneDevicesPageTests
     {
         var body = MethodBody("ExecuteActionAsync");
 
-        var entraIndex = body.IndexOf("RemoveEntraObjectAsync(writingOperator, entraDeviceId)", StringComparison.Ordinal);
+        var entraIndex = body.IndexOf("RemoveEntraObjectAsync(entraDeviceId)", StringComparison.Ordinal);
         Assert.True(entraIndex > WriteIndex(body), "the Entra removal does not run after the Intune action.");
         // Conditional on the first step succeeding: the operator's intent was conditional, and
         // removing the directory object after a failed retire leaves a device that cannot
@@ -776,12 +798,23 @@ public class IntuneDevicesPageTests
         // Intune action's check at step 1. Removing this re-check must fail here.
         var body = MethodBody("RemoveEntraObjectAsync");
 
-        var checkIndex = body.IndexOf("AuthorizeAsync(user, PolicyFor(IntuneDeviceAction.EntraDelete))", StringComparison.Ordinal);
+        var checkIndex = body.IndexOf("AuthorizationRecheck.RefusalAsync(EntraGrantRefusalAsync", StringComparison.Ordinal);
         Assert.True(checkIndex >= 0, "the Entra half no longer re-checks IntuneDevicesEntraDelete before writing.");
 
-        var writeIndex = body.IndexOf("RemoveEntraDeviceAsync(entraDeviceId)", StringComparison.Ordinal);
+        var writeIndex = body.IndexOf("RemoveEntraDeviceAsync(entraDeviceId", StringComparison.Ordinal);
         Assert.True(writeIndex > checkIndex, "the Entra grant is re-checked after the Entra write.");
-        Assert.Contains("!entraCheck.Succeeded", body);
+
+        // The service is handed the same check to ask as its own last step, and a refusal it returns is this half's.
+        Assert.Contains("IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, EntraGrantRefusalAsync)", body);
+        Assert.Contains("removed.RecheckRefusal is { } refusedByTheService ? Refused(refusedByTheService) : removed", body);
+
+        // The check itself: the operator read afresh, and the Entra-delete policy asked of them - not of a principal
+        // captured before the Intune write. IntuneDevicesRecheckBeforeWriteTests runs the revocation; this pins the shape.
+        var check = ProgressScan.CodeView(MethodBody("EntraGrantRefusalAsync"));
+        var readAt = check.IndexOf("await AuthStateProvider.GetAuthenticationStateAsync()", StringComparison.Ordinal);
+        var askAt = check.IndexOf("AuthorizeAsync(authState.User, PolicyFor(IntuneDeviceAction.EntraDelete))", StringComparison.Ordinal);
+        Assert.True(readAt >= 0 && askAt > readAt, "the Entra grant is not asked of the operator as read afresh.");
+        Assert.Contains("entraCheck.Succeeded", check);
     }
 
     [Fact]

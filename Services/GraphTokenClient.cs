@@ -263,6 +263,13 @@ public sealed class GraphTokenClient
         return null;
     }
 
+    /// <summary>
+    /// Has an access token in hand - asking for one when there is none that will last - so that the request sent
+    /// next has nothing to fetch first. For a caller with something to do immediately before its write (the
+    /// authorization re-check): it calls this, does that, then sends.
+    /// </summary>
+    public Task EnsureTokenAsync(CancellationToken cancellationToken = default) => GetAccessTokenAsync(cancellationToken);
+
     private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
         if (!IsConfigured)

@@ -37,12 +37,17 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
     private readonly HashSet<string> _granted = new(StringComparer.Ordinal) { "ADAttributeEditor", "ADAttributeEditorLevel1" };
     private Exception? _authorizationFailure;
 
+    /// <summary>The operator the circuit holds now: the signed-in operator, until the circuit is revoked.</summary>
+    private ClaimsPrincipal _operator = AttributeEditorHarness.Operator();
+
     public AttributeEditorPageSaveAuditTests()
     {
+        // Answers for the principal it is handed: a check made on a principal captured before the circuit was revoked
+        // would still pass here.
         _authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(call => _authorizationFailure is { } failure
                 ? Task.FromException<AuthorizationResult>(failure)
-                : Task.FromResult(_granted.Contains(call.ArgAt<string>(2))
+                : Task.FromResult(_granted.Contains(call.ArgAt<string>(2)) && call.ArgAt<ClaimsPrincipal>(0).Identity?.IsAuthenticated == true
                     ? AuthorizationResult.Success()
                     : AuthorizationResult.Failed()));
     }
@@ -62,7 +67,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         SetProperty(page, "EditorService", _h.Service);
         SetProperty(page, "Progress", _progress);
         var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(AttributeEditorHarness.Operator()));
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
@@ -196,16 +201,34 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.Empty(_h.Notices);
     }
 
-    [Fact]
-    public async Task APermissionWithdrawnWhileTheSavePrepared_IsRefusedByTheSave_WithThePagesRefusalRecord_AndNoNotice()
+    // The page's first check passes; what the save was allowed on goes while it re-reads the account - the module
+    // permission, the operator's level for the attribute being changed, or the circuit itself, which touches no
+    // permission and which only a check that reads the operator afresh can see. The save asks the page again before
+    // it writes and refuses, with the page's record and no notice.
+    [Theory]
+    [InlineData("permission", "Authorization denied.")]
+    [InlineData("level", "Access denied: you do not have permission to edit title.")]
+    [InlineData("circuit", "Authorization denied.")]
+    public async Task WhatTheSaveWasAllowedOn_WithdrawnWhileItPrepared_IsRefusedByTheSave_WithThePagesRefusalRecord_AndNoNotice(
+        string withdrawn, string shownRefusal)
     {
-        // The page's first check passes; the permission goes while the save re-reads the account. The save asks
-        // the page's check again before it writes and refuses, in the page's words and with the page's record.
         var alex = _h.Ad.AddAlex();
         var page = PageShowing(alex, Title());
         _h.Ad.ReadsAs = (_, stored) =>
         {
-            _granted.Remove("ADAttributeEditor");
+            switch (withdrawn)
+            {
+                case "permission":
+                    _granted.Remove("ADAttributeEditor");
+                    break;
+                case "level":
+                    _granted.Remove("ADAttributeEditorLevel1");
+                    break;
+                default:
+                    _operator = new ClaimsPrincipal(new ClaimsIdentity());
+                    break;
+            }
+
             return stored;
         };
 
@@ -214,7 +237,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.Empty(_h.Ad.Sets);
         var shown = Shown(page);
         Assert.False(shown.Success);
-        Assert.Equal("Authorization denied.", shown.Message);
+        Assert.Equal(shownRefusal, shown.Message);
         AssertRefusal(Assert.Single(_h.AuditEvents()), "Authorization", alex.Upn, shown.Message);
         Assert.Equal(1, _h.Service.SessionsOpened);
         Assert.Empty(_h.Notices);

@@ -52,11 +52,14 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
     private BlockedSenderService Service(ExoConnectionPool pool, TimeSpan? bound = null) =>
         new(pool, null!, _logger, _exchange.Trace) { UnblockBound = bound ?? ShortBound };
 
+    /// <summary>The unblock's authorization re-check, answering that the operator may still unblock.</summary>
+    private static Task<string?> StillAuthorized() => Task.FromResult<string?>(null);
+
     /// <summary>A service whose pool already holds a connected runspace, then the stall switched on.</summary>
     private async Task<BlockedSenderService> WarmedServiceThatStalls(TimeSpan? bound = null)
     {
         var service = Service(_exchange.Pool(), bound);
-        var warm = await service.UnblockSenderAsync("warm@fabrikam.test", "INC0000");
+        var warm = await service.UnblockSenderAsync("warm@fabrikam.test", "INC0000", StillAuthorized);
         Assert.True(warm.Success, warm.Message);
         _exchange.Calls.Clear();
         _exchange.Behaviour["UnblockStalls"] = _stall;
@@ -71,7 +74,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
     {
         var service = await WarmedServiceThatStalls();
 
-        var call = service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var call = service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
         var first = await Task.WhenAny(call, Task.Delay(Watchdog, TestContext.Current.CancellationToken));
 
         // Before kd-6 the caller waited exactly as long as Exchange Online did: here, until the gate opens.
@@ -115,7 +118,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         var service = await WarmedServiceThatStalls(bound: UnblockBoundLongerThanTheTest());
         using var cancel = new CancellationTokenSource();
 
-        var call = service.UnblockSenderAsync(Sender, "INC0001", cancel.Token);
+        var call = service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, cancel.Token);
         await WaitUntil(UnblockWasSent);
         cancel.Cancel();
 
@@ -136,7 +139,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         }), UnblockBoundLongerThanTheTest());
         using var cancel = new CancellationTokenSource();
 
-        var call = service.UnblockSenderAsync(Sender, "INC0001", cancel.Token);
+        var call = service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, cancel.Token);
         Assert.True(connecting.Wait(Watchdog, TestContext.Current.CancellationToken), "the pool never began connecting");
         cancel.Cancel();
 
@@ -158,7 +161,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
     {
         var service = Service(_exchange.Pool());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Unblocked sender {Sender}.", result.Message);
@@ -186,7 +189,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         await cancel.CancelAsync();
 
         var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => service.UnblockSenderAsync(Sender, "INC0001", cancel.Token).WaitAsync(Watchdog, TestContext.Current.CancellationToken));
+            () => service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, cancel.Token).WaitAsync(Watchdog, TestContext.Current.CancellationToken));
 
         Assert.StartsWith($"Cancelled by the operator before the unblock of {Sender} was sent", cancelled.Message, StringComparison.Ordinal);
         Assert.Contains("nothing was changed", cancelled.Message, StringComparison.Ordinal);
@@ -214,7 +217,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         using var cancel = new CancellationTokenSource();
         var circuit = new CircuitLikeContext();
 
-        var call = circuit.Start(() => service.UnblockSenderAsync(Sender, "INC0001", cancel.Token));
+        var call = circuit.Start(() => service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, cancel.Token));
         Assert.True(connecting.Wait(Watchdog, TestContext.Current.CancellationToken), "the pool never began connecting");
         circuit.CancelHoldingWhatItResumes(cancel);
         Assert.Equal(1, circuit.Held);
@@ -238,7 +241,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         // unblock that succeeded or whose outcome is unknown. Never both, and never neither.
         var pool = _exchange.Pool();
         var service = Service(pool, UnblockBoundLongerThanTheTest());
-        var warm = await service.UnblockSenderAsync("warm@fabrikam.test", "INC0000", TestContext.Current.CancellationToken);
+        var warm = await service.UnblockSenderAsync("warm@fabrikam.test", "INC0000", StillAuthorized, TestContext.Current.CancellationToken);
         Assert.True(warm.Success, warm.Message);
         var outcomes = new Dictionary<string, int>();
 
@@ -246,7 +249,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         {
             _exchange.Calls.Clear();
             using var cancel = new CancellationTokenSource();
-            var call = service.UnblockSenderAsync(Sender, "INC0001", cancel.Token);
+            var call = service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, cancel.Token);
             Thread.SpinWait(i * 100);
             cancel.Cancel();
 
@@ -422,7 +425,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         };
         var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Single(_exchange.CallList(), call => call.StartsWith("Remove-BlockedSenderAddress", StringComparison.Ordinal));
@@ -435,7 +438,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         _exchange.Failures["Remove-BlockedSenderAddress"] = MigrationStubExchange.Refused(refusal);
         var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal(refusal, result.Message);
@@ -449,7 +452,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         _exchange.Failures["Remove-BlockedSenderAddress"] = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
         var service = Service(_exchange.Pool(), UnblockBoundLongerThanTheTest());
 
-        var result = await service.UnblockSenderAsync(Sender, "INC0001", TestContext.Current.CancellationToken);
+        var result = await service.UnblockSenderAsync(Sender, "INC0001", StillAuthorized, TestContext.Current.CancellationToken);
 
         // Both attempts met the error: the first, and the one retry - never a third.
         Assert.False(result.Success);

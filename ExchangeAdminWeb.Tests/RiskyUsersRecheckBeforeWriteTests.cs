@@ -32,11 +32,15 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         RiskState = "atRisk",
     };
 
-    [Fact]
-    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal()
+    // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
+    // afresh can see.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
     {
         var page = PageWithATicket();
-        _h.DuringTheProtectionCheck = () => _h.Permitted = false;
+        _h.DuringTheProtectionCheck = () => _h.Withdraw(byRevokingTheCircuit);
 
         await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
 
@@ -57,21 +61,88 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The service's own ask: the grant goes while the service is getting its Graph token, after both of the page's
+    // asks have passed. Nothing is sent, and the refusal is the one an operator without the grant gets.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GrantWithdrawnWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
+    {
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = () => _h.Withdraw(byRevokingTheCircuit);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal(1, _h.Graph.TokenRequests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(Jo().UserPrincipalName, Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+        Assert.Equal("Authorization denied - RiskyUsersRemediate", Text(row, "error"));
+
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization denied. Remediation requires the Risky Users Remediate permission.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // The order is the rule: the token is in hand before the last ask, and only the request follows it.
     [Fact]
-    public async Task GrantHeldThroughTheProtectionCheck_IsAskedAgainAfterIt_AndTheDismissalIsSent()
+    public async Task GrantHeldThroughout_IsAskedLastWithTheTokenInHand_AndTheDismissalIsSent()
     {
         var page = PageWithATicket();
 
         await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
 
-        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
-        Assert.Equal([Dismiss], _h.Graph.Requests);
+        Assert.Equal(
+            [$"ask {Policy}", ProtectionCheck, $"ask {Policy}", StandInGraph.TokenRequest, $"ask {Policy}", Dismiss],
+            _h.Sequence);
 
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
         Assert.Equal("Success", Text(row, "result"));
         Assert.True(Shown(page).Success, Shown(page).Message);
         Assert.Equal(1, _h.AdminNotifications());
+    }
+
+    // A grant that cannot be read is a refusal like any other - nothing was sent - and not a failed action: one row
+    // in the shared piece's words, and no mail. Whichever ask it is: the page's two, or the service's.
+    [Theory]
+    [InlineData("first")]
+    [InlineData("second")]
+    [InlineData("service")]
+    public async Task AGrantThatCannotBeRead_IsRefused_SendsNothing_AndMailsNobody(string atWhichAsk)
+    {
+        var page = PageWithATicket();
+        const string unreadable = "the section access store could not be read";
+        switch (atWhichAsk)
+        {
+            case "first":
+                _h.PermissionUnreadable = unreadable;
+                break;
+            case "second":
+                _h.DuringTheProtectionCheck = () => _h.PermissionUnreadable = unreadable;
+                break;
+            default:
+                _h.Graph.OnTokenRequest = () => _h.PermissionUnreadable = unreadable;
+                break;
+        }
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, message);
+        Assert.Equal(0, _h.AdminNotifications());
     }
 
     /// <summary>The verdict the page shows for the user's row.</summary>

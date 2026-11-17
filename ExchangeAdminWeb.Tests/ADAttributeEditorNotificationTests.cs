@@ -130,7 +130,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
 
         var result = await undo.ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
-            "EXAMPLE\\operator", "10.0.0.5", "CHG0002", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0002", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
@@ -155,7 +155,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
 
         var result = await undo.ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
-            "EXAMPLE\\operator", "10.0.0.5", "CHG0003", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0003", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
 
         Assert.False(result.Success);
         var notice = Assert.Single(_h.Notices);

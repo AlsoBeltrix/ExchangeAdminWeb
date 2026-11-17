@@ -474,9 +474,23 @@ public class RiskyUsersPageTests
         var code = ProgressScan.CodeView(body);
         var protectionIndex = code.IndexOf("ProtectedPrincipalServicing.ForCloudUserAsync(", StringComparison.Ordinal);
         Assert.True(protectionIndex >= 0, "ExecuteActionAsync no longer runs the protected-principal check.");
-        var lastAsk = code.LastIndexOf("await RemediatingOperatorAsync()", WriteIndex(body), StringComparison.Ordinal);
+        var lastAsk = code.LastIndexOf("await AskGrantAsync()", WriteIndex(body), StringComparison.Ordinal);
         Assert.True(lastAsk > protectionIndex,
             "the remediate grant is not asked again after the protected-principal check, immediately before the Graph write.");
+
+        // The service is handed the same check to ask as its own last step, and what it refuses is recorded as a
+        // refusal before anything else is done with the result.
+        var write = code[WriteIndex(body)..];
+        Assert.StartsWith(
+            "RiskyUsersService.ApplyActionAsync(userId, action, async () => await RemediatingOperatorAsync() is null ? grantRefused : null);",
+            Regex.Replace(write, @"\s+", " "));
+        var refused = write.IndexOf("if (applied.RecheckRefusal is { } refusedByTheService)", StringComparison.Ordinal);
+        Assert.True(refused >= 0, "a write the service's re-check refused is no longer read from its result.");
+        Assert.True(refused < write.IndexOf("result = applied;", StringComparison.Ordinal),
+            "the service's refusal must be recorded before the result is taken as an outcome.");
+        Assert.StartsWith(
+            "{ Refuse(refusedByTheService, GrantAuditOf(refusedByTheService)); notifyAdmins = false; return; }",
+            Regex.Replace(write[(refused + "if (applied.RecheckRefusal is { } refusedByTheService)".Length)..], @"\s+", " ").TrimStart());
     }
 
     [Fact]
