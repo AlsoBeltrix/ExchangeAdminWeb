@@ -557,12 +557,10 @@
             // The write takes the mailbox the check validated, never request.Mailbox: the
             // captured address is what the operator asked for, the validation's mailbox is what it is.
             activity.Step(request.State == "Disabled" ? "disabling the auto-reply" : "writing the auto-reply");
-            bool? sent;
+            OutOfOfficeWrite write;
             try
             {
-                var write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location);
-                setResult = write.Result;
-                sent = write.Sent;
+                write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location);
             }
             catch (Exception writeEx)
             {
@@ -570,9 +568,9 @@
                 // the same administrator mail below. The catch at the end of this handler records a throw and
                 // mails no one, so the write's throw must not reach it.
                 Logger.LogError(writeEx, "The auto-reply write for {Target} threw", target);
-                setResult = PermissionResult.Fail(writeEx.Message);
-                sent = null;
+                write = new OutOfOfficeWrite(PermissionResult.Fail(writeEx.Message), Sent: null);
             }
+            setResult = write.Result;
 
             var action = side + (request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set");
             var extra = new Dictionary<string, object?>
@@ -589,10 +587,14 @@
 
             // The identity written rides beside them; `target` stays the address as typed. A change the service
             // says was never sent names no identity written, and says nothing was attempted.
-            if (sent == false)
+            if (write.Sent == false)
                 extra["mutationAttempted"] = false;
             else
                 ValidatedMailbox.WithWrittenIdentity(extra, protectedValidation.Mailbox);
+
+            // A change Exchange accepted that is in place with a difference is recorded as the partial outcome it
+            // is: what is in place, and which settings are and are not as asked.
+            OutOfOfficeService.RecordInPlace(extra, write.InPlace);
 
             try
             {
@@ -614,7 +616,9 @@
                 var mailAction = side + (request.State == "Disabled" ? "DisableOutOfOffice" : $"SetOutOfOffice_{request.State}");
                 await Email.SendAdminNotificationAsync(
                     currentUser, clientIpAddress,
-                    setResult.Unconfirmed ? mailAction + PermissionChangeNotifier.UnconfirmedSuffix : mailAction,
+                    setResult.Unconfirmed ? mailAction + PermissionChangeNotifier.UnconfirmedSuffix
+                        : write.InPlace is not null ? mailAction + OutOfOfficeService.PartialSuffix
+                        : mailAction,
                     setResult.Success, request.Ticket,
                     new Dictionary<string, string> { ["Mailbox"] = target },
                     setResult.Success ? null : setResult.Message);
@@ -624,14 +628,17 @@
                 Logger.LogWarning(ex, "Failed to send admin notification for SetOutOfOffice on {Target}", target);
             }
 
-            if (setResult.Success)
+            // The mailbox owner is told of a change that succeeded, and of one in place with a difference when the
+            // auto-reply is in the state asked for - then of what is in place, as the service gives it.
+            var ownerNotice = setResult.Success ? request : write.OwnerNotice;
+            if (ownerNotice is not null)
             {
                 try
                 {
                     // The captured request, not a two-way "enabled"/"disabled" word - a
                     // Scheduled write is reported to the mailbox owner as scheduled, with its window.
                     await Email.SendOofNotificationAsync(
-                        target, currentUser, request);
+                        target, currentUser, ownerNotice);
                 }
                 catch (Exception ex)
                 {

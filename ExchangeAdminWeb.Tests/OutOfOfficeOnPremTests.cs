@@ -365,9 +365,10 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal("Away until Friday", OutOfOfficeService.VisibleText(checkedStatus.InternalMessage));
     }
 
-    // Exchange accepted the write and a read of the mailbox afterwards does not show it: not a success.
+    // Exchange accepted the write and a read of the mailbox afterwards does not show it: not a success, and not a change
+    // that was not made - the result says what is in place. With another state in place the owner is told nothing.
     [Fact]
-    public async Task AnOnPremWriteItsReadBackDoesNotShow_IsAFailedChange_NotASuccess()
+    public async Task AnOnPremWriteItsReadBackDoesNotShow_IsNotASuccess_AndSaysWhatIsInPlace()
     {
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
 
@@ -376,8 +377,84 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
         Assert.True(write.Sent);
-        Assert.Equal($"The auto-reply change for {Typed} (on-premises) is not confirmed: on-premises Exchange accepted it, but reading it back "
-            + "shows the state Disabled, not Enabled. Check its auto-reply before trying again.", write.Result.Message);
+        Assert.Equal($"Partial: on-premises Exchange accepted the auto-reply change for {Typed}, but what is in place is not what was asked. "
+            + "The auto-reply in place is Disabled. Not as asked: the state (Disabled in place, Enabled asked); the internal message (none is in place); "
+            + "the external message (none is in place). Check its auto-reply before trying again. "
+            + "No notice is sent to the mailbox owner: the state in place is not the one asked for.", write.Result.Message);
+        Assert.Equal("Disabled", write.InPlace!.State);
+        Assert.Empty(write.InPlace.AsAsked);
+        Assert.Equal(new[] { "AutoReplyState", "InternalMessage", "ExternalMessage" }, write.InPlace.NotAsAsked);
+        Assert.Null(write.OwnerNotice);
+    }
+
+    /// <summary>Seeds what the mailbox holds and makes the next write change nothing: a read-back then shows the seed.</summary>
+    private void InPlace(string state, string? internalMessage, string? externalMessage, DateTime? start = null, DateTime? end = null)
+    {
+        static string? Stored(string? message) => message is null ? null : $"<html>\n<body>\n{message}\n</body>\n</html>";
+        _h.AutoReplies[OnPrem.ToString("D")] = new Hashtable
+        {
+            ["AutoReplyState"] = state, ["InternalMessage"] = Stored(internalMessage), ["ExternalMessage"] = Stored(externalMessage),
+            ["StartTime"] = start, ["EndTime"] = end,
+        };
+        _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
+    }
+
+    // The auto-reply is on, as asked, with another message than the one sent: written and in place with a difference.
+    // The owner is affected - the mailbox is replying - and is told what is in place.
+    [Fact]
+    public async Task AnOnPremWriteInPlaceWithAnotherMessage_IsInPlaceWithADifference_AndTheOwnerIsToldWhatIsInPlace()
+    {
+        InPlace("Enabled", "Back on Monday", "Away (external)");
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.False(write.Result.Unconfirmed);
+        Assert.Equal($"Partial: on-premises Exchange accepted the auto-reply change for {Typed}, but what is in place is not what was asked. "
+            + "The auto-reply in place is Enabled. Not as asked: the internal message (another text is in place). As asked: the state; the external message. "
+            + "Check its auto-reply before trying again. The mailbox owner is sent the notice for what is in place.", write.Result.Message);
+        Assert.Equal(OutOfOfficeService.AutoReplyRight, Assert.Single(write.Result.AppliedRights!));
+        Assert.Equal("Enabled", write.InPlace!.State);
+        Assert.Equal(new[] { "AutoReplyState", "ExternalMessage" }, write.InPlace.AsAsked);
+        Assert.Equal(new[] { "InternalMessage" }, write.InPlace.NotAsAsked);
+        Assert.Equal("Enabled", write.OwnerNotice!.State);
+    }
+
+    // A schedule in place with another window: both times are given, and the owner's notice carries the window in
+    // place - not the one asked for, which is not what the mailbox will do.
+    [Fact]
+    public async Task AnOnPremScheduleInPlaceWithAnotherWindow_GivesBothTimes_AndTheOwnersNoticeCarriesTheWindowInPlace()
+    {
+        InPlace("Scheduled", "Away until Friday", "Away (external)", StartUtc.AddHours(1), EndUtc);
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Scheduled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.Contains("Not as asked: the start time (2026-11-02 10:00 UTC in place, 2026-11-02 09:00 UTC asked). "
+            + "As asked: the state; the internal message; the external message; the end time.", write.Result.Message, StringComparison.Ordinal);
+        Assert.Equal(new[] { "StartTime" }, write.InPlace!.NotAsAsked);
+        var notice = write.OwnerNotice!;
+        Assert.Equal(new DateTime(2026, 11, 2, 10, 0, 0), notice.StartTime);
+        Assert.Equal(new DateTime(2026, 11, 6, 17, 0, 0), notice.EndTime);
+        Assert.Equal(TimeZoneInfo.Utc, notice.ScheduleZone);
+    }
+
+    // Everything sent is in place but a time that cannot be compared: nothing is known to differ, so the outcome is
+    // unknown - not a success, and not a difference.
+    [Fact]
+    public async Task AnOnPremScheduleReadBackWithNoTimeZone_IsAnUnknownOutcome_ThatSaysWhatIsInPlace()
+    {
+        InPlace("Scheduled", "Away until Friday", "Away (external)", new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Unspecified), EndUtc);
+
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Scheduled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed);
+        Assert.Null(write.InPlace);
+        Assert.Null(write.OwnerNotice);
+        Assert.Equal($"On-premises Exchange accepted the auto-reply change for {Typed}, but it could not be confirmed. The auto-reply in place is Scheduled. "
+            + "Could not be compared: the start time (2026-11-02 09:00 with no time zone in place; 2026-11-02 09:00 UTC asked). "
+            + "As asked: the state; the internal message; the external message; the end time. Check its auto-reply before trying again.", write.Result.Message);
     }
 
     [Fact]
@@ -602,7 +679,16 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     private static readonly DateTime StartUtc = new(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime EndUtc = new(2026, 11, 6, 17, 0, 0, DateTimeKind.Utc);
 
-    private static readonly (string? Difference, bool Unknown) Same = (null, false);
+    /// <summary>What the read-back says of each setting sent: "Setting=Verdict", in the order sent.</summary>
+    private static string[] Verdicts(AutoReplyChange change, OutOfOfficeResult readBack) =>
+        OutOfOfficeService.CompareReadBack(change, readBack).Select(finding => $"{finding.Setting}={finding.Verdict}").ToArray();
+
+    /// <summary>The words for one setting, as the result says them.</summary>
+    private static string Words(AutoReplyChange change, OutOfOfficeResult readBack, string setting) =>
+        Assert.Single(OutOfOfficeService.CompareReadBack(change, readBack), finding => finding.Setting == setting).Words;
+
+    private static readonly string[] AllAsAsked =
+        ["AutoReplyState=AsAsked", "InternalMessage=AsAsked", "ExternalMessage=AsAsked", "StartTime=AsAsked", "EndTime=AsAsked"];
 
     private static AutoReplyChange Scheduled => new("Scheduled", "Away until Friday", "Away (external)", StartUtc, EndUtc);
 
@@ -622,39 +708,40 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         // The messages inside the HTML document Exchange keeps them as; the times to the second, as a local time with
         // its offset, and as an instant with one.
-        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack()));
-        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(Scheduled,
+        Assert.Equal(AllAsAsked, Verdicts(Scheduled, ReadBack()));
+        Assert.Equal(AllAsAsked, Verdicts(Scheduled,
             ReadBack(start: StartUtc.AddSeconds(30), end: new DateTimeOffset(2026, 11, 6, 12, 0, 0, TimeSpan.FromHours(-5)))));
-        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(start: StartUtc.ToLocalTime())));
+        Assert.Equal(AllAsAsked, Verdicts(Scheduled, ReadBack(start: StartUtc.ToLocalTime())));
     }
 
+    // Every setting sent is compared, not only the first that differs, and each difference says what is in place.
     [Fact]
-    public void AReadBackShowingSomethingElse_IsADifference_ThatSaysWhat()
+    public void AReadBackShowingSomethingElse_SaysOfEachSettingWhatIsInPlace()
     {
-        Assert.Equal(("shows the state Enabled, not Scheduled", false), OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(state: "Enabled")));
-        Assert.Equal(("shows a different internal message", false),
-            OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(internalMessage: "<html><body>Back on Monday</body></html>")));
-        Assert.Equal(("shows a different external message", false), OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(externalMessage: null)));
-        // An hour out: the time read in another zone than the one it was sent in.
-        Assert.Equal(("shows the start time 2026-11-02 10:00 UTC, not the 2026-11-02 09:00 UTC that was sent", false),
-            OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(start: StartUtc.AddHours(1))));
+        var read = ReadBack(state: "Enabled", internalMessage: "<html><body>Back on Monday</body></html>", externalMessage: null,
+            start: StartUtc.AddHours(1)); // an hour out: the time read in another zone than the one it was sent in
+        read.EndTime = null;
 
-        var noEnd = ReadBack();
-        noEnd.EndTime = null;
-        Assert.Equal(("shows no end time, not the 2026-11-06 17:00 UTC that was sent", false), OutOfOfficeService.ReadBackDifference(Scheduled, noEnd));
+        Assert.Equal(new[] { "AutoReplyState=Differs", "InternalMessage=Differs", "ExternalMessage=Differs", "StartTime=Differs", "EndTime=Differs" },
+            Verdicts(Scheduled, read));
+        Assert.Equal("the state (Enabled in place, Scheduled asked)", Words(Scheduled, read, "AutoReplyState"));
+        Assert.Equal("the internal message (another text is in place)", Words(Scheduled, read, "InternalMessage"));
+        Assert.Equal("the external message (none is in place)", Words(Scheduled, read, "ExternalMessage"));
+        Assert.Equal("the start time (2026-11-02 10:00 UTC in place, 2026-11-02 09:00 UTC asked)", Words(Scheduled, read, "StartTime"));
+        Assert.Equal("the end time (none in place, 2026-11-06 17:00 UTC asked)", Words(Scheduled, read, "EndTime"));
     }
 
     // A time reported with no zone names no instant, and one in a form this app cannot read names nothing: neither can
-    // be said to be the time sent or another one, so the outcome is unknown rather than failed or confirmed.
+    // be said to be the time sent or another one, so it is not comparable rather than differing or as asked.
     [Fact]
-    public void AReadBackWhoseTimeCannotBeCompared_IsAnUnknownOutcome()
+    public void AReadBackWhoseTimeCannotBeCompared_IsNotComparable_NeitherDifferingNorAsAsked()
     {
-        var zoneless = OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(start: new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Unspecified)));
-        var unreadable = OutOfOfficeService.ReadBackDifference(Scheduled, ReadBack(end: "06/11/2026 17:00"));
+        var read = ReadBack(start: new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Unspecified), end: "06/11/2026 17:00");
 
-        Assert.Equal(("shows the start time 2026-11-02 09:00 with no time zone, so it could not be compared with the 2026-11-02 09:00 UTC that was sent", true), zoneless);
-        Assert.True(unreadable.Unknown);
-        Assert.StartsWith("shows the end time reported in a form this app cannot read", unreadable.Difference, StringComparison.Ordinal);
+        Assert.Equal(new[] { "AutoReplyState=AsAsked", "InternalMessage=AsAsked", "ExternalMessage=AsAsked", "StartTime=NotComparable", "EndTime=NotComparable" },
+            Verdicts(Scheduled, read));
+        Assert.Equal("the start time (2026-11-02 09:00 with no time zone in place; 2026-11-02 09:00 UTC asked)", Words(Scheduled, read, "StartTime"));
+        Assert.StartsWith("the end time (in place reported in a form this app cannot read", Words(Scheduled, read, "EndTime"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -663,7 +750,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var disabled = new AutoReplyChange("Disabled", "ignored", "ignored", StartUtc, EndUtc);
         var read = new OutOfOfficeResult { EmailAddress = Typed, State = "Disabled", InternalMessage = "<html><body>An older message</body></html>" };
 
-        Assert.Equal(Same, OutOfOfficeService.ReadBackDifference(disabled, read));
+        Assert.Equal(new[] { "AutoReplyState=AsAsked" }, Verdicts(disabled, read));
         Assert.Equal(new[] { ("AutoReplyState", (object)"Disabled") }, disabled.Parameters());
     }
 
@@ -841,8 +928,14 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
+    private static string[] Listed(JsonElement row, string property) =>
+        row.GetProperty(property).EnumerateArray().Select(item => item.GetString()!).ToArray();
+
+    // A write Exchange accepted that is in place with a difference is recorded as the partial outcome it is - the write
+    // happened, to this identity, and this is what is in place - and mailed to the administrators as such. Here another
+    // state is in place than the one asked for, so the owner is told nothing.
     [Fact]
-    public async Task AnOnPremWriteItsReadBackDoesNotShow_IsRecordedAsFailed_AndTheOwnerIsNotTold()
+    public async Task AnOnPremWriteItsReadBackDoesNotShow_IsRecordedAsPartial_WithWhatIsInPlace_AndTheOwnerIsNotTold()
     {
         var (page, email, _) = BuildPage(OnPremAddress, OnPrem);
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
@@ -851,13 +944,45 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
 
         var shown = GetField<PermissionResult>(page, "setResult");
         Assert.False(shown.Success);
-        Assert.Contains("is not confirmed", shown.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Partial: on-premises Exchange accepted the auto-reply change", shown.Message, StringComparison.Ordinal);
         var row = SingleRow("OnPrem_OutOfOffice_Set");
         Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        Assert.Equal("Partial", row.GetProperty("outcome").GetString());
+        Assert.Equal("Disabled", row.GetProperty("stateInPlace").GetString());
+        Assert.Empty(Listed(row, "stepsDone"));
+        Assert.Equal(new[] { "AutoReplyState", "InternalMessage", "ExternalMessage" }, Listed(row, "stepsDiffering"));
+        Assert.Equal(OnPrem.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
         var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("OnPrem_SetOutOfOffice_Enabled", notice[2]);
+        Assert.Equal("OnPrem_SetOutOfOffice_Enabled" + OutOfOfficeService.PartialSuffix, notice[2]);
         Assert.Equal(false, notice[3]);
+        Assert.Equal(shown.Message, notice[6]);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    // The auto-reply is on as asked with another message in place: recorded and mailed as partial, and the owner - whose
+    // mailbox is replying - is sent the notice for what is in place.
+    [Fact]
+    public async Task AnOnPremWriteInPlaceWithAnotherMessage_IsRecordedAsPartial_AndTheOwnerIsToldItIsOn()
+    {
+        var (page, email, _) = BuildPage(OnPremAddress, OnPrem);
+        InPlace("Enabled", "Back on Monday", "Away (external)");
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        var row = SingleRow("OnPrem_OutOfOffice_Set");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("Partial", row.GetProperty("outcome").GetString());
+        Assert.Equal("Enabled", row.GetProperty("stateInPlace").GetString());
+        Assert.Equal(new[] { "AutoReplyState", "ExternalMessage" }, Listed(row, "stepsDone"));
+        Assert.Equal(new[] { "InternalMessage" }, Listed(row, "stepsDiffering"));
+        Assert.Equal("OnPrem_SetOutOfOffice_Enabled" + OutOfOfficeService.PartialSuffix,
+            Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)))[2]);
+        var owner = Assert.Single(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+        Assert.Equal("Enabled", Assert.IsType<OutOfOfficeRequest>(owner[2]).State);
     }
 
     // The session for the write could not be opened - the location and the state before were read in sessions that
