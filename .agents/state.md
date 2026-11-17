@@ -755,7 +755,8 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   by an explicit tick, the write goes only to the object confirmed; one switch holds the owner's pending choice
   (offered / never touched / written unasked), shipped on "offered". OWNER DECISION ASKED 2026-11-17, not
   answered: that choice. A further pre-merge review follows the round. The trial merge of 1f931ae9 with master
-  a747f144 merged without conflict; its gates were started for information only. Agent disclosures: one write
+  a747f144 merged without conflict and passed, SUPERVISOR-RUN, for information only (the branch changes again):
+  19 warnings, 10874 xUnit (10703 + 171), format, diff-check, ASCII clean. Agent disclosures: one write
   through a relative path landed in the main checkout (byte-identical content, tree clean before and after); one
   `git fetch --all` (remote-tracking refs only). Agent's open points: an AD credential fetch that throws ends
   with no audit row; a non-synced account is revoked, then disabled, with no second sign-out recorded for the
