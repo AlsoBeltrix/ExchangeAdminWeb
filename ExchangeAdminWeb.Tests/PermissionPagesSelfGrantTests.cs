@@ -757,7 +757,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // The write returns Exchange's refusal, and then the activity's completion throws: the banner and the catch's row
         // keep the refusal in its own words, and neither says the change was written.
         const string refusal = "Access is denied for the stand-in.";
-        _h.Failures[page == MailboxPage ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
+        _h.Failures[page == MailboxPage ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused(refusal);
         var progress = Substitute.For<IActivityProgress>();
         var activity = Substitute.For<IActivityHandle>();
         progress.Begin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ActivitySize>()).Returns(activity);
