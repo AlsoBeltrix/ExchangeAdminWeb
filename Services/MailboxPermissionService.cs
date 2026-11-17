@@ -464,7 +464,10 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// Reads a Send As that Exchange Online accepted back, and fails the right when the read does not bear it out: a grant
-    /// must show, a removal must no longer show. A right that was not accepted is handed back as it is.
+    /// must show, a removal must no longer show. A write whose error names no refusal is read back as patiently, and is
+    /// confirmed when the requested state shows and unknown when it does not - never failed. A write Exchange refused is
+    /// read once, and is a failed right unless the mailbox shows the requested state. A write whose answer was lost is
+    /// handed back as it is.
     /// </summary>
     /// <remarks>
     /// A removal looks at the trustee's own entries only: an inherited one is not this change's to remove. A read that
@@ -499,12 +502,13 @@ public class MailboxPermissionService : ExchangeServiceBase
             return granted ? last.Grants : last.Allows;
         }
 
-        // A write that threw is Exchange's refusal only if the mailbox bears it out: a timeout or a cancelled call can
-        // throw after the write was committed. So it is read once. The requested state showing, or a read that cannot be
-        // made, leaves the right unknown - never failed, and never a reason to write the other side.
-        if (!written.Succeeded)
+        var error = (written.Error ?? "the write failed").Trim().TrimEnd('.');
+
+        // A write Exchange refused is a failed right only if the mailbox bears it out. So it is read once. The requested
+        // state showing, or a read that cannot be made, leaves the right unknown - never failed, and never a reason to
+        // write the other side.
+        if (!written.Succeeded && !written.Undecided)
         {
-            var error = (written.Error ?? "the write failed").Trim().TrimEnd('.');
             try
             {
                 if (Shown() != granted)
@@ -525,6 +529,10 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }
 
+        // An error that names no refusal says nothing of whether the write took: a timeout, a throttled or failed request
+        // can come back after the write was committed, or before it was made. The mailbox decides, read as patiently as an
+        // accepted write is: the requested state showing confirms the side, anything else leaves it unknown.
+        var undecided = $"Exchange Online returned an error for the {accepted} that does not show whether it took ({error})";
         try
         {
 
@@ -534,7 +542,16 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // The read that settled a removal also shows what the removal cannot take away.
                 if (!granted && last.Grants)
                     notes.Add(InheritedEntryStillGrants);
-                return written;
+                return written.Succeeded ? written : RightOutcome.Ok("SendAs");
+            }
+
+            if (written.Undecided)
+            {
+                return RightOutcome.Unanswered("SendAs", !granted
+                    ? $"{undecided}, and reading it back still shows the entry.{otherSide}"
+                    : last.Denies
+                        ? $"{undecided}, and reading it back shows a Deny entry for the grantee, which overrides a grant.{otherSide}"
+                        : $"{undecided}, and reading it back does not show Send As in place.{otherSide}");
             }
 
             return RightOutcome.Failed("SendAs", !granted
@@ -545,9 +562,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         catch (Exception ex)
         {
-            // Accepted, and its state not read: unknown, as a write whose answer never came back is - not a failed right.
-            return RightOutcome.Unanswered("SendAs",
-                $"Exchange Online accepted the {accepted}, but it could not be read back: {Reason(ex)}.{otherSide}");
+            // Its state not read: unknown, as a write whose answer never came back is - not a failed right.
+            return RightOutcome.Unanswered("SendAs", written.Undecided
+                ? $"{undecided}, and it could not be read back: {Reason(ex)}.{otherSide}"
+                : $"Exchange Online accepted the {accepted}, but it could not be read back: {Reason(ex)}.{otherSide}");
         }
         finally
         {
@@ -1510,10 +1528,11 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// reader of the result, and left out of a bulk run's notices (<see cref="ExchangeNoChangeWarning"/>).
     /// </remarks>
     /// <param name="readBackDecides">
-    /// For a right that is read back once it is written - Send As in Exchange Online. An error that shows neither Exchange's
-    /// answer nor a lost one stays a failed right for that read-back to judge: the requested state showing, or a read that
-    /// cannot be made, leaves it unconfirmed there. Unconfirmed here only when the read-back has nothing to go by: the
-    /// error's structure shows the answer was lost, or its session is flagged dead, so a read on it would fail too.
+    /// For a right that is read back once it is written - Send As in Exchange Online. An error that names no refusal by
+    /// Exchange and shows no lost answer is handed to that read-back marked <see cref="RightOutcome.Undecided"/>: only the
+    /// requested state showing settles it, and nothing makes it a failed right. Unconfirmed here when the read-back has
+    /// nothing to go by: the error's structure shows the answer was lost, or its session is flagged dead, so a read on it
+    /// would fail too. A failed right only when Exchange refused.
     /// </param>
     internal static RightOutcome TryRight(PowerShell ps, ConnectionErrorTracker operation, string right, Action<ConnectionErrorTracker> apply,
         bool readBackDecides = false)
@@ -1527,9 +1546,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         catch (Exception ex)
         {
-            var unknown = OutcomeUnknown(ex, own)
-                && (!readBackDecides || own.HasConnectionError || ReadFailure(ex, own) == FailureReading.AnswerLost);
-            return unknown ? RightOutcome.Unanswered(right, ex.Message) : RightOutcome.Failed(right, ex.Message);
+            if (!OutcomeUnknown(ex, own))
+                return RightOutcome.Failed(right, ex.Message);
+
+            return readBackDecides && !own.HasConnectionError && ReadFailure(ex, own) != FailureReading.AnswerLost
+                ? RightOutcome.Failed(right, ex.Message) with { Undecided = true }
+                : RightOutcome.Unanswered(right, ex.Message);
         }
         finally
         {

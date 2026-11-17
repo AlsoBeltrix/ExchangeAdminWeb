@@ -222,8 +222,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [InlineData("You must call Connect-ExchangeOnline before calling any other cmdlet.")]
     public async Task ACloudMailboxRight_ExchangeRefuses_OrThatMeetsThePreFlightError_IsFailed_AsBefore(string failure)
     {
-        // Exchange answering is a known outcome; the pre-flight error proves no cmdlet ran. Neither is unconfirmed.
-        _h.Failures["Add-RecipientPermission"] = failure;
+        // Exchange's refusal is a known outcome; the pre-flight error proves no cmdlet ran. Neither is unconfirmed.
+        _h.Failures["Add-RecipientPermission"] = failure == PreFlight ? failure : ExchangeWriteHarness.Refused(failure);
 
         var result = await Cloud("AddMailboxPermissions", _h.Pool);
 
@@ -351,18 +351,37 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.True(CalendarPermissionService.NamesNoPermissionEntry(new RuntimeException("wrapped", null, byDetails)));
     }
 
-    [Fact]
-    public async Task ACloudCalendarSet_WhoseSessionDrops_IsNeverFollowedByAnAdd_WhateverItsWords()
+    [Theory]
+    [InlineData("by its words")] // the text names no entry, and a dead session beside it
+    [InlineData("by its type")]  // the text names no entry, and the failure is a request that failed in transit
+    public async Task ACloudCalendarSet_WhoseSessionDrops_IsNeverFollowedByAnAdd_WhateverItsWords(string dropped)
     {
-        // A lost answer is read first, from the failure's type: one that shows no answer came back stops the write even when
-        // its words also name no entry - whether the Set took is unknown, and an Add would be sent on a session that failed.
-        _h.Failures["Set-MailboxFolderPermission"] = new HttpRequestException($"{NoEntry} {SessionLost}");
+        // The session's failure is read first: one whose words say its session was lost, or whose type shows no answer
+        // came back, stops the write even when its words also name no entry - whether the Set took is unknown, and an Add
+        // would be sent on a session that failed.
+        _h.Failures["Set-MailboxFolderPermission"] = dropped == "by its words"
+            ? $"{NoEntry} {SessionLost}"
+            : (object)new HttpRequestException($"{NoEntry} The request could not be sent.");
 
         var result = await Cloud("SetCalendarPermission", _h.Pool);
 
         Assert.False(result.Success);
         Assert.True(result.Unconfirmed, result.Message);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Fact]
+    public async Task ACloudCalendarSet_RefusedForNoEntry_ByTheCmdletsOwnAnswer_AddsOne_ThoughItsWordsNameASession()
+    {
+        // Structure first: the error names a refusal by the cmdlet, so its words - which name no entry, and speak of a
+        // session too - do not hold the Add back.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.Refused($"{NoEntry} No session holds the folder open.");
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
     [Theory]
@@ -484,12 +503,15 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     /// and what the Exchange Online module says of a request that got no answer, which shows neither an answer nor a
     /// failed transport. None has the words a dead session is read by.
     /// </summary>
-    public static TheoryData<string> AnswersNeverReceived => ["a timeout", "a dropped request", "no answer, as the module reports it"];
+    public static TheoryData<string> AnswersNeverReceived =>
+        ["a timeout", "a dropped request", "no answer, as the module reports it", "a timeout in the pre-flight error's words"];
 
     private static object LostAnswer(string how) => how switch
     {
         "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
         "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
+        // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+        "a timeout in the pre-flight error's words" => new TaskCanceledException(PreFlight),
         _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
     };
 
@@ -620,6 +642,100 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Contains(right, result.UnconfirmedRights!);
         Assert.Contains("could not be confirmed: The operation has timed out. Check the permissions before trying again.", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo(command));
+    }
+
+    // ---- an error the far end answered with that names no refusal by the cmdlet is not a refusal --------------------------
+
+    /// <summary>
+    /// An error response that carries the service's ids and names nothing the cmdlet refused: a failure at the service's
+    /// edge, which can follow a write the back end committed, and a throttling answer. The first speaks of a connection.
+    /// </summary>
+    private static System.Management.Automation.ErrorRecord ServiceErrorNamingNoRefusal(string what) => what == "a throttling answer"
+        ? ExchangeWriteHarness.ServiceError("Too many requests. The request was throttled, try again in 30 seconds.", ErrorCategory.ResourceUnavailable)
+        : ExchangeWriteHarness.ServiceError("The server encountered an internal error: the connection to the back end could not be completed.");
+
+    [Theory]
+    [InlineData("a server-side error")]
+    [InlineData("a throttling answer")]
+    public async Task ACloudCalendarSet_TheServiceAnsweredWithAnErrorThatNamesNoRefusal_IsUnconfirmed_AndNoAddIsSent(string what)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = ServiceErrorNamingNoRefusal(what);
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { CalendarPermissionService.CalendarRight }, result.UnconfirmedRights!);
+        Assert.Contains(" could not be confirmed: ", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData("a server-side error")]
+    [InlineData("a throttling answer")]
+    public async Task ACloudMailboxRight_TheServiceAnsweredWithAnErrorThatNamesNoRefusal_IsUnconfirmed(string what)
+    {
+        _h.Failures["Add-MailboxPermission"] = ServiceErrorNamingNoRefusal(what);
+
+        var result = await GrantFullAccess();
+
+        Assert.False(result.Success);
+        Assert.Equal(new[] { "FullAccess" }, result.UnconfirmedRights!);
+        Assert.StartsWith($"Whether FullAccess was granted on {Typed} could not be confirmed: ", result.Message, StringComparison.Ordinal);
+    }
+
+    // On-premises Exchange reporting a lost answer of its own - its directory was unavailable, its call to it timed
+    // out - comes back over the session as any remote error does. It names no refusal: whether the write took is unknown.
+    [Theory]
+    [InlineData("AddMailboxPermissionsOnPrem", "Add-MailboxPermission", "FullAccess", ErrorCategory.ResourceUnavailable)]
+    [InlineData("SetCalendarPermissionOnPrem", "Set-MailboxFolderPermission", CalendarPermissionService.CalendarRight, ErrorCategory.OperationTimeout)]
+    [InlineData("RemoveCalendarPermissionOnPrem", "Remove-MailboxFolderPermission", CalendarPermissionService.CalendarRight, ErrorCategory.NotSpecified)]
+    public async Task AnOnPremWrite_OnPremisesExchangeReportsATransientFailureOfItsOwn_IsUnconfirmed(string write, string command, string right, ErrorCategory category)
+    {
+        _h.Failures[command] = ExchangeWriteHarness.ServiceError("Active Directory operation failed on DC01. The server is not operational.", category);
+
+        var result = await OnPrem(write);
+
+        Assert.False(result.Success);
+        Assert.Contains(right, result.UnconfirmedRights!);
+        Assert.Contains("could not be confirmed: Active Directory operation failed on DC01. The server is not operational. Check the permissions before trying again.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo(command));
+    }
+
+    // The stand-in remote session hands a refusal back as remoting does, so the on-premises refusals above reach the
+    // services the way production's do: a record of the far end on Invoke-Command's error stream, and no throw - the
+    // write's Invoke-Command sets no -ErrorAction. A read's sets Stop, which throws the same record.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheStandInRemoteSession_HandsARefusalBackAsRemotingDoes_ARecordOfTheFarEnd_ThrownOnlyUnderStop(bool stop)
+    {
+        using var ps = PowerShell.Create();
+        _h.DefineOnPremSession(ps);
+        _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.", ErrorCategory.PermissionDenied);
+        ps.AddCommand("Invoke-Command")
+          .AddParameter("Session", "stand-in-session")
+          .AddParameter("ScriptBlock", ScriptBlock.Create("param($Identity, $User) Add-MailboxPermission -Identity $Identity -User $User -ErrorAction Stop"))
+          .AddParameter("ArgumentList", new object[] { Typed, Trustee });
+        if (stop)
+            ps.AddParameter("ErrorAction", "Stop");
+
+        var record = stop
+            ? Assert.Throws<ActionPreferenceStopException>(() => ps.Invoke()).ErrorRecord
+            : Written(ps);
+
+        var remote = Assert.IsType<System.Management.Automation.Runspaces.RemotingErrorRecord>(record);
+        Assert.IsType<RemoteException>(remote.Exception);
+        Assert.Equal("Access is denied for the stand-in.", remote.Exception.Message);
+        Assert.Equal(ErrorCategory.PermissionDenied, remote.CategoryInfo.Category);
+        Assert.StartsWith(ExchangeWriteHarness.AnsweredErrorId, remote.FullyQualifiedErrorId, StringComparison.Ordinal);
+
+        static System.Management.Automation.ErrorRecord Written(PowerShell ps)
+        {
+            ps.Invoke();
+            return Assert.Single(ps.Streams.Error);
+        }
     }
 
     // Before the send, a failure of the same kinds - a connect that times out, a request dropped while signing in - is

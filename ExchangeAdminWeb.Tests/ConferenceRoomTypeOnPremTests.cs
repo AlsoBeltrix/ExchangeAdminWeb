@@ -1095,7 +1095,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         _h.AtCall = command =>
         {
             if (command == "Set-Mailbox" && _h.CallsTo("Set-Mailbox").Count == 2)
-                throw ExchangeWriteHarness.Refused("The mail tip could not be cleared.");
+                throw ExchangeWriteHarness.Thrown(ExchangeWriteHarness.Refused("The mail tip could not be cleared."));
         };
 
         var result = await Apply(new Service(_h), CloudOnly());

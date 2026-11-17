@@ -26,8 +26,13 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     // Exchange's own refusal: none of the words a dead session is read by.
     private const string Refusal = "the batch has no endpoint it can start from";
 
-    // A failure of the session once the command was sent: Exchange may have accepted the write.
+    // A failure once the command was sent, in words that name a session: an error that names no refusal, so Exchange may
+    // have accepted the write. Its words are not read: it is told as an error that shows no outcome, not as a lost answer.
     private const string Dropped = "The remote session was closed before the response arrived";
+
+    // The two things an unknown outcome is said to come of. Only a failure whose structure shows a lost answer is the first.
+    private const string NotReceived = "Exchange's answer to the command was not received";
+    private const string ShowsNoOutcome = "the command failed with an error that does not show whether it took effect";
 
     // The page's marks before a result: the warning sign of a create that left a batch behind or is unknown (U+26A0), and
     // the cross of one that made nothing (U+2717). By code point: this file is pure ASCII.
@@ -81,7 +86,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.True(result.Unconfirmed);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
         Assert.Equal($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: "
-            + $"Exchange's answer to the command was not received ({Dropped}). The batch exists. "
+            + $"{ShowsNoOutcome} ({Dropped}). The batch exists. "
             + "Check its status in Migration Status and start it there with Resume if it has not started. Do not create it again.", result.Message);
         Assert.Equal(["Created"], result.AppliedRights);
         Assert.Equal(["Started"], result.UnconfirmedRights);
@@ -172,7 +177,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
-        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: Exchange's answer to the command was not received ({Dropped}).{neverSent} "
+        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: {ShowsNoOutcome} ({Dropped}).{neverSent} "
             + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}", result.Message);
         if (!autoStart)
             Assert.DoesNotContain("start it", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -205,6 +210,10 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
     };
 
+    // What each is told as: the two whose type shows a failed transport as an answer that was not received; the module's
+    // own report, an error record like any other, as an error that shows no outcome.
+    private static string Because(string how) => how is "a timeout" or "a dropped request" ? NotReceived : ShowsNoOutcome;
+
     [Theory]
     [InlineData("a timeout", "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing")]
     [InlineData("a dropped request", "An error occurred while sending the request")]
@@ -218,7 +227,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
         // Auto-start was ticked and auto-complete was not: the message says the one that was never sent, and what to do.
-        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: Exchange's answer to the command was not received ({reason}). "
+        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: {Because(how)} ({reason}). "
             + "Auto-start was never sent, so a batch that was created has not started. "
             + "Look for it in Migration Status before creating it again: if it is listed, start it there with Resume, or delete it.", result.Message);
         Assert.Equal(["Created"], result.UnconfirmedRights);
@@ -236,7 +245,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var result = await Create(autoStart: true, autoComplete: true);
 
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
-        Assert.StartsWith($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: Exchange's answer to the command was not received (",
+        Assert.StartsWith($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: {Because(how)} (",
             result.Message, StringComparison.Ordinal);
         Assert.Equal(["Created"], result.AppliedRights);
         Assert.Equal(["Started"], result.UnconfirmedRights);
