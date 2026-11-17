@@ -2257,51 +2257,58 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Theory]
-    [InlineData("the directory does not answer", "The server is not operational")]
-    [InlineData("the module's directory secret is missing", "AD credentials unavailable from Delinea. Configure EmergencyDisable module's DelineaSecretId")]
-    public async Task TheCloudShowsTheAccountDisabled_AndItsOnPremisesStateCannotBeRead_ItIsSignedOut_AndTheRunSaysThatStateIsNotKnown(
-        string cannot, string why)
+    [InlineData("the directory does not answer", "The server is not operational", "ReadADState")]
+    [InlineData("the module's directory secret is missing", "AD credentials unavailable from Delinea. Configure EmergencyDisable module's DelineaSecretId", "GetADCredentials")]
+    public async Task TheCloudShowsTheAccountDisabled_AndItsOnPremisesAccountCannotBeRead_NothingIsSent(
+        string cannot, string why, string refusedAt)
     {
+        // Where the account is now - and so whether it has become protected - is known only from this read: the
+        // protection check judged it by the name the page holds.
         _cloudEnabled = false;
         if (cannot == "the directory does not answer")
             _directoryCannotBeRead = true;
         else
             _h.Network.Secrets.Remove(7);
         var upn = Account.UserPrincipalName;
+        var said =
+            $"The cloud shows {upn} disabled, and its on-premises account could not be read ({why}), so where it is now and whether it is "
+            + "protected there is not known. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
         var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
-        Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
-        Assert.Equal(
-            $"The cloud shows {upn} disabled. Its on-premises state could not be read ({why}), so whether the account is disabled there is "
-            + $"not known. Confirm to revoke its sign-in sessions: {SecondSignOutText.WhatARevokeDoes}. Then check the on-premises account.",
-            check.Message);
+        Assert.Equal(SecondSignOutOutcome.OnPremisesStateUnreadable, check.Outcome);
+        Assert.Equal(said, check.Message);
 
         var result = await SignOutAsShown(Account);
 
-        Assert.Equal(SecondSignOutOutcome.SignedOutOnPremisesUnread, result.Outcome);
-        Assert.False(result.Done);
-        Assert.True(result.SessionsRevoked);
+        Assert.Equal(SecondSignOutOutcome.OnPremisesStateUnreadable, result.Outcome);
+        Assert.False(result.SessionsRevoked);
+        Assert.Equal(said, result.Message);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+
+        // Two refusals, each on record, and nobody mailed: nothing was done.
+        var rows = AuditRows(_h.Root);
+        Assert.Equal(["EmergencyDisable_SecondSignOut_Refused", "EmergencyDisable_SecondSignOut_Refused"], rows.Select(row => Text(row, "action")));
+        Assert.All(rows, row => Assert.Equal(refusedAt, Text(row, "refusedAt")));
+        Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task ASyncedCloudAccountShownDisabled_WithNoOnPremisesAccountToRead_IsNotDeclaredDone_NothingIsSent()
+    {
+        // Synced, so there is an on-premises account somewhere - and none is bound to the account the page holds.
+        _cloudSid = null;
+        _cloudEnabled = false;
+        var noOnPremisesHalf = Account with { DistinguishedName = null, ObjectGuid = null, ObjectSid = null, EntraObjectId = CloudId };
+
+        var result = await SignOutAsShown(noOnPremisesHalf);
+
+        Assert.Equal(SecondSignOutOutcome.OnPremisesStateUnreadable, result.Outcome);
         Assert.Equal(
-            $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {SecondSignOutText.WhatARevokeDoes}. Its on-premises state could not be read ({why}), "
-            + "so whether the account is disabled there is NOT known: check it, and if it is enabled disable it again and sign it out again.",
+            $"The cloud shows {Account.UserPrincipalName} disabled and synced from on-premises, and no on-premises account is bound to it "
+            + "whose state could be read. Nothing was sent, so no session was ended by this run; the sign-out is still owed.",
             result.Message);
-        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
-
-        // The revoke was made, so the row is the sign-out's own - and it does not say "done".
-        var row = Assert.Single(AuditRows(_h.Root));
-        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
-        Assert.Equal("Success", Text(row, "result"));
-        Assert.Equal("SignedOutOnPremisesUnread", Text(row, "outcome"));
-        Assert.Equal("OnPremisesNotRead", Text(row, "secondSignOut"));
-
-        Assert.All(Mails(), mail =>
-        {
-            Assert.Equal(new ModuleNoticeState("SIGNED OUT - ON-PREMISES STATE NOT READ"), mail.State);
-            Assert.Equal("DONE IN THE CLOUD - ON-PREMISES STATE NOT READ", mail.Details["Second sign-out"]);
-            Assert.StartsWith("Not read: ", mail.Details["On-premises account"], StringComparison.Ordinal);
-            Assert.Equal(result.Message, mail.Error);
-        });
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
     }
 
     [Fact]
@@ -2319,15 +2326,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.All(Mails(), mail => Assert.DoesNotContain("On-premises account", mail.Details.Keys));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ThePage_AfterASignOutThatIsNotDone_ShowsAWarning_AndKeepsTheSignOutOwed(bool enabledOnPremises)
+    [Fact]
+    public void ThePage_AfterASignOutOfAnAccountEnabledOnPremises_ShowsAWarning_AndKeepsTheSignOutOwed()
     {
-        // Enabled on-premises, or its state there not readable: signed out either way, and neither is "done".
+        // Signed out, and not "done": the account is enabled on-premises.
         _cloudEnabled = false;
-        _enabledOnPremises = enabledOnPremises;
-        _directoryCannotBeRead = !enabledOnPremises;
+        _enabledOnPremises = true;
         var page = PageFor();
 
         SignOutAgainOn(page);
@@ -2335,7 +2339,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
         Assert.False(Field<bool>(page, "secondSignOutDone"));
         var said = Field<string>(page, "secondSignOutNotice")!;
-        Assert.Contains(enabledOnPremises ? "ENABLED on-premises" : "could not be read", said, StringComparison.Ordinal);
+        Assert.Contains("ENABLED on-premises", said, StringComparison.Ordinal);
         Assert.EndsWith("Security team notified of this sign-out.", said, StringComparison.Ordinal);
         Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
     }
@@ -2662,7 +2666,6 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(SecondSignOutOutcome.RevokeFailed, null, false)]
     [InlineData(SecondSignOutOutcome.SignedOutNowStillOwed, "SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED", false)]
     [InlineData(SecondSignOutOutcome.SignedOutEnabledOnPremises, "SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN", true)]
-    [InlineData(SecondSignOutOutcome.SignedOutOnPremisesUnread, "SIGNED OUT - ON-PREMISES STATE NOT READ", false)]
     [InlineData(SecondSignOutOutcome.RevokeUndetermined, "UNDETERMINED - SIGN-OUT NOT CONFIRMED", false)]
     public void TheNoticeOfASignOut_IsNeverASuccess_WhenMoreIsOwedOrTheOutcomeIsUnknown(
         SecondSignOutOutcome outcome, string? stated, bool asAFailure)
@@ -2896,12 +2899,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             SecondSignOutText.SignedOutNowStillOwed("u", synced: true),
             SecondSignOutText.SignedOutNowStillOwed("u", synced: false),
             SecondSignOutText.SignedOutEnabledOnPremises("u", synced: true),
-            SecondSignOutText.SignedOutOnPremisesUnread("u", "why"),
             SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, "u", synced: true),
             SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, "u", synced: true),
             SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, "u", synced: false),
             SecondSignOutText.WillDo(SignOutPlanKind.SignOutEnabledOnPremises, "u", synced: true),
-            SecondSignOutText.WillDoOnPremisesUnread("u", "why"),
             SecondSignOutText.For(SecondSignOutState.OwedNow, RevokeOutcome.Refused),
             SecondSignOutText.For(SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined),
             File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor")),
@@ -2915,7 +2916,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         });
 
         // And every text of a revoke that was made, or is about to be, says what it does.
-        Assert.All(said.Skip(2).Take(10), text => Assert.Contains(SecondSignOutText.WhatARevokeDoes, text, StringComparison.Ordinal));
+        Assert.All(said.Skip(2).Take(8), text => Assert.Contains(SecondSignOutText.WhatARevokeDoes, text, StringComparison.Ordinal));
     }
 
     [Fact]

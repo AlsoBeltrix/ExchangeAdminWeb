@@ -1097,14 +1097,12 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   object, or another kind of match, than the one shown sends nothing and says so),
   and the on-premises account, whichever way the cloud stands, with the module's own directory secret -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
-  - the cloud shows the account disabled, and so does the directory (or the account has no on-premises half): its
+  - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
     sessions are revoked and the sign-out is done;
   - the cloud shows it disabled and the directory shows it ENABLED: its sessions are revoked, and the run is a
     warning, never done - the next directory sync re-enables a synced account in the cloud, so the account has to
     be disabled again. Filed `EmergencyDisable_SignOutNow` with an owed row; the notice states
     `SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN`;
-  - the cloud shows it disabled and the directory cannot be read: its sessions are revoked, and the run says the
-    on-premises state is not known (`SIGNED OUT - ON-PREMISES STATE NOT READ`). Not reported as done;
   - disabled on-premises, the cloud still enabled: its sessions are revoked now,
     and a further sign-out stays owed until the cloud shows it disabled. That run is never reported as done: its
     own audit action is `EmergencyDisable_SignOutNow`, an owed row follows it, and its notice states
@@ -1113,8 +1111,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     an account that has been disabled and is no general sign-out. The module disables on-premises accounts and
     cannot disable an account that exists only in the cloud: that refusal, and the refused disable of such an
     account, say to disable it in Entra ID;
-  - the cloud state cannot be read, or the cloud still shows the account enabled and the directory cannot be read:
-    nothing is sent.
+  - the cloud state cannot be read, or the on-premises account cannot be read - whatever the cloud shows, and also
+    for a synced cloud account with no on-premises account bound to it: nothing is sent. The second is fail
+    closed for the protected-principal check too: that check judges the account by the distinguished name the
+    page holds, and only the read of the on-premises account, by its GUID, says where the account is now.
   Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke
   (filed Undetermined when it was not answered), and `EmergencyDisable_SecondSignOut_Refused`, naming the step, for
   one that sent none - at the button or at the confirm - including the page's own authorization re-check and an

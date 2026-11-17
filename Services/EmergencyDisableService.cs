@@ -266,17 +266,12 @@ public static class SecondSignOutText
         _ => "",
     };
 
-    /// <summary>The same for an account the cloud shows disabled whose on-premises state could not be read.</summary>
-    public static string WillDoOnPremisesUnread(string upn, string why) =>
-        $"The cloud shows {upn} disabled. Its on-premises state could not be read ({why.Trim().TrimEnd('.')}), so whether the account is disabled there is not known. Confirm to revoke its sign-in sessions: {WhatARevokeDoes}. Then check the on-premises account.";
-
     /// <summary>The state an account was read in, as the sentence a run that sends a revoke opens with.</summary>
     public static string StateFor(SignOutPlanKind kind, string upn) => kind switch
     {
         SignOutPlanKind.CompleteTheSignOut => $"The cloud shows {upn} disabled.",
         SignOutPlanKind.SignOutNowStillOwed => $"{upn} is disabled on-premises and the cloud still shows it enabled.",
         SignOutPlanKind.SignOutEnabledOnPremises => $"The cloud shows {upn} disabled, and the account is ENABLED on-premises.",
-        SignOutPlanKind.SignOutOnPremisesUnread => $"The cloud shows {upn} disabled, and its on-premises state could not be read.",
         _ => "",
     };
 
@@ -295,11 +290,6 @@ public static class SecondSignOutText
     public static string SignedOutEnabledOnPremises(string upn, bool synced) =>
         $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {WhatARevokeDoes}. But the account is ENABLED on-premises: {EnabledOnPremisesMeans(synced)}. "
         + "This sign-out is NOT the last one owed: disable the account again, then sign it out again.";
-
-    /// <summary>A revoke made for an account the cloud shows disabled, whose on-premises state could not be read.</summary>
-    public static string SignedOutOnPremisesUnread(string upn, string why) =>
-        $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {WhatARevokeDoes}. Its on-premises state could not be read ({why.Trim().TrimEnd('.')}), "
-        + "so whether the account is disabled there is NOT known: check it, and if it is enabled disable it again and sign it out again.";
 
     /// <summary>An account that is not disabled anywhere: the control signs out a disabled account, and is no general sign-out.</summary>
     public static string NotDisabled(string upn) =>
@@ -676,7 +666,7 @@ public enum SecondSignOutOutcome
     /// <summary>What Entra ID holds at the confirmed run is not what the check showed: nothing is sent.</summary>
     CloudPlanChanged,
 
-    /// <summary>The cloud shows the account enabled and its on-premises state could not be read.</summary>
+    /// <summary>The account's on-premises state could not be read, whatever the cloud shows: nothing is sent.</summary>
     OnPremisesStateUnreadable,
 
     /// <summary>The account is enabled in the cloud and on-premises (or has no on-premises half): there is no disable to follow.</summary>
@@ -703,12 +693,6 @@ public enum SecondSignOutOutcome
     /// </summary>
     SignedOutEnabledOnPremises,
 
-    /// <summary>
-    /// Sessions were revoked with the cloud showing the account disabled, and its on-premises state could not
-    /// be read: whether it is disabled there is not known.
-    /// </summary>
-    SignedOutOnPremisesUnread,
-
     /// <summary>Sessions were revoked with the account disabled in the cloud and, where it has an on-premises half, there.</summary>
     Done
 }
@@ -726,7 +710,7 @@ public sealed record SecondSignOutResult(
 
     /// <summary>Whether this run revoked the account's sessions, done or not.</summary>
     public bool SessionsRevoked => Outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed
-        or SecondSignOutOutcome.SignedOutEnabledOnPremises or SecondSignOutOutcome.SignedOutOnPremisesUnread;
+        or SecondSignOutOutcome.SignedOutEnabledOnPremises;
 }
 
 /// <summary>
@@ -738,8 +722,7 @@ public enum SignOutPlanKind
     Refuse,
     CompleteTheSignOut,
     SignOutNowStillOwed,
-    SignOutEnabledOnPremises,
-    SignOutOnPremisesUnread
+    SignOutEnabledOnPremises
 }
 
 /// <summary>
@@ -2438,8 +2421,9 @@ public class EmergencyDisableService
     /// What it does follows from the account's state at the time of the run (<see cref="AssessSignOutAsync"/>),
     /// on both sides. The cloud showing it disabled and the directory too: the revoke completes the sign-out.
     /// The cloud showing it disabled and the directory showing it ENABLED: the revoke is made and the run is a
-    /// warning - the account has to be disabled again - never "done"; with the directory not readable it is
-    /// made and said as not known. Disabled on-premises with the cloud still showing it enabled: the revoke is
+    /// warning - the account has to be disabled again - never "done". An on-premises account that cannot be
+    /// read: nothing is sent, whatever the cloud shows - where the account is now, and so whether it is
+    /// protected, is not known. Disabled on-premises with the cloud still showing it enabled: the revoke is
     /// made now - and so covers a disable whose own revoke was not made - and a further sign-out stays owed;
     /// that run is never "done" either. Disabled nowhere: refused, because this is not a general sign-out. A
     /// cloud state that cannot be read: nothing is sent. Every run writes its own audit row; only a run that
@@ -2625,7 +2609,6 @@ public class EmergencyDisableService
                 ["Second sign-out"] = outcome switch
                 {
                     SecondSignOutOutcome.Done => "DONE",
-                    SecondSignOutOutcome.SignedOutOnPremisesUnread => "DONE IN THE CLOUD - ON-PREMISES STATE NOT READ",
                     SecondSignOutOutcome.RevokeUndetermined => "NOT CONFIRMED",
                     _ => "STILL OWED",
                 },
@@ -2680,10 +2663,11 @@ public class EmergencyDisableService
     /// nothing.
     /// </summary>
     /// <remarks>
-    /// A state that cannot be read is "could not be read", never "disabled": with the cloud unreadable, or the
-    /// cloud showing the account enabled and the directory unreadable, nothing is sent. With the cloud showing
-    /// it disabled a revoke is sent whatever the directory says - and what the run then says is the
-    /// directory's: done, enabled on-premises, or not known. The on-premises state is read with the module's
+    /// A state that cannot be read is "could not be read", never "disabled": with the cloud unreadable, or an
+    /// on-premises account that cannot be read, nothing is sent. The second is fail closed for a further
+    /// reason: the protection check judges the account by the distinguished name the page holds, and only this
+    /// read, by GUID, says where the account is now. With the cloud showing it disabled and the directory read,
+    /// what the run says is the directory's: done, or enabled on-premises. The on-premises state is read with the module's
     /// own directory credential, at the time of the run, from the validated account itself
     /// (<see cref="ReadAdEnabledState"/>). A cloud account that does not exist is said as that - there is
     /// nothing to sign out, and nothing left owed for it - and one that is another account's is not acted on.
@@ -2740,25 +2724,33 @@ public class EmergencyDisableService
         SignOutPlan plan;
         if (!cloud.Enabled)
         {
-            // Disabled in the cloud: the revoke is sent in every case. What it comes to is the on-premises
-            // account's to say. Disabled there too, or no on-premises half: the sign-out is done. ENABLED
-            // there: the sessions are revoked and the account is not disabled - a warning, never "done".
-            // Not readable: revoked, and said as not known.
-            if (!hasOnPremises || onPremises is { Enabled: false })
+            // Disabled in the cloud. What a revoke comes to is the on-premises account's to say - and whether one
+            // may be sent at all: the protection check judges the account by where the page holds it, and only
+            // the read of the on-premises account, by its GUID, says where it is now. An account that has an
+            // on-premises half that cannot be read - or a synced one with none bound to read - may have moved to
+            // where it is protected, and nothing here could tell: nothing is sent (fail closed).
+            if (hasOnPremises && onPremises is null)
             {
+                plan = SignOutPlan.Refuse(SecondSignOutOutcome.OnPremisesStateUnreadable, readStep, SecondSignOutText.StillOwed(
+                    $"The cloud shows {upn} disabled, and its on-premises account could not be read ({notRead!.Trim().TrimEnd('.')}), so where it is now and whether it is protected there is not known"));
+            }
+            else if (!hasOnPremises && cloud.IsSynced)
+            {
+                plan = SignOutPlan.Refuse(SecondSignOutOutcome.OnPremisesStateUnreadable, "ReadADState", SecondSignOutText.StillOwed(
+                    $"The cloud shows {upn} disabled and synced from on-premises, and no on-premises account is bound to it whose state could be read"));
+            }
+            else if (!hasOnPremises || onPremises is { Enabled: false })
+            {
+                // Disabled there too, or an account that has no on-premises half: the sign-out is done.
                 plan = Send(SignOutPlanKind.CompleteTheSignOut, SecondSignOutOutcome.Done,
                     SecondSignOutText.WillDo(SignOutPlanKind.CompleteTheSignOut, upn, cloud.IsSynced), SecondSignOutText.Done(upn));
             }
-            else if (onPremises is not null)
+            else
             {
+                // ENABLED there: the sessions are revoked and the account is not disabled - a warning, never "done".
                 plan = Send(SignOutPlanKind.SignOutEnabledOnPremises, SecondSignOutOutcome.SignedOutEnabledOnPremises,
                     SecondSignOutText.WillDo(SignOutPlanKind.SignOutEnabledOnPremises, upn, cloud.IsSynced),
                     SecondSignOutText.SignedOutEnabledOnPremises(upn, cloud.IsSynced));
-            }
-            else
-            {
-                plan = Send(SignOutPlanKind.SignOutOnPremisesUnread, SecondSignOutOutcome.SignedOutOnPremisesUnread,
-                    SecondSignOutText.WillDoOnPremisesUnread(upn, notRead!), SecondSignOutText.SignedOutOnPremisesUnread(upn, notRead!));
             }
         }
         else if (!hasOnPremises)
@@ -2849,7 +2841,7 @@ public class EmergencyDisableService
         bool matchedByName = false)
     {
         var revoked = outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed
-            or SecondSignOutOutcome.SignedOutEnabledOnPremises or SecondSignOutOutcome.SignedOutOnPremisesUnread;
+            or SecondSignOutOutcome.SignedOutEnabledOnPremises;
         var extra = refusedAt != null
             ? SelfGrantRefusalRecord.RefusalExtra(refusedAt)
             : new Dictionary<string, object?>();
@@ -2866,7 +2858,6 @@ public class EmergencyDisableService
         {
             SecondSignOutOutcome.Done => "Done",
             SecondSignOutOutcome.SignedOutNowStillOwed or SecondSignOutOutcome.SignedOutEnabledOnPremises => "Owed",
-            SecondSignOutOutcome.SignedOutOnPremisesUnread => "OnPremisesNotRead",
             _ => "NotDone",
         };
 
@@ -3266,7 +3257,6 @@ public class EmergencyDisableService
         SecondSignOutOutcome.SignedOutNowStillOwed => new ModuleNoticeState("SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED"),
         SecondSignOutOutcome.SignedOutEnabledOnPremises =>
             new ModuleNoticeState("SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN", IsFailure: true),
-        SecondSignOutOutcome.SignedOutOnPremisesUnread => new ModuleNoticeState("SIGNED OUT - ON-PREMISES STATE NOT READ"),
         SecondSignOutOutcome.RevokeUndetermined => new ModuleNoticeState("UNDETERMINED - SIGN-OUT NOT CONFIRMED"),
         _ => null,
     };
