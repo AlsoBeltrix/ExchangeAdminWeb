@@ -282,11 +282,19 @@ What a run does, row by row:
   change is being written - sent, and not yet answered - is not a plain failure: its outcome is unknown, so its
   entry says "Whether the change was made could not be confirmed ...", its record (`Bulk..._Error`) is filed
   Undetermined, and the administrator email marks it UNCONFIRMED. Once the write has answered, the row keeps that
-  answer whatever fails after it: a row that was written stays a success ("The change was written, but a step
-  after the write failed: ..."), a row that was refused or failed stays that in its own words, with "A later step
-  also failed: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
-  left it so. The later step has its own record (`Bulk..._Error`), filed Failed. A single change says an error
-  after its write in the same words.
+  answer whatever fails after it: a row that was written stays a success ("The change was written, but <the step>
+  failed: ..."), a row that was refused or failed stays that in its own words, with "A later step also failed,
+  <the step>: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
+  left it so. The entry names the step and, when the failure left any out, ends "Not sent: ..." with them - the
+  row's place in the run's mails to the grantee and to the mailbox owner, the follow-up for a Send As written on one
+  side only. The later step has its own record (`Bulk..._Error`), filed Failed, or Undetermined when the write left
+  the outcome unknown. Two records can be missing, and each is named: "The audit row could not be written." is the
+  row's own record, "The record of the step that failed could not be written." the later step's.
+- **A single change is shown and recorded the same way** when a step after its write fails: the banner is the
+  write's own result - a success for a change that was written - in the same words, and "Not sent: ..." can also
+  name the notification to the administrators. Its own row stands as written; the later step's row is the change's
+  action with `_Error`. An unconfirmed change whose administrators had not yet been told is reported to them as
+  unconfirmed.
 - **Administrator email**: one per run. A file refused for its size (more than 200 rows) is reported as failed, and
   the email says it was refused for its size and that nothing was written. With no failed row it reports success;
   a row that succeeded and whose audit row could not be written is still named there, apart from failed rows

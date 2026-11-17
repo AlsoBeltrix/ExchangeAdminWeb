@@ -546,8 +546,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // answered as changing nothing (the entry already at that level).
                 var notifyPermType = isSet ? $"Calendar {level}" : "Calendar Access";
                 var changedNothing = result.UnchangedRights is { Count: > 0 };
+                step = PermissionChangeFailure.TellingTheGrantee;
                 digest.Record(result.Success && !changedNothing ? [notifyPermType] : [], $"{row.Target} (Calendar)",
                     row.Target, row.User);
+                step = PermissionChangeFailure.Finishing;
 
                 // As the Mailbox Permissions loop: the row is counted once its entry is in the report.
                 if (result.Success)
@@ -579,11 +581,36 @@ public class CalendarPermissionService : ExchangeServiceBase
                     errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                 }
             }
+            catch (Exception ex) when (written is not null)
+            {
+                // As the Mailbox Permissions loop: the write has returned, so its result is the row's, and a throw after
+                // it changes nothing of what the row says about the write; the entry adds the step that failed.
+                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
+                    people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && written.Success && written.UnchangedRights is not { Count: > 0 }),
+                    followUp: false,
+                    (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar{PermissionChangeFailure.LaterStepRecordSuffix}",
+                        row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs),
+                    _logger, row.Target);
+                entries.Add(new BulkOperationEntry
+                {
+                    Target = row.Target,
+                    User = row.User,
+                    Permission = writtenLevel,
+                    Status = later.Status,
+                    Message = later.Said,
+                    Unconfirmed = later.Unconfirmed,
+                    AuditRowNotWritten = later.AuditRowNotWritten, // a row that was written, whose own record is not in the audit log
+                });
+                if (written.Success)
+                    successCount++;
+                else
+                    errors.Add($"{row.Target}/{row.User}: {later.Said}");
+            }
             catch (Exception ex)
             {
-                // As the Mailbox Permissions loop: once the write has returned its result is the row's, and a throw after it
-                // changes nothing of what the row says about the write. Only a throw during the write is unconfirmed.
-                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex, written);
+                // Nothing came back from the write: a throw before it, or for a write never sent, wrote nothing, and one
+                // during the write leaves the row unconfirmed.
+                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex);
                 var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_Error",
                     row.Target, row.User, null, false, ticketNumber,
@@ -592,17 +619,12 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     Target = row.Target,
                     User = row.User,
-                    Permission = written is null ? "Calendar" : writtenLevel,
+                    Permission = "Calendar",
                     Status = thrown.Status,
                     Message = thrown.Said + unrecorded,
                     Unconfirmed = thrown.Unconfirmed,
-                    // A row that was written, with neither its own record nor this one in the audit log.
-                    AuditRowNotWritten = written is { Success: true } && !recorded && unrecorded.Length > 0,
                 });
-                if (written is { Success: true })
-                    successCount++;
-                else
-                    errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
+                errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
             }
         }
 

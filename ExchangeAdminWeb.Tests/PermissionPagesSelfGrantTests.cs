@@ -786,22 +786,69 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         var (result, warnings) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, progress: progress);
 
-        var banner = "The change was written, but a step after the write failed: the progress panel is gone. Check the permissions to confirm the result.";
-        Assert.False(result.Success);
+        // The change was made, so it is shown as made: a success that says which step failed after it. Every notice had
+        // been dealt with by then, so none is named as unsent.
+        var banner = $"The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.";
+        Assert.True(result.Success);
         Assert.Equal(banner, result.Message);
         Assert.DoesNotContain("raw-text-a53", result.Message, StringComparison.Ordinal);
-        activity.Received(1).Complete(false, banner);
-        Assert.Same(failure, Assert.Single(warnings).Exception);
+        activity.Received(1).Complete(true, banner);
+        Assert.Equal(2, warnings.Count); // the step that failed, and the completion the catch tries again
+        Assert.All(warnings, warning => Assert.Same(failure, warning.Exception));
         Assert.NotEmpty(_h.Writes);
 
-        // aud-a71: the catch records, as ExecuteOnPrem's does - beside the success row, a failed row that says the change was
-        // written and which step failed after it.
+        // The change's own row is its Success row, and the only row under its action: the later step has a row of its
+        // own, which says the change was written and which step failed after it.
         var rows = _h.AuditRows();
         Assert.Equal(2, rows.Count);
         var written = Assert.Single(rows, row => Text(row, "result") == "Success");
-        var failed = Assert.Single(rows, row => Text(row, "result") == "Failed");
-        Assert.Equal(Text(written, "action"), Text(failed, "action"));
-        Assert.Equal(banner, Text(failed, "error"));
+        var later = Assert.Single(rows, row => Text(row, "result") == "Failed");
+        Assert.Equal(Text(written, "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(later, "action"));
+        Assert.Equal(banner, Text(later, "error"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task AWrittenChange_WhoseAdministratorNotificationAndLoggerBothFail_IsShownAsWritten_AndSaysWhichNoticesWereNotSent(string page)
+    {
+        // Each notice sits in a guard that logs. A logger that throws there is what leaves the guard: the change was
+        // written and recorded, the administrators' notification failed, and the notices after it were never reached.
+        var email = EmailWhere("admin");
+        email.UserNotificationsEnabled.Returns(true);
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+        ComponentBase component = page == MailboxPage ? new MailboxPermissions() : new CalendarPermissions();
+        Wire(component, resolver, _h.Audit, page == MailboxPage
+            ? new PermissionWriteSubmissionTests.LoggerThatThrows<MailboxPermissions>()
+            : new PermissionWriteSubmissionTests.LoggerThatThrows<CalendarPermissions>(), email);
+        if (page == MailboxPage)
+        {
+            Set(component, "MailboxService", new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace));
+            SetField(component, "grantFullAccess", true);
+            SetField(component, "grantSendAs", false);
+        }
+        else
+        {
+            Set(component, "CalendarService", new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace));
+            SetField(component, "accessRight", CalendarAccessRight.Reviewer);
+        }
+        SetField(component, "affectedUser", Other);
+
+        await Call(component, "SubmitSingle");
+
+        var result = Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result"));
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"The change was written, but {PermissionChangeFailure.TellingTheAdministrators} failed: the log sink is gone. "
+            + $"Not sent: {PermissionChangeFailure.TellingTheAdministrators}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message);
+        Assert.False(GetField<bool>(component, "isLoading"));
+        await email.DidNotReceive().SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
+        await email.DidNotReceive().SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
+
+        var rows = _h.AuditRows();
+        Assert.Equal(2, rows.Count);
+        var written = Assert.Single(rows, row => Text(row, "result") == "Success");
+        var later = Assert.Single(rows, row => Text(row, "result") == "Failed");
+        Assert.Equal(Text(written, "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(later, "action"));
+        Assert.Equal(result.Message, Text(later, "error"));
     }
 
     [Theory]
@@ -824,20 +871,21 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.False(result.Success);
         Assert.DoesNotContain("The change was written", result.Message, StringComparison.Ordinal);
         Assert.Contains(refusal.TrimEnd('.'), result.Message, StringComparison.Ordinal);
-        Assert.EndsWith(". A later step also failed: the progress panel is gone.", result.Message, StringComparison.Ordinal);
+        var laterStep = $". A later step also failed, {PermissionChangeFailure.Finishing}: the progress panel is gone.";
+        Assert.EndsWith(laterStep, result.Message, StringComparison.Ordinal);
         activity.Received(1).Complete(false, result.Message);
         Assert.Same(failure, Assert.Single(warnings).Exception);
         Assert.Single(_h.Writes);
 
-        // Two Failed rows under the change's action: the write's own, in Exchange's words, and the later step's, which
-        // says them again - neither says anything was written.
+        // Two Failed rows: the write's own under the change's action, in Exchange's words, and the later step's under
+        // its own, which says them again - neither says anything was written.
         var rows = _h.AuditRows();
         Assert.Equal(2, rows.Count);
         Assert.All(rows, row => Assert.Equal("Failed", Text(row, "result")));
-        Assert.Single(rows.Select(row => Text(row, "action")).Distinct());
+        Assert.Equal(Text(rows[0], "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(rows[1], "action"));
         Assert.All(rows, row => Assert.DoesNotContain("The change was written", Text(row, "error"), StringComparison.Ordinal));
         Assert.Equal(result.Message, Text(rows[1], "error"));
-        Assert.Equal(result.Message, $"{Text(rows[0], "error").TrimEnd('.')}. A later step also failed: the progress panel is gone.");
+        Assert.Equal(result.Message, Text(rows[0], "error").TrimEnd('.') + laterStep);
     }
 
     [Theory]
@@ -856,8 +904,14 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(2, Count(source, "PermissionResult? written = null;"));
         Assert.Equal(2, Count(source, "step = PermissionChangeFailure.AfterTheWrite;"));
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source, @"step = PermissionChangeFailure\.AfterTheWrite;\s+written = opResult;").Count);
-        Assert.Equal(2, Count(source, "PermissionChangeFailure.Banner(step, ex, written)"));
-        Assert.Equal(0, Count(source, "PermissionChangeFailure.Banner(step, ex)"));
+
+        // A throw once the result is in hand goes to a catch of its own, ahead of the one for a write that returned
+        // nothing, and that catch is handed the result and whether the change's own record was written.
+        Assert.Equal(2, Count(source, "catch (Exception ex) when (written is not null)"));
+        Assert.Equal(2, Count(source, "PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,"));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source,
+            @"catch \(Exception ex\) when \(written is not null\)[\s\S]+?catch \(Exception ex\)\s+\{\s+step = PermissionChangeFailure\.StageOf\(step, ex\);").Count);
+        Assert.Equal(2, Count(source, "PermissionChangeFailure.Banner(step, ex)"));
     }
 
     [Theory]
@@ -1732,8 +1786,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         var (result, warnings) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, progress: progress);
 
-        Assert.False(result.Success);
-        Assert.StartsWith("The change was written, but a step after the write failed: the progress panel is gone.", result.Message, StringComparison.Ordinal);
+        Assert.True(result.Success); // the change was made, and is shown so
+        Assert.Equal($"The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.", result.Message);
         activity.Received(2).Complete(Arg.Any<bool>(), Arg.Any<string?>());
         Assert.Equal(2, warnings.Count);
         Assert.All(warnings, warning => Assert.Same(failure, warning.Exception));

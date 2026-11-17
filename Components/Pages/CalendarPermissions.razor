@@ -440,6 +440,7 @@
             }
             var step = PermissionChangeFailure.BeforeTheWrite;
             PermissionResult? written = null; // the write's own result once it has returned: a throw after that leaves it standing, and the catch below says it
+            var ownRecordWritten = false; // whether the change's own row is in the audit log, for that catch
             string Refused(string refusal) => SelfGrantRefusalRecord.Banner(refusal,
                 () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                     isSet ? access.ToString() : null, false, ticket, errorDetail: refusal,
@@ -519,8 +520,10 @@
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
                     extra: MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
                         validation.Mailbox), opResult, onPrem: false)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
+                ownRecordWritten = rowWritten;
 
                 // Send admin notification
+                step = PermissionChangeFailure.TellingTheAdministrators;
                 try { await Email.SendAdminNotificationAsync(
                     currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
                     level ?? "Remove", opResult.Success, ticket,
@@ -537,6 +540,7 @@
                     var isGrant = isSet;
                     var permType = isGrant ? $"Calendar {level}" : "Calendar Access";
                     // Notify the user being granted/removed access
+                    step = PermissionChangeFailure.TellingTheGrantee;
                     try
                     {
                         await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
@@ -547,6 +551,7 @@
                             "The notification to {User} of the change on {Target} could not be sent; the change stands", user, target);
                     }
                     // Notify the calendar owner
+                    step = PermissionChangeFailure.TellingTheOwner;
                     try
                     {
                         await Email.SendOwnerNotificationAsync(target, user, currentUser, permType, isGrant);
@@ -558,6 +563,7 @@
                     }
                 }
 
+                step = PermissionChangeFailure.Finishing;
                 result = SelfGrantRefusalRecord.Said(opResult, rowWritten);
                 activity.Complete(opResult.Success, opResult.Success ? null : opResult.Message);
             }
@@ -585,10 +591,36 @@
                         target);
                 }
             }
+            catch (Exception ex) when (written is not null)
+            {
+                // As Mailbox Permissions' handler: the write returned, so the change is what its result says - made, refused or
+                // failed - shown and recorded so, with the step that failed after it and the notices that were not sent.
+                var laterAction = isSet ? "SetCalendar" : "RemoveCalendar";
+                var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
+                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success),
+                    followUp: false,
+                    (said, filedAs) => Audit.LogCalendarPermission(currentUser, clientIpAddress, laterAction + PermissionChangeFailure.LaterStepRecordSuffix,
+                        target, user, isSet ? access.ToString() : null, false, ticket, errorDetail: said,
+                        extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox),
+                        filedAs: filedAs),
+                    said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
+                        laterAction, target, user, isSet ? access.ToString() : "Remove", ticket, said, Logger),
+                    Logger, target);
+                result = shown;
+                try
+                {
+                    activity.Complete(shown.Success, shown.Message);
+                }
+                catch (Exception completeEx)
+                {
+                    Logger.LogWarning(completeEx, "The progress of the change on {Target} could not be completed; the result stands",
+                        target);
+                }
+            }
             catch (Exception ex)
             {
                 step = PermissionChangeFailure.StageOf(step, ex);
-                var failure = PermissionChangeFailure.Banner(step, ex, written); // a write that returned refused or failed is said in its own words, never as written
+                var failure = PermissionChangeFailure.Banner(step, ex); // nothing came back from the write: before it, never sent, or sent and unanswered
                 Logger.LogWarning(ex, "The permission change on {Target} failed at {Step}", target, step); // aud-a71: recorded as ExecuteOnPrem's catch records - a write that threw may have applied, so its row is filed Undetermined, a throw before or after it Failed (aud-a73), and a write the service says was never sent Failed, nothing written (aud-a76)
                 var failed = SelfGrantRefusalRecord.Banner(failure,
                     () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
@@ -758,6 +790,7 @@
         PermissionResult? outcome = null; Dictionary<string, object?>? onPremExtra = null; // aud-a70 (4): what the write is bound to and the servicer note, for the catch's row as for the success row
         var step = PermissionChangeFailure.BeforeTheWrite; // aud-a59: the stage a throw in the try below came from
         PermissionResult? written = null; // the write's own result once it has returned, as SubmitSingle keeps it for its catch
+        var ownRecordWritten = false; // whether the change's own row is in the audit log, for that catch
         try
         {
             var authCheck = await AuthorizationService.AuthorizeAsync(
@@ -813,7 +846,9 @@
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,
                 extra: MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
+            ownRecordWritten = rowWritten;
 
+            step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
                 level ?? "Remove", opResult.Success, ticket,
@@ -828,6 +863,7 @@
             {
                 var isGrant = isSet;
                 var permType = isGrant ? $"Calendar {level}" : "Calendar Access";
+                step = PermissionChangeFailure.TellingTheGrantee;
                 try
                 {
                     await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
@@ -837,6 +873,7 @@
                     Logger.LogWarning(notifyEx, "The notification to {User} of the change on {Target} could not be sent; the change stands",
                         user, target);
                 }
+                step = PermissionChangeFailure.TellingTheOwner;
                 try
                 {
                     await Email.SendOwnerNotificationAsync(target, user, currentUser, permType, isGrant);
@@ -847,6 +884,7 @@
                 }
             }
 
+            step = PermissionChangeFailure.Finishing;
             result = outcome = SelfGrantRefusalRecord.Said(opResult, rowWritten);
         }
         catch (Exception ex) when (PermissionChangeFailure.CancelledBeforeItWasSent(ex, onPremActivity.CancellationToken))
@@ -858,10 +896,23 @@
                 currentUser, clientIpAddress, action, target, user, level, false, ticket, errorDetail: PermissionChangeFailure.CancelledBeforeTheWrite,
                 extra: AuditService.FiledCancelled(onPremExtra)), Logger, target, PermissionChangeFailure.CancelledChangeRecord));
         }
+        catch (Exception ex) when (written is not null)
+        {
+            // As SubmitSingle's: the write returned, so the change is what its result says, shown and recorded so, with the
+            // step that failed after it and the notices that were not sent.
+            result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
+                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success),
+                followUp: false,
+                (said, filedAs) => Audit.LogCalendarPermission(currentUser, clientIpAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,
+                    target, user, level, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
+                said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
+                    action, target, user, level ?? "Remove", ticket, said, Logger),
+                Logger, target);
+        }
         catch (Exception ex)
         {
             step = PermissionChangeFailure.StageOf(step, ex);
-            var failure = PermissionChangeFailure.Banner(step, ex, written);
+            var failure = PermissionChangeFailure.Banner(step, ex);
             Logger.LogWarning(ex, "The on-premises permission change on {Target} failed at {Step}", target, step); // aud-a76: a write the service says was never sent is the connection's failure - Failed, nothing written
             result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(failure, () => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,

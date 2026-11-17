@@ -581,16 +581,19 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Equal("ERROR", status);
     }
 
-    // ---- once the write has returned, its result is the row's --------------------------------------------------------
+    // ---- once the write has returned, its result is the change's: a single change and a CSV row say the same ---------
 
     private const string LaterStep = "the stand-in failed";
+    private const string Owner = "the notice to the mailbox owner"; // the step in hand when the throw came
+    private const string Unsent = "the notification to the administrators; the notice to the grantee; the notice to the mailbox owner; "
+        + "the follow-up for a Send As written on one side only";
 
     public static TheoryData<string, string, string, bool> ResultsAWriteReturned => new()
     {
-        { "written", "SUCCESS", $"The change was written, but a step after the write failed: {LaterStep}. Check the permissions to confirm the result.", false },
-        { "refused", "FAILED", $"Refused: nothing of it could be bound. Nothing was written. A later step also failed: {LaterStep}.", false },
-        { "failed", "FAILED", $"Failed on {Typed}: FullAccess: Access is denied. A later step also failed: {LaterStep}.", false },
-        { "unknown", "FAILED", $"Whether FullAccess was granted on {Typed} could not be confirmed: the session was lost. Check the permissions before trying again. A later step also failed: {LaterStep}.", true },
+        { "written", "SUCCESS", $"The change was written, but {Owner} failed: {LaterStep}.", false },
+        { "refused", "FAILED", $"Refused: nothing of it could be bound. Nothing was written. A later step also failed, {Owner}: {LaterStep}.", false },
+        { "failed", "FAILED", $"Failed on {Typed}: FullAccess: Access is denied. A later step also failed, {Owner}: {LaterStep}.", false },
+        { "unknown", "FAILED", $"Whether FullAccess was granted on {Typed} could not be confirmed: the session was lost. Check the permissions before trying again. A later step also failed, {Owner}: {LaterStep}.", true },
     };
 
     private static PermissionResult Returned(string what) => what switch
@@ -607,34 +610,114 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     {
         // A row's write has returned, and a step after it throws: the row is said as its result says - never as "The
         // change was written" for a refusal - and is unconfirmed only when the write itself left it so.
-        var thrown = PermissionChangeFailure.BulkRowThrow(PermissionChangeFailure.AfterTheWrite, new InvalidOperationException(LaterStep + "."), Returned(what));
+        var recorded = new List<(string Said, AuditResult FiledAs)>();
+        var row = PermissionChangeFailure.BulkRowLaterStep(PermissionChangeFailure.TellingTheOwner, new InvalidOperationException(LaterStep + "."), Returned(what),
+            ownRecordWritten: true, people: false, followUp: false, (text, filedAs) => { recorded.Add((text, filedAs)); return JsonlWriteOutcome.Written; },
+            NullLogger.Instance, Typed);
 
-        Assert.Equal(said, thrown.Said);
-        Assert.Equal(status, thrown.Status);
-        Assert.Equal(unconfirmed, thrown.Unconfirmed); // only what the write itself left unknown
-        Assert.Null(thrown.FiledAs); // beside the row's own record: the Failed row of the later step, as the single change files it
-        Assert.Equal(what == "written", thrown.Said.Contains("The change was written", StringComparison.Ordinal));
+        Assert.Equal(said, row.Said);
+        Assert.Equal(status, row.Status);
+        Assert.Equal(unconfirmed, row.Unconfirmed); // only what the write itself left unknown
+        Assert.False(row.AuditRowNotWritten);
+        Assert.Equal(what == "written", row.Said.Contains("The change was written", StringComparison.Ordinal));
+
+        // The later step's record, beside the row's own, says what the row says; it keeps an unknown outcome Undetermined.
+        Assert.Equal((said, unconfirmed ? AuditResult.Undetermined : AuditResult.Failed), Assert.Single(recorded));
     }
 
     [Theory]
     [MemberData(nameof(ResultsAWriteReturned))]
-    public void TheSingleChangesBanner_ForAThrowAfterTheWrite_SaysTheSameOfAResultInHand(string what, string status, string said, bool unconfirmed)
+    public async Task ASingleChangesLaterStep_SaysTheSameOfAResultInHand_AndShowsTheChangeAsWhatItsWriteReturned(string what, string status, string said, bool unconfirmed)
     {
-        // The single change's handlers hand their catch the write's own result, and say a throw after it in these words too.
-        var later = new InvalidOperationException(LaterStep);
+        // The single change's handlers hand their catch the write's own result: it is the result shown - a change that
+        // was written is not shown, or recorded, as one that failed.
         var written = Returned(what);
+        var recorded = new List<(string Said, AuditResult FiledAs)>();
+        var toldUnconfirmed = new List<string>();
 
-        Assert.Equal(said, PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later, written));
-        Assert.Equal(unconfirmed, written.Unconfirmed);
-        Assert.Equal(status == "SUCCESS", written.Success);
+        var shown = await PermissionChangeFailure.LaterStepFailedAsync(PermissionChangeFailure.TellingTheOwner, new InvalidOperationException(LaterStep), written,
+            ownRecordWritten: true, people: false, followUp: false, (text, filedAs) => { recorded.Add((text, filedAs)); return JsonlWriteOutcome.Written; },
+            text => { toldUnconfirmed.Add(text); return Task.CompletedTask; }, NullLogger.Instance, Typed);
 
-        // A result is in hand only once the write has returned: at any other step, and with none, the step's own banner.
-        Assert.Equal(PermissionChangeFailure.Banner(PermissionChangeFailure.TheWrite, later), PermissionChangeFailure.Banner(PermissionChangeFailure.TheWrite, later, written));
-        Assert.Equal(PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later), PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later, null));
+        Assert.Equal(said, shown.Message);
+        Assert.Equal(status == "SUCCESS", shown.Success);
+        Assert.Equal(unconfirmed, shown.Unconfirmed);
+        Assert.Equal(written.AppliedRights, shown.AppliedRights);
+        Assert.Equal((said, unconfirmed ? AuditResult.Undetermined : AuditResult.Failed), Assert.Single(recorded));
+        Assert.Empty(toldUnconfirmed); // the administrators' notification had gone before the step that failed
+    }
+
+    [Theory]
+    [InlineData(PermissionChangeFailure.AfterTheWrite, Unsent)]
+    [InlineData(PermissionChangeFailure.TellingTheAdministrators, Unsent)]
+    [InlineData(PermissionChangeFailure.TellingTheGrantee, "the notice to the grantee; the notice to the mailbox owner; the follow-up for a Send As written on one side only")]
+    [InlineData(PermissionChangeFailure.TellingTheOwner, "the notice to the mailbox owner; the follow-up for a Send As written on one side only")]
+    [InlineData(PermissionChangeFailure.TheFollowUp, "the follow-up for a Send As written on one side only")]
+    [InlineData(PermissionChangeFailure.Finishing, "")]
+    public void AThrowAfterTheWrite_LeavesUnsentTheNoticeInHandAndThoseAfterIt_AndTheResultNamesThem(string step, string unsent)
+    {
+        var notSent = PermissionChangeFailure.NotSent(step, administrators: true, people: true, followUp: true);
+
+        Assert.Equal(unsent, string.Join("; ", notSent));
+        Assert.Equal($"The change was written, but {step} failed: {LaterStep}." + (unsent.Length == 0 ? "" : $" Not sent: {unsent}."),
+            PermissionChangeFailure.LaterStep(step, new InvalidOperationException(LaterStep), Returned("written"), notSent).Said);
+
+        // Only what the change owed: a CSV row has no administrators' mail of its own, a result nobody is told of owes
+        // the grantee and the owner nothing, and one with no half-applied Send As owes no follow-up.
+        Assert.DoesNotContain(PermissionChangeFailure.TellingTheAdministrators, PermissionChangeFailure.NotSent(step, administrators: false, people: true, followUp: true));
+        Assert.All(PermissionChangeFailure.NotSent(step, administrators: true, people: false, followUp: false),
+            notice => Assert.Equal(PermissionChangeFailure.TellingTheAdministrators, notice));
+    }
+
+    [Theory]
+    [InlineData(PermissionChangeFailure.AfterTheWrite, true)]
+    [InlineData(PermissionChangeFailure.TellingTheAdministrators, true)]
+    [InlineData(PermissionChangeFailure.TellingTheGrantee, false)]
+    public async Task ASingleChangeWhoseOutcomeIsUnknown_KeepsItsUnconfirmedTreatment_WhenALaterStepThrowsBeforeTheAdministratorsWereTold(string step, bool tells)
+    {
+        // The ordinary notification tells the administrators an unknown outcome is unconfirmed. A throw before it left
+        // them untold: they are told here, and their notice is then not among those left unsent.
+        var recorded = new List<(string Said, AuditResult FiledAs)>();
+        var toldUnconfirmed = new List<string>();
+
+        var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, new InvalidOperationException(LaterStep), Returned("unknown"),
+            ownRecordWritten: true, people: false, followUp: false, (text, filedAs) => { recorded.Add((text, filedAs)); return JsonlWriteOutcome.Written; },
+            text => { toldUnconfirmed.Add(text); return Task.CompletedTask; }, NullLogger.Instance, Typed);
+
+        Assert.True(shown.Unconfirmed);
+        Assert.False(shown.Success);
+        Assert.Equal(tells ? [shown.Message] : [], toldUnconfirmed);
+        Assert.DoesNotContain("Not sent", shown.Message, StringComparison.Ordinal);
+        Assert.Equal(AuditResult.Undetermined, Assert.Single(recorded).FiledAs);
+    }
+
+    [Theory]
+    [InlineData(true, true, "", false)]
+    [InlineData(false, true, " The audit row could not be written.", true)]
+    [InlineData(true, false, " The record of the step that failed could not be written.", false)]
+    [InlineData(false, false, " The audit row could not be written. The record of the step that failed could not be written.", true)]
+    public async Task ARecordThatCouldNotBeWritten_IsNamedForWhichItWas_AndARowIsNotRecordedOnlyWhenItsOwnRecordIsMissing(bool own, bool later, string notes, bool notRecorded)
+    {
+        // Two records: the change's own, and the later step's. Each is named for what it is, and neither a record nor a
+        // logger that throws leaves the catch.
+        JsonlWriteOutcome Record(string said, AuditResult filedAs) => later ? JsonlWriteOutcome.Written : throw new InvalidOperationException("the disk is full");
+        var thrown = new InvalidOperationException(LaterStep);
+
+        var row = PermissionChangeFailure.BulkRowLaterStep(PermissionChangeFailure.Finishing, thrown, Returned("written"), own, people: true, followUp: true,
+            Record, new LoggerThatThrows<MailboxPermissionService>(), Typed);
+        var single = await PermissionChangeFailure.LaterStepFailedAsync(PermissionChangeFailure.Finishing, thrown, Returned("written"), own, people: true, followUp: true,
+            Record, _ => Task.CompletedTask, new LoggerThatThrows<MailboxPermissionService>(), Typed);
+
+        var said = $"The change was written, but {PermissionChangeFailure.Finishing} failed: {LaterStep}." + notes;
+        Assert.Equal(said, row.Said);
+        Assert.Equal(said, single.Message);
+        Assert.Equal("SUCCESS", row.Status);
+        Assert.True(single.Success);
+        Assert.Equal(notRecorded, row.AuditRowNotWritten); // the run's administrator mail names a written row whose own record is missing
     }
 
     /// <summary>A logger that throws for every warning it is given: a sink that is gone.</summary>
-    private sealed class LoggerThatThrows<T> : ILogger<T>
+    internal sealed class LoggerThatThrows<T> : ILogger<T>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 

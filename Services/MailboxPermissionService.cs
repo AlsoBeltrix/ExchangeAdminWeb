@@ -817,6 +817,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     };
 
     /// <summary>
+    /// The side of a Send As on a synced mailbox that is still owed when the other side has it - confirmed by this
+    /// change, or already in place: the side <see cref="NotifyHalfOwedAsync"/> sends its mails for. Null for every
+    /// other result.
+    /// </summary>
+    internal static SendAsSide? HalfOwed(PermissionResult result) =>
+        result.SendAsSides is { } sides && sides.Any(side => side.State is SendAsSideState.Confirmed or SendAsSideState.Unchanged)
+            ? sides.FirstOrDefault(side => !side.Settled)
+            : null;
+
+    /// <summary>
     /// The mails owed for a Send As that one side of a synced mailbox has and the other does not (owner ruling
     /// 2026-11-12): the change stays failed, and beside its ordinary notification the administrators get a follow-up of
     /// its own with the mailbox, the grantee and the reason, and - when the right was confirmed on the first side by this
@@ -832,12 +842,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal static async Task NotifyHalfOwedAsync(EmailService email, PermissionResult result, string performedBy, string ipAddress,
         string target, string user, bool grant, string ticket, ILogger logger)
     {
-        if (result.SendAsSides is not { } sides
-            || sides.FirstOrDefault(side => side.State is SendAsSideState.Confirmed or SendAsSideState.Unchanged) is null
-            || sides.FirstOrDefault(side => !side.Settled) is not { } owed)
-        {
+        if (HalfOwed(result) is not { } owed)
             return;
-        }
+        var sides = result.SendAsSides!;
 
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
@@ -1666,11 +1673,14 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
                 // changing nothing (sweep item 21). Recorded here and sent once per person after the loop.
+                step = PermissionChangeFailure.TellingTheGrantee;
                 digest.Record(RightsToTellPeopleOf(result.ChangedRights, result, isAdd), row.Target, row.Target, row.User);
 
                 // A Send As row that Exchange Online has and the on-premises side does not is still a failed row; its own
                 // mails are owed all the same, and are sent after the loop with the digest.
+                step = PermissionChangeFailure.TheFollowUp;
                 halfApplied.Add((result, row.Target, row.User));
+                step = PermissionChangeFailure.Finishing;
 
                 // The row is counted once its entry is in the report, so a throw while the entry is made leaves it
                 // uncounted for the catch below, which counts it then.
@@ -1705,12 +1715,37 @@ public class MailboxPermissionService : ExchangeServiceBase
                     errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                 }
             }
+            catch (Exception ex) when (written is not null)
+            {
+                // The write has returned, so its result is the row's: a throw after it changes nothing of what the row
+                // says about the write - a row that was written stays a success, one that was refused or failed stays
+                // that - and the entry adds the step that failed and whose notices the run's mails will lack.
+                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
+                    people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && RightsToTellPeopleOf(written.ChangedRights, written, isAdd).Count > 0),
+                    followUp: PermissionChangeFailure.Owed(() => HalfOwed(written) is not null),
+                    (said, filedAs) => audit.LogMailboxPermission(currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}{PermissionChangeFailure.LaterStepRecordSuffix}",
+                        row.Target, row.User, "Mailbox", false, ticketNumber, errorDetail: said, filedAs: filedAs),
+                    _logger, row.Target);
+                entries.Add(new BulkOperationEntry
+                {
+                    Target = row.Target,
+                    User = row.User,
+                    Permission = writtenRights,
+                    Status = later.Status,
+                    Message = later.Said,
+                    Unconfirmed = later.Unconfirmed,
+                    AuditRowNotWritten = later.AuditRowNotWritten, // a row that was written, whose own record is not in the audit log
+                });
+                if (written.Success)
+                    successCount++;
+                else
+                    errors.Add($"{row.Target}/{row.User}: {later.Said}");
+            }
             catch (Exception ex)
             {
-                // Once the write has returned, its result is the row's: a throw after it changes nothing of what the row
-                // says about the write - a row that was written stays a success, one that was refused or failed stays that,
-                // and the entry adds the step that failed after it. Only a throw during the write leaves a row unconfirmed.
-                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex, written);
+                // Nothing came back from the write: a throw before it, or for a write never sent, wrote nothing, and one
+                // during the write leaves the row unconfirmed.
+                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex);
                 var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                     currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_Error",
                     row.Target, row.User, "Mailbox", false, ticketNumber,
@@ -1719,17 +1754,12 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     Target = row.Target,
                     User = row.User,
-                    Permission = written is null ? "Mailbox" : writtenRights,
+                    Permission = "Mailbox",
                     Status = thrown.Status,
                     Message = thrown.Said + unrecorded,
                     Unconfirmed = thrown.Unconfirmed,
-                    // A row that was written, with neither its own record nor this one in the audit log.
-                    AuditRowNotWritten = written is { Success: true } && !recorded && unrecorded.Length > 0,
                 });
-                if (written is { Success: true })
-                    successCount++;
-                else
-                    errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
+                errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
             }
         }
 
