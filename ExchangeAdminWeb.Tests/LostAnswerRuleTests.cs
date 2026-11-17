@@ -809,6 +809,69 @@ public class LostAnswerRuleTests
         Assert.True(ExchangeServiceBase.OutcomeUnknown(sent, write));
     }
 
+    // ---- the app never re-sends a write whose outcome it calls unknown -------------------------------------------------
+
+    /// <summary>A pooled call that opts in to the retry, as the single-write callers do: an earlier command, then the write.</summary>
+    private sealed class Pooled(ExchangeWriteHarness h)
+        : ExchangeServiceBase(h.Pool, null!, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "")
+    {
+        public int Attempts { get; private set; }
+
+        public bool WriteUnknown { get; private set; }
+
+        /// <summary>The earlier command is best-effort, on the attempt's tracker; the write is on that tracker, or on one of its own.</summary>
+        public Task<ExchangeAdminWeb.Models.PermissionResult> EarlierThenWrite(string earlier, string write, bool ownTracker) => RunAsync((ps, tracker) =>
+        {
+            Attempts++;
+            ps.AddScript(earlier);
+            InvokeBestEffort(ps, tracker, out _);
+
+            var sent = ownTracker ? new Tracker() : tracker;
+            ps.AddScript(write);
+            try
+            {
+                Invoke(ps, sent);
+            }
+            catch (Exception ex)
+            {
+                WriteUnknown = OutcomeUnknown(ex, sent);
+                tracker.HasConnectionError |= sent.HasConnectionError;
+                tracker.HasRetriablePrecheckError |= sent.HasRetriablePrecheckError;
+                throw;
+            }
+        }, allowRetry: true);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWriteThatFailsUndecided_AfterAnEarlierCommandOfItsAttemptMetThePreFlightError_IsUnknown_AndIsNotSentAgain(bool ownTracker)
+    {
+        using var h = new ExchangeWriteHarness();
+        var service = new Pooled(h);
+
+        var result = await service.EarlierThenWrite($"Write-Error -Message '{PreFlight}'", "throw 'The operation could not be completed.'", ownTracker);
+
+        Assert.False(result.Success);
+        Assert.True(service.WriteUnknown);
+        Assert.Equal(1, service.Attempts);
+    }
+
+    [Fact]
+    public async Task AnAttemptThatMetThePreFlightErrorAndNothingElse_IsStillRunAgain()
+    {
+        using var h = new ExchangeWriteHarness();
+        var service = new Pooled(h);
+
+        // Both commands meet the pre-flight error: nothing was sent, and the reconnect heals it - the second attempt
+        // fails the same way here, and there is no third.
+        var result = await service.EarlierThenWrite($"Write-Error -Message '{PreFlight}'", $"throw '{PreFlight}'", ownTracker: false);
+
+        Assert.False(result.Success);
+        Assert.False(service.WriteUnknown);
+        Assert.Equal(2, service.Attempts);
+    }
+
     // ---- the pre-flight error is read from the failure in hand, never from what an earlier command left on the tracker ----
 
     [Theory]

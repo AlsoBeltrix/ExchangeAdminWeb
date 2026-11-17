@@ -57,6 +57,7 @@ public abstract class ExchangeServiceBase
         return _exoPool.RunWithRetryAsync(pooled => Task.Run(() =>
         {
             var tracker = new ConnectionErrorTracker();
+            var attempt = CurrentAttempt.Value = new Attempt();
             var ps = pooled.PowerShell;
             PermissionResult result;
             try
@@ -104,13 +105,28 @@ public abstract class ExchangeServiceBase
                 _logger.LogError(ex, "Exchange operation failed: {Message}", primary);
                 result = PermissionResult.Fail(primary, detail);
             }
+            finally
+            {
+                CurrentAttempt.Value = null;
+            }
 
             // RunAsync never re-throws - a connection failure is reported via the tracker so the
             // pool can discard and (if eligible) retry. The base helper already cleared the
             // pipeline in Invoke, so a non-connection failure leaves the connection returnable.
-            return new PooledOutcome<PermissionResult>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError);
+            return new PooledOutcome<PermissionResult>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError && !attempt.FailedOtherwise);
         }), allowRetry, PoolFailurePolicy.Return, cancellationToken);
     }
+
+    // What the commands of one pooled attempt came to, whichever tracker each was invoked on. The pre-flight flag is summed
+    // over every command of an attempt; this says whether any of them failed otherwise - a command that may have been
+    // sent. An attempt that may carry a write is run again only when it met the pre-flight error and nothing else: the
+    // app never re-sends a write whose outcome it calls unknown. A read's attempt is run again whatever it met.
+    private sealed class Attempt
+    {
+        public bool FailedOtherwise;
+    }
+
+    private static readonly AsyncLocal<Attempt?> CurrentAttempt = new();
 
     /// <param name="allowRetry">
     /// True only for read-only or single-write queries. See <see cref="RunAsync"/>. Defaults to
@@ -147,10 +163,11 @@ public abstract class ExchangeServiceBase
         return _exoPool.RunWithRetryAsync(pooled => Task.Run(() =>
         {
             var tracker = endsBetweenCommands ? new ConnectionErrorTracker(cancellationToken) : new ConnectionErrorTracker();
+            var attempt = CurrentAttempt.Value = new Attempt();
             try
             {
                 var result = query(pooled.PowerShell, tracker);
-                return new PooledOutcome<T>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError);
+                return new PooledOutcome<T>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError && !attempt.FailedOtherwise);
             }
             catch (Exception ex) when (tracker.HasConnectionError)
             {
@@ -161,7 +178,11 @@ public abstract class ExchangeServiceBase
                 // precheck signature still counts, as on the thrown path. With no tracker
                 // evidence the exception propagates unchanged and its message is classified.
                 return PooledOutcome<T>.ConnectionFault(ExceptionDispatchInfo.Capture(ex),
-                    tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex));
+                    (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex)) && !attempt.FailedOtherwise);
+            }
+            finally
+            {
+                CurrentAttempt.Value = null;
             }
         }), allowRetry, PoolFailurePolicy.Return, cancellationToken);
     }
@@ -1743,6 +1764,15 @@ public abstract class ExchangeServiceBase
 
         if (conn || precheck) tracker.HasConnectionError = true;
         if (precheck) tracker.HasRetriablePrecheckError = true;
+
+        // A command that may write and failed otherwise than on the pre-flight error may have been sent: its attempt is not
+        // run again, whatever another command of it met. Noted on the attempt, not the tracker - a write is often given
+        // its own. A pipeline of Get- commands alone wrote nothing, and its failure holds no retry back.
+        if (!precheck && !tracker.IsRead && CurrentAttempt.Value is { } attempt
+            && invoked.Any(command => !command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase)))
+        {
+            attempt.FailedOtherwise = true;
+        }
 
         if (reading == FailureReading.None && flagged)
             reading = FailureReading.Undecided;
