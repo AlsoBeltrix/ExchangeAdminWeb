@@ -11,15 +11,18 @@ namespace ExchangeAdminWeb.Tests;
 /// <summary>
 /// The shared rule that tells a write whose answer was lost from one Exchange refused
 /// (<see cref="ExchangeServiceBase.OutcomeUnknown"/>): read from the failure's structure - the
-/// exception types in the whole failure, and what an answered error's record carries - never from its words. A timeout
+/// exception types in the whole failure, and what a refusal's error record names - never from its words. A timeout
 /// or a dropped request says nothing of a connection or a session and is a lost answer; a refusal that speaks of one is
-/// a refusal still; and a failure that shows neither is unknown, never "refused".
+/// a refusal still; and a failure that shows neither is unknown, never "refused". A refusal takes positive evidence: an
+/// error from the far end that names what the cmdlet refused. The ids of a response are on every error response and
+/// prove none.
 /// </summary>
 /// <remarks>
 /// The failures that go through the base's own invoke are made by a real in-process runspace, so they are PowerShell's
-/// own, in the shapes the Exchange Online module gives them in REST mode: an error Exchange answered with is a record
-/// the module's proxy writes - a plain exception under an id of the response's server and request - and rethrows; a
-/// request that got no answer is a bare error it writes and rethrows, with neither. No Exchange.
+/// own, in the shapes the Exchange Online module gives them in REST mode: an error the service answered with is a record
+/// the module's proxy writes - a plain exception under an id of the response's server and request, with the category
+/// and the exception type the response named, when it named any - and rethrows; a request that got no answer is a bare
+/// error it writes and rethrows, with none of them. No Exchange.
 /// </remarks>
 public class LostAnswerRuleTests
 {
@@ -49,6 +52,24 @@ public class LostAnswerRuleTests
             ps.AddScript(script);
             InvokeOptional(ps, tracker);
         }
+
+        /// <summary>
+        /// The base's own invoke of a command added by name, as the services add theirs - so the invoke knows which
+        /// command it was asked to run - once <paramref name="define"/> has set up the runspace: what it threw.
+        /// </summary>
+        public static Exception FailureOf(string? define, Action<PowerShell> command, Tracker tracker)
+        {
+            using var ps = PowerShell.Create();
+            if (define is not null)
+            {
+                ps.AddScript(define);
+                ps.Invoke();
+                ps.Commands.Clear();
+            }
+
+            command(ps);
+            return Assert.ThrowsAny<Exception>(() => Invoke(ps, tracker));
+        }
     }
 
     // What the module says of a request that got no answer - a timeout, a dropped request. None of the words a dead
@@ -66,7 +87,10 @@ public class LostAnswerRuleTests
     private const string ResponseIds = "[Server=AB1PR01MB0001,RequestId=00000000-0000-0000-0000-000000000000,TimeStamp=Fri, 30 Oct 2026 12:00:00 GMT]";
 
     // As the Exchange Online module's proxy fails a cmdlet: a nested function writes the error - a record of its own for
-    // an error Exchange answered with, a bare error when no answer came - and the cmdlet's catch rethrows it.
+    // an error the service answered with, a bare error when no answer came - and the cmdlet's catch rethrows it. The
+    // record is a plain exception under the response's ids; its category and its reason are what the response named
+    // (the cmdlet's category, the type of its exception), and "NotSpecified" and "Exception" when it named none - the
+    // one production refusal on record named none.
     private const string Proxy = $$"""
         function Write-ErrorMessage {
             [CmdletBinding()] param($Record)
@@ -76,16 +100,24 @@ public class LostAnswerRuleTests
             [CmdletBinding()] param($Record)
             try { Write-ErrorMessage -Record $Record } catch { throw $_ }
         }
-        function New-Answer($Text) {
-            [System.Management.Automation.ErrorRecord]::new([Exception]::new("|Microsoft.Exchange.Data.Storage.ConnectionFailedTransientException|$Text"),
-                '{{ResponseIds}}', 'NotSpecified', $null)
+        function New-Answer($Text, $Category = 'NotSpecified', $Reason = 'Exception') {
+            $record = [System.Management.Automation.ErrorRecord]::new([Exception]::new("||$Text"), '{{ResponseIds}}', $Category, $null)
+            $record.CategoryInfo.Reason = $Reason
+            $record
         }
 
         """;
 
-    private const string AnsweredRefusal = Proxy + $"Set-Thing -Record (New-Answer '{RefusalNamingAConnection}')";
+    // A refusal by the cmdlet, in words a dead session is read by: the response named the category it refused under.
+    private const string AnsweredRefusal = Proxy + $"Set-Thing -Record (New-Answer '{RefusalNamingAConnection}' 'PermissionDenied')";
 
-    private static ErrorRecord Record(Exception exception, string id = "StandIn") => new(exception, id, ErrorCategory.NotSpecified, null);
+    private static ErrorRecord Record(Exception exception, string id = "StandIn", ErrorCategory category = ErrorCategory.NotSpecified, string? reason = null)
+    {
+        var record = new ErrorRecord(exception, id, category, null);
+        if (reason is not null)
+            record.CategoryInfo.Reason = reason;
+        return record;
+    }
 
     // ---- no answer came back: by the type, wherever it sits --------------------------------------
 
@@ -199,42 +231,60 @@ public class LostAnswerRuleTests
 
     // ---- Exchange answered: a refusal, whatever its words ------------------------------------------
 
-    private static Exception Answered(string shape) => shape switch
+    // The id of an error that came back over a remoting session from an Exchange cmdlet, as the repo records it.
+    private const string RemotingIds = "[Server=EX01,RequestId=00000000-0000-0000-0000-000000000000,TimeStamp=10/22/2026 12:00:00 PM]";
+
+    // An error from the far end that names what the cmdlet refused: positive evidence of a refusal, each in words a dead
+    // session is read by.
+    private static Exception Refusal(string named) => named switch
     {
-        // What came back from the far end of a remoting session.
-        "a remote exception" => new RemoteException(RefusalNamingAConnection),
-        "a remoting error record" => new RuntimeException(RefusalNamingAConnection, null,
-            new RemotingErrorRecord(Record(new InvalidOperationException(RefusalNamingAConnection)), new OriginInfo("onprem01", Guid.Empty))),
-        // Exchange's own ids on the record: the Exchange Online module's, and remoting's with its failure category.
-        "the response's ids" => new RuntimeException(RefusalNamingAConnection, null, Record(new Exception(RefusalNamingAConnection), ResponseIds)),
-        "a failure category" => new RuntimeException(RefusalNamingAConnection, null, Record(new Exception(RefusalNamingAConnection),
-            "[Server=EX01,RequestId=00000000-0000-0000-0000-000000000000,TimeStamp=10/22/2026 12:00:00 PM] [FailureCategory=Cmdlet-RecipientTaskException] 2B5E15D7,Microsoft.Exchange.Management.RecipientTasks.SetMailbox")),
-        // The exception the module builds from an error response holds the server's own.
-        "the server's exception" => WithTheServersException(new Exception(RefusalNamingAConnection)),
-        // PowerShell's own refusal, before anything is sent.
-        "a parameter not bound" => new ParameterBindingException("A parameter cannot be found that matches parameter name 'Session'."),
-        "a command not found" => new CommandNotFoundException("The term 'Set-Thing' is not recognized as a name of a cmdlet: the session does not have it."),
-        _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, null),
+        // The category the cmdlet filed its refusal under, on the record the Exchange Online module built from the response.
+        "an argument that is not valid" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.InvalidArgument)),
+        "a permission denied" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.PermissionDenied)),
+        "an object not found, by category" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.ObjectNotFound)),
+        "a resource that exists" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.ResourceExists)),
+        // The type of the exception the cmdlet raised: the reason the response named, and remoting's failure category.
+        "a not-found, by the reason the response named" =>
+            Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, reason: "ManagementObjectNotFoundException")),
+        "no permission entry, by the reason the response named" =>
+            Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, reason: "UserNotFoundInPermissionEntryException")),
+        "a parameter the far end could not bind, by the reason" =>
+            Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, reason: "ParameterBindingValidationException")),
+        "a not-found, by remoting's failure category" => Thrown(Record(new Exception(RefusalNamingAConnection),
+            RemotingIds + " [FailureCategory=Cmdlet-ManagementObjectNotFoundException] 2B5E15D7,Microsoft.Exchange.Management.RecipientTasks.SetMailbox")),
+        // The server's own exception, which the module files on the exception it builds: its class.
+        "the server's exception, a not-found" =>
+            WithTheServersException(new Exception(RefusalNamingAConnection), "Microsoft.Exchange.Configuration.Tasks.ManagementObjectNotFoundException"),
+        _ => throw new ArgumentOutOfRangeException(nameof(named), named, null),
     };
 
-    private static Exception WithTheServersException(Exception built)
+    // As PowerShell throws an error record: a RuntimeException that carries it.
+    private static RuntimeException Thrown(ErrorRecord record) => new(record.Exception.Message, null, record);
+
+    private static Exception WithTheServersException(Exception built, string? className)
     {
-        built.Data[ExchangeServiceBase.ServerExceptionDataKey] = "the server's own exception";
+        var server = new PSObject();
+        server.Properties.Add(new PSNoteProperty("Message", built.Message));
+        if (className is not null)
+            server.Properties.Add(new PSNoteProperty("ClassName", className));
+        built.Data[ExchangeServiceBase.ServerExceptionDataKey] = server;
         return built;
     }
 
     [Theory]
-    [InlineData("a remote exception")]
-    [InlineData("a remoting error record")]
-    [InlineData("the response's ids")]
-    [InlineData("a failure category")]
-    [InlineData("the server's exception")]
-    [InlineData("a parameter not bound")]
-    [InlineData("a command not found")]
-    public void AnAnsweredError_IsARefusal_ByItsStructure_ThoughItsWordsNameAConnectionOrASession(string shape)
+    [InlineData("an argument that is not valid")]
+    [InlineData("a permission denied")]
+    [InlineData("an object not found, by category")]
+    [InlineData("a resource that exists")]
+    [InlineData("a not-found, by the reason the response named")]
+    [InlineData("no permission entry, by the reason the response named")]
+    [InlineData("a parameter the far end could not bind, by the reason")]
+    [InlineData("a not-found, by remoting's failure category")]
+    [InlineData("the server's exception, a not-found")]
+    public void AnErrorFromTheFarEndThatNamesARefusal_IsARefusal_ThoughItsWordsNameAConnectionOrASession(string named)
     {
-        var answered = Answered(shape);
-        Exception[] carried = [answered, new InvalidOperationException(answered.Message, answered)];
+        var refusal = Refusal(named);
+        Exception[] carried = [refusal, new InvalidOperationException(refusal.Message, refusal)];
 
         Assert.All(carried, failure =>
         {
@@ -242,6 +292,59 @@ public class LostAnswerRuleTests
             Assert.True(ExchangeServiceBase.IsAnsweredError(failure));
             Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, new Tracker()));
         });
+    }
+
+    // The ids of a response are on every error response - a failure at the service's edge after the write was
+    // committed, a timeout between its front and back ends, a throttling answer. With no refusal named they prove
+    // nothing; and a category or a type on an error made on this side proves nothing either.
+    private static Exception NoRefusalNamed(string what) => what switch
+    {
+        "the response's ids and nothing else" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds)),
+        "an id that only opens with a bracket" => Thrown(Record(new Exception(RefusalNamingAConnection), "[] the connection was closed", ErrorCategory.InvalidArgument)),
+        "a category of the service, not of a refusal" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.ResourceUnavailable)),
+        "a timeout's category" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.OperationTimeout)),
+        "an operation that is not valid now" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.InvalidOperation)),
+        "a write error's category" => Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.WriteError)),
+        "a transient type, by the reason the response named" =>
+            Thrown(Record(new Exception(RefusalNamingAConnection), ResponseIds, reason: "ConnectionFailedTransientException")),
+        "a transient type, by remoting's failure category" => Thrown(Record(new Exception(RefusalNamingAConnection),
+            RemotingIds + " [FailureCategory=Cmdlet-ADTransientException] 2B5E15D7,Microsoft.Exchange.Management.RecipientTasks.SetMailbox")),
+        "a type nobody listed, by remoting's failure category" => Thrown(Record(new Exception(RefusalNamingAConnection),
+            RemotingIds + " [FailureCategory=Cmdlet-RecipientTaskException] 2B5E15D7,Microsoft.Exchange.Management.RecipientTasks.SetMailbox")),
+        "the server's exception, a transient one" =>
+            WithTheServersException(new Exception(RefusalNamingAConnection), "Microsoft.Exchange.Data.Storage.ConnectionFailedTransientException"),
+        "the server's exception, with no class" => WithTheServersException(new Exception(RefusalNamingAConnection), null),
+        "a refusal's category on an error made on this side" => Thrown(Record(new Exception(RefusalNamingAConnection), "StandIn", ErrorCategory.InvalidArgument)),
+        "a not-found type on an error made on this side" => Thrown(Record(new Exception(RefusalNamingAConnection), "StandIn", reason: "ManagementObjectNotFoundException")),
+        // PowerShell's own, with nothing to say they are of the command that was invoked.
+        "a parameter not bound, of a command nobody names" => new ParameterBindingException("A parameter cannot be found that matches parameter name 'Session'."),
+        "a command not found, of a command nobody names" => new CommandNotFoundException("The term 'Write-SessionLog' is not recognized as a name of a cmdlet."),
+        _ => throw new ArgumentOutOfRangeException(nameof(what), what, null),
+    };
+
+    [Theory]
+    [InlineData("the response's ids and nothing else")]
+    [InlineData("an id that only opens with a bracket")]
+    [InlineData("a category of the service, not of a refusal")]
+    [InlineData("a timeout's category")]
+    [InlineData("an operation that is not valid now")]
+    [InlineData("a write error's category")]
+    [InlineData("a transient type, by the reason the response named")]
+    [InlineData("a transient type, by remoting's failure category")]
+    [InlineData("a type nobody listed, by remoting's failure category")]
+    [InlineData("the server's exception, a transient one")]
+    [InlineData("the server's exception, with no class")]
+    [InlineData("a refusal's category on an error made on this side")]
+    [InlineData("a not-found type on an error made on this side")]
+    [InlineData("a parameter not bound, of a command nobody names")]
+    [InlineData("a command not found, of a command nobody names")]
+    public void AnErrorThatNamesNoRefusalByTheCmdlet_IsNotAnswered_AndItsOutcomeIsUnknown(string what)
+    {
+        var failure = NoRefusalNamed(what);
+
+        Assert.False(ExchangeServiceBase.IsAnsweredError(failure));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, new Tracker()));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(new InvalidOperationException(failure.Message, failure), new Tracker()));
     }
 
     [Theory]
@@ -257,12 +360,63 @@ public class LostAnswerRuleTests
         Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
     }
 
+    // The service answered - the record carries its response's ids - and named no refusal by the cmdlet: a failure at
+    // its edge that speaks of a connection, a throttling answer, a transient failure of the cmdlet's own. Before, the
+    // ids alone made each a refusal; the first was unknown by its words before that. Each is unknown.
+    [Theory]
+    [InlineData("The connection to the server could not be completed.", "NotSpecified", "Exception", " -ErrorAction Stop")]
+    [InlineData("The connection to the server could not be completed.", "NotSpecified", "Exception", "")]
+    [InlineData("The server encountered an internal error and could not complete the request.", "NotSpecified", "Exception", " -ErrorAction Stop")]
+    [InlineData("Too many requests. The request was throttled, try again in 30 seconds.", "ResourceUnavailable", "Exception", " -ErrorAction Stop")]
+    [InlineData("Too many requests. The request was throttled, try again in 30 seconds.", "LimitsExceeded", "OverBudgetException", "")]
+    [InlineData("Active Directory operation failed. The server is not operational.", "ResourceUnavailable", "ADTransientException", " -ErrorAction Stop")]
+    [InlineData("The operation could not be completed.", "WriteError", "RecipientTaskException", "")]
+    public void AnErrorTheServiceAnsweredWith_ThatNamesNoRefusal_ThroughTheBasesInvoke_IsUnknown(string text, string category, string reason, string errorAction)
+    {
+        var tracker = new Tracker();
+        var failure = Base.Failure(Proxy + $"Set-Thing -Record (New-Answer '{text}' '{category}' '{reason}'){errorAction}", tracker);
+
+        Assert.Contains(text, failure.Message, StringComparison.Ordinal);
+        Assert.Equal(Reading.Undecided, tracker.Reading);
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+        Assert.False(tracker.HasRetriablePrecheckError);
+    }
+
     [Fact]
     public void AFailureThatShowsNoAnswer_IsNotAnAnsweredError()
     {
         Assert.False(ExchangeServiceBase.IsAnsweredError(null));
         Assert.False(ExchangeServiceBase.IsAnsweredError(new InvalidOperationException(RefusalNamingAConnection)));
         Assert.False(ExchangeServiceBase.IsAnsweredError(new RuntimeException(NoAnswer, null, Record(new Exception(NoAnswer), "Microsoft.PowerShell.Commands.WriteErrorException,Write-ErrorMessage"))));
+    }
+
+    // PowerShell's own refusal counts when it is of the very command the invoke was asked to run: nothing was sent. The
+    // same failure of a command a script ran further down - the module's proxies are script - can come after the
+    // response, and decides nothing.
+    [Fact]
+    public void PowerShellNotStartingTheInvokedCommand_IsARefusal_AndTheSameFailureFurtherDown_IsNot()
+    {
+        var missing = new Tracker();
+        var notFound = Base.FailureOf(null, ps => ps.AddCommand("Set-NoSuchSessionThing").AddParameter("Identity", "x"), missing);
+        Assert.Equal(Reading.Answered, missing.Reading);
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(notFound, missing));
+
+        var unbound = new Tracker();
+        var notBound = Base.FailureOf(null, ps => ps.AddCommand("Get-Date").AddParameter("NoSuchSessionParameter", 1), unbound);
+        Assert.Equal(Reading.Answered, unbound.Reading);
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(notBound, unbound));
+
+        // A proxy that has sent its request, then fails to start a command of its own.
+        const string proxy = """
+            function Set-Thing { [CmdletBinding()] param($Fails) if ($Fails -eq 'missing') { Write-NoSuchSessionLog } else { Get-Date -NoSuchSessionParameter 1 } }
+            """;
+        foreach (var fails in new[] { "missing", "unbound" })
+        {
+            var nested = new Tracker();
+            var further = Base.FailureOf(proxy, ps => ps.AddCommand("Set-Thing").AddParameter("Fails", fails), nested);
+            Assert.Equal(Reading.Undecided, nested.Reading);
+            Assert.True(ExchangeServiceBase.OutcomeUnknown(further, nested));
+        }
     }
 
     // ---- both, or neither: unknown ------------------------------------------------------------------
@@ -275,7 +429,7 @@ public class LostAnswerRuleTests
         var failure = Base.Failure(Proxy + $$"""
             function Send-Both {
                 [CmdletBinding()] param()
-                $PSCmdlet.WriteError((New-Answer '{{RefusalNamingAConnection}}'))
+                $PSCmdlet.WriteError((New-Answer '{{RefusalNamingAConnection}}' 'PermissionDenied'))
                 $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
                     [System.Management.Automation.Remoting.PSRemotingTransportException]::new('Processing data from remote server stand-in failed.'),
                     'JobFailure', 'OpenError', $null))
@@ -300,7 +454,7 @@ public class LostAnswerRuleTests
             function Send-Both {
                 [CmdletBinding()] param()
                 Write-Error -Message 'Maximum retry count reached.'
-                $PSCmdlet.WriteError((New-Answer '{{RefusalNamingAConnection}}'))
+                $PSCmdlet.WriteError((New-Answer '{{RefusalNamingAConnection}}' 'PermissionDenied'))
             }
             Send-Both
             """, tracker);

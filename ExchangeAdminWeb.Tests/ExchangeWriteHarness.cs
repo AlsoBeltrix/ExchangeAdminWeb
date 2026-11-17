@@ -118,24 +118,27 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable Refusals { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The error id a refusal carries: what Exchange puts on an error it answers a command with - the server, request id
-    /// and time stamp of its response. It is how the services tell Exchange's refusal from a command that got no answer:
-    /// by the error's structure, whatever its words. A failure thrown through <see cref="Failures"/> carries none.
+    /// The error id of an error Exchange answered with, as the Exchange Online module builds it from an error response:
+    /// the server, request id and time stamp of that response (the form on record from production, kd-89). It says where
+    /// the error came from - not that it is a refusal: an error at the service's edge carries the same. A refusal also
+    /// names what the cmdlet refused, in its category (<see cref="Refused"/>).
     /// </summary>
     public const string AnsweredErrorId = "[Server=STANDIN,RequestId=00000000-0000-0000-0000-000000000001,TimeStamp=stand-in]";
 
     /// <summary>
-    /// A failure for <see cref="Failures"/> that is Exchange's own answer to the command - a refusal - thrown as it is,
-    /// <paramref name="message"/> its words: it holds the server's exception, as the exception the Exchange Online module
-    /// builds from an error response does. A bare string in <see cref="Failures"/> holds nothing of the kind: thrown, it
-    /// is a failure that does not say what became of the command.
+    /// A failure for <see cref="Failures"/> that is a refusal by the cmdlet itself, <paramref name="message"/> its words:
+    /// the error record the Exchange Online module builds from an error response - a plain exception under
+    /// <see cref="AnsweredErrorId"/> - carrying the category the cmdlet refused under, and thrown as the module's proxy
+    /// rethrows it. The category is the evidence: the same record with no category that names a refusal (use
+    /// <see cref="ErrorCategory.NotSpecified"/>) is an error of the service that does not say what became of the command,
+    /// as a bare string in <see cref="Failures"/> is.
     /// </summary>
-    public static Exception Refused(string message)
-    {
-        var refusal = new Exception(message);
-        refusal.Data[ExchangeServiceBase.ServerExceptionDataKey] = message;
-        return refusal;
-    }
+    /// <param name="category">
+    /// What the cmdlet refused under: an argument that is not valid by default; <see cref="ErrorCategory.PermissionDenied"/>,
+    /// <see cref="ErrorCategory.ObjectNotFound"/> and <see cref="ErrorCategory.ResourceExists"/> are refusals too.
+    /// </param>
+    public static ErrorRecord Refused(string message, ErrorCategory category = ErrorCategory.InvalidArgument) =>
+        new(new Exception(message), AnsweredErrorId, category, null);
 
     /// <summary>
     /// <see cref="Refused"/> for a command run in the on-premises session: on-premises Exchange's own answer, as remoting
@@ -1212,7 +1215,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             # A refusal is a non-terminating error: the calling stand-in's -ErrorAction, which this scope inherits, decides
             # whether it is thrown (Stop), recorded (none) or suppressed without a trace (SilentlyContinue).
             $refusal = $global:Refusals[$Command]
-            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId }
+            if ($refusal) { Write-Error "$refusal" -ErrorId $global:AnsweredErrorId -Category InvalidArgument }
             $warning = $global:Warnings[$Command]
             if ($warning) { Write-Warning $warning }
         }
@@ -1532,12 +1535,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
         }
         # The account an on-premises write is bound to, by its objectGUID: a remote mailbox's user object, which the
         # on-premises Get-Mailbox does not return. Not found is a non-terminating error, as on the real cmdlet - Exchange's
-        # own answer, under the id an answered error carries: a write piped from it was refused, not left unknown.
+        # own answer, in the not-found category: a write piped from it was refused, not left unknown.
         function global:Get-User {
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-User' $PSBoundParameters
             $entry = $global:OnPremAccounts["$Identity"]
-            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId; return }
+            if ($null -eq $entry) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'." -ErrorId $global:AnsweredErrorId -Category ObjectNotFound; return }
             New-Object psobject -Property $entry
         }
         # As on-premises Exchange answers: the right is written 'Send As' and read back 'Send-As'.

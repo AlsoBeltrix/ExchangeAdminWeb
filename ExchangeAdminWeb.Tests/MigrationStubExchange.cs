@@ -210,11 +210,19 @@ internal sealed class MigrationStubExchange : IDisposable
     // ---- the shapes of an error ------------------------------------------------------------------
 
     /// <summary>
-    /// A refusal, Exchange's answer to a command it processed: no category, and the error id of the server and request its
-    /// answered errors carry (<see cref="ExchangeWriteHarness.AnsweredErrorId"/>), which names no exception type.
+    /// A refusal by the cmdlet itself: the error id of the server and request an error response carries
+    /// (<see cref="ExchangeWriteHarness.AnsweredErrorId"/>), which names no exception type, and the category the cmdlet
+    /// refused under - an argument that is not valid by default. The category is what makes it a refusal; it is never the
+    /// not-found category, so no lookup takes it for "no such object".
     /// </summary>
-    public static Func<string, ErrorRecord> Refused(string message) => identity =>
-        new ErrorRecord(new InvalidOperationException(message), ExchangeWriteHarness.AnsweredErrorId, ErrorCategory.NotSpecified, identity);
+    public static Func<string, ErrorRecord> Refused(string message, ErrorCategory category = ErrorCategory.InvalidArgument) => identity =>
+        new ErrorRecord(new InvalidOperationException(message), ExchangeWriteHarness.AnsweredErrorId, category, identity);
+
+    /// <summary>
+    /// An error the service answered with that names no refusal by the cmdlet: the same id of the server and request, and
+    /// no category - a failure at the service's edge, a throttling answer. It does not say what became of the command.
+    /// </summary>
+    public static Func<string, ErrorRecord> ServiceError(string message) => Refused(message, ErrorCategory.NotSpecified);
 
     /// <summary>PowerShell's own "not found": the ObjectNotFound category.</summary>
     public static ErrorRecord NotFoundByCategory(string identity) =>
