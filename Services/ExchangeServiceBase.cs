@@ -1312,7 +1312,9 @@ public abstract class ExchangeServiceBase
     /// (<see cref="HttpRequestException"/>, <see cref="System.Net.WebException"/>, <see cref="System.Net.Sockets.SocketException"/>,
     /// <see cref="IOException"/>); a timeout (<see cref="TimeoutException"/>); a cancellation nobody here asked for - an
     /// HTTP client's own timeout is a <see cref="TaskCanceledException"/>; and a PowerShell remoting transport failure,
-    /// the session to on-premises Exchange breaking.
+    /// the session to on-premises Exchange breaking. Not the <see cref="IOException"/>s of the file system - a file, a
+    /// directory or a drive that is not there, a file that could not be loaded - which a module that fails to load
+    /// throws: no request was in flight.
     /// </summary>
     /// <param name="callerCancellation">
     /// The caller's own token; none when it has none. A cancellation of that token - cancelled, and the one the throw
@@ -1331,9 +1333,10 @@ public abstract class ExchangeServiceBase
             else if (cause is HttpRequestException
                 or System.Net.WebException
                 or System.Net.Sockets.SocketException
-                or IOException
                 or TimeoutException
-                or System.Management.Automation.Remoting.PSRemotingTransportException)
+                or System.Management.Automation.Remoting.PSRemotingTransportException
+                || cause is IOException and not (FileNotFoundException or FileLoadException or DirectoryNotFoundException
+                    or DriveNotFoundException or PathTooLongException))
             {
                 return true;
             }
