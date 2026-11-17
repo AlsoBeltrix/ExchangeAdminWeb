@@ -774,7 +774,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `AuthorizationRecheck`. Dev checks to add: the module's Graph app may list users by
   `onPremisesSecurityIdentifier` (a 403 refuses every disable); the attribute is populated for synced users;
   revoke and cloud disable by object id; the lockdown move then Sign out again; the new mail states;
-  `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
+  `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0).
+  HANDED BACK 2026-11-17 at dc48b400 on a tree merged with master 58bd4680 only (10732 xUnit, gates clean,
+  agent-reported), NOT merged: master has since changed the same files three times (Migration repairs, lost-answer
+  follow-ups, re-check repairs) and took the same module version numbers, so the agent was SENT BACK to merge
+  current master, take Mailbox Permissions 1.8.8 and Calendar Permissions 1.4.23, and gate again. What the round
+  does: every permission write names a BOUND identity or refuses (Exchange Online by recipient GUID, on-premises
+  by forest objectGUID; nine paths, grant and removal, single and CSV); a `DOMAIN\name` grantee is read against
+  the forest's own domains; a removal can be typed as the entry's SID (for a deleted or foreign holder); a later
+  step that fails after a write no longer shows the written change as failed and says what was not sent; rows
+  carry the identity written. SUPERVISOR REVERSED one effect: the calendar's built-in `Default` and `Anonymous`
+  entries had become unchangeable on-premises (they worked there before for a removal, and for a grant with
+  Prevent Self-Grant off; Exchange Online always refused them) - restored on-premises as it was, Exchange Online
+  left refusing with a truthful message. OWNER QUESTION, not asked as a blocker: support them in Exchange Online
+  too? TOLD TO THE OWNER: an on-premises removal now needs the Directory Read Credential unless typed as a SID.
+  Agent disclosures: a single-sided Exchange Online write binds by name on its own connection just before the
+  write and is not handed the checks' identity (the both-sides path is); the CSV loops' catch after a returned
+  write is covered by its rule's tests, not executed; one `git fetch --all`. A blind review and the narrow pass
+  follow the merge (new refusals and new identities on every write path);
   `d1a` `fix/recheck-before-write-a` - merged with its repairs (above); worktree and branch removed;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
