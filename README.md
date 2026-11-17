@@ -900,9 +900,12 @@ Room mailbox metadata configuration and booking policy management.
     with no mail tip clears the tip the room holds on-premises when it is one a room type sets (the rule above);
     otherwise nothing is sent. It counts as written only when reading it back on-premises shows the text this apply sent
     (no tip, for a clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
-    the next directory sync." An error on the write with a matching read-back is "read back as set"; a read-back that does
-    not show it is "The mail tip was NOT written on-premises: ..."; one that could not be made is "Whether the mail tip
-    was written on-premises is not known", filed `Undetermined`. A refusal for missing rights says so, naming the cmdlet:
+    the next directory sync." An error on the write with a matching read-back is "read back as set". A read-back that does
+    not show it, or could not be made, after a write on-premises Exchange accepted or one whose failure is not its
+    answer, is "Whether the mail tip was written on-premises is not known: ... Check the room's mail tip on-premises
+    before re-running.", filed `Undetermined`: a write that may have been made is never told as not written. Only a
+    write on-premises Exchange refused, with the read-back showing what the room held before it, is "The mail tip was
+    NOT written on-premises: ...". A refusal for missing rights says so, naming the cmdlet:
     "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
   - *What refuses the whole apply, and what does not (synced room).* The apply is refused, with its reason and "Nothing
     was written.", when the room's sync state was not read, the AD credential is not set or cannot be read, the room has

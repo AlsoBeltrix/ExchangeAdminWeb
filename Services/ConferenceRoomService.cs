@@ -2052,7 +2052,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// A synced room's mail tip, written on its on-premises recipient - <paramref name="mailTip"/>, or cleared when it is
     /// null - and decided by reading it back there, never by what the write reported. Every outcome of the write is held
     /// for the read-back: written when it shows the value this apply asked for; confirmed in place when the write
-    /// reported an error and it shows it all the same; failed when it does not; and not known when it cannot be made.
+    /// reported an error and it shows it all the same; not known when it cannot be made, or does not show the value
+    /// after a write that may have taken; and failed - known not made - only when on-premises Exchange refused the
+    /// write and the read-back shows what the room held before it.
     /// </summary>
     private async Task<DirectoryWriteResult> WriteOnPremMailTipAsync(string roomEmail, OnPremRecipient recipient, string? mailTip, ConferenceRoomDirectorySession directory)
     {
@@ -2092,21 +2094,26 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     AddOnPremWrite(ps, session, OnPremMailTipWriteScript(cmdlet, pinned),
                         pinned ? [recipient.ObjectGuid, mailTip!, recipient.DomainController!] : [recipient.ObjectGuid, mailTip!]);
                     Exception? writeError = null;
+                    var refused = false;
                     sent.Value = true;
+                    var write = new ConnectionErrorTracker();
                     try
                     {
-                        Invoke(ps, new ConnectionErrorTracker());
+                        Invoke(ps, write);
                     }
                     catch (Exception ex)
                     {
                         writeError = ex;
+                        // On-premises Exchange's own answer - a refusal, by the rule every Exchange write is read by.
+                        refused = !OutcomeUnknown(ex, write);
                         ps.Commands.Clear();
                         ps.Streams.Error.Clear();
                     }
 
-                    // Done is the mail tip reading back as asked, on the recipient written. A write on-premises
-                    // Exchange accepted is read until it shows, a few times with a pause, since a read made the moment
-                    // after a write can be answered before the write shows; one that reported an error is read once.
+                    // Done is the mail tip reading back as asked, on the recipient written, through the controller
+                    // written through. A write that may have taken - one on-premises Exchange accepted, or one whose
+                    // failure is not its answer - is read until it shows, a few times with a pause, since a read made
+                    // the moment after a write can be answered before the write shows; one it refused is read once.
                     string? shown = null;
                     string? readError = null;
                     var shows = false;
@@ -2117,13 +2124,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                             shown = ReadOnPremMailTip(ps, session, recipient);
                             return string.Equals(shown, asked, StringComparison.Ordinal);
                         }
-                        shows = writeError is null ? MailboxPermissionService.ReadBackShows(true, Shows, MailTipReadBackPause) : Shows();
+                        shows = refused ? Shows() : MailboxPermissionService.ReadBackShows(true, Shows, MailTipReadBackPause);
                     }
                     catch (Exception ex)
                     {
                         readError = Sentence(ResolveFailure(ex).primary);
                     }
 
+                    // A read-back that does not show the mail tip asked for proves nothing about a write that may
+                    // have taken: its outcome is not known. Only a write on-premises Exchange refused, with the
+                    // read-back showing what the room held before it, is known not to have been made.
+                    var asBefore = recipient.MailTipReported && string.Equals(shown, recipient.MailTip, StringComparison.Ordinal);
                     if (writeError is not null)
                     {
                         var failed = OnPremCommandFailed(cmdlet, writeError);
@@ -2134,8 +2145,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         }
                         if (!shows)
                         {
-                            _logger.LogError(writeError, "On-premises mail tip write for {Room} on {Object}: {Cmdlet} failed; read back afterwards, the room holds {Shown}", roomEmail, recipient.ObjectGuid, cmdlet, SaidTip(shown));
-                            return new DirectoryWriteResult($"{failed} Read back afterwards, the room holds {SaidTip(shown)}, not {SaidTip(asked)}.", null, null, Sent: true, Unknown: false);
+                            var notMade = refused && asBefore;
+                            _logger.LogError(writeError, "On-premises mail tip write for {Room} on {Object}: {Cmdlet} failed (refused: {Refused}); read back afterwards, the room holds {Shown}", roomEmail, recipient.ObjectGuid, cmdlet, refused, SaidTip(shown));
+                            return new DirectoryWriteResult(
+                                notMade
+                                    ? $"{failed} Read back afterwards, the room holds {SaidTip(shown)}, as before the write."
+                                    : $"{failed} Read back afterwards, the room holds {SaidTip(shown)}, not {SaidTip(asked)}; whether the write was made is not known.",
+                                null, null, Sent: true, Unknown: !notMade);
                         }
                         var confirmed = $"The mail tip confirmed in place after {cmdlet} reported an error ({ResolveFailure(writeError).primary.TrimEnd('.')}): on-premises Exchange, read back, holds {SaidTip(asked)}. No directory object is recorded as written: whether this apply's write put it there is not known.";
                         _logger.LogWarning("On-premises mail tip write for {Room} on {Object}: {Confirmed}", roomEmail, recipient.ObjectGuid, confirmed);
@@ -2149,7 +2165,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     if (!shows)
                     {
                         _logger.LogWarning("On-premises mail tip write for {Room} on {Object} not confirmed: read back, the room holds {Shown}", roomEmail, recipient.ObjectGuid, SaidTip(shown));
-                        return new DirectoryWriteResult($"{cmdlet} was accepted, but read back from on-premises Exchange the room holds {SaidTip(shown)}, not {SaidTip(asked)}.", null, null, Sent: true, Unknown: false);
+                        return new DirectoryWriteResult($"{cmdlet} was accepted, but read back from on-premises Exchange the room holds {SaidTip(shown)}, not {SaidTip(asked)}; whether the write was made is not known.", null, null, Sent: true, Unknown: true);
                     }
                     return new DirectoryWriteResult(null, recipient.ObjectGuid, null, Sent: true, Unknown: false);
                 }

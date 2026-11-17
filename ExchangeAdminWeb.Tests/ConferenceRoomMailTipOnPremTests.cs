@@ -347,26 +347,27 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     // ---- rule 2: written only when the read-back shows it; confirmed in place; unknown is Undetermined ----
 
     [Fact]
-    public async Task AMailTipTheReadBackDoesNotShow_IsNotWritten_NeverASuccess_AndTheTagIsStillWritten()
+    public async Task AnAcceptedWriteTheReadBackDoesNotShow_IsOutcomeNotKnown_NeverASuccess_NeverNotWritten_AndTheTagIsStillWritten()
     {
         _h.LostWrites[SetRemote] = true;
         var service = new Service(_h);
 
         var result = await Apply(service, Synced());
 
+        // On-premises Exchange accepted the write: a read-back that does not show it proves nothing about it.
         Assert.False(result.Success);
         Assert.True(result.Partial);
-        Assert.False(result.Undetermined);
+        Assert.True(result.Undetermined);
         Assert.Equal(
-            "Configured as Video in Exchange Online. The mail tip was NOT written on-premises: Set-RemoteMailbox was accepted, but read back from on-premises Exchange "
-            + $"the room holds no mail tip, not '{VideoTip}'. {TagNote} Re-run after fixing the cause.",
+            "Configured as Video in Exchange Online. Whether the mail tip was written on-premises is not known: Set-RemoteMailbox was accepted, but read back from on-premises Exchange "
+            + $"the room holds no mail tip, not '{VideoTip}'; whether the write was made is not known. Check the room's mail tip on-premises before re-running. {TagNote}",
             result.Message);
         Assert.Single(_h.CallsTo(SetRemote));
-        // Read back a few times, with a pause between, before it is told as not written.
+        // Read back a few times, with a pause between, before it is given up as not known.
         Assert.Equal(MailboxPermissionService.ReadBackAttempts - 1, service.Pauses.Count);
         Assert.All(service.Pauses, pause => Assert.Equal(MailboxPermissionService.ReadBackInterval, pause));
         var outcome = result.OnPremMailTip!;
-        Assert.Equal((RoomTypeOnPremState.Failed, true, CheckedObject), (outcome.State, outcome.Sent, outcome.DirectoryObject));
+        Assert.Equal((RoomTypeOnPremState.Unknown, true, CheckedObject), (outcome.State, outcome.Sent, outcome.DirectoryObject));
         Assert.False(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipOnPremStage(SetRemote)).Success);
         // The mail tip does not hold the tag back.
         Assert.Equal("RoomType:Video", Text(RoomObject[Tag]));
@@ -436,7 +437,39 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipOnPremStage(SetRemote));
         Assert.True(step.Success);
         Assert.Equal(outcome.Reason, step.Error);
-        // A write that reported an error is read back once, with no wait.
+        // The first read-back shows it, so there is no wait.
+        Assert.Empty(service.Pauses);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseFailureIsNotOnPremisesExchangesAnswer_AndThatTheReadBackDoesNotShow_IsOutcomeNotKnown_AfterSeveralReads()
+    {
+        // Bare text: nothing in it says on-premises Exchange answered, so the write may have been made.
+        _h.Failures[SetRemote] = "The operation timed out.";
+        var service = new Service(_h);
+
+        var result = await Apply(service, Synced());
+
+        Assert.True(result.Undetermined);
+        Assert.Equal(
+            "Configured as Video in Exchange Online. Whether the mail tip was written on-premises is not known: Set-RemoteMailbox failed on on-premises Exchange: The operation timed out. "
+            + $"Read back afterwards, the room holds no mail tip, not '{VideoTip}'; whether the write was made is not known. Check the room's mail tip on-premises before re-running. {TagNote}",
+            result.Message);
+        Assert.Equal(RoomTypeOnPremState.Unknown, result.OnPremMailTip!.State);
+        Assert.Equal(MailboxPermissionService.ReadBackAttempts - 1, service.Pauses.Count);
+    }
+
+    [Fact]
+    public async Task TheReadBack_IsAnsweredByTheControllerTheWriteWentThrough_NotByOneTheWriteHasNotReached()
+    {
+        // A read that names no domain controller is answered here by a controller that does not hold the write yet.
+        _h.OnPremUnpinnedReadsLag = true;
+        var service = new Service(_h);
+
+        var result = await Apply(service, Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(RoomTypeOnPremState.Written, result.OnPremMailTip!.State);
         Assert.Empty(service.Pauses);
     }
 
@@ -448,17 +481,21 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     [InlineData("The mail tip is longer than Exchange allows.", "Set-RemoteMailbox failed on on-premises Exchange: ")]
     public async Task AWriteOnPremisesExchangeRefuses_IsNotWritten_AndARefusalForMissingRightsIsToldAsThat_NamingTheCmdlet(string refusal, string told)
     {
-        _h.Failures[SetRemote] = refusal;
+        // On-premises Exchange's own answer, and the read-back shows what the room held before: known not made.
+        _h.Failures[SetRemote] = ExchangeWriteHarness.RefusedOnPrem(refusal);
+        var service = new Service(_h);
 
-        var result = await Apply(new Service(_h), Synced());
+        var result = await Apply(service, Synced());
 
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
         Assert.Equal(
-            $"Configured as Video in Exchange Online. The mail tip was NOT written on-premises: {told}{refusal} Read back afterwards, the room holds no mail tip, not '{VideoTip}'. "
+            $"Configured as Video in Exchange Online. The mail tip was NOT written on-premises: {told}{refusal} Read back afterwards, the room holds no mail tip, as before the write. "
             + $"{TagNote} Re-run after fixing the cause.",
             result.Message);
+        // A refused write is read back once.
+        Assert.Empty(service.Pauses);
         Assert.Null(_onPremRoom["MailTip"]);
         Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
     }
@@ -732,7 +769,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     }
 
     [Fact]
-    public async Task AMailTipNotWritten_AndATagNotWritten_AreBothTold()
+    public async Task AMailTipNotKnown_AndATagNotWritten_AreBothTold()
     {
         _h.LostWrites[SetRemote] = true;
         _h.SetAdUserChangesNothing = true;
@@ -741,7 +778,8 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.True(result.Partial);
-        Assert.StartsWith("Configured as Video in Exchange Online. The mail tip was NOT written on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.True(result.Undetermined);
+        Assert.StartsWith("Configured as Video in Exchange Online. Whether the mail tip was written on-premises is not known: ", result.Message, StringComparison.Ordinal);
         Assert.Contains(" The room type was NOT written on-premises: ", result.Message, StringComparison.Ordinal);
         Assert.EndsWith(" Re-run after fixing the cause.", result.Message, StringComparison.Ordinal);
         Assert.Null(result.WrittenDirectoryObject);
