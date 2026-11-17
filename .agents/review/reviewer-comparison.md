@@ -862,5 +862,28 @@ behaviour, so it is reviewed once more after merge. Not part of the like-for-lik
 ## Session re-check retries another domain controller, merge b312c95e - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, fail-closed and worse-than-before lens) of the branch's own commits
-in 3e0f11c9..83c08dc3 dispatched 2026-11-17. Until its result is added here the range is recorded as
-unreviewed.
+in 3e0f11c9..83c08dc3, 2026-11-17.
+
+Result (2026-11-17): no CRITICAL, no HIGH, no fail-open path. Confirmed by reading: every step of a located
+attempt names the located host; a host equal to the failed one is refused; the read by the domain's name runs
+only when no controller was located on either attempt; exactly one failure per read; a timeout is charged once
+and a closing circuit is not; the token reaches every command; a cancelled route lookup caches nothing; every
+changed caller is updated. Its case-by-case answer to "worse than before": no case found where the located
+host fails and the old read by name would have worked (both use the same locator), which settles the
+supervisor's reservation. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM (both rest on real cmdlet behaviour, unconfirmed): the second attempt can lose its whole time budget
+  to session start-up against the stale controller, so a powered-off first controller can still end as a
+  timed-out read; the forced rediscovery, which rewrites the controller Windows remembers for every program on
+  the server, runs after EVERY kind of first failure and is not rate-limited.
+- LOW: a definite answer (no such account, no such domain, an attribute denied) is retried and reported as a
+  controller failure, and a lagging second controller can then answer for a DELETED account and keep the
+  session open (narrow; did not exist before); an attempt that failed at the route lookups rediscovers twice
+  and can re-draw the failed controller; the audit and log texts count controllers differently; a fourth copy
+  of controller discovery; a comment contradicts the code; the stand-in directory is one domain and its
+  failures are instant; new log lines can carry the operator's SID.
+
+Repair round sent to the agent (scratchpad `brief-dc2.md`): a second controller is asked only when the first
+did not ANSWER; rediscovery rate-limited and once per attempt; the first attempt gets its own time bound. It
+changes behaviour on the authorization path, so it is reviewed once more after merge. Not part of the
+like-for-like tally.

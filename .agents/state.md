@@ -872,9 +872,16 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   one failed read; the counting rule, the interval and the 60 s bound are unchanged; the route lookups take a
   cancellation token. SUPERVISOR'S RESERVATION, to settle with the review: the read by the domain's own name
   (today's call) is made only when NO controller could be located; after two located controllers failed it is
-  not tried, so an environment where a located host name cannot be used as `-Server` would end sessions that
-  today's code keeps - the brief required "not worse than today". One blind review dispatched 2026-11-17
-  (authorization path). Dev checks to add, FIRST of this slice: under the app pool identity the locator answers
+  not tried - SETTLED by the review: both reads use the same locator, and it found no case where the located
+  host fails and the read by name would have worked. One blind review (Opus, 2026-11-17): no CRITICAL, no
+  HIGH, no fail-open path; MEDIUM (both unconfirmed, resting on real cmdlet behaviour) - the second attempt can
+  lose its time to session start-up against the stale controller; the forced rediscovery is machine-wide, runs
+  after every kind of failure and is not rate-limited; LOW - a definite answer ("no such account") is retried
+  and a lagging second controller can then answer for a deleted account - `.agents/review/reviewer-comparison.md`.
+  REPAIR ROUND sent 2026-11-17 (the agent resumed in worktree `dc2`, branch `fix/session-recheck-dc-retry-2`;
+  scratchpad `brief-dc2.md`): a second controller is asked only when the first did not ANSWER; rediscovery
+  rate-limited and once per attempt; the first attempt gets a time bound of its own so a hung controller leaves
+  time for the second; reviewed once more after merge. Dev checks to add, FIRST of this slice: under the app pool identity the locator answers
   and its host name is accepted as `-Server` by `Get-ADRootDSE`, `Get-ADObject` and `Get-ADUser` (the log shows
   "Membership read:" warnings at the first re-check if not); `-ForceDiscover` names a different controller when
   the first is down; how long a read against a powered-off controller takes to fail. Agent-noticed: a fourth
