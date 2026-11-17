@@ -1127,6 +1127,89 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
+    // ---- the external reply ------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("All", "The external message goes to all external senders: the mailbox's external audience is All.")]
+    [InlineData("Known", "The external message goes only to senders in the owner's contacts: the mailbox's external audience is Known, and this page does not change it.")]
+    [InlineData("None", "External senders will get no reply: the mailbox's external audience is None, and this page does not change it.")]
+    [InlineData(null, "Whether external senders get the external message follows the mailbox's external audience, which was not read and is not changed here.")]
+    [InlineData("Custom", "Whether external senders get the external message follows the mailbox's external audience, which is Custom and is not changed here.")]
+    public void AChangeWithAnExternalMessage_SaysWhoGetsIt_FromTheAudienceReadBeforeTheWrite(string? audience, string expected)
+    {
+        var before = new OutOfOfficeResult { EmailAddress = Typed, State = "Disabled", ExternalAudience = audience };
+
+        Assert.Equal(expected, OutOfOfficeService.ExternalNote(Request(), before));
+    }
+
+    [Fact]
+    public void TheExternalNote_SaysABlankExternalBoxLeavesTheExistingMessage_AndSaysNothingOfADisable_AndTrustsNoReadThatFailed()
+    {
+        var before = new OutOfOfficeResult { EmailAddress = Typed, State = "Disabled", ExternalAudience = "All" };
+        var blank = OutOfOfficeRequest.FromForm(Typed, "Enabled", "Away", " ", DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
+        var unread = new OutOfOfficeResult { EmailAddress = Typed, State = "Unknown", ExternalAudience = "All", Error = "The read failed." };
+
+        Assert.Equal("No external message was sent: the mailbox's existing external message and external audience stay as they are.",
+            OutOfOfficeService.ExternalNote(blank, before));
+        Assert.Null(OutOfOfficeService.ExternalNote(Request("Disabled"), before));
+        Assert.Contains("which was not read", OutOfOfficeService.ExternalNote(Request(), unread), StringComparison.Ordinal);
+        Assert.Contains("which was not read", OutOfOfficeService.ExternalNote(Request(), null), StringComparison.Ordinal);
+    }
+
+    // The result says what became of the external reply. Here the mailbox lets no external sender have one, so the
+    // external message typed will never go out - and the page, which does not change that setting, says so.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChangeWithAnExternalMessage_SaysInItsResultWhoGetsIt(bool onPrem)
+    {
+        var (address, mailbox) = onPrem ? (OnPremAddress, OnPrem) : (CloudAddress, Cloud);
+        var (page, _, _) = BuildPage(address, mailbox);
+        _h.AutoReplies[mailbox.ToString("D")] = new Hashtable
+        {
+            ["AutoReplyState"] = "Disabled", ["InternalMessage"] = null, ["ExternalMessage"] = null, ["StartTime"] = null, ["EndTime"] = null, ["ExternalAudience"] = "None",
+        };
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.True(shown.Success, shown.Message);
+        Assert.Equal($"Auto-reply set to Enabled for {Typed}{(onPrem ? " (on-premises)" : "")}. "
+            + "External senders will get no reply: the mailbox's external audience is None, and this page does not change it.", shown.Message);
+        Assert.Equal("Away (external)", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration")), "ExternalMessage")?.ToString());
+    }
+
+    // A blank External box sends no external message: the one the mailbox holds stays, and the result says so.
+    [Fact]
+    public async Task AChangeWithABlankExternalBox_SendsNoExternalMessage_LeavesTheOneInPlace_AndSaysSo()
+    {
+        var (page, _, _) = BuildPage(OnPremAddress, OnPrem);
+        SetField(page, "externalMessage", "  ");
+        _h.AutoReplies[OnPrem.ToString("D")] = new Hashtable
+        {
+            ["AutoReplyState"] = "Disabled", ["InternalMessage"] = null, ["ExternalMessage"] = "<html><body>An older external message</body></html>",
+            ["StartTime"] = null, ["EndTime"] = null, ["ExternalAudience"] = "All",
+        };
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.True(shown.Success, shown.Message);
+        Assert.Equal($"Auto-reply set to Enabled for {Typed} (on-premises). "
+            + "No external message was sent: the mailbox's existing external message and external audience stay as they are.", shown.Message);
+        Assert.False(Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration")).ContainsKey("ExternalMessage"));
+        Assert.Equal("<html><body>An older external message</body></html>", ((Hashtable)_h.AutoReplies[OnPrem.ToString("D")]!)["ExternalMessage"]);
+    }
+
+    [Fact]
+    public async Task AStatusCheck_ReportsTheExternalAudience()
+    {
+        var result = await new Service(_h).GetOutOfOfficeAsync(OnPremAddress);
+
+        Assert.Null(result.Error);
+        Assert.Equal("All", result.ExternalAudience);
+    }
+
     // The operator's authorization is checked again immediately before the write: the location read and the read of
     // the state before come after the first check, and each can wait on a connection. Withdrawn in between, the change
     // is refused with nothing written, on either side.

@@ -322,6 +322,7 @@ public class OutOfOfficeService : ExchangeServiceBase
         result.State = state;
         result.InternalMessage = config.Properties["InternalMessage"]?.Value?.ToString();
         result.ExternalMessage = config.Properties["ExternalMessage"]?.Value?.ToString();
+        result.ExternalAudience = config.Properties["ExternalAudience"]?.Value?.ToString();
         // Through the one reader, not `as DateTime?`: any other type would come back as null and the tab
         // would show a Scheduled auto-reply with no window. One it cannot read is named.
         result.StartTime = ReportedTime.Read(config.Properties["StartTime"]?.Value);
@@ -790,6 +791,31 @@ public class OutOfOfficeService : ExchangeServiceBase
         return !string.IsNullOrWhiteSpace(request.ExternalMessage) && VisibleText(request.ExternalMessage).Length == 0
             ? NoVisibleText("external")
             : null;
+    }
+
+    /// <summary>
+    /// What a change that turned the auto-reply on says of the external reply, or null for a Disable. A blank External
+    /// box sends no external message, so the one the mailbox holds stays; and who gets an external message is the
+    /// mailbox's external audience, which this module reads - here from the read made before the write - and never
+    /// changes.
+    /// </summary>
+    internal static string? ExternalNote(OutOfOfficeRequest request, OutOfOfficeResult? before)
+    {
+        if (request.State == "Disabled")
+            return null;
+
+        if (string.IsNullOrWhiteSpace(request.ExternalMessage))
+            return "No external message was sent: the mailbox's existing external message and external audience stay as they are.";
+
+        var audience = before is { Error: null } ? before.ExternalAudience?.Trim() : null;
+        return audience?.ToLowerInvariant() switch
+        {
+            "none" => "External senders will get no reply: the mailbox's external audience is None, and this page does not change it.",
+            "known" => "The external message goes only to senders in the owner's contacts: the mailbox's external audience is Known, and this page does not change it.",
+            "all" => "The external message goes to all external senders: the mailbox's external audience is All.",
+            null or "" => "Whether external senders get the external message follows the mailbox's external audience, which was not read and is not changed here.",
+            _ => $"Whether external senders get the external message follows the mailbox's external audience, which is {audience} and is not changed here.",
+        };
     }
 
     private static string NoVisibleText(string which) =>

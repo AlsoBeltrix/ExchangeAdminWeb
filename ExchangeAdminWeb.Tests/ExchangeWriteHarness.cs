@@ -1277,7 +1277,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -ne (Find-StandInMailbox $Identity)) {
                 $held = $global:AutoReplies[(Get-StandInAutoReplyKey $Identity)]
                 if ($null -ne $held) { New-Object psobject -Property $held }
-                else { [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null } }
+                else { [pscustomobject]@{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null; ExternalAudience = 'All' } }
             }
         }
         # A read after the write shows what it sent, each message inside the HTML document Exchange keeps it as, and
@@ -1287,10 +1287,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
             Write-StandInCall 'Set-MailboxAutoReplyConfiguration' $PSBoundParameters
             if ($null -eq (Find-StandInMailbox $Identity)) { return }
             if ($global:LostWrites['Set-MailboxAutoReplyConfiguration']) { return }
-            $held = @{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null }
+            $held = @{ AutoReplyState = 'Disabled'; InternalMessage = $null; ExternalMessage = $null; StartTime = $null; EndTime = $null; ExternalAudience = 'All' }
             $key = Get-StandInAutoReplyKey $Identity
             $before = $global:AutoReplies[$key]
-            if ($null -ne $before) { foreach ($key in @($before.Keys)) { $held[$key] = $before[$key] } }
+            if ($null -ne $before) { foreach ($setting in @($before.Keys)) { $held[$setting] = $before[$setting] } }
             $held['AutoReplyState'] = "$AutoReplyState"
             foreach ($message in 'InternalMessage', 'ExternalMessage') {
                 if ($PSBoundParameters.ContainsKey($message)) { $held[$message] = "<html>`n<body>`n$($PSBoundParameters[$message])`n</body>`n</html>" }

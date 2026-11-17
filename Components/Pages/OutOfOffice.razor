@@ -85,6 +85,10 @@
                                     <pre class="mb-0" style="white-space:pre-wrap;word-break:break-word">@OutOfOfficeService.VisibleText(checkResult.ExternalMessage, keepLineBreaks: true)</pre>
                                 </div>
                             }
+                            @if (!string.IsNullOrWhiteSpace(checkResult.ExternalAudience))
+                            {
+                                <p class="mt-3 mb-0" title="Which external senders get the external message: None, Known (the owner's contacts) or All."><strong>External audience:</strong> @checkResult.ExternalAudience</p>
+                            }
                             @if (checkResult.State == "Disabled")
                             {
                                 <p class="text-muted mb-0">Auto-reply is currently disabled.</p>
@@ -159,6 +163,7 @@
                         <div class="col-md-6">
                             <label class="form-label">External Message</label>
                             <textarea class="form-control" rows="4" @bind="externalMessage" placeholder="Message for external senders (optional)" disabled="@isSetting"></textarea>
+                            <div class="form-text">Optional: left blank, the mailbox's existing external message stays as it is, and external senders get a reply only as the mailbox's external audience allows, which this page does not change.</div>
                         </div>
                     </div>
                 }
@@ -545,10 +550,11 @@
             // Fetch current state before mutation for audit trail - of the mailbox the write is
             // bound to, so the state recorded belongs to the mailbox changed.
             string previousState = "Unknown";
+            OutOfOfficeResult? currentOof = null;
             try
             {
                 activity.Step("reading the current auto-reply state");
-                var currentOof = await OofService.GetOutOfOfficeAsync(protectedValidation.Mailbox, location);
+                currentOof = await OofService.GetOutOfOfficeAsync(protectedValidation.Mailbox, location);
                 if (currentOof != null && currentOof.Error == null)
                     previousState = currentOof.State ?? "Unknown";
             }
@@ -593,6 +599,12 @@
                 write = OutOfOfficeService.Threw(target, writeEx);
             }
             setResult = write.Result;
+
+            // A change that turned the auto-reply on says what became of the external reply: a blank External box
+            // leaves the mailbox's external message as it is, and who gets one is the mailbox's external audience,
+            // read before the write and never changed here.
+            if (setResult.Success && OutOfOfficeService.ExternalNote(request, currentOof) is { } externalNote)
+                setResult = setResult.WithMessage($"{setResult.Message} {externalNote}");
 
             var action = side + (request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set");
             var extra = new Dictionary<string, object?>
