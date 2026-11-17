@@ -48,12 +48,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private string ExceptionGroup => Cfg("ConfExceptionGroup");
     private string AdgtAdminsGroup => Cfg("ADGTAdminsGroup");
 
+    // The module's own mail tip texts, each written once: the fixed text of a template before and after its one slot -
+    // a contact address a setting supplies - and the texts that have none. A room's mail tip is recognised as a
+    // room type's by them (IsRoomTypeMailTip), whatever value its slot holds.
+    private const string RestrictedTipHead = "This is a restricted room. Email";
+    private const string RestrictedTipTail = "for assistance with booking this room.";
+    private const string AdgtRestrictedTipTail = "if you need assistance with booking this room.";
+    private const string ExecTipDefault = "Only exec admins may book this room.";
+
     private string RestrictedMailTip => Cfg("RestrictedMailTip",
-        $"This is a restricted room. Email {Cfg("RestrictedContactEmail")} for assistance with booking this room.");
-    private string ExecMailTip => Cfg("ExecMailTip",
-        $"Only exec admins may book this room.");
+        $"{RestrictedTipHead} {Cfg("RestrictedContactEmail")} {RestrictedTipTail}");
+    private string ExecMailTip => Cfg("ExecMailTip", ExecTipDefault);
     private string AdgtRestrictedMailTip =>
-        $"This is a restricted room. Email {Cfg("ADGTContactEmail")} if you need assistance with booking this room.";
+        $"{RestrictedTipHead} {Cfg("ADGTContactEmail")} {AdgtRestrictedTipTail}";
 
     private string ExecRoomResponse =>
         $"This is an executive only room. Email {Cfg("ExecContactEmail")} if you need assistance.";
@@ -1428,7 +1435,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (tagAnswer.Answer == WriteAnswer.Taken && tipPlan is { Action: RoomMailTipAction.Replace })
                     tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was replaced with {SaidTip(tipPlan.New)}.";
                 else if (tipPlan is { Action: RoomMailTipAction.Leave })
-                    tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place: it is not one a room type sets.";
+                    tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place: {MailTipNotRecognised}.";
                 else if (tipPlan is { Action: RoomMailTipAction.NotRead })
                     result.Steps.Add(new RoomOperationStep { Stage = MailTipStage, Success = false, Error = MailTipNotReported("Exchange Online") });
 
@@ -1621,7 +1628,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var nothingToDo = tipPlan switch
             {
                 { Action: RoomMailTipAction.None } => "Exchange Online shows none, so there was nothing to clear.",
-                { Action: RoomMailTipAction.Leave } => $"Exchange Online shows {SaidTip(tipPlan.Previous)}, which is not one a room type sets, so it was left in place.",
+                { Action: RoomMailTipAction.Leave } => $"Exchange Online shows {SaidTip(tipPlan.Previous)}, and {MailTipNotRecognised}, so it was left in place.",
                 { Action: RoomMailTipAction.Set, Previous: not null } => $"Exchange Online shows the type's mail tip {SaidTip(tipPlan.New)} already, so there was nothing to set.",
                 _ => null,
             };
@@ -1675,7 +1682,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         else if (tipPlan is { Action: RoomMailTipAction.Leave })
         {
             // A mail tip no room type sets: nothing is sent, and the result quotes what was left.
-            tipSaid = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place on-premises: it is not one a room type sets.";
+            tipSaid = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place on-premises: {MailTipNotRecognised}.";
         }
         else if (tipPlan is { Action: RoomMailTipAction.NotRead })
         {
@@ -4495,9 +4502,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>
     /// The mail tips this module's room types set, as the module's settings stand now: what
     /// <see cref="GetMailTipForType"/> yields for every type at every site it tells apart, each as its text
-    /// (<see cref="MailTipText"/>). A mail tip a room holds is one a room type sets when its text, read the same way, is
-    /// exactly one of these. A tip a type set under a setting that has since changed is not among them, and so is not
-    /// taken for the module's.
+    /// (<see cref="MailTipText"/>).
     /// </summary>
     private HashSet<string> ModuleMailTips()
     {
@@ -4513,11 +4518,45 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         return tips;
     }
 
+    // The module's built-in mail tips, apart from what the settings make of them now: the texts with no slot, and the
+    // templates as the fixed text before and after their slot.
+    private static readonly string[] FixedMailTips = [VideoRoomMailTip, ExecTipDefault];
+
+    private static readonly (string Head, string Tail)[] SlottedMailTips =
+        [(RestrictedTipHead, RestrictedTipTail), (RestrictedTipHead, AdgtRestrictedTipTail)];
+
+    /// <summary>
+    /// Whether a mail tip's text (<see cref="MailTipText"/>) is a room type's: one the settings produce now
+    /// (<see cref="ModuleMailTips"/>), one of the module's built-in texts, or one of its built-in templates with any
+    /// value in its slot - so a tip a room type set under an earlier contact address is still recognised. A text that
+    /// is wholly a setting's, and was changed since a room was given it, matches none of these and cannot be
+    /// recognised: it is left in place, and said not to match what the current settings produce.
+    /// </summary>
+    internal bool IsRoomTypeMailTip(string text) =>
+        ModuleMailTips().Contains(text)
+        || FixedMailTips.Contains(text, StringComparer.Ordinal)
+        || SlottedMailTips.Any(template => FitsTemplate(text, template.Head, template.Tail));
+
+    // Whether a text is a template's fixed head and tail around a slot of any value. The slot stands between spaces;
+    // an empty one leaves the one space white space collapses to.
+    private static bool FitsTemplate(string text, string head, string tail)
+    {
+        if (text.Length < head.Length + tail.Length
+            || !text.StartsWith(head, StringComparison.Ordinal)
+            || !text.EndsWith(tail, StringComparison.Ordinal))
+            return false;
+        var slot = text[head.Length..^tail.Length];
+        return slot.Trim().Length == 0 || (slot[0] == ' ' && slot[^1] == ' ');
+    }
+
+    /// <summary>Why a mail tip a type with none meets is left in place, as a result says it after the tip.</summary>
+    private const string MailTipNotRecognised = "it does not match a mail tip the current room-type settings produce";
+
     /// <summary>
     /// What an apply of <paramref name="type"/> does with a room's mail tip, from the tip the room holds on the side
     /// it is written on - <paramref name="held"/>, as Exchange reported it, and <paramref name="heldReported"/>, whether
     /// it reported one at all. A type that has a mail tip sets it over whatever is there. A type that has none clears
-    /// the room's only when it is one a room type sets (<see cref="ModuleMailTips"/>): any other is left in place, and
+    /// the room's only when it is a room type's (<see cref="IsRoomTypeMailTip"/>): any other is left in place, and
     /// one that was not reported is not cleared, since it cannot be told whose it is. The apply acts on this and the
     /// Type CSV preview shows it, so the two cannot differ.
     /// </summary>
@@ -4535,7 +4574,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, onPremises);
         if (current is null)
             return new RoomMailTipChange(RoomMailTipAction.None, null, null, onPremises);
-        return new RoomMailTipChange(ModuleMailTips().Contains(current) ? RoomMailTipAction.Clear : RoomMailTipAction.Leave, current, null, onPremises);
+        return new RoomMailTipChange(IsRoomTypeMailTip(current) ? RoomMailTipAction.Clear : RoomMailTipAction.Leave, current, null, onPremises);
     }
 
     /// <summary>A mail tip as a result quotes it: its text in quotes, or "no mail tip".</summary>

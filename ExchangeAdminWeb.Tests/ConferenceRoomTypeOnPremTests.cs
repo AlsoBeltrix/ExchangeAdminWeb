@@ -969,7 +969,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"Configured as Standard. The room's mail tip '{HandWritten}' was left in place: it is not one a room type sets.", result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{HandWritten}' was left in place: it does not match a mail tip the current room-type settings produce.", result.Message);
         var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
         Assert.Equal("RoomType:Standard", ExchangeWriteHarness.Bound(write, "CustomAttribute9"));
         Assert.False(write.ContainsKey("MailTip"), "a mail tip no room type sets was written over");
@@ -1012,21 +1012,63 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Null(RoomMailbox["MailTip"]);
     }
 
-    [Fact]
-    public async Task AMailTipARoomTypeSetUnderASettingSinceChanged_IsNotTakenForARoomTypes_AndIsLeft()
+    private void SaveSettings(params (string Key, string Value)[] more)
     {
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        foreach (var (key, value) in more)
+            settings[key] = value;
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+    }
+
+    [Theory]
+    [InlineData("This is a restricted room. Email old-admins@contoso.test for assistance with booking this room.")]
+    [InlineData("This is a restricted room. Email old-adgt@contoso.test if you need assistance with booking this room.")]
+    [InlineData("This is a restricted room. Email for assistance with booking this room.")]
+    [InlineData("Only exec admins may book this room.")]
+    public async Task AMailTipOfARoomTypesOwnTemplate_WhateverItsContactAddress_IsTakenForARoomTypes_AndCleared(string held)
+    {
+        // The settings give other texts now: another contact address in both restricted tips, and an executive tip of
+        // the administrator's own in place of the built-in one.
+        SaveSettings(("RestrictedContactEmail", "conf-admins@contoso.test"), ("ADGTContactEmail", "adgt-admins@contoso.test"), ("ExecMailTip", "Executives only."));
+        RoomMailbox["MailTip"] = held;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}', one a room type sets, was cleared.", result.Message);
+        Assert.Null(RoomMailbox["MailTip"]);
+    }
+
+    [Theory]
+    [InlineData("This is a restricted room. Call 555-0100 for assistance with booking this room.")]
+    [InlineData("This is a restricted room. Email admins@contoso.test for help.")]
+    [InlineData("This is a restricted room. Emailadmins@contoso.testfor assistance with booking this room.")]
+    public async Task AMailTipThatOnlyResemblesATemplate_IsLeftInPlace(string held)
+    {
+        RoomMailbox["MailTip"] = held;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}' was left in place: it does not match a mail tip the current room-type settings produce.", result.Message);
+        Assert.Equal(held, Text(RoomMailbox["MailTip"]));
+    }
+
+    [Fact]
+    public async Task AMailTipThatWasWhollyASettingsText_ChangedSince_CannotBeRecognised_AndIsLeft_SayingWhatIsTrue()
+    {
+        // The executive tip is the administrator's own text, set on a room; the setting is then given another text.
+        SaveSettings(("ExecMailTip", "Executive floor only."));
         var service = new Service(_h);
         Assert.True((await Apply(service, CloudOnly(), RoomType.Executive)).Success);
         var held = Text(RoomMailbox["MailTip"]);
-        Assert.NotNull(held);
-        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
-        settings["ExecMailTip"] = "Executives only.";
-        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Equal("Executive floor only.", held);
+        SaveSettings(("ExecMailTip", "Executives only."));
 
         var result = await Apply(service, CloudOnly());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"Configured as Standard. The room's mail tip '{held}' was left in place: it is not one a room type sets.", result.Message);
+        Assert.Equal($"Configured as Standard. The room's mail tip '{held}' was left in place: it does not match a mail tip the current room-type settings produce.", result.Message);
         Assert.Equal(held, Text(RoomMailbox["MailTip"]));
     }
 
@@ -1042,7 +1084,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.Executive);
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"Configured as Executive. The room's mail tip '{HandWritten}' was left in place: it is not one a room type sets.", result.Message);
+        Assert.Equal($"Configured as Executive. The room's mail tip '{HandWritten}' was left in place: it does not match a mail tip the current room-type settings produce.", result.Message);
         var write = Assert.Single(_h.CallsTo("Set-Mailbox"));
         Assert.False(write.ContainsKey("MailTip"), "an empty mail tip was written over the room's own");
         Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
@@ -1139,7 +1181,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [InlineData(RoomType.Video, VideoTip, true, false, "Set (the room already holds it): This is a video conference room.")]
     [InlineData(RoomType.Video, HandWritten, true, false, "Replaced: 'Closed for renovation until March' with 'This is a video conference room.'")]
     [InlineData(RoomType.Standard, VideoTip, true, false, "Cleared: 'This is a video conference room.'")]
-    [InlineData(RoomType.Standard, HandWritten, true, false, "Left in place: 'Closed for renovation until March' (not one a room type sets)")]
+    [InlineData(RoomType.Standard, HandWritten, true, false, "Left in place: 'Closed for renovation until March' (does not match a mail tip the current room-type settings produce)")]
     [InlineData(RoomType.Standard, null, true, false, "None: the type has no mail tip and the room holds none")]
     [InlineData(RoomType.Standard, null, false, false, "Not cleared: the room's mail tip was not reported")]
     [InlineData(RoomType.Standard, VideoTip, true, true,

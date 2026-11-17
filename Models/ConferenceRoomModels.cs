@@ -41,7 +41,7 @@ public enum RoomMailTipAction
     /// <summary>The type has no mail tip, and the one the room holds is one a room type sets: it is cleared.</summary>
     Clear,
 
-    /// <summary>The type has no mail tip, and the one the room holds is not one a room type sets: it is left in place.</summary>
+    /// <summary>The type has no mail tip, and the one the room holds does not match a room type's: it is left in place.</summary>
     Leave,
 
     /// <summary>The type has no mail tip, and the room's own was not reported: nothing is cleared.</summary>
@@ -68,7 +68,7 @@ public sealed record RoomMailTipChange(RoomMailTipAction Action, string? Previou
         RoomMailTipAction.Set => Previous is null ? $"Set: {New}" : $"Set (the room already holds it): {New}",
         RoomMailTipAction.Replace => $"Replaced: '{Previous}' with '{New}'",
         RoomMailTipAction.Clear => $"Cleared: '{Previous}'",
-        RoomMailTipAction.Leave => $"Left in place: '{Previous}' (not one a room type sets)",
+        RoomMailTipAction.Leave => $"Left in place: '{Previous}' (does not match a mail tip the current room-type settings produce)",
         RoomMailTipAction.NotRead => "Not cleared: the room's mail tip was not reported",
         _ => "None: the type has no mail tip and the room holds none",
     };

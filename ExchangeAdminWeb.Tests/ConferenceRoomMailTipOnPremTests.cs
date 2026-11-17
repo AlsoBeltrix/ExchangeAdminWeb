@@ -223,7 +223,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
-            $"Configured as Standard. The room's mail tip '{HandWritten}' was left in place on-premises: it is not one a room type sets. {TagNote}",
+            $"Configured as Standard. The room's mail tip '{HandWritten}' was left in place on-premises: it does not match a mail tip the current room-type settings produce. {TagNote}",
             result.Message);
         Assert.Empty(_h.CallsTo(SetRemote));
         Assert.Equal(HandWritten, Text(_onPremRoom["MailTip"]));
@@ -651,7 +651,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
-            $"Configured as Standard. The room's mail tip could not be read on-premises: {NotConfigured} Exchange Online shows '{HandWritten}', which is not one a room type sets, so it was left in place. {TagNote}",
+            $"Configured as Standard. The room's mail tip could not be read on-premises: {NotConfigured} Exchange Online shows '{HandWritten}', and it does not match a mail tip the current room-type settings produce, so it was left in place. {TagNote}",
             result.Message);
         Assert.Null(result.OnPremMailTip);
     }

@@ -858,10 +858,15 @@ Room mailbox metadata configuration and booking policy management.
     Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
     sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
     with '<new>'." A type with no mail tip (Standard, Exception, CEO - and one whose mail tip setting is stored empty) clears the
-    room's only when it is one a room type sets: its text - without Exchange's html wrapper, white space collapsed - is exactly the tip some type gives, at
-    some site, under the module's settings as they stand: "The room's mail tip '<old>', one a room type sets, was
-    cleared." Any other - written by hand, or set by a type under a setting since changed - stays: "The room's mail tip
-    '<old>' was left in place: it is not one a room type sets." A room whose mail tip Exchange did not report has none
+    room's only when it is a room type's. Its text - without Exchange's html wrapper, white space collapsed - is
+    recognised as one when it is a tip the settings produce now for some type at some site, one of the module's
+    built-in texts ("This is a video conference room.", "Only exec admins may book this room."), or one of its built-in
+    templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
+    this room.", and the ADGT one, "... if you need assistance with booking this room."): a tip set under an earlier
+    contact address is still recognised. "The room's mail tip '<old>', one a room type sets, was cleared." Any other
+    stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
+    MailTip**) and was changed since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
+    was left in place: it does not match a mail tip the current room-type settings produce." A room whose mail tip Exchange did not report has none
     cleared, and the apply is Partial and says so. The text replaced or cleared is the audit row's old value
     (`old_mailTip`, beside `new_mailTip`): on the apply's own row for a room that is not synced, on the on-premises mail
     tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
