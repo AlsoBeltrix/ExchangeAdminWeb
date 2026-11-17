@@ -485,6 +485,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the one-pipeline Set with a DateTime; how on-premises Exchange reports schedule times back (no zone would
   make every scheduled change "could not be confirmed"); `AutoReplyState` arrives as text; Exchange does not
   rewrite the message beyond wrapping it in HTML.
+- Re-check immediately before the write, first batch, merged 6862b375, app 2.37.13 at 68ed3e9c by the supervisor
+  (2026-11-16; Blocked Senders 1.5.8, MFA Reset 1.6.11, Risky Users 1.6.10, Intune Devices 1.6.10, AD Attribute
+  Editor 1.7.19, Event Log 1.5.8; 10042 xUnit, 19 warnings, format, diff-check and ASCII clean on master, run by
+  the supervisor). Range 1709262f..5e42be17. Four pages ask the policy a second time as the last awaited step
+  before the service call (the first ask kept, so a view-only operator gets no lookups); MFA Reset's service asks
+  a required delegate before EACH delete and reports a reset stopped part-way (Failed row with removed and
+  not-removed lists, mailed); AD Attribute Editor's save is split into `PrepareSave` and `WritePrepared` with
+  the delegate asked between them under the throttle; the Event Log undo passes its own check
+  (`IUndoableModule.ExecuteUndoAsync` takes it); the fail-closed wrapper is one shared piece,
+  `Services/AuthorizationRecheck.cs`. Supervisor rulings applied under the 2026-11-13 ruling, told to the owner:
+  the split save; a part-way MFA reset is partial and mailed; a second-ask refusal mails nobody (as the first).
+  Blind review: narrow pass back - no CRITICAL or HIGH; MEDIUM (older): an MFA reset that THROWS after some
+  deletes loses the removed count; LOW: a sent-and-failed delete listed "Not removed"; same-type methods
+  indistinguishable; a second ask that throws on three pages is filed and mailed as a failed action. General
+  pass NOT YET BACK - unreviewed until recorded. STILL OPEN for this rule (the mismatch called D1): Mailbox
+  Permissions and Calendar Permissions (after `r3`), Emergency Disable (after `h7`), Out of Office (its review
+  repair O7 adds the ask before the write); and a connection, credential or token fetch still sits after the
+  last ask in Blocked Senders, Risky Users, Intune Devices and each MFA delete. Dev check to add to section 2:
+  a real attribute save and a real undo end to end (the session is opened on one pool thread and written from
+  another).
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
@@ -493,10 +513,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
   `r3` `fix/hybrid-review-repairs-3` - third permissions round (Full Access alone bound, self-grant pre-check, low items);
-  `d1a` `fix/recheck-before-write-a` - re-check immediately before the write: four pages done at ba3bf9c8 (Blocked Senders,
-  MFA Reset, Risky Users, Intune Devices; 9925 xUnit agent-reported), not merged; the agent resumed on the same branch for
-  AD Attribute Editor (save split into prepare and write, the re-check between; the Event Log undo passes its own) and
-  MFA Reset's per-delete re-check (a reset stopped part-way is Partial and mailed) - supervisor rulings under 2026-11-13;
+  `d1a` `fix/recheck-before-write-a` - merged (above); the worktree is kept for its review repairs;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
   deploy restores a MIX and starts the pool over it) and one MEDIUM (fresh-install rollback), both regressions, plus LOW items -
@@ -512,7 +529,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.12). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.13). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
