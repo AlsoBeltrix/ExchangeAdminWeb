@@ -689,6 +689,39 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(RoomType.Standard, false)]
+    [InlineData(RoomType.Video, false)]
+    [InlineData(RoomType.Restricted, false)]
+    [InlineData(RoomType.Exception, false)]
+    [InlineData(RoomType.Executive, false)]
+    [InlineData(RoomType.CEO, false)]
+    [InlineData(RoomType.CEO, true)]
+    [InlineData(RoomType.Standard, true)]
+    public async Task AnOrdinaryApplyOfEveryType_Completes_WhateverAnAddForAnExistingEntryWouldAnswer(RoomType type, bool synced)
+    {
+        // Every entry exists, and Exchange Online would refuse an Add for each in the one shape recorded from it - a
+        // shape that names no refusal. No Add is sent, so nothing rests on how that refusal reads: the apply completes,
+        // a CEO conversion included - the existing permissions removed and the type's own set.
+        _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.ServiceError("An existing permission entry was found for user: the user asked for.");
+
+        var result = await Apply(new Service(_h), synced ? Synced() : CloudOnly(), type);
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        var steps = PermissionSteps(result);
+        Assert.NotEmpty(steps);
+        Assert.All(steps, step => Assert.True(step.Success, $"{step.Stage}: {step.Error}"));
+        Assert.Equal(steps.Count, _h.CallsTo("Set-MailboxFolderPermission").Count);
+        if (type == RoomType.CEO)
+        {
+            Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+            Assert.Contains(steps, step => step.Stage == "Permission: confceogroup@contoso.test -> Editor");
+        }
+    }
+
     [Fact]
     public async Task APermissionWithNoEntry_IsAddedOnceTheSetAnsweredThatThereIsNone_AndTheStepSaysWhichCommandGrantedIt()
     {
@@ -713,12 +746,17 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder.", steps[5].Error);
     }
 
-    [Fact]
-    public async Task ANoEntryAnswerThatCarriesNoMarkOfAnAnswer_IsStillFollowedByTheAdd()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANoEntryAnswerThatNamesNoRefusal_IsStillFollowedByTheAdd(bool inTheShapeRecordedFromExchangeOnline)
     {
-        // Exchange's "no existing permission entry" as bare text: nothing in it but its words says Exchange answered.
-        // It is recognised by what only an Exchange that processed the Set says, so the Add follows all the same.
-        _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: the user asked for.";
+        // Exchange's "no existing permission entry" with nothing in its structure that names a refusal: as bare text,
+        // and in the one shape recorded from Exchange Online - no category, the reason "Exception", an id that is the
+        // response's ids alone. It is recognised by what only an Exchange that processed the Set says, so the Add
+        // follows all the same, and the apply completes.
+        const string NoEntry = "There is no existing permission entry found for user: the user asked for.";
+        _h.Failures["Set-MailboxFolderPermission"] = inTheShapeRecordedFromExchangeOnline ? ExchangeWriteHarness.ServiceError(NoEntry) : NoEntry;
 
         var result = await Apply(new Service(_h), CloudOnly());
 
