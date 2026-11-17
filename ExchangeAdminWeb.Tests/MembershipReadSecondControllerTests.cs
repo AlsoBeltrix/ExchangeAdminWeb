@@ -6,8 +6,8 @@ using Microsoft.Extensions.Logging;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// Owner ruling 2026-11-13: the membership read behind the session re-check asks one located domain controller by
-/// name, and a read that fails is asked once more, at once, of a different one before it fails.
+/// The membership read behind the session re-check asks one located domain controller by name, and a read that
+/// fails is asked once more, at once, of a different one before it fails.
 /// </summary>
 /// <remarks>
 /// Every answer comes from <see cref="StandInDomain"/>: controllers that answer, fail or hang, behind a locator that
@@ -330,11 +330,17 @@ public class MembershipReadSecondControllerTests
         Assert.Equal(discoveriesBefore + 1, domain.Discoveries.Count);
     }
 
-    [Fact(Timeout = 20000)]
-    public async Task ACancelWhileTheSecondControllerHangs_EndsTheRead_AndNothingFurtherIsAsked()
+    [Theory(Timeout = 20000)]
+    [InlineData("the cancellation itself")]
+    [InlineData("an error of its own")]
+    public async Task ACancelWhileTheSecondControllerHangs_EndsTheReadAsCancelled_AndNothingFurtherIsAsked(string stoppedCommandEndsWith)
     {
         var (domain, dc1, dc2) = TwoControllers();
-        var directory = Create(domain);
+        if (stoppedCommandEndsWith == "an error of its own")
+            domain.StoppedCommandThrows = new InvalidOperationException("The pipeline has been stopped.");
+        var log = new RecordingLog();
+        var workers = new RecordingScheduler();
+        var directory = new OperatorMembershipDirectory(domain.OpenSession, _ => null, log) { WorkerScheduler = workers };
         await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
         var sessionsBefore = domain.Sessions.Count;
         StandInDomain.TakeDown(dc1);
@@ -346,9 +352,25 @@ public class MembershipReadSecondControllerTests
         await bound.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
-        Assert.True(SpinWait.SpinUntil(() => domain.Sessions.Skip(sessionsBefore).All(s => s.Disposed), TimeSpan.FromSeconds(10)));
-        Assert.Equal(2, domain.Sessions.Count - sessionsBefore);
+
+        // The worker itself ends as cancelled, whatever the stopped command ended with: the second controller did not
+        // fail, the read was given up. Both sessions are closed by then, and nothing was asked after the cancel.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workers.Tasks[1]);
+        var sessions = domain.Sessions.Skip(sessionsBefore).ToList();
+        Assert.Equal(2, sessions.Count);
+        Assert.All(sessions, session => Assert.True(session.Disposed, "An attempt's session was left open."));
+        Assert.True(sessions[1].StopRequested, "The running command was not stopped.");
         Assert.DoesNotContain(domain.Calls, c => c.Server == StandInDomain.Dns);
+
+        // Only the first controller is said to have failed.
+        Assert.Contains(Dc1, Assert.Single(log.At(LogLevel.Warning)), StringComparison.Ordinal);
+
+        // And the domain's route, a fact about the forest, is still known: the next read does not look it up again.
+        StandInDomain.BringUp(dc1);
+        dc2.Hangs = false;
+        var routeLookups = domain.Calls.Count(c => c.Command == "Get-ADRootDSE");
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.Equal(routeLookups, domain.Calls.Count(c => c.Command == "Get-ADRootDSE"));
     }
 
     // ------------------------------------------------------------------ the route lookups stop with the token
@@ -400,7 +422,11 @@ public class MembershipReadSecondControllerTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, caller.Token));
-        Assert.True(SpinWait.SpinUntil(() => domain.Sessions.All(s => s.Disposed), TimeSpan.FromSeconds(10)));
+
+        // Waited for without blocking: the cancel was made on the read's own worker, which may be the thread running
+        // this, and it is that worker which ends the session.
+        while (!domain.Sessions.All(s => s.Disposed))
+            await Task.Delay(10, Ct);
         Assert.DoesNotContain(domain.Calls, c => c.Command == "Get-ADUser");
 
         // Had the answer been kept, this read would not look the domain up again.
