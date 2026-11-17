@@ -842,8 +842,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Permissions 1.8.11, Calendar Permissions 1.4.24): `Default` and `Anonymous` restored on-premises as they
   were, refused in Exchange Online with a truthful message, a grant to either refused with Prevent Self-Grant
   on and saying why; the stand-in folder seeded by the identities a command names. Master gained the
-  domain-controller repairs after its merge (shared directory session code), so the supervisor's trial merge
-  (no conflicts) is being gated before the merge. TWO CONSEQUENCES of commands now sending GUIDs, found by the
+  domain-controller repairs after its merge (shared directory session code), so the merge was first made and
+  gated in the `trial` worktree, SUPERVISOR-RUN: 19 warnings, 11183 xUnit (11023 + 160), format, diff-check,
+  ASCII clean. MERGED d9b5a43e, app 2.37.29 at 0dae2c5c by the supervisor (2026-11-17); master's code after the
+  merge is identical to the gated tree (verified by diff); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges 481e1bf0..76e6db7b` (17). A blind review and the narrow misreport pass
+  dispatched 2026-11-17; their scope includes the Migration round's N6 (f6d3abce) and N8 (834d3656). TWO CONSEQUENCES of commands now sending GUIDs, found by the
   agent and QUEUED as one shared repair (the names a sent identity stands for are handed to the rule): a
   refusal that names the grantee by a name now reads "could not be confirmed" where it read Failed (matters
   on-premises; the one recorded Exchange Online refusal carries no mark either way); and a calendar first
@@ -1015,7 +1019,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.28). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.29). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

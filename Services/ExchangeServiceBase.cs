@@ -788,15 +788,83 @@ public abstract class ExchangeServiceBase
         return found[0];
     }
 
-    protected static void ValidateRecipient(PowerShell ps, string identity)
+    /// <summary>
+    /// The one recipient Exchange Online answers a typed grantee with - the question the checks put to it,
+    /// <c>Get-Recipient -Identity</c> - by Exchange's own GUID for it: what every command of the change names in place
+    /// of the string typed, so no command resolves that string again by rules of its own. Read on the write's own
+    /// connection, immediately before the write.
+    /// </summary>
+    /// <remarks>
+    /// No recipient, more than one, one with no GUID, and a read that could not be made each throw the refusal, before
+    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named.
+    /// </remarks>
+    protected static string BindGranteeByName(PowerShell ps, ConnectionErrorTracker tracker, string identity, bool removal)
     {
         ps.AddCommand("Get-Recipient")
           .AddParameter("Identity", identity)
           .AddParameter("ErrorAction", "Stop");
-        var result = Invoke(ps);
-        if (result.Count == 0)
-            throw new InvalidOperationException($"Recipient '{identity}' not found.");
+
+        Collection<PSObject> found;
+        try
+        {
+            found = ReadUnlessNotFound(ps, tracker);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Refused: Exchange Online could not be asked who '{identity}' is: {ResolveFailure(ex).primary.Trim().TrimEnd('.')}. {NothingWritten}", ex);
+        }
+
+        var bound = found.Count == 1 ? ExchangeIdentityResolver.ReadGuid(found[0], "Guid") : null;
+        if (bound is { } recipient)
+            return recipient.ToString("D");
+
+        var problem = found.Count == 0 ? $"Exchange Online holds no recipient for '{identity}'"
+            : found.Count > 1 ? $"'{identity}' matches {found.Count} recipients in Exchange Online, so none was taken"
+            : $"Exchange Online gave no object GUID for '{identity}' to write for";
+        throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}");
     }
+
+    /// <summary>
+    /// The SID a removal's grantee was typed as, in canonical form, or null when it was not typed as an account's SID.
+    /// A removal may name an entry by it: it is exact, not a name to be resolved, so it is passed as it is - which is
+    /// how an entry whose holder no directory can find (a deleted account, an account of another forest) is removed.
+    /// Only a SID a domain issues to its accounts (<c>S-1-5-21-</c>, Windows' constant) is read as one: the system's
+    /// own principals are never named this way.
+    /// </summary>
+    internal static string? TypedSid(string? grantee) =>
+        ProtectedPrincipalIdEntry.CanonicalSid(grantee) is { } sid && sid.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase) ? sid : null;
+
+    /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
+    internal const string RemovalBySidHint =
+        "To remove an entry whose holder cannot be found - a deleted account, an account of another forest - type the entry's SID, as the mailbox shows it.";
+
+    /// <summary>Why no account was bound, for an on-premises change handed no binding of its grantee at all.</summary>
+    internal const string GranteeNotBoundForThisChange = "none was bound for this change";
+
+    /// <summary>
+    /// What an on-premises command names a grantee by, or the refusal when there is nothing to name them by: the
+    /// objectGUID of the account bound for the change (<see cref="PermissionValidator.BindGranteeInForestAsync"/>) - or,
+    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>). Never the name typed. Asked before a credential
+    /// is fetched or a session opened.
+    /// </summary>
+    /// <param name="rights">What is being written, as the refusal says it: "Full Access", "a calendar permission".</param>
+    internal static (string? Identity, string? Refusal) OnPremGranteeIdentity(string target, string user, string rights, OnPremGrantee? bound, bool removal)
+    {
+        if (removal && TypedSid(user) is { } sid)
+            return (sid, null);
+        if (!string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid))
+            return (bound.DirectoryObjectGuid, null);
+
+        var problem = bound is null ? GranteeNotBoundForThisChange
+            : bound.Problem ?? $"'{user}' has none (Exchange Online reports it as not directory-synced)";
+        return (null, OnPremGranteeNotBound(target, rights, problem, removal));
+    }
+
+    /// <summary>The refusal of an on-premises change whose grantee was bound to no one on-premises account. Nothing is written.</summary>
+    internal static string OnPremGranteeNotBound(string target, string rights, string problem, bool removal = false) =>
+        $"Refused: '{target}' lives on-premises, where {rights} can be written only for a grantee's on-premises account, and "
+        + $"{problem.Trim().TrimEnd('.')}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}";
 
     // -------------------------------------------------------------------------
     // On-Prem connection

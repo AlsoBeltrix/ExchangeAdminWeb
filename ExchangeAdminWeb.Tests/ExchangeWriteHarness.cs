@@ -207,6 +207,21 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public IList FolderPermissionUsers { get; } = ArrayList.Synchronized(new ArrayList { "Default", "Anonymous", "previous.editor@contoso.test" });
 
     /// <summary>
+    /// Gives <paramref name="user"/> an entry on every calendar folder the stand-ins first see, as
+    /// <see cref="FolderPermissionUsers"/> lists one - under the name, and under each identity a command names that
+    /// user by in its place: the recipient Exchange Online answers an undescribed name as
+    /// (<see cref="UndescribedRecipient"/>), and whatever else a test gives - a described recipient's GUID, the
+    /// objectGUID of the account bound for them on-premises, a SID.
+    /// </summary>
+    public void HoldsACalendarEntry(string user, params string[] alsoNamedBy)
+    {
+        FolderPermissionUsers.Add(user);
+        FolderPermissionUsers.Add(UndescribedRecipient(user));
+        foreach (var identity in alsoNamedBy)
+            FolderPermissionUsers.Add(identity);
+    }
+
+    /// <summary>
     /// Folder identity, as the commands name it, to that calendar folder as the stand-ins keep it once a command has
     /// named it: its <c>Users</c>, who hold an entry, in the order they were given one, and its <c>Rights</c>, user to
     /// access rights. Read through <see cref="FolderPermissionEntries"/>.
@@ -1083,8 +1098,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// do; without it they have no credential to read with and answer as a lookup that could not be made.
     /// </remarks>
     public PermissionValidator NothingProtectedValidator(IIdentityResolver resolver, ModuleConfigService? protectedPrincipalsConfig = null,
-        bool bindsInTheForest = false)
+        bool bindsInTheForest = true)
         => Validator(resolver, protectedPrincipalsConfig, protection: null, bindsInTheForest: bindsInTheForest);
+
+    /// <summary>
+    /// Exchange's GUID, as the stand-in <c>Get-Recipient</c> gives it, for a recipient a test did not describe: made from
+    /// the address asked. What a write names such a grantee by, in place of the string typed.
+    /// </summary>
+    public static string UndescribedRecipient(string identity) =>
+        new Guid(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(identity.ToLowerInvariant()))).ToString("D");
 
     /// <summary>
     /// kd-88. A real <see cref="PermissionValidator"/> with <paramref name="protection"/> configured, so the protected-principal
@@ -1571,7 +1593,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."
                 return
             }
-            [pscustomobject]@{ PrimarySmtpAddress = "$Identity" }
+            # Its Guid is made from the address asked, so a write that names the recipient by Exchange's GUID for it
+            # names one the test can tell (ExchangeWriteHarness.UndescribedRecipient).
+            $hash = [System.Security.Cryptography.MD5]::HashData([System.Text.Encoding]::UTF8.GetBytes("$Identity".ToLowerInvariant()))
+            [pscustomobject]@{ PrimarySmtpAddress = "$Identity"; Guid = [guid]::new($hash) }
         }
         function global:Add-MailboxPermission {
             [CmdletBinding()] param($Identity, $User, $AccessRights, $AutoMapping, $Confirm)

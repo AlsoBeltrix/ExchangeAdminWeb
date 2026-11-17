@@ -83,4 +83,33 @@ public class PermissionResultCopyTests
         Assert.Equal(["the right"], copy.UnchangedRights!);
         AssertCarriesEveryFieldBut(nameof(PermissionResult.UnchangedRights), source, copy, nameof(PermissionResult.WithUnchangedRights));
     }
+
+    [Fact]
+    public void WithSendAsSides_CarriesEveryFieldButTheSidesAndTheMessage()
+    {
+        var source = EveryFieldSet();
+        var sides = new[] { new SendAsSide(SendAsSide.ExchangeOnline, SendAsSideState.Confirmed) };
+
+        var copy = source.WithSendAsSides(sides, "the new message");
+
+        Assert.Same(sides, copy.SendAsSides);
+        Assert.Equal("the new message", copy.Message);
+        foreach (var property in Properties.Where(p => p.Name is not (nameof(PermissionResult.SendAsSides) or nameof(PermissionResult.Message))))
+            Assert.True(Equals(property.GetValue(source), property.GetValue(copy)), $"WithSendAsSides dropped PermissionResult.{property.Name}.");
+    }
+
+    [Fact]
+    public void WithWrittenGrantee_CarriesEveryFieldButTheGranteeWritten_AndLeavesAResultThatNamesNobodyAsItIs()
+    {
+        // The services name who a change's commands were sent for on the result they return; the record reads it there.
+        var source = EveryFieldSet();
+
+        var copy = source.WithWrittenGrantee("the identity written");
+
+        Assert.NotSame(source, copy);
+        Assert.Equal("the identity written", copy.WrittenGrantee);
+        AssertCarriesEveryFieldBut(nameof(PermissionResult.WrittenGrantee), source, copy, nameof(PermissionResult.WithWrittenGrantee));
+        Assert.Same(source, source.WithWrittenGrantee(null));
+        Assert.Same(source, source.WithWrittenGrantee(" "));
+    }
 }

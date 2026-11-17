@@ -64,8 +64,9 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
         var account = _h.Forest.AddUser("jdoe", upn: Upn, mail: Upn, proxies: [$"SMTP:{Upn}"]);
         _jdoe = SelfGrantDirectoryStandIn.Principal(Logon, account.Sid);
         _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
-        // They hold an entry on the calendar, as Exchange requires of a permission that is set by itself or removed.
-        _h.FolderPermissionUsers.Add(Other);
+        // They hold an entry on the calendar, as Exchange requires of a permission that is set by itself or removed -
+        // under the account bound for them, which is what each command names.
+        _h.HoldsACalendarEntry(Other, "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb");
     }
 
     public void Dispose() => _h.Dispose();
@@ -277,16 +278,17 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
     {
         var validated = ExchangeWriteHarness.Validated(TargetMailbox);
         var service = Service(page, seams);
+        var bound = OnPremGrantee.Bound("6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb"); // the account the grantee was bound to: what each command names
         return (page, grant) switch
         {
             (MailboxPage, true) => ((MailboxPermissionService)service).AddMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound),
             (MailboxPage, false) => ((MailboxPermissionService)service).RemoveMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound),
             (CalendarPage, true) => ((CalendarPermissionService)service).SetCalendarPermissionOnPremAsync(
-                Target, validated, Other, "Reviewer", cancellationToken),
+                Target, validated, Other, "Reviewer", cancellationToken, bound),
             (CalendarPage, false) => ((CalendarPermissionService)service).RemoveCalendarPermissionOnPremAsync(
-                Target, validated, Other, cancellationToken),
+                Target, validated, Other, cancellationToken, bound),
             _ => throw new ArgumentOutOfRangeException(nameof(page), page, "not a page these tests drive"),
         };
     }
