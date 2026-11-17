@@ -162,6 +162,7 @@ public class CalendarPermissionService : ExchangeServiceBase
         string? calendarPath = null;
         string? resolvedMailbox = null;
         var unanswered = false; // as the Set's: the removal command's own failure left its outcome unknown
+        var noEntry = false; // Exchange answered the removal that the user holds no entry on the folder
         var cancelledBeforeTheRemoval = false; // kd-81: as the Set's
 
         // kd-58 A7 (E4). The token the removal's borrow takes: the caller's, until the removal claims its send - then none. The
@@ -230,7 +231,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                     // the first's, which the pool retries only on the pre-flight error. The failure goes on as it is.
                     // Exchange's answer that the user holds no entry is known whatever its shape: there is nothing of
                     // theirs on the folder, and the removal is the plain failure that says so.
-                    unanswered = !AnsweredNoPermissionEntry(removalFailure, tracker) && OutcomeUnknown(removalFailure, tracker);
+                    noEntry = AnsweredNoPermissionEntry(removalFailure, tracker);
+                    unanswered = !noEntry && OutcomeUnknown(removalFailure, tracker);
                     throw;
                 }
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,
@@ -240,8 +242,17 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken); // kd-81: as the Set's, inside the mark: nothing was sent
             return removal;
         });
+        if (noEntry && !result.Success)
+            result = result.WithMessage($"{result.Message.Trim().TrimEnd('.')}.{NoEntryNow(user)}");
         return Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed");
     }
+
+    /// <summary>
+    /// What a removal Exchange answered "no existing permission entry" says beside Exchange's words, on either side: the
+    /// state Exchange reports, and nothing of how it came about. The user may never have held an entry, or an earlier
+    /// send of this very command - the Exchange Online module sends a request again by itself - may have removed it.
+    /// </summary>
+    internal static string NoEntryNow(string user) => $" Exchange reports no permission entry for {user} on this calendar now.";
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
     internal static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
@@ -875,9 +886,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                     // aud-a70 (12), (14): as SetCalendarPermissionOnPremAsync's.
                     _logger.LogWarning(ex, "The on-premises calendar permission removal on {Target} failed", targetMailbox);
                     var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-                    return OutcomeUnknown(ex, sent) && !AnsweredNoPermissionEntry(ex, sent) // no entry of theirs to remove is known, whatever its shape
+                    var noEntry = AnsweredNoPermissionEntry(ex, sent); // no entry of theirs to remove is known, whatever its shape
+                    return OutcomeUnknown(ex, sent) && !noEntry
                         ? NotConfirmed($"Whether the calendar permissions of {user} on {targetMailbox} (on-premises) were removed could not be confirmed: {cause}. Check the permissions before trying again.")
-                        : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.");
+                        : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.{(noEntry ? NoEntryNow(user) : "")}");
                 }
 
                 return new PermissionResult { Success = true, Message = $"Calendar permissions removed for {user} on {targetMailbox} (on-premises)." };

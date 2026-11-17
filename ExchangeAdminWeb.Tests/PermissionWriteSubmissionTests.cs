@@ -419,6 +419,26 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Contains($"There is no existing permission entry found for user: {Trustee}", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("could not be confirmed", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        // The state Exchange reports, and nothing of how it came about: the module can send a request again by itself,
+        // so the answer may follow a removal its own first send made.
+        Assert.EndsWith($". Exchange reports no permission entry for {Trustee} on this calendar now.", result.Message, StringComparison.Ordinal);
+        foreach (var claim in new[] { "Nothing was written", "nothing was written", "was not changed", "No change" })
+            Assert.DoesNotContain(claim, result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("RemoveCalendarPermission")]
+    [InlineData("RemoveCalendarPermissionOnPrem")]
+    public async Task ACalendarRemovalExchangeRefusesOtherwise_SaysNothingOfTheEntry(string write)
+    {
+        _h.Failures["Remove-MailboxFolderPermission"] = write.EndsWith("OnPrem", StringComparison.Ordinal)
+            ? ExchangeWriteHarness.RefusedOnPrem("The folder is locked for the stand-in.")
+            : ExchangeWriteHarness.Refused("The folder is locked for the stand-in.");
+
+        var result = await (write.EndsWith("OnPrem", StringComparison.Ordinal) ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.False(result.Success);
+        Assert.DoesNotContain("Exchange reports no permission entry", result.Message, StringComparison.Ordinal);
     }
 
     // The sentence quotes the user, by whatever name Exchange chooses: a dead session's words inside that name are a

@@ -2076,10 +2076,18 @@ that breaks once the command was handed to it is `Undetermined`.
 
 The connection pool never sends a write a second time because its answer was lost: it runs a command again only on
 the one error that proves the first attempt never ran, and - for any call that may write - not when the same failure
-also shows a lost answer. A call the app makes as a read alone is run again on that error whatever else the failure
-shows: a read is safe to repeat. (The Exchange Online module has a retry of its own, inside the cmdlet: it sends a
-request again on a 401, 503 or 504 response and on some transient server errors, so a refusal such as "already
-exists" can follow a change its first attempt made.) Some writes are also read back once Exchange or the directory
+also shows a lost answer, and not once another command of the same attempt that may write has failed some other way:
+the app never sends again a write whose outcome it calls unknown. A call the app makes as a read alone is run again
+on that error whatever else the failure shows: a read is safe to repeat.
+
+The Exchange Online module has a retry of its own, inside the cmdlet: it sends a request again on a 401, 503 or 504
+response and on some transient server errors. So an answer that says the state asked for already holds - "already
+exists" on an add, "no existing permission entry" on a removal - can follow a change the module's own first send
+made. Such an answer tells what Exchange holds now, not that this attempt changed nothing, and the app's message says
+only that: a calendar removal answered "no existing permission entry" is `Failed` in Exchange's words, followed by
+"Exchange reports no permission entry for <user> on this calendar now." Send As is read back instead.
+
+Some writes are also read back once Exchange or the directory
 accepted them (Send As, an on-premises Out of Office change, a Conference Rooms directory write): a read-back that
 cannot be made leaves the result `Undetermined` as well. Send As in Exchange Online also lets the mailbox settle an
 error. After any error - a refusal, or one that names none - it is read back up to three times, as an accepted write
