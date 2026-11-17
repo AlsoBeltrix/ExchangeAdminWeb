@@ -808,6 +808,33 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
             ["DistinguishedName"] = "CN=Room 3,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn,
         };
 
+    [Fact]
+    public async Task CityStateAndCountry_OfARoomAccountInAnotherDomainOfTheForest_AreWrittenThroughAControllerOfThatDomain()
+    {
+        // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's
+        // own catalog finds it by its objectGUID, and the write and its read-back go to one controller of the domain its
+        // distinguished name names. The default domain's read alone would refuse it as not found.
+        AddOtherDomainObject();
+        var otherController = ExchangeWriteHarness.DomainController(OtherDomain);
+
+        var result = await Finder(new Service(_h), Room(OtherDomainObject), city: "Dublin");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(OtherDomainObject, result.WrittenDirectoryObject);
+        var (before, _) = AroundSetPlace();
+        var preflight = Named(before, "Get-ADUser");
+        Assert.Null(ExchangeWriteHarness.Bound(preflight[0], "Server"));
+        Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(preflight[1], "Server"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(preflight[2], "Server"));
+        Assert.Equal(OtherDomain, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-ADDomainController")), "DomainName"));
+        var (write, readBack) = TheWriteAndItsReadBack();
+        Assert.Equal(OtherDomainObject, ExchangeWriteHarness.Bound(write, "Identity"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(write, "Server"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(readBack, "Server"));
+        Assert.Equal("Dublin", Text(((System.Collections.Hashtable)_h.DirectoryObjects[OtherDomainObject]!)["l"]));
+        Assert.Contains($"read back from {otherController}", result.Message, StringComparison.Ordinal);
+    }
+
     // The Building's list synchronized from on-premises, refusing the cloud add: the row's room-list add is made on-prem.
     private void SyncedListTakingTheRoomOnPrem()
     {

@@ -31,6 +31,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     private readonly EmailService _email;
     private readonly ILogger<ConferenceRoomBulkProcessor> _logger;
     private readonly IBulkJobCancelRequests _cancelRequests;
+    private readonly IBulkJobRows _jobRows;
 
     /// <summary>kd-58 A9 (docs/CancellationDepth-Plan.md 3.9). A Room Finder row the operator's cancel stopped before its first write.</summary>
     internal const string CancelledRow = AuditService.CancelledByTheOperator + ". Nothing was written.";
@@ -48,9 +49,19 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     public static bool IsOutcomeUnknown(BulkJobRow row) =>
         row.Status == BulkJobRowStatus.Partial && row.Message?.StartsWith(OutcomeUnknownRow, StringComparison.Ordinal) == true;
 
-    // How many of this job's rows ended with their outcome not known: for the completion notice, which has only the
-    // job's three counts. The runner builds one processor for a job, so the count is the job's.
-    private int _outcomeUnknownRows;
+    /// <summary>
+    /// What a job's summary says beside its partial count: how many of its recorded rows are rows whose outcome is not
+    /// known, or nothing when none is. Counted from the rows as recorded, so the page's summary and the completion notice
+    /// say the same of a job - one that ended in another process than the one that ran its rows included.
+    /// </summary>
+    public static string OutcomeUnknownNote(IEnumerable<BulkJobRow> rows)
+    {
+        var unknown = rows.Count(IsOutcomeUnknown);
+        return unknown > 0 ? $" ({unknown} with outcome unknown)" : "";
+    }
+
+    /// <summary>What the completion notice says in the note's place when the job's rows could not be read to count them.</summary>
+    internal const string OutcomeUnknownNotCounted = " (how many with outcome unknown could not be read)";
 
     public const string ModuleName = "ConferenceRooms";
 
@@ -63,7 +74,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         AuditService audit,
         EmailService email,
         ILogger<ConferenceRoomBulkProcessor> logger,
-        IBulkJobCancelRequests cancelRequests)
+        IBulkJobCancelRequests cancelRequests,
+        IBulkJobRows jobRows)
     {
         _rooms = rooms;
         _roomBinder = roomBinder;
@@ -72,6 +84,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         _email = email;
         _logger = logger;
         _cancelRequests = cancelRequests;
+        _jobRows = jobRows;
     }
 
     public int CountRows(BulkJob job)
@@ -124,8 +137,13 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                     // 4) Per-row audit with captured actor/ip/ticket (same as the live page), plus
                     // the identity written and - only when the service reports one written - the
                     // Active Directory object; `target` stays the row as typed.
+                    // A mail tip a Room Type row replaced or cleared in Exchange Online is the row's old value, the type's its
+                    // new one, as on the page.
+                    var (tipOld, newValues) = isFinder
+                        ? (null, FinderNewValues(payload.FinderRows![rowIndex]))
+                        : ConferenceRoomService.WithMailTipChange(r, onPremises: false, TypeNewValues(payload.TypeRows![rowIndex]));
                     Audit(job, actionAudit, target, r.Success, ticket, r.Success ? null : r.Message,
-                        newValues: isFinder ? FinderNewValues(payload.FinderRows![rowIndex]) : TypeNewValues(payload.TypeRows![rowIndex]),
+                        oldValues: tipOld, newValues: newValues,
                         room: room, writtenDirectoryObject: r.WrittenDirectoryObject, membershipConfirmed: r.DirectoryMembershipConfirmed,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined);
                     // A synced room's on-premises side of a Room Type row has a row of its own, as on the page.
@@ -141,9 +159,6 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                             _logger.LogError(ex, "Audit failed for bulk job {Job} target {Target}", job.Id, target);
                         }
                     }
-
-                    if (r.Undetermined)
-                        Interlocked.Increment(ref _outcomeUnknownRows);
 
                     return new BulkJobRowOutcome
                     {
@@ -214,10 +229,21 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // is not a success (matches the live page, which reports bulk success only when all rows
         // succeed). A cancelled/interrupted job, or any failed/partial row, notifies as not-success.
         var success = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0;
-        // The partial count holds the rows whose outcome is not known; the summary says how many of them there are.
-        var unknown = Volatile.Read(ref _outcomeUnknownRows);
+        // The partial count holds the rows whose outcome is not known; the summary says how many of them there are,
+        // counted from the job's recorded rows - never from this processor's own run, which a job the next start
+        // completes after a restart did not make. Rows that cannot be read are said as that, not as none.
+        string unknown;
+        try
+        {
+            unknown = job.PartialCount > 0 ? OutcomeUnknownNote(_jobRows.GetRows(job.Id)) : "";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The rows of bulk job {Job} could not be read for its completion notice", job.Id);
+            unknown = OutcomeUnknownNotCounted;
+        }
         var summary =
-            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{(unknown > 0 ? $" ({unknown} with outcome unknown)" : "")}, {job.FailedCount} failed " +
+            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed " +
             $"of {job.TotalRows} ({job.Status}).";
 
         await _email.SendAdminNotificationAsync(
@@ -287,7 +313,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
     private void Audit(BulkJob job, string action, string target, bool success, string ticket,
         string? error = null, Dictionary<string, object?>? newValues = null, ValidatedMailbox? room = null,
         string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null,
-        bool cancelled = false, string? refusedAt = null, bool undetermined = false)
+        bool cancelled = false, string? refusedAt = null, bool undetermined = false, Dictionary<string, object?>? oldValues = null)
     {
         try
         {
@@ -298,7 +324,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // (aud-a2n) - added as the page adds it, through the same helper - and City/State/Country
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
-                errorDetail: error, newValues: newValues,
+                errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: Filed(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
                     attributesConfirmed), refusedAt), undetermined), cancelled));
