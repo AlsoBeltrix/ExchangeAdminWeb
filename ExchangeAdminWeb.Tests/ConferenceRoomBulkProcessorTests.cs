@@ -783,6 +783,10 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
     private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
         new() { JobId = job.Id, RowIndex = index, Target = outcome.Target, Status = outcome.Status, Message = outcome.Message };
 
+    /// <summary>A partial row as the job store holds it once recorded.</summary>
+    private static BulkJobRow Recorded(BulkJob job, int index, string target, string message) =>
+        new() { JobId = job.Id, RowIndex = index, Target = target, Status = BulkJobRowStatus.Partial, Message = message, RecordedAtUtc = DateTime.UtcNow };
+
     [Fact]
     public async Task TheCompletionNoticeOfAJobInterruptedByARestart_CountsItsUnknownRowsFromTheStore()
     {
@@ -795,10 +799,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var job = WithTicket(TypeJob(Group, "room1@x", "room2@x", "room3@x"), "INC1", Guid.NewGuid().ToString("N"));
         store.Insert(job);
         Assert.True(store.TryStart(job.Id, 3, DateTime.UtcNow));
-        store.RecordRow(new BulkJobRow { JobId = job.Id, RowIndex = 0, Target = "room1@x", Status = BulkJobRowStatus.Partial,
-            Message = ConferenceRoomBulkProcessor.OutcomeUnknownRow + " Not known.", RecordedAtUtc = DateTime.UtcNow }, DateTime.UtcNow);
-        store.RecordRow(new BulkJobRow { JobId = job.Id, RowIndex = 1, Target = "room2@x", Status = BulkJobRowStatus.Partial,
-            Message = "Part written.", RecordedAtUtc = DateTime.UtcNow }, DateTime.UtcNow);
+        store.RecordRow(Recorded(job, 0, "room1@x", ConferenceRoomBulkProcessor.OutcomeUnknownRow + " Not known."), DateTime.UtcNow);
+        store.RecordRow(Recorded(job, 1, "room2@x", "Part written."), DateTime.UtcNow);
 
         var sent = new TaskCompletionSource<(IReadOnlyDictionary<string, string> Details, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
         before.Email.When(email => email.SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
