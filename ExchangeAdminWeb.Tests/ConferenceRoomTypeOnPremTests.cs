@@ -403,7 +403,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the booking policy: The calendar settings could not be saved. "
             + "Written before that: the removal of the existing calendar permissions. "
-            + "Not written: the booking policy, the room type tag and the clearing of the mail tip, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
             result.Message);
     }
 
@@ -426,7 +426,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(2, _h.CallsTo("Remove-MailboxFolderPermission").Count);
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
-            + "Written before that: the removal of 1 existing calendar permission(s), the booking policy, the room type tag and the clearing of the mail tip, the calendar permissions. "
+            + "Written before that: the removal of 1 existing calendar permission(s), the booking policy, the room type tag, the calendar permissions. "
             + "Not written: the removal of the other existing calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
             result.Message);
         var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
@@ -449,7 +449,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the working hours: The calendar settings are locked. "
-            + "Written before that: the booking policy, the room type tag and the clearing of the mail tip, 5 of the 6 calendar permissions, the time zone. "
+            + "Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone. "
             + "Not written: the other 1 calendar permission(s), the working hours. Re-run after fixing the cause.",
             result.Message);
         var refused = Assert.Single(PermissionSteps(result), s => !s.Success);
@@ -469,7 +469,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.Equal(
             "Partially configured as Standard. 1 step(s) failed: Permission: Default -> LimitedDetails. "
-            + "Written in Exchange Online: the booking policy, the room type tag and the clearing of the mail tip, 5 of the 6 calendar permissions, the time zone, the working hours.",
+            + "Written in Exchange Online: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone, the working hours.",
             result.Message);
     }
 
@@ -499,16 +499,16 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, false,
         "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + SessionBroke
         + " Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test."
-        + " Not written: the booking policy, the room type tag and the clearing of the mail tip, " + TheRest + ".")]
+        + " Not written: the booking policy, the room type tag, " + TheRest + ".")]
     [InlineData("Set-CalendarProcessing", RoomType.Standard, false,
         "The Exchange Online changes stopped at the booking policy: " + SessionBroke
-        + " Outcome not known: the booking policy. Not written: the room type tag and the clearing of the mail tip, " + TheRest + ".")]
+        + " Outcome not known: the booking policy. Not written: the room type tag, " + TheRest + ".")]
     [InlineData("Set-Mailbox", RoomType.Video, true,
         "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + SessionBroke
         + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: " + TheRest + ".")]
     [InlineData("Set-MailboxFolderPermission", RoomType.Standard, true,
         "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
-        + " Written before that: the booking policy, the room type tag and the clearing of the mail tip."
+        + " Written before that: the booking policy, the room type tag."
         + " Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.")]
     [InlineData("Set-MailboxRegionalConfiguration", RoomType.Video, true,
         "Partial: the Exchange Online changes stopped at the time zone: " + SessionBroke
@@ -536,6 +536,24 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var stopped = Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal));
         Assert.False(stopped.Success);
         Assert.Equal(SessionBroke, stopped.Error);
+    }
+
+    [Theory]
+    [InlineData(null, "the room type tag")]
+    [InlineData("This is a video conference room.", "the room type tag and the clearing of the mail tip")]
+    public async Task WhatIsListedAsNotWritten_NamesTheClearingOfAMailTip_OnlyForARoomThatHoldsOneToClear(string? held, string planned)
+    {
+        // The apply stops at its first write, so everything after it is listed as not written: the plan itself. A room
+        // read as holding no mail tip has no clearing to send, and none is listed for it.
+        RoomMailbox["MailTip"] = held;
+        _h.Failures["Set-CalendarProcessing"] = SessionBroke;
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.Equal(
+            "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+            + $" Outcome not known: the booking policy. Not written: {planned}, {TheRest}.{CheckTheRoom}",
+            result.Message);
     }
 
     [Fact]
@@ -680,7 +698,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             Assert.False(step.Success);
             Assert.Equal("Exchange Online refused the change.", step.Error);
         });
-        Assert.EndsWith(" Written in Exchange Online: the booking policy, the room type tag and the clearing of the mail tip, the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Written in Exchange Online: the booking policy, the room type tag, the time zone, the working hours.", result.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -695,7 +713,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Undetermined);
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
-            + " Written before that: the booking policy, the room type tag and the clearing of the mail tip, 1 of the 6 calendar permissions."
+            + " Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions."
             + " Not written: the other 5 calendar permission(s), the time zone, the working hours. Re-run after fixing the cause.",
             result.Message);
         Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));

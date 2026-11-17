@@ -1191,21 +1191,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         // What the apply sends to Exchange Online, in the order it is sent, so that an apply that stops part-way can say
         // what was written before it stopped and what was not. Nothing of a synced room's tag or mail tip is among it:
-        // both are written on-premises.
+        // both are written on-premises. It is planned inside the apply, once the room's own read has said what this run
+        // will send: a write this run would never have sent is never listed as not written.
         var sent = new WriteLedger();
         var removesExisting = removeExistingPermissions || roomType == RoomType.CEO;
-        var tagWrite = mailTip != null ? "the room type tag and the mail tip" : "the room type tag and the clearing of the mail tip";
-        if (removesExisting)
-            sent.Plan(ExistingPermissionsRemoval);
-        sent.Plan(BookingPolicy);
-        if (!synced)
-            sent.Plan(tagWrite);
-        sent.Plan(CalendarPermissions);
-        if (!string.IsNullOrWhiteSpace(timezone))
-        {
-            sent.Plan(TimeZoneWrite);
-            sent.Plan(WorkingHoursWrite);
-        }
 
         // Where the apply stopped sending, when a write was refused that the rest depends on, or was sent and not answered:
         // the write, Exchange Online's words or the failure's, and whether the write's outcome is not known. Nothing is
@@ -1220,6 +1209,26 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             _operationTrace?.Step("ResolveRoom", backend: "EXO", command: "Get-Mailbox", target: room.Identity);
             var mailbox = ReadValidatedMailbox(ps, tracker, room);
             result.Steps.Add(new RoomOperationStep { Stage = "Resolve room", Success = true });
+            // Whether the room holds a mail tip now, as this read reported it: null when Exchange did not say.
+            bool? holdsMailTip = mailbox.Properties["MailTip"] is { } held ? MailTipText(held.Value?.ToString()) is not null : null;
+
+            // The plan, before the first write. A room that is not synced has its tag written here, with the type's
+            // mail tip when it has one; for a type with none, a mail tip is cleared only where the room holds one, or
+            // did not say - a room read as holding none has nothing to clear, and no clearing is planned for it.
+            var tagWrite = mailTip != null ? "the room type tag and the mail tip"
+                : holdsMailTip == false ? "the room type tag"
+                : "the room type tag and the clearing of the mail tip";
+            if (removesExisting)
+                sent.Plan(ExistingPermissionsRemoval);
+            sent.Plan(BookingPolicy);
+            if (!synced)
+                sent.Plan(tagWrite);
+            sent.Plan(CalendarPermissions);
+            if (!string.IsNullOrWhiteSpace(timezone))
+            {
+                sent.Plan(TimeZoneWrite);
+                sent.Plan(WorkingHoursWrite);
+            }
 
             // Get calendar folder name - of the validated room
             _operationTrace?.Step("GetCalendarFolder", backend: "EXO", command: "Get-MailboxFolderStatistics", target: room.Identity);
