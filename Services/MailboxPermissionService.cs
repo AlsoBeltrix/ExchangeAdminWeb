@@ -2085,15 +2085,29 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (!result.Success || result.UnchangedRights is not { Count: > 0 } unchanged)
             return result.Message;
 
-        var rights = string.Join(" and ", unchanged);
-        if (result.ChangedRights.Count > 0)
+        // A Send As found as asked after its write returned an error is not one Exchange answered as nothing to change:
+        // the result's own message says what is known of it - the state, the error, and that nothing shows whether this
+        // change made it so - and the row adds nothing to that. Only the rights Exchange really answered so are said
+        // "already in place" or "already absent".
+        var found = result.SendAsSides?.FirstOrDefault(side => side.FoundAfterError);
+        var answered = found is null ? unchanged : unchanged.Where(right => right != "SendAs").ToList();
+        if (answered.Count == 0)
+            return result.Message;
+
+        // The result's message stands, with what Exchange answered added: where another right changed, and where the
+        // Send As has more than one side to tell (a synced mailbox's message says each).
+        var rights = string.Join(" and ", answered);
+        if (result.ChangedRights.Count > 0 || result.SendAsSides is { Count: > 1 })
             return isAdd
                 ? $"{result.Message} ({rights}: already in place, nothing changed.)"
                 : $"{result.Message} ({rights}: already absent, nothing changed.)";
 
-        return isAdd
+        var noChange = isAdd
             ? $"No change: {user} already had {rights} on {target} (Exchange reported nothing to grant)."
             : $"No change: {user} did not have {rights} on {target} (Exchange reported nothing to remove).";
+        return found is null
+            ? noChange
+            : $"{noChange} {MailboxPermissionOutcome.FoundAfterError("SendAs", user, target, found.Note ?? "")}";
     }
 
     // ---- a mailbox that lives on-premises ------------------------------------------------------------------------
