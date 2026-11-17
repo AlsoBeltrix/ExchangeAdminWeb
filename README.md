@@ -707,13 +707,24 @@ Reset user MFA authentication methods via Microsoft Graph API.
 
 - Lists all registered authentication methods for a user (phone, FIDO2, authenticator app, etc.)
 - Confirmation step before deletion
-- Deletes all non-password authentication methods in one operation
+- One reset deletes the user's non-password authentication methods one at a time, each with its own request to
+  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
-- The module permission is checked when the reset starts, again after the protected-principal check, and then before
-  each method is deleted. An operator who lost it before the first delete is refused, nothing is removed and the
-  refusal is recorded. If it goes between deletes the reset stops part-way and is reported as a failed reset: the
-  page, the audit record and the administrators' mail name the methods removed and the methods left
+- The module permission is checked when the reset starts, again after the protected-principal check, and then as the
+  last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
+  is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
+  removed and the refusal is recorded. If it goes between deletes the reset stops part-way
+- A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
+  failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
+  deletes, stops the reset part-way the same way, with the cause. The page, the audit record and the administrators'
+  mail say what became of every method, each group apart: removed, outcome unknown (no answer came back to its
+  delete, so it may or may not be gone), never attempted, refused by Graph (with Graph's status), already gone (Graph
+  answered 404), and not deletable here. The audit record carries one field per group (`removedMethods`,
+  `outcomeUnknownMethods`, `notAttemptedMethods`, `refusedByGraphMethods`, `alreadyGoneMethods`,
+  `undeletableMethods`). Each method is named by its type, for a phone
+  the kind of phone as Graph gives it (mobile, alternate mobile, office), and its Graph method id; the phone number,
+  mail address or device name the page lists is never written to the audit record or the mail
 - **Requires:** Separate Graph app registration with `UserAuthenticationMethod.ReadWrite.All` application permission (per-module registration pattern)
 - Section access key: `MfaReset`
 
@@ -850,10 +861,13 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   save, with no Undo and a failure notice. If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
   the save goes to the domain name
   and judges by the values' own types, as before (a warning is logged)
-- The module permission is checked when the save starts and again once the account has been re-read and verified, as
-  the last thing before the write. An operator who lost it meanwhile is refused: nothing is written, the refusal is
-  recorded and nobody is mailed. An undo from the Event Log is checked the same way, against the Event Log's own two
-  permissions
+- Everything a save was allowed on is checked when it starts and again once the account has been re-read and
+  verified, as the last thing before the write, against the operator as they are at that moment: the module
+  permission, the level of the attributes actually being changed, and - for a protected account - the servicer grant.
+  An operator who lost any of them meanwhile is refused: nothing is written, the refusal is recorded and nobody is
+  mailed. An undo from the Event Log is checked the same way, on everything it was allowed on: the Event Log's own
+  two permissions, the module still being enabled, the operator's level for the attributes being restored, and the
+  servicer grant of a protected account
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
 
 ### Licensing Updates (`/licensing-updates`)
@@ -1093,9 +1107,10 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
 - A protected-principal check runs before every write, on the risky user's Entra object
   id (see "Entra users" under Security & Compliance); the `ProtectedServicer:RiskyUsers`
   override applies
-- The remediate permission is checked when the action starts and again after the
-  protected-principal check, immediately before the write; an operator who lost it
-  meanwhile is refused and the refusal is recorded
+- The remediate permission is checked when the action starts, again after the
+  protected-principal check, and a last time once the app holds its Graph sign-in, as
+  the final step before the request is sent; an operator who lost it meanwhile is
+  refused, nothing is sent and the refusal is recorded
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1169,10 +1184,11 @@ wipe a device via Microsoft Graph API.
   event rather than silently sending nothing
 - A protected-principal check runs before every write, against the device's primary
   user, with the `ProtectedServicer:IntuneDevices` override
-- The action's permission is checked when the action starts and again after the
-  protected-principal check, immediately before the write; an operator who lost it
-  meanwhile is refused and the refusal is recorded. The Entra ID removal checks its own
-  permission immediately before its own write
+- The action's permission is checked when the action starts, again after the
+  protected-principal check, and a last time once the app holds its Graph sign-in, as
+  the final step before the request is sent; an operator who lost it meanwhile is
+  refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
+  own permission the same way, as the final step before its own request
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and
@@ -1279,9 +1295,11 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
 - Lists all currently blocked senders with reason and blocked date
 - Unblock a sender; the target is re-checked through the protected-principal check
   before the unblock runs
-- The unblock permission is checked when the unblock starts and again after the
-  protected-principal check, immediately before the unblock is sent; an operator who lost
-  it meanwhile is refused and the refusal is recorded
+- The unblock permission is checked when the unblock starts, again after the
+  protected-principal check, and a last time once the app holds its Exchange Online
+  connection - waiting for one can take minutes - as the final step before the unblock
+  command is sent, and again if that connection proves dead and a fresh one is used; an
+  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded
 - A configurable protected-principal servicer group can be granted access to unblock
   otherwise-protected senders for this module only (see Protected Users / Excluded Users)
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)

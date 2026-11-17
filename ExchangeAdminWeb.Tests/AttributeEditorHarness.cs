@@ -117,6 +117,10 @@ internal sealed class AttributeEditorHarness : IDisposable
         new(_credentials, Protection, Servicers, Trace, Audit, Email, ModuleConfig,
             new AttributeEditorRepository(TestConfigStore.Create(_root)), Env, NullLogger<ADAttributeEditorService>.Instance);
 
+    /// <summary>The service over this harness's directory, waiting no longer than <paramref name="bound"/> for a save's authorization re-check.</summary>
+    public HarnessService CreateServiceWithRecheckBound(TimeSpan bound) =>
+        new(this, _credentials, Protection, Servicers, Trace, Audit, Email, ModuleConfig, Allowlist, Env, Logger) { RecheckBound = bound };
+
     public IConfiguration Config { get; }
     public IWebHostEnvironment Env { get; }
     public ModuleConfigService ModuleConfig { get; }
@@ -165,9 +169,25 @@ internal sealed class AttributeEditorHarness : IDisposable
 
     /// <summary>
     /// The authorization re-check of an operator who still holds the permission when the save asks, immediately
-    /// before its write: the answer every test gives that is not about the re-check.
+    /// before its write: the answer every test gives that is not about the re-check. The operator it answers with is
+    /// <see cref="Operator"/>, at the highest level.
     /// </summary>
-    public static Func<Task<string?>> StillAuthorized { get; } = () => Task.FromResult<string?>(null);
+    public static Func<Task<AttributeEditAuthority>> StillAuthorized { get; } = StillAuthorizedAs(null);
+
+    /// <summary>
+    /// <see cref="StillAuthorized"/> for a save made as <paramref name="actingUser"/> and held to
+    /// <paramref name="maxLevel"/>: the re-check answers with that same operator at that same level.
+    /// </summary>
+    public static Func<Task<AttributeEditAuthority>> StillAuthorizedAs(ClaimsPrincipal? actingUser, int? maxLevel = 3) =>
+        () => Task.FromResult(new AttributeEditAuthority(actingUser ?? Operator(), maxLevel));
+
+    /// <summary>
+    /// The event log's authorization re-check of an operator who may still undo when the reversal's save asks: the
+    /// answer every undo test gives that is not about the re-check. The operator it answers with is
+    /// <see cref="Operator"/>, holding every policy asked of them.
+    /// </summary>
+    public static Func<Task<UndoAuthority>> StillAuthorizedToUndo { get; } =
+        () => Task.FromResult(new UndoAuthority(Operator(), _ => Task.FromResult(true)));
 
     /// <summary>The principal a lookup of <paramref name="user"/> would have resolved.</summary>
     public static ResolvedDirectoryPrincipal PrincipalFor(LocalAd.User user) =>
@@ -242,6 +262,13 @@ internal sealed class AttributeEditorHarness : IDisposable
         return new ModuleEnablementService(
             new ModuleCatalog(), Env, ModuleConfig, enablementRepository, Config, NullLogger<ModuleEnablementService>.Instance);
     }
+
+    /// <summary>
+    /// Throws the module's kill switch, or sets it back, as another instance on the shared database does: the undo
+    /// services already created read it from the same store.
+    /// </summary>
+    public void SwitchTheModule(bool on) =>
+        TestConfigStore.CreateModuleEnablement(_root).SaveAll(new Dictionary<string, bool> { ["ADAttributeEditor"] = on });
 
     /// <summary>Every audit record written so far, oldest first.</summary>
     public IReadOnlyList<JsonElement> AuditEvents() => Events(trace: false);

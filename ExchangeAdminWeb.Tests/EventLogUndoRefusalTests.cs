@@ -43,8 +43,13 @@ public sealed class EventLogUndoRefusalTests : IDisposable
     private readonly HashSet<string> _denied = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource<AuthorizationResult>> _held = new(StringComparer.Ordinal);
 
+    /// <summary>The operator the circuit holds now: the signed-in operator, until the circuit is revoked.</summary>
+    private ClaimsPrincipal _operator = AttributeEditorHarness.Operator();
+
     public EventLogUndoRefusalTests()
     {
+        // Answers for the principal it is handed: a check made on a principal captured before the circuit was revoked
+        // would still pass here.
         _authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(call =>
             {
@@ -52,11 +57,17 @@ public sealed class EventLogUndoRefusalTests : IDisposable
                 if (_held.TryGetValue(policy, out var held))
                     return held.Task;
 
-                return Task.FromResult(_denied.Contains(policy)
+                return Task.FromResult(_denied.Contains(policy) || call.ArgAt<ClaimsPrincipal>(0).Identity?.IsAuthenticated != true
                     ? AuthorizationResult.Failed()
                     : AuthorizationResult.Success());
             });
     }
+
+    /// <summary>
+    /// The circuit is revoked, as the membership revalidation does it: the authentication state is replaced with an
+    /// anonymous principal. No permission is touched, so only a check that reads the operator afresh refuses.
+    /// </summary>
+    private void RevokeTheCircuit() => _operator = new ClaimsPrincipal(new ClaimsIdentity());
 
     /// <summary>The answer for <paramref name="policy"/> is whatever the returned source is given.</summary>
     private TaskCompletionSource<AuthorizationResult> Hold(string policy)
@@ -103,7 +114,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         SetProperty(page, "UndoRegistry", registry);
         SetProperty(page, "Audit", _h.Audit);
         var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(AttributeEditorHarness.Operator()));
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
@@ -285,14 +296,10 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal("Authorization denied.", shown);
         Assert.Null(Field<string?>(page, "undoSuccess"));
 
-        // The save's refusal and the undo's own refused record; no record of the event log's, which handed it on.
-        var records = _h.AuditEvents();
-        Assert.Equal(2, records.Count);
-        var refusal = records.Single(r => Text(r, "action") == "ADAttributeEdit_Refused");
-        Assert.Equal("Authorization", Text(refusal, "refusedAt"));
-        Assert.False(refusal.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal(shown, Text(refusal, "error"));
-        var undo = records.Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        // One record, the undo's own refused one: none of the save's, which leaves a reversal's refusal to the undo,
+        // and none of the event log's, which handed it on.
+        var undo = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
         Assert.Equal("Failed", Text(undo, "result"));
         Assert.Equal("Authorization", Text(undo, "refusedAt"));
         Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
@@ -300,6 +307,55 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal(Ticket, Text(undo, "ticket"));
 
         Assert.Equal(1, _h.Service.SessionsOpened - 1); // the undo's lookup, then the save's session
+        Assert.Empty(_h.Notices);
+        AssertNotReversed(page);
+    }
+
+    // What the undo was allowed on beyond the event log's two permissions, withdrawn while the module prepared: the
+    // operator's level in the undone module, the module's kill switch, and the circuit itself - which touches no
+    // permission, so only a re-check that reads the operator afresh sees it. Each is refused before the write, with
+    // the undo's own record and nothing announced.
+    [Theory]
+    [InlineData("level", "Access denied: you do not have permission to edit title.")]
+    [InlineData("module", "ADAttributeEditor module is not enabled.")]
+    [InlineData("circuit", "Authorization denied.")]
+    public async Task AnUndoNoLongerAllowedByTheTimeItsWriteIsDue_WritesNothing_IsRecordedRefused_AndTheEditKeepsItsUndo(
+        string withdrawn, string shownRefusal)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        var pin = _h.Ad.RootDseHost;
+        _h.Ad.RootDseHost = server =>
+        {
+            switch (withdrawn)
+            {
+                case "level":
+                    _denied.UnionWith(["ADAttributeEditorLevel1", "ADAttributeEditorLevel2", "ADAttributeEditorLevel3"]);
+                    break;
+                case "module":
+                    _h.SwitchTheModule(on: false);
+                    break;
+                default:
+                    RevokeTheCircuit();
+                    break;
+            }
+
+            return pin(server);
+        };
+
+        await ExecuteUndo(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("Lead Analyst", alex.Attributes["title"]);
+        Assert.Equal(shownRefusal, Field<string?>(page, "undoError"));
+        Assert.Null(Field<string?>(page, "undoSuccess"));
+
+        var undo = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal("Authorization", Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(shownRefusal, Text(undo, "error"));
         Assert.Empty(_h.Notices);
         AssertNotReversed(page);
     }
@@ -317,7 +373,8 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
         Assert.Equal("Analyst", alex.Attributes["title"]);
         // Each policy asked twice: by the page before the module is called, and by the module's save before its write.
-        foreach (var policy in new[] { "EventLog", "UndoAuditedActions" })
+        // The operator's level in the undone module with them: the highest level permission, held, so asked once each time.
+        foreach (var policy in new[] { "EventLog", "UndoAuditedActions", "ADAttributeEditorLevel3" })
             Assert.Equal(2, _authorization.ReceivedCalls().Count(call => Equals(call.GetArguments()[2], policy)));
     }
 
@@ -835,7 +892,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
 
         public Task<UndoResult> ExecuteUndoAsync(
             Dictionary<string, object?> auditEvent, string performedBy, string ip, string ticket, ClaimsPrincipal? actingUser,
-            Func<Task<string?>>? reauthorize) =>
+            Func<Task<UndoAuthority>>? reauthorize) =>
             throw new InvalidOperationException("no undo runs in these tests");
 
         public void LogUndoRefused(
