@@ -572,11 +572,144 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var cause = new InvalidOperationException("the stand-in failed");
         Exception thrown = neverSent ? new PermissionWriteNotSubmittedException(cause) : cause;
 
-        var (said, filedAs, wasSent) = PermissionChangeFailure.BulkRowThrow(step, thrown);
+        var (said, filedAs, wasSent, status) = PermissionChangeFailure.BulkRowThrow(step, thrown);
 
         Assert.Equal(sent, wasSent);
         Assert.Equal(sent ? AuditResult.Undetermined : null, filedAs);
         Assert.Equal(sent ? PermissionChangeFailure.Banner(step, thrown) : cause.Message, said);
+        Assert.Equal("ERROR", status);
+    }
+
+    // ---- once the write has returned, its result is the row's --------------------------------------------------------
+
+    private const string LaterStep = "the stand-in failed";
+
+    public static TheoryData<string, string, string, bool> ResultsAWriteReturned => new()
+    {
+        { "written", "SUCCESS", $"The change was written, but a step after the write failed: {LaterStep}. Check the permissions to confirm the result.", false },
+        { "refused", "FAILED", $"Refused: nothing of it could be bound. Nothing was written. A later step also failed: {LaterStep}.", false },
+        { "failed", "FAILED", $"Failed on {Typed}: FullAccess: Access is denied. A later step also failed: {LaterStep}.", false },
+        { "unknown", "FAILED", $"Whether FullAccess was granted on {Typed} could not be confirmed: the session was lost. Check the permissions before trying again. A later step also failed: {LaterStep}.", true },
+    };
+
+    private static PermissionResult Returned(string what) => what switch
+    {
+        "written" => PermissionResult.Ok($"{Trustee} has been granted FullAccess rights to {Typed}"),
+        "refused" => PermissionResult.Fail("Refused: nothing of it could be bound. Nothing was written."),
+        "failed" => PermissionResult.Fail($"Failed on {Typed}: FullAccess: Access is denied"),
+        _ => MailboxPermissionOutcome.ForGrant(Typed, Trustee, [RightOutcome.Unanswered("FullAccess", "the session was lost")]),
+    };
+
+    [Theory]
+    [MemberData(nameof(ResultsAWriteReturned))]
+    public void ABulkRowsThrow_OnceItsWriteHasReturned_LeavesTheRowWhatItsResultSays_AndAddsTheStepThatFailed(string what, string status, string said, bool unconfirmed)
+    {
+        // A row's write has returned, and a step after it throws: the row is said as its result says - never as "The
+        // change was written" for a refusal - and is unconfirmed only when the write itself left it so.
+        var thrown = PermissionChangeFailure.BulkRowThrow(PermissionChangeFailure.AfterTheWrite, new InvalidOperationException(LaterStep + "."), Returned(what));
+
+        Assert.Equal(said, thrown.Said);
+        Assert.Equal(status, thrown.Status);
+        Assert.Equal(unconfirmed, thrown.Unconfirmed); // only what the write itself left unknown
+        Assert.Null(thrown.FiledAs); // beside the row's own record: the Failed row of the later step, as the single change files it
+        Assert.Equal(what == "written", thrown.Said.Contains("The change was written", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(ResultsAWriteReturned))]
+    public void TheSingleChangesBanner_ForAThrowAfterTheWrite_SaysTheSameOfAResultInHand(string what, string status, string said, bool unconfirmed)
+    {
+        // The single change's handlers hand their catch the write's own result, and say a throw after it in these words too.
+        var later = new InvalidOperationException(LaterStep);
+        var written = Returned(what);
+
+        Assert.Equal(said, PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later, written));
+        Assert.Equal(unconfirmed, written.Unconfirmed);
+        Assert.Equal(status == "SUCCESS", written.Success);
+
+        // A result is in hand only once the write has returned: at any other step, and with none, the step's own banner.
+        Assert.Equal(PermissionChangeFailure.Banner(PermissionChangeFailure.TheWrite, later), PermissionChangeFailure.Banner(PermissionChangeFailure.TheWrite, later, written));
+        Assert.Equal(PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later), PermissionChangeFailure.Banner(PermissionChangeFailure.AfterTheWrite, later, null));
+    }
+
+    /// <summary>
+    /// A logger whose first warning that a row's record could not be written throws: the one step of a row, past its
+    /// write, that a test can make throw - every other one is a guard of its own or cannot fail.
+    /// </summary>
+    private sealed class LoggerThatThrowsOnce<T> : ILogger<T>
+    {
+        private int _thrown;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning && formatter(state, exception).StartsWith("Failed to write audit for ", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref _thrown, 1) == 0)
+            {
+                throw new InvalidOperationException("the log sink is gone");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ABulkRowWhoseLaterStepThrows_OnceItsWriteHasReturned_KeepsItsOwnResult_AndIsNeverUnconfirmed(bool mailbox, bool written)
+    {
+        // The row's write returns - made, or refused by Exchange - and the step after it throws: the record of the row
+        // cannot be written and the logger its guard tells throws.
+        const string refusal = "Access is denied for the stand-in.";
+        if (!written)
+            _h.Failures[mailbox ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        var validator = _h.NothingProtectedValidator(resolver);
+        AuditService throws = null!; // every record throws a NullReferenceException where it is written
+
+        var bulk = mailbox
+            ? await new MailboxLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrowsOnce<MailboxPermissionService>()).ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator)
+            : await new CalendarLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrowsOnce<CalendarPermissionService>()).ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+
+        const string notWritten = " The audit row could not be written.";
+        Assert.Single(_h.Writes); // the write was sent once, and returned
+        var entry = Assert.Single(bulk.Entries);
+        Assert.False(entry.Unconfirmed);
+        Assert.False(bulk.AnyUnconfirmed);
+        Assert.Equal(mailbox ? "FullAccess" : "Reviewer", entry.Permission);
+        Assert.DoesNotContain("UNCONFIRMED", bulk.AdminMailDetail(), StringComparison.Ordinal);
+
+        if (written)
+        {
+            // A row that was written stays a success; its entry adds the step that failed after it.
+            Assert.Equal("SUCCESS", entry.Status);
+            Assert.Equal((1, 0), (bulk.SuccessCount, bulk.FailedCount));
+            Assert.Empty(bulk.Errors);
+            Assert.Equal("The change was written, but a step after the write failed: the log sink is gone. Check the permissions to confirm the result." + notWritten, entry.Message);
+            Assert.True(entry.AuditRowNotWritten); // neither the row's own record nor the later step's is in the audit log
+            Assert.Contains($"NOT RECORDED - data row 1: {Typed} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
+        }
+        else
+        {
+            // A row Exchange refused stays a failed row in the refusal's own words: nothing is said to have been written.
+            Assert.Equal("FAILED", entry.Status);
+            Assert.Equal((0, 1), (bulk.SuccessCount, bulk.FailedCount));
+            Assert.DoesNotContain("The change was written", entry.Message, StringComparison.Ordinal);
+            Assert.Contains(refusal.TrimEnd('.'), entry.Message, StringComparison.Ordinal);
+            Assert.EndsWith(". A later step also failed: the log sink is gone." + notWritten, entry.Message, StringComparison.Ordinal);
+            Assert.Equal($"{Typed}/{Trustee}: {entry.Message}", Assert.Single(bulk.Errors));
+            Assert.False(entry.AuditRowNotWritten);
+            Assert.Contains($"FAILED - data row 1: {Typed} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -668,15 +801,15 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     }
 
     /// <summary>Mailbox Permissions over <paramref name="pool"/>, its location read answered "Cloud" without asking Exchange.</summary>
-    private sealed class MailboxLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
-        : MailboxPermissionService(pool, null!, NullLogger<MailboxPermissionService>.Instance, h.Config, null!, h.Trace)
+    private sealed class MailboxLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool, ILogger<MailboxPermissionService>? logger = null)
+        : MailboxPermissionService(pool, null!, logger ?? NullLogger<MailboxPermissionService>.Instance, h.Config, null!, h.Trace)
     {
         public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) => Task.FromResult("Cloud");
     }
 
     /// <summary>Calendar Permissions, as <see cref="MailboxLocatedInTheCloud"/>.</summary>
-    private sealed class CalendarLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool)
-        : CalendarPermissionService(pool, null!, NullLogger<CalendarPermissionService>.Instance, h.Config, null!, h.Trace)
+    private sealed class CalendarLocatedInTheCloud(ExchangeWriteHarness h, ExoConnectionPool pool, ILogger<CalendarPermissionService>? logger = null)
+        : CalendarPermissionService(pool, null!, logger ?? NullLogger<CalendarPermissionService>.Instance, h.Config, null!, h.Trace)
     {
         public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) => Task.FromResult("Cloud");
     }

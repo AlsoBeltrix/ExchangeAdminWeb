@@ -332,6 +332,12 @@ public class CalendarPermissionService : ExchangeServiceBase
             // throw before the write is told from one after it was sent.
             string Unrecorded(Func<JsonlWriteOutcome> write) => SelfGrantRefusalRecord.NotRecordedSuffix(write, _logger, row.Target, MailboxPermissionService.BulkRowRecord);
             var step = PermissionChangeFailure.BeforeTheWrite;
+
+            // As the Mailbox Permissions loop: the row's result once its write has returned, the level it asked for and
+            // whether its own record was written, for the catch below.
+            PermissionResult? written = null;
+            var writtenLevel = "Calendar";
+            var recorded = false;
             try
             {
                 // aud-a59. A row that names no target is an invalid row too, refused first - the Mailbox Permissions loop's
@@ -492,7 +498,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                         ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, access)
                         : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User);
                 }
-                step = PermissionChangeFailure.AfterTheWrite;
+                (written, writtenLevel, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
 
                 // Per row, because servicing is decided per row: a batch can mix serviced and
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -500,7 +506,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // The identity written rides beside it; `target` stays the row as typed.
                 // In its own guard, as the single change's and the Mailbox Permissions loop's are: the row's write is done,
                 // so a record the writer drops or that throws leaves the row's result standing and is said in its entry.
-                var recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
+                recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, action, row.Target, row.User,
                     isSet ? level : null, result.Success, ticketNumber,
                     extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox),
@@ -526,9 +532,9 @@ public class CalendarPermissionService : ExchangeServiceBase
                 digest.Record(result.Success && !changedNothing ? [notifyPermType] : [], $"{row.Target} (Calendar)",
                     row.Target, row.User);
 
+                // As the Mailbox Permissions loop: the row is counted once its entry is in the report.
                 if (result.Success)
                 {
-                    successCount++;
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
@@ -540,10 +546,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                             : result.Message) + notRecorded,
                         AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                     });
+                    successCount++;
                 }
                 else
                 {
-                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
@@ -553,25 +559,33 @@ public class CalendarPermissionService : ExchangeServiceBase
                         Message = result.Message + notRecorded,
                         Unconfirmed = result.Unconfirmed, // for the run's administrator mail: a row whose outcome is unknown
                     });
+                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                 }
             }
             catch (Exception ex)
             {
-                var (said, filedAs, sent) = PermissionChangeFailure.BulkRowThrow(step, ex);
+                // As the Mailbox Permissions loop: once the write has returned its result is the row's, and a throw after it
+                // changes nothing of what the row says about the write. Only a throw during the write is unconfirmed.
+                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex, written);
                 var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_Error",
                     row.Target, row.User, null, false, ticketNumber,
-                    errorDetail: said, filedAs: filedAs));
-                errors.Add($"{row.Target}/{row.User}: {said}{unrecorded}");
+                    errorDetail: thrown.Said, filedAs: thrown.FiledAs));
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,
                     User = row.User,
-                    Permission = "Calendar",
-                    Status = "ERROR",
-                    Message = said + unrecorded,
-                    Unconfirmed = sent,
+                    Permission = written is null ? "Calendar" : writtenLevel,
+                    Status = thrown.Status,
+                    Message = thrown.Said + unrecorded,
+                    Unconfirmed = thrown.Unconfirmed,
+                    // A row that was written, with neither its own record nor this one in the audit log.
+                    AuditRowNotWritten = written is { Success: true } && !recorded && unrecorded.Length > 0,
                 });
+                if (written is { Success: true })
+                    successCount++;
+                else
+                    errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
             }
         }
 
