@@ -250,7 +250,7 @@
                     <div class="card-body">
                         @if (disableResult.IncompleteInTheCloud)
                         {
-                            <p class="text-warning"><strong>Disabled on-premises. The cloud account under this name was not touched.</strong></p>
+                            <p class="text-warning"><strong>Disabled on-premises. Nothing was written in the cloud.</strong></p>
                             <p class="text-muted">@DisableNoticeSentence Review the CloudAccount step. A snapshot has been saved for potential re-enablement.</p>
                         }
                         else if (disableResult.Success && SecondSignOutOwed)
@@ -381,7 +381,7 @@
 
     // Owed after the sync, owed now because the run's own sign-out was not made, or both: the button is offered for each.
     private bool SecondSignOutOwed =>
-        disableResult is { } run && run.SecondSignOut != SecondSignOutState.NotNeeded && !secondSignOutDone;
+        disableResult is { } run && SecondSignOutText.OwedHere(run.SecondSignOut) && !secondSignOutDone;
 
     protected override async Task OnInitializedAsync()
     {
@@ -626,7 +626,9 @@
             if (disableResult.Target is { } asItIsNow && ReferenceEquals(resolvedPrincipal, principal))
                 resolvedPrincipal = asItIsNow;
 
-            var owed = disableResult.SecondSignOut != SecondSignOutState.NotNeeded;
+            // Owed, and for this page's own control to settle: one owed by hand, or not known, is said by the
+            // run's result instead, and the button is not offered for it.
+            var owed = SecondSignOutText.OwedHere(disableResult.SecondSignOut);
             activity.Complete(disableResult.Success,
                 disableResult.Error ?? (owed ? "Disabled on-premises; a second sign-out is owed." : null));
 

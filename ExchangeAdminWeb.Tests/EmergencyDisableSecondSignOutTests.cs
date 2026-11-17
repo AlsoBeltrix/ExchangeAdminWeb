@@ -353,8 +353,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             new DisableStepResult("CloudAccount", "NOT TOUCHED", CloudLookupText.AnotherAccounts),
             Assert.Single(result.Steps, step => step.Step == "CloudAccount"));
         Assert.Equal("table-warning", EmergencyDisableService.RowClassFor("NOT TOUCHED"));
-        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions").Status);
-        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+        Assert.Equal(
+            new DisableStepResult("RevokeEntraSessions", "SKIPPED", $"Not made. {CloudLookupText.AnotherAccounts}"),
+            Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions"));
+        Assert.Equal(
+            new DisableStepResult("DisableEntra", "SKIPPED", $"Not made. {CloudLookupText.AnotherAccounts}"),
+            Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
 
         // Not a success and not a failed step: incomplete, saying whose the cloud account is and what to do.
         Assert.False(result.Success);
@@ -364,9 +368,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             + "so it belongs to that account and is NOT touched. Check it in Entra ID: a cloud account that is this person's is to be "
             + "disabled and its sessions revoked there; for one that is another person's, nothing more is owed in the cloud for this account.",
             result.Error);
-        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        // Whether a sign-out is owed for this person is not known here, and the run does not say "not needed".
+        Assert.Equal(SecondSignOutState.NotKnown, result.SecondSignOut);
+        Assert.False(SecondSignOutText.OwedHere(result.SecondSignOut));
 
         var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("NotKnown", Text(row, "secondSignOut"));
         Assert.Equal("EmergencyDisable", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(result.Error, Text(row, "error"));
@@ -1188,12 +1195,63 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
         Assert.Equal(["SEARCH by SID"], _graphRequests);
-        Assert.Equal(CloudLookupKind.NotTouched, result.Cloud);
+        Assert.Equal(CloudLookupKind.SeveralUnderTheSid, result.Cloud);
         Assert.True(result.IncompleteInTheCloud);
-        Assert.Equal(CloudLookupText.Incomplete(CloudLookupText.MoreThanOneUnderTheSid), result.Error);
         Assert.Equal(
-            "Entra ID holds more than one account under this account's on-premises SID, so which is this account's cannot be said and none is touched.",
-            CloudLookupText.MoreThanOneUnderTheSid);
+            "INCOMPLETE: the account is disabled on-premises. Entra ID holds more than one account under this account's on-premises SID, "
+            + "so which is this account's cannot be said and none is touched. Find the accounts that carry this SID in Entra ID: disable "
+            + "those that are this person's and revoke their sessions there.",
+            result.Error);
+
+        // The cloud steps say why they were not made - and nothing here speaks of an account "under this name".
+        Assert.Equal(
+            new DisableStepResult("RevokeEntraSessions", "SKIPPED", $"Not made. {CloudLookupText.MoreThanOneUnderTheSid}"),
+            Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions"));
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("under this name", StringComparison.Ordinal));
+
+        // Accounts under this account's own SID keep their sessions: a sign-out is owed, by hand, and it is on record -
+        // in the steps, in the disable's row, in a row of its own and in the mail. The page's own button is not for it.
+        const string owedByHand =
+            "Several cloud accounts carry this account's on-premises SID and none was touched, so their sign-in sessions were NOT revoked. "
+            + "A sign-out is OWED BY HAND: in Entra ID, disable those that are this person's and revoke their sessions - Sign out again will "
+            + "not act on them.";
+        Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
+        Assert.False(SecondSignOutText.OwedHere(result.SecondSignOut));
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", owedByHand), result.Steps[^1]);
+        var rows = AuditRows(_h.Root);
+        Assert.Equal("OwedByHand", Text(Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable"), "secondSignOut"));
+        var owedRow = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal($"Sign-out owed for {Account.UserPrincipalName}. {owedByHand}", Text(owedRow, "error"));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal(
+                new ModuleNoticeState("INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED - SIGN-OUT OWED BY HAND"), mail.State);
+            Assert.Equal(CloudLookupText.WhatToDo(CloudLookupKind.SeveralUnderTheSid), mail.Details["What to do"]);
+            Assert.StartsWith("OWED - ", mail.Details["SecondSignOut"], StringComparison.Ordinal);
+        });
+
+        // Sign out again says the same, and sends nothing.
+        var signOut = await SignOutAsShown(Account);
+
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotBound, signOut.Outcome);
+        Assert.StartsWith(CloudLookupText.MoreThanOneUnderTheSid, signOut.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("under this name", signOut.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // what was found, disabled on-premises -> what is owed when nothing was written in the cloud
+    [InlineData(CloudLookupKind.None, true, SecondSignOutState.NotNeeded)]
+    [InlineData(CloudLookupKind.SeveralUnderTheSid, true, SecondSignOutState.OwedByHand)]
+    [InlineData(CloudLookupKind.NotTouched, true, SecondSignOutState.NotKnown)]
+    [InlineData(CloudLookupKind.NameOnlyNotIncluded, true, SecondSignOutState.NotKnown)]
+    [InlineData(CloudLookupKind.PlanChanged, true, SecondSignOutState.NotKnown)]
+    // Not disabled on-premises: the run failed, and is made again.
+    [InlineData(CloudLookupKind.SeveralUnderTheSid, false, SecondSignOutState.NotNeeded)]
+    [InlineData(CloudLookupKind.NotTouched, false, SecondSignOutState.NotNeeded)]
+    public void ACloudAccountThatWasFoundAndNotWritten_IsNeverRecordedAsNothingOwed(
+        CloudLookupKind found, bool disabledOnPremises, SecondSignOutState owed)
+    {
+        Assert.Equal(owed, CloudLookupText.OwedWithNothingWritten(found, disabledOnPremises));
     }
 
     [Fact]
@@ -2661,7 +2719,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains(CloudLookupText.WhatToDoNotTouched, Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
 
         var html = await Drawn(page);
-        Assert.Contains("Disabled on-premises. The cloud account under this name was not touched.", html, StringComparison.Ordinal);
+        Assert.Contains("Disabled on-premises. Nothing was written in the cloud.", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Account disabled successfully.", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Operation failed or partially completed.", html, StringComparison.Ordinal);
         Assert.DoesNotMatch(SignOutAgainButton, html);

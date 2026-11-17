@@ -68,7 +68,7 @@ public static class SecurityNotificationText
 
     /// <summary>The disable's notice by what it carried: the sign-out a run leaves owed is part of it.</summary>
     public static string DisableNoticeFor(SecondSignOutState secondSignOut) =>
-        secondSignOut == SecondSignOutState.NotNeeded ? DisableNotice : DisableOwedNotice;
+        secondSignOut is SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown ? DisableNotice : DisableOwedNotice;
 
     /// <summary>
     /// The same sentence, naming the notice it speaks of. The module sends more than one - the disable's, and
@@ -110,7 +110,20 @@ public enum SecondSignOutState
     OwedNow,
 
     /// <summary>Both: a sign-out now, for the one this run did not make, and another once the cloud shows the account disabled.</summary>
-    OwedNowAndAfterSync
+    OwedNowAndAfterSync,
+
+    /// <summary>
+    /// Cloud accounts that carry this account's own SID were found and none was touched, so their sessions
+    /// stand: a sign-out is owed, and it can only be made by hand in Entra ID - this module's Sign out again
+    /// will not act on them either.
+    /// </summary>
+    OwedByHand,
+
+    /// <summary>
+    /// A cloud account was found that the run did not write and that is not shown to be this account's: whether
+    /// a sign-out is owed for this person is not known here. Never "not needed".
+    /// </summary>
+    NotKnown
 }
 
 /// <summary>
@@ -180,8 +193,18 @@ public static class SecondSignOutText
         SecondSignOutState.OwedNowAndAfterSync =>
             $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW. "
             + $"{NotSyncedLeftEnabled} A further sign-out is OWED once it is disabled.",
+        SecondSignOutState.OwedByHand => OwedByHand,
         _ => "",
     };
+
+    /// <summary>What is owed when several cloud accounts carry this account's SID and none was touched.</summary>
+    public const string OwedByHand =
+        "Several cloud accounts carry this account's on-premises SID and none was touched, so their sign-in sessions were NOT revoked. "
+        + "A sign-out is OWED BY HAND: in Entra ID, disable those that are this person's and revoke their sessions - " + Control + " will not act on them.";
+
+    /// <summary>Whether a state is one this page's own control can settle: the sign-outs owed by hand or not known are not.</summary>
+    public static bool OwedHere(SecondSignOutState state) =>
+        state is SecondSignOutState.Owed or SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync;
 
     /// <summary>The page's headline for a disable that leaves a sign-out owed: what is done, then what is not.</summary>
     public static string Headline(string displayName, SecondSignOutState state, RevokeOutcome revoke, bool synced = true) =>
@@ -387,6 +410,12 @@ public enum CloudLookupKind
     PlanChanged,
 
     /// <summary>
+    /// More than one cloud account carries this account's own on-premises SID: which is this account's cannot
+    /// be said, so none is written - and their sessions stand, which is owed by hand.
+    /// </summary>
+    SeveralUnderTheSid,
+
+    /// <summary>
     /// A cloud account is there under the name and it is not shown to be this account's - it carries another
     /// on-premises SID, which is positive evidence that it is another account's. Nothing is written to it,
     /// and the run is incomplete.
@@ -451,7 +480,28 @@ public static class CloudLookupText
             "Look the account up again: the page shows what Entra ID holds now, and the run can be confirmed and made again for the cloud.",
         CloudLookupKind.NameOnlyNotIncluded =>
             "If that cloud account is this person's, disable it and sign it out in Entra ID - or look the account up again and include it.",
+        CloudLookupKind.SeveralUnderTheSid =>
+            "Find the accounts that carry this SID in Entra ID: disable those that are this person's and revoke their sessions there.",
         _ => WhatToDoNotTouched,
+    };
+
+    /// <summary>
+    /// What a run says of a cloud step it did not make because there was no cloud account for it to write:
+    /// that it was not made, and why - the reason the lookup gave, which differs with what was found.
+    /// </summary>
+    public static string NotMade(CloudLookup lookup) => $"Not made. {lookup.Detail}";
+
+    /// <summary>
+    /// What a disable owes when it wrote nothing in the cloud, by what it found there. None found: nothing.
+    /// Several accounts under this account's own SID: a sign-out by hand. An account that is not shown to be
+    /// this account's: not known. And nothing for an account this run did not disable on-premises.
+    /// </summary>
+    public static SecondSignOutState OwedWithNothingWritten(CloudLookupKind kind, bool disabledOnPremises) => kind switch
+    {
+        _ when !disabledOnPremises => SecondSignOutState.NotNeeded,
+        CloudLookupKind.None => SecondSignOutState.NotNeeded,
+        CloudLookupKind.SeveralUnderTheSid => SecondSignOutState.OwedByHand,
+        _ => SecondSignOutState.NotKnown,
     };
 
     /// <summary>
@@ -500,6 +550,8 @@ public static class CloudLookupText
                     [$"NOT touch the cloud account {leftOut.Named}, matched to this account by name only: the run will be INCOMPLETE"],
                 { Kind: CloudLookupKind.Unreadable } => ["Nothing at all while the cloud state cannot be read: the disable is refused"],
                 { Kind: CloudLookupKind.None } => ["Nothing in the cloud: no cloud account was found"],
+                { Kind: CloudLookupKind.SeveralUnderTheSid } =>
+                    ["Nothing in the cloud: several cloud accounts carry this account's SID and none will be touched, so the run will be INCOMPLETE"],
                 null => ["Nothing in the cloud: the cloud account was not looked up"],
                 _ => ["Nothing in the cloud: the cloud account found is not shown to be this account's, and the run will be INCOMPLETE"],
             };
@@ -1114,12 +1166,18 @@ public class EmergencyDisableService
         {
             // No cloud write: there is no cloud account of this one to write. The two cloud steps are rows
             // all the same, each saying it was not made and why, so no reader takes their absence for success.
-            const string noCloudWrite = "Not made: there is no cloud account of this one to write. See CloudAccount.";
+            var noCloudWrite = CloudLookupText.NotMade(lookup);
             revokeOutcome = RevokeOutcome.NotAttempted;
             revokeResult = new DisableStepResult("RevokeEntraSessions", "SKIPPED", noCloudWrite);
             disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", noCloudWrite);
             steps.Add(revokeResult);
             steps.Add(disableEntraResult);
+
+            // Nothing written is not always nothing owed: accounts under this account's own SID keep their
+            // sessions, which is owed by hand, and an account not shown to be this one's leaves it not known.
+            secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises);
+            if (secondSignOut == SecondSignOutState.OwedByHand)
+                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.OwedByHand));
         }
         else
         {
@@ -1187,7 +1245,8 @@ public class EmergencyDisableService
         // The on-premises half is judged by itself too: with no cloud account of this one there are no cloud
         // steps to judge, and a cloud account left untouched leaves the run incomplete whatever the rest did.
         var onPremisesDone = IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, "OK", "SKIPPED", lockdownOutcome);
-        var cloudLeftUntouched = lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged;
+        var cloudLeftUntouched = lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded
+            or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid;
         var allMutationsSucceeded = cloud is null
             ? onPremisesDone && !cloudLeftUntouched
             : IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, revokeResult.Status, disableEntraResult.Status, lockdownOutcome);
@@ -1216,7 +1275,7 @@ public class EmergencyDisableService
         // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
         // A row that cannot be written is logged and does not stop the notice below, which carries what is
         // owed too; the disable's own row already says it in its extra.
-        if (secondSignOut != SecondSignOutState.NotNeeded)
+        if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
             TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
                 SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced));
 
@@ -1251,8 +1310,8 @@ public class EmergencyDisableService
     private static DisableStepResult? CloudAccountStep(CloudLookup lookup) => lookup.Kind switch
     {
         CloudLookupKind.MatchedByName => new DisableStepResult("CloudAccount", "MATCHED BY NAME", lookup.Detail),
-        CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged =>
-            new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
+        CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged
+            or CloudLookupKind.SeveralUnderTheSid => new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
         CloudLookupKind.None => new DisableStepResult("CloudAccount", "NONE", lookup.Detail),
         _ => null,
     };
@@ -1580,7 +1639,7 @@ public class EmergencyDisableService
 
             // More than one object under one SID: which of them is this account's cannot be said, so none is written.
             if (underTheSid.Count > 1)
-                return new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.MoreThanOneUnderTheSid);
+                return new CloudLookup(CloudLookupKind.SeveralUnderTheSid, null, CloudLookupText.MoreThanOneUnderTheSid);
 
             if (underTheSid.Count == 1)
             {
@@ -2523,9 +2582,9 @@ public class EmergencyDisableService
                 $"{lookup.Detail} Nothing was sent. {CloudLookupText.WhatToDo(CloudLookupKind.NameOnlyNotIncluded)}");
         if (lookup.Kind == CloudLookupKind.None)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState", $"{lookup.Detail} Nothing was sent.");
-        if (lookup.Kind == CloudLookupKind.NotTouched)
+        if (lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.SeveralUnderTheSid)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotBound, "ReadEntraState",
-                $"{lookup.Detail} {CloudLookupText.WhatToDoNotTouched} Nothing was sent.");
+                $"{lookup.Detail} {CloudLookupText.WhatToDo(lookup.Kind)} Nothing was sent.");
         if (lookup.Account is not { } cloud)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudStateUnreadable, "ReadEntraState",
                 SecondSignOutText.StillOwed($"The cloud state of {upn} could not be read: {lookup.Detail}"));
@@ -2934,10 +2993,10 @@ public class EmergencyDisableService
             }
 
             // What is still to be done for the account, in a row of its own under the steps.
-            if (secondSignOut != SecondSignOutState.NotNeeded)
-                stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
-            else if (steps.Any(step => step is { Step: "CloudAccount", Status: "NOT TOUCHED" }))
+            if (steps.Any(step => step is { Step: "CloudAccount", Status: "NOT TOUCHED" }))
                 stepDetails["What to do"] = CloudLookupText.WhatToDo(cloud);
+            else if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
+                stepDetails["What to do"] = SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
 
             var errorDetail = success ? null
                 : incompleteInTheCloud ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
@@ -2973,7 +3032,12 @@ public class EmergencyDisableService
     internal static ModuleNoticeState? DisableNoticeState(
         bool success, SecondSignOutState secondSignOut, RevokeOutcome revoke, bool revokeUnconfirmedOnly,
         bool incompleteInTheCloud = false, CloudLookupKind cloud = CloudLookupKind.NotTouched) => incompleteInTheCloud
-            ? new ModuleNoticeState(cloud == CloudLookupKind.PlanChanged ? CloudPlanChangedNotice : IncompleteInTheCloudNotice)
+            ? new ModuleNoticeState(cloud switch
+            {
+                CloudLookupKind.PlanChanged => CloudPlanChangedNotice,
+                CloudLookupKind.SeveralUnderTheSid => SeveralUnderTheSidNotice,
+                _ => IncompleteInTheCloudNotice,
+            })
             : secondSignOut switch
         {
             SecondSignOutState.Owed when success => new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"),
@@ -2998,6 +3062,9 @@ public class EmergencyDisableService
 
     /// <summary>What the notice states for a run that disabled the account on-premises and wrote nothing in the cloud because what it found there was not what had been confirmed.</summary>
     internal const string CloudPlanChangedNotice = "INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED";
+
+    /// <summary>What the notice states for a run that disabled the account on-premises and found several cloud accounts under its SID, none of which it touched.</summary>
+    internal const string SeveralUnderTheSidNotice = "INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED - SIGN-OUT OWED BY HAND";
 
     /// <summary>What the notice of one run of Sign out again states in place of SUCCESS or FAILED, or null. Pure.</summary>
     internal static ModuleNoticeState? SignOutNoticeState(SecondSignOutOutcome outcome) => outcome switch

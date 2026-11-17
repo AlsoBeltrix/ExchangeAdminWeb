@@ -1034,10 +1034,16 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     `nameOnlyMatchIncludedByOperator`) and the notice say it was matched by name and that the operator included
     it. One switch, `EmergencyDisableService.NameOnlyMatches`, decides whether such a match is offered to the
     operator (as shipped), never touched, or written without asking;
-  - the account under the name carries another on-premises account's SID, or more than one account is under this
-    account's SID: nothing is written to it. The on-premises steps are done and the run is INCOMPLETE - a warning on
-    the page, a row filed Failed with `cloudAccount: NotTouched`, a notice stating
-    `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying why and what to do;
+  - the account under the name carries another on-premises account's SID: nothing is written to it. The
+    on-premises steps are done and the run is INCOMPLETE - a warning on the page, a row filed Failed with
+    `cloudAccount: NotTouched`, a notice stating `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying
+    why and what to do. Whether a sign-out is owed for this person is not known there, and the row says so
+    (`secondSignOut: NotKnown`), never `NotNeeded`;
+  - more than one account is under this account's own SID: none is written, and the run is INCOMPLETE
+    (`cloudAccount: SeveralUnderTheSid`, `INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED -
+    SIGN-OUT OWED BY HAND`). Their sessions stand, so a sign-out is owed and recorded as owed BY HAND
+    (`secondSignOut: OwedByHand`, an owed row): Sign out again will not act on them, and the page does not offer
+    it. In both cases the two cloud step rows say why they were not made;
   - Entra ID answers that it holds nothing under the SID and nothing under the name (definite answers, not failed
     reads): the on-premises steps run and nothing is written in the cloud. The run is a success and says so -
     disabled on-premises, no cloud account, no cloud sessions to revoke, no sign-out owed (`CloudAccount` row NONE).
