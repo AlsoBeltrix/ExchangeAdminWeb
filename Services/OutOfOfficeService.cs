@@ -272,10 +272,18 @@ public class OutOfOfficeService : ExchangeServiceBase
         }, allowRetry: true);
     }
 
-    // What Exchange reported, read the same way from either side.
+    /// <summary>What a read is refused with when Exchange's answer carries no auto-reply state.</summary>
+    internal static string StateNotReported(string shown) =>
+        $"Exchange reported no auto-reply state for {shown}, so its auto-reply is not known.";
+
+    // What Exchange reported, read the same way from either side. A state Exchange did not report is not a state:
+    // the read throws, so a status check says it could not tell and a read-back confirms nothing by it.
     private static void ReadConfiguration(PSObject config, OutOfOfficeResult result)
     {
-        result.State = config.Properties["AutoReplyState"]?.Value?.ToString() ?? "Disabled";
+        var state = config.Properties["AutoReplyState"]?.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(state))
+            throw new InvalidOperationException(StateNotReported(result.EmailAddress));
+        result.State = state;
         result.InternalMessage = config.Properties["InternalMessage"]?.Value?.ToString();
         result.ExternalMessage = config.Properties["ExternalMessage"]?.Value?.ToString();
         // Through the one reader, not `as DateTime?`: any other type would come back as null and the tab
