@@ -302,7 +302,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.8.16",
+            Version = "1.9.0",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
