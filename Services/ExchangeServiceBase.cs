@@ -1388,8 +1388,8 @@ public abstract class ExchangeServiceBase
     /// module's proxies are script, and one of their own commands can fail after the response came back.
     /// <para>
     /// ASSUMPTION, unverified (no live call): that a refusal by an Exchange cmdlet carries one of those marks. The one
-    /// Exchange Online refusal on record (kd-89, a not-found: no category, the reason "Exception", an id of the server and
-    /// request that names no type) carries none, so it reads undecided here: until a refusal is seen to carry its type or
+    /// Exchange Online refusal on record (the not-found in <see cref="IsNotFound"/>'s remarks: no category, the reason
+    /// "Exception", an id of the server and request that names no type) carries none, so it reads undecided here: until a refusal is seen to carry its type or
     /// category, a write Exchange Online refused is told as one whose outcome could not be confirmed - visible, and the
     /// operator checks before repeating; never a committed write told as refused. And that each mark cannot follow a
     /// change already made: a cmdlet that makes several changes could refuse a later one.

@@ -122,7 +122,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// The error id of an error Exchange answered with, as the Exchange Online module builds it from an error response:
-    /// the server, request id and time stamp of that response (the form on record from production, kd-89). It says where
+    /// the server, request id and time stamp of that response (the form on record from production). It says where
     /// the error came from - not that it is a refusal: an error at the service's edge carries the same. A refusal also
     /// names what the cmdlet refused, in its category (<see cref="Refused"/>).
     /// </summary>
