@@ -350,16 +350,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // Step result for "Remove existing permissions": any captured error makes the
     // step fail so the failedSteps aggregation surfaces it. A CEO conversion must
     // never report success while previous permission holders retain access.
-    // Pure + static for unit testing.
-    public static RoomOperationStep BuildPermissionRemovalStep(IReadOnlyList<string> errors)
-        => errors.Count == 0
-            ? new RoomOperationStep { Stage = "Remove existing permissions", Success = true }
+    // Pure + static for unit testing. An entry that was gone already - Exchange Online answered that the user held
+    // none, and the folder listed again no longer held it - is no error: the step says it apart, done or not.
+    public static RoomOperationStep BuildPermissionRemovalStep(IReadOnlyList<string> errors, IReadOnlyList<string>? alreadyGone = null)
+    {
+        var already = alreadyGone is { Count: > 0 } ? $"{AlreadyInPlaceLead} {string.Join(", ", alreadyGone)}." : null;
+        return errors.Count == 0
+            ? new RoomOperationStep { Stage = "Remove existing permissions", Success = true, Error = already }
             : new RoomOperationStep
             {
                 Stage = "Remove existing permissions",
                 Success = false,
-                Error = string.Join("; ", errors)
+                Error = already is null ? string.Join("; ", errors) : $"{string.Join("; ", errors)} {already}"
             };
+    }
 
     // The config keys whose values are required before any Room Type operation may run.
     // The contact-email keys are excluded (used only in cosmetic response text).
@@ -948,12 +952,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // Online returns only its first 1000 members, so a room past them read as not a member: the
             // add went out for a member the list already held and the row came back partial, Set-Place
             // and the timezone written. The protected-principal expansion reads it the same way.
-            ps.AddCommand("Get-DistributionGroupMember")
-              .AddParameter("Identity", listGuid)
-              .AddParameter("ResultSize", "Unlimited")
-              .AddParameter("ErrorAction", "SilentlyContinue");
-            var members = InvokeOptional(ps, tracker);
-            var alreadyMember = IsListMember(members, roomPrimary);
+            var alreadyMember = ReadIsListMember(ps, tracker, listGuid, roomPrimary);
             alreadyInList = alreadyMember;
 
             if (!alreadyMember && list.TakesOnPremFallback)
@@ -967,8 +966,29 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", listGuid)
                   .AddParameter("Member", room.Identity)
                   .AddParameter("ErrorAction", "Stop");
-                Invoke(ps, tracker);
-                result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}'", Success = true });
+                try
+                {
+                    Invoke(ps, tracker);
+                    result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}'", Success = true });
+                }
+                catch (Exception addFailure)
+                {
+                    // The add failed. Exchange Online refuses an add for a member the list already holds, and the
+                    // Exchange Online module sends a request again by itself on some server errors, so that refusal
+                    // can follow an add its own first try made. The read decides: the list's members are read again,
+                    // and a list that holds the room has it - the row is not a failure, the room is not recorded as
+                    // added by it, and the step says so with Exchange Online's words. A list that does not show the
+                    // room, or could not be read, leaves the failure as it is.
+                    if (!RoomIsOnTheListNow(ps, listGuid, roomPrimary))
+                        throw;
+                    alreadyInList = true;
+                    result.Steps.Add(new RoomOperationStep
+                    {
+                        Stage = $"Already in '{roomListName}'",
+                        Success = true,
+                        Error = $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({ResolveFailure(addFailure).primary.Trim().TrimEnd('.')}), and read back the room is on the list. It is not recorded as added by this row.",
+                    });
+                }
             }
             else
             {
@@ -1067,20 +1087,39 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         members.Any(m =>
             string.Equals(m.Properties["PrimarySmtpAddress"]?.Value?.ToString(), roomPrimary, StringComparison.OrdinalIgnoreCase));
 
+    // Whether the room is on the list, asked of the whole list, by the Guid it was read with (aud-a2h, aud-a2m): the one
+    // read the add's own check, the room-list preflight and the read after a failed add all make.
+    private static bool ReadIsListMember(PowerShell ps, ConnectionErrorTracker tracker, string listGuid, string roomPrimary)
+    {
+        ps.AddCommand("Get-DistributionGroupMember")
+          .AddParameter("Identity", listGuid)
+          .AddParameter("ResultSize", "Unlimited")
+          .AddParameter("ErrorAction", "SilentlyContinue");
+        return IsListMember(InvokeOptional(ps, tracker), roomPrimary);
+    }
+
+    // The list's members read again after an add that failed: whether the list holds the room now. A read that fails
+    // shows nothing, and is read on a tracker of its own - the failed add's is the row's.
+    private static bool RoomIsOnTheListNow(PowerShell ps, string listGuid, string roomPrimary)
+    {
+        try
+        {
+            return ReadIsListMember(ps, new ConnectionErrorTracker(), listGuid, roomPrimary);
+        }
+        catch (Exception)
+        {
+            ps.Commands.Clear();
+            return false;
+        }
+    }
+
     // aud-a2f. Whether the room is already on the list, read before any write. Read-only: safe to retry.
     // The whole list, as the add reads it (aud-a2h): Exchange Online's default page is 1000 members,
     // and a synced room past it was refused for want of an on-prem proof the add would not have needed.
     // By the list's Guid, as the add reads it (aud-a2m). kd-58 A8 (E3): before Set-Place - the room-list preflight is its one
     // caller - so it takes the caller's cancel: its wait for a connection and its one command.
     private Task<bool> IsOnRoomListAsync(string listGuid, string roomPrimary, CancellationToken cancellationToken) =>
-        RunPooledReadAsync((ps, tracker) =>
-        {
-            ps.AddCommand("Get-DistributionGroupMember")
-              .AddParameter("Identity", listGuid)
-              .AddParameter("ResultSize", "Unlimited")
-              .AddParameter("ErrorAction", "SilentlyContinue");
-            return IsListMember(InvokeOptional(ps, tracker), roomPrimary);
-        }, cancellationToken, allowRetry: true);
+        RunPooledReadAsync((ps, tracker) => ReadIsListMember(ps, tracker, listGuid, roomPrimary), cancellationToken, allowRetry: true);
 
     // -------------------------------------------------------------------------
     // Room Type - full 6-type implementation matching PS script
@@ -1345,6 +1384,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 _operationTrace?.Step("RemoveExistingPermissions", backend: "EXO", command: "Remove-MailboxFolderPermission", target: calFolderPath);
                 sent.Begin(ExistingPermissionsRemoval);
                 var removalErrors = new List<string>();
+                // The entries Exchange Online answered are not there, and that the folder, listed again, no longer
+                // holds: gone without this apply having removed them.
+                var alreadyGone = new List<string>();
                 var removed = 0;
                 var toRemove = 0;
                 (string User, string Error)? unansweredRemoval = null;
@@ -1366,10 +1408,32 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                           .AddParameter("Identity", calFolderPath)
                           .AddParameter("User", user)
                           .AddParameter("Confirm", false);
-                        var removal = SendWrite(ps, tracker);
+                        var removal = SendWrite(ps, tracker, CalendarPermissionService.AnsweredNoPermissionEntry);
                         if (removal.Answer == WriteAnswer.Taken)
                         {
                             removed++;
+                            continue;
+                        }
+
+                        // Exchange Online answered that the user holds no entry on the folder - of an entry the folder
+                        // listed a moment ago. The Exchange Online module sends a request again by itself on some
+                        // server errors, so that answer can follow a removal its own first try made. The read decides:
+                        // the folder is listed again, and an entry it no longer holds is gone - not removed by this
+                        // apply, and not left in place. One it still holds was not removed, and one it could not be
+                        // asked about is not known to be gone: a room is never told as rid of an earlier holder's
+                        // entry on Exchange Online's answer alone.
+                        if (removal.Named)
+                        {
+                            var listedAgain = FolderEntryHolders(ps, tracker, calFolderPath);
+                            if (listedAgain is not null && !listedAgain.Contains(user, StringComparer.OrdinalIgnoreCase))
+                            {
+                                alreadyGone.Add($"no calendar permission of {user} ({removal.Said.Trim().TrimEnd('.')})");
+                                continue;
+                            }
+
+                            removalErrors.Add($"{user}: {Sentence(removal.Said)} " + (listedAgain is null
+                                ? "The folder could not be listed again, so whether the entry is gone is not known."
+                                : "Listed again, the folder still holds the entry."));
                             continue;
                         }
 
@@ -1386,24 +1450,28 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     removalErrors.Add(ex.Message);
                 }
-                result.Steps.Add(BuildPermissionRemovalStep(removalErrors));
+                result.Steps.Add(BuildPermissionRemovalStep(removalErrors, alreadyGone));
                 if (unansweredRemoval is { } unanswered)
                 {
                     sent.Settle(ExistingPermissionsRemoval,
                         removed > 0 ? $"the removal of {removed} existing calendar permission(s)" : null,
-                        toRemove - removed > 1 ? "the removal of the other existing calendar permissions" : null,
-                        $"the removal of the existing calendar permission of {unanswered.User}");
+                        toRemove - removed - alreadyGone.Count > 1 ? "the removal of the other existing calendar permissions" : null,
+                        $"the removal of the existing calendar permission of {unanswered.User}", alreadyGone);
                     stopped = (ExistingPermissionsRemoval, unanswered.Error, true);
                     return;
                 }
                 // Nothing to remove and no error is neither a write nor a failure; a removal that failed part-way wrote
-                // the removals Exchange Online took and not the rest.
+                // the removals Exchange Online took and not the rest. An entry that was gone already is listed apart:
+                // this apply did not remove it, and it is not left in place.
                 if (removalErrors.Count == 0)
-                    sent.Settle(ExistingPermissionsRemoval, removed > 0 ? ExistingPermissionsRemoval : null, null);
+                    sent.Settle(ExistingPermissionsRemoval,
+                        removed == 0 ? null : alreadyGone.Count == 0 ? ExistingPermissionsRemoval : $"the removal of {removed} existing calendar permission(s)",
+                        null, alreadyInPlace: alreadyGone);
                 else
                     sent.Settle(ExistingPermissionsRemoval,
                         removed > 0 ? $"the removal of {removed} existing calendar permission(s)" : null,
-                        removed > 0 ? "the removal of the other existing calendar permissions" : ExistingPermissionsRemoval);
+                        removed > 0 || alreadyGone.Count > 0 ? "the removal of the other existing calendar permissions" : ExistingPermissionsRemoval,
+                        alreadyInPlace: alreadyGone);
             }
 
             // Step 4: Calendar processing settings
@@ -1531,7 +1599,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // Step 6: Calendar folder permissions
             sent.Begin(CalendarPermissions);
             _operationTrace?.Step("SetCalendarPermissions", backend: "EXO", command: "Set-MailboxFolderPermission", target: calFolderPath);
-            var (permissionsSet, permissionsTotal, unansweredPermission) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
+            var (permissionsSet, permissionsTotal, unansweredPermission, permissionsAlready) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
                 arbiterEmail, result);
 
             // Step 7: ExecConfCoordinators for all non-CEO rooms
@@ -1541,27 +1609,32 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (unansweredPermission is null)
                 {
                     var coordinators = SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result);
-                    if (coordinators.Answer == WriteAnswer.Taken)
+                    if (coordinators.AlreadyInPlace is { } inPlace)
+                        permissionsAlready.Add(inPlace);
+                    else if (coordinators.Answer == WriteAnswer.Taken)
                         permissionsSet++;
                     if (coordinators.Answer == WriteAnswer.Unanswered)
                         unansweredPermission = (ExecCoordinatorsGroup, coordinators.Error!);
                 }
             }
+            // A permission that is in place by Exchange Online's answer and the read after it is listed apart: not among
+            // those this apply wrote, and not among those that were not written.
             if (unansweredPermission is { } notAnswered)
             {
                 // A permission sent and not answered: the session is not asked for the ones after it.
-                var notSent = permissionsTotal - permissionsSet - 1;
+                var notSent = permissionsTotal - permissionsSet - permissionsAlready.Count - 1;
                 sent.Settle(CalendarPermissions,
                     permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
                     notSent > 0 ? $"the other {notSent} calendar permission(s)" : null,
-                    $"the calendar permission of {notAnswered.User}");
+                    $"the calendar permission of {notAnswered.User}", permissionsAlready);
                 stopped = (CalendarPermissions, notAnswered.Error, true);
                 return;
             }
-            var permissionsFailed = permissionsTotal - permissionsSet;
+            var permissionsFailed = permissionsTotal - permissionsSet - permissionsAlready.Count;
             sent.Settle(CalendarPermissions,
-                permissionsFailed == 0 ? CalendarPermissions : permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
-                permissionsFailed == 0 ? null : permissionsSet > 0 ? $"the other {permissionsFailed} calendar permission(s)" : CalendarPermissions);
+                permissionsSet == permissionsTotal ? CalendarPermissions : permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
+                permissionsFailed == 0 ? null : permissionsSet > 0 || permissionsAlready.Count > 0 ? $"the other {permissionsFailed} calendar permission(s)" : CalendarPermissions,
+                alreadyInPlace: permissionsAlready);
 
             // Step 8: Timezone + WorkDays
             if (!string.IsNullOrWhiteSpace(timezone))
@@ -1633,10 +1706,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             _logger.LogWarning("Room Type apply for {Room} stopped at {Step}: {Error} (outcome not known: {Unknown})", roomEmail, stoppedAt, error,
                 sent.Unknown.Count > 0 ? WriteLedger.Listed(sent.Unknown) : "nothing");
 
-            // Stopped before Exchange Online took anything, and nothing sent is unanswered: a failure, in the error's own words.
+            // Stopped before Exchange Online took anything, and nothing sent is unanswered: a failure, in the error's own
+            // words - with what Exchange Online answered is already in place, when anything is.
             if (sent.Written.Count == 0 && sent.Unknown.Count == 0)
             {
-                result.Message = synced ? $"{failure}{onPremises}" : error;
+                result.Message = sent.AlreadyInPlaceSaid is { } alreadyThere
+                    ? $"{failure} {alreadyThere}{onPremises}"
+                    : synced ? $"{failure}{onPremises}" : error;
                 return result;
             }
 
@@ -1648,6 +1724,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, Error = error });
             result.Message = $"{(result.Partial ? "Partial: the" : "The")} Exchange Online changes stopped at {stoppedAt}: {failure}"
                 + (sent.Written.Count > 0 ? $" Written before that: {WriteLedger.Listed(sent.Written)}." : "")
+                + (sent.AlreadyInPlaceSaid is { } inPlaceAlready ? $" {inPlaceAlready}" : "")
                 + (sent.Unknown.Count > 0 ? $" Outcome not known: {WriteLedger.Listed(sent.Unknown)}." : "")
                 + (sent.NotWritten.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.NotWritten)}." : "")
                 + (tipNote is null ? "" : $" {tipNote}")
@@ -1670,7 +1747,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             result.Success = exchangeOnline is null;
             result.Partial = exchangeOnline is not null;
-            result.Message = string.Join(" ", new[] { exchangeOnline ?? $"Configured as {typeName}.", tipNote }.OfType<string>());
+            result.Message = string.Join(" ", new[] { exchangeOnline ?? $"Configured as {typeName}.", sent.AlreadyInPlaceSaid, tipNote }.OfType<string>());
             return result;
         }
 
@@ -1800,7 +1877,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Undetermined = tip?.State == RoomTypeOnPremState.Unknown || tag.State == RoomTypeOnPremState.Unknown;
         var head = exchangeOnline ?? (onPremisesInPlace ? $"Configured as {typeName}." : $"Configured as {typeName} in Exchange Online.");
         var notWrittenOnPremises = tip?.State == RoomTypeOnPremState.Failed || tag.State is RoomTypeOnPremState.Failed or RoomTypeOnPremState.NotAttempted;
-        result.Message = string.Join(" ", new[] { head, tipSaid, tagSaid }.OfType<string>()) + (notWrittenOnPremises ? " Re-run after fixing the cause." : "");
+        result.Message = string.Join(" ", new[] { head, sent.AlreadyInPlaceSaid, tipSaid, tagSaid }.OfType<string>()) + (notWrittenOnPremises ? " Re-run after fixing the cause." : "");
         return result;
     }
 
@@ -1841,6 +1918,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private const string WorkingHoursWrite = "the working hours";
 
     /// <summary>
+    /// How a result opens the list of what Exchange Online answered is already in place - apart from what this apply
+    /// wrote and from what was not written.
+    /// </summary>
+    internal const string AlreadyInPlaceLead = "Exchange answered that it is already in place:";
+
+    /// <summary>
     /// What one Room Type apply has sent to Exchange Online: each write planned, in the order it is sent, then settled as
     /// written, not written, sent with its outcome not known, or some of each. A write planned and never settled - every
     /// one after the write the apply stopped at - is not written.
@@ -1859,6 +1942,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>What was not written: what was sent and refused, then what was never settled.</summary>
         public IReadOnlyList<string> NotWritten => [.. _refused, .. _pending];
 
+        /// <summary>
+        /// What is in place without this apply having written it: an entry that was to be added and that Exchange
+        /// Online answered is there, one that was to be removed and that it answered is gone - each as the read after
+        /// that answer showed it, with Exchange Online's own words. Neither written by this apply nor left unwritten.
+        /// </summary>
+        public List<string> AlreadyInPlace { get; } = [];
+
+        /// <summary>What is already in place, as a result says it; null when nothing is.</summary>
+        public string? AlreadyInPlaceSaid => AlreadyInPlace.Count == 0 ? null : $"{AlreadyInPlaceLead} {Listed(AlreadyInPlace)}.";
+
         /// <summary>The write under way, when one is.</summary>
         public string? UnderWay { get; private set; }
 
@@ -1866,7 +1959,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         public void Begin(string what) => UnderWay = what;
 
-        public void Settle(string what, string? written, string? notWritten, string? unknown = null)
+        public void Settle(string what, string? written, string? notWritten, string? unknown = null, IEnumerable<string>? alreadyInPlace = null)
         {
             _pending.Remove(what);
             if (written is not null)
@@ -1875,6 +1968,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 _refused.Add(notWritten);
             if (unknown is not null)
                 Unknown.Add(unknown);
+            if (alreadyInPlace is not null)
+                AlreadyInPlace.AddRange(alreadyInPlace);
             UnderWay = null;
         }
 
@@ -2757,13 +2852,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// What became of one calendar permission: whether it is in place, and the failure's words when it is not or when it
     /// is not known.
     /// </summary>
-    private readonly record struct PermissionAnswer(WriteAnswer Answer, string? Error);
+    /// <param name="AlreadyInPlace">
+    /// Set for a permission that is in place without this apply having written it - Exchange Online refused the Add, and
+    /// the read after it shows the rights asked for: the permission as a result lists it, with Exchange Online's words.
+    /// </param>
+    private readonly record struct PermissionAnswer(WriteAnswer Answer, string? Error, string? AlreadyInPlace = null);
 
     /// <summary>
-    /// A type's calendar permissions as they went: how many are in place, how many the type has, and the one whose
-    /// outcome is not known - the apply stops there.
+    /// A type's calendar permissions as they went: how many this apply set, how many the type has, the one whose
+    /// outcome is not known - the apply stops there - and those that are in place without this apply having written them.
     /// </summary>
-    private readonly record struct PermissionRun(int Set, int Total, (string User, string Error)? Unanswered);
+    private readonly record struct PermissionRun(int Set, int Total, (string User, string Error)? Unanswered, List<string> AlreadyInPlace);
 
     // The type's calendar permissions, each set in turn, stopping at a permission whose outcome is not known: the
     // session is not asked for the ones after it.
@@ -2774,15 +2873,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     {
         var permissions = CalendarPermissionsForType(type, site, arbiterEmail).ToList();
         var set = 0;
+        var alreadyInPlace = new List<string>();
         foreach (var (user, accessRights) in permissions)
         {
             var permission = SetCalendarPermission(ps, tracker, calFolderPath, user, accessRights, result);
-            if (permission.Answer == WriteAnswer.Taken)
+            if (permission.AlreadyInPlace is { } inPlace)
+                alreadyInPlace.Add(inPlace);
+            else if (permission.Answer == WriteAnswer.Taken)
                 set++;
             if (permission.Answer == WriteAnswer.Unanswered)
-                return new PermissionRun(set, permissions.Count, (user, permission.Error!));
+                return new PermissionRun(set, permissions.Count, (user, permission.Error!), alreadyInPlace);
         }
-        return new PermissionRun(set, permissions.Count, null);
+        return new PermissionRun(set, permissions.Count, null, alreadyInPlace);
     }
 
     // One calendar permission: its step, and what became of it, said by the command that decided it. Set first, as
@@ -2852,6 +2954,21 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var followed = $" It followed Set-MailboxFolderPermission, which answered: {Sentence(set.Said)}";
         if (add.Answer == WriteAnswer.Unanswered)
             return NotAnswered("Add-MailboxFolderPermission", "added", add, followed);
+        // A refused Add is read back as well. Exchange Online refuses an Add for an entry that is already there, and the
+        // Exchange Online module sends a request again by itself on some server errors, so that refusal can follow an
+        // entry its own first try made. The read decides: with the rights asked for in place, the permission is in
+        // place - by Exchange Online's answer and the read, not as written by this apply - and its step says so. With
+        // anything else read back, the refusal stands as it is.
+        if (add.Answer == WriteAnswer.Refused && ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights).InPlace)
+        {
+            result.Steps.Add(new RoomOperationStep
+            {
+                Stage = stage,
+                Success = true,
+                Error = $"Add-MailboxFolderPermission was refused: {Sentence(add.Said)} Read back, the permission is in place: it is not counted as written by this apply.{followed}",
+            });
+            return new PermissionAnswer(WriteAnswer.Taken, null, $"the calendar permission of {user} ({add.Said.Trim().TrimEnd('.')})");
+        }
         result.Steps.Add(new RoomOperationStep
         {
             Stage = stage,

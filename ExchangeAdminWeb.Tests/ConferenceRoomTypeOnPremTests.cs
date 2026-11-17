@@ -444,6 +444,118 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("second.editor@contoso.test: The permission could not be removed.", removal.Error);
     }
 
+    // ---- what Exchange Online answers is already in place is listed apart: not written by this apply, not left unwritten ----
+
+    private const string AlreadyInPlace = "Exchange answered that it is already in place:";
+
+    /// <summary>Takes a user's entry off the room's calendar folder behind the apply's back, as an earlier try of the same request would.</summary>
+    private void TheFolderLoses(string user)
+    {
+        static object? Unwrapped(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+        var folder = (IDictionary)Unwrapped(_h.FolderPermissionFolders.Values.Cast<object>().Single())!;
+        ((IList)Unwrapped(folder["Users"])!).Remove(user);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARemovalAnsweredNoEntry_OfAnEntryTheFolderNoLongerHolds_IsListedAsAlreadyInPlace_NotAsNotWritten(bool theApplyStopsLater)
+    {
+        // The entry goes between the folder's listing and its removal - as when the Exchange Online module's own first
+        // try of the request removed it - so Exchange Online answers the removal that the user holds no entry, in the
+        // shape recorded from production. Listed again, the folder no longer holds the entry.
+        _h.AtCall = command =>
+        {
+            if (command == "Remove-MailboxFolderPermission")
+                TheFolderLoses(PreviousEditor);
+        };
+        if (theApplyStopsLater)
+            _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
+        var gone = $"{AlreadyInPlace} no calendar permission of {PreviousEditor} ({NoEntryFor(PreviousEditor).TrimEnd('.')}).";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        // The removal is no failed step and stops nothing: the entry is not there, which is what was asked for.
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.True(removal.Success);
+        Assert.Equal(gone, removal.Error);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        // The folder was listed for the removals, and again after Exchange Online's answer.
+        Assert.Equal(2, _h.CallsTo("Get-MailboxFolderPermission").Count(c => ExchangeWriteHarness.Bound(c, "User") is null));
+        Assert.False(result.Undetermined);
+        if (!theApplyStopsLater)
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.Equal($"Configured as CEO. {gone}", result.Message);
+            return;
+        }
+
+        // Apart from what was written before the stop, and from what was not written.
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
+            + $"Written before that: the booking policy, the room type tag, the calendar permissions. {gone} "
+            + "Not written: the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+    }
+
+    [Fact]
+    public async Task ARemovalAnsweredNoEntry_OfAnEntryTheFolderStillHolds_IsARemovalThatFailed_AndNeverAlreadyInPlace()
+    {
+        // Exchange Online answers that a user holds no entry, and the folder, listed again, still holds the one that
+        // was to be removed: the answer was about someone else. An earlier holder keeps the entry, so the removal failed.
+        const string Answered = "There is no existing permission entry found for user: Previous Editor.";
+        _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{PreviousEditor}"] = ExchangeWriteHarness.RecordedRefusal(Answered);
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(removal.Success);
+        Assert.Equal($"{PreviousEditor}: ||{Answered} Listed again, the folder still holds the entry.", removal.Error);
+        Assert.DoesNotContain(AlreadyInPlace, result.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Partially configured as CEO. 1 step(s) failed: Remove existing permissions. ", result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAddExchangeOnlineRefuses_ThatTheReadShowsInPlace_IsListedAsAlreadyInPlace_NotAsWrittenOrNotWritten(bool theApplyStopsLater)
+    {
+        // The Set finds no entry; the entry is made - as by the Exchange Online module's own first try of the Add - and
+        // Exchange Online refuses the Add because the entry is there. Read back, the rights asked for are in place.
+        const string Answered = $"An existing permission entry was found for user: {Coordinators}.";
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.Refused(Answered, ErrorCategory.ResourceExists);
+        if (theApplyStopsLater)
+            _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
+        var inPlace = $"{AlreadyInPlace} the calendar permission of {Coordinators} ({Answered.TrimEnd('.')}).";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        // Its step is done, and says by what: Exchange Online's answer and the read, not this apply's write.
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal(
+            $"Add-MailboxFolderPermission was refused: {Answered} Read back, the permission is in place: it is not counted as written by this apply."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+        Assert.Equal("Editor", Folder[Coordinators]);
+        if (!theApplyStopsLater)
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.Equal($"Configured as Standard. {inPlace}", result.Message);
+            return;
+        }
+
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: The calendar settings are locked. "
+            + $"Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone. {inPlace} "
+            + "Not written: the working hours. Re-run after fixing the cause.",
+            result.Message);
+    }
+
     [Fact]
     public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_AreCounted_OnBothSidesOfTheLedger()
     {

@@ -1021,6 +1021,18 @@ Room mailbox metadata configuration and booking policy management.
     error from Exchange Online that names one, which the one refusal recorded from production does not - and the
     pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
     "Outcome not known" too.
+  - *What Exchange Online answers is already in place* is listed apart - "Exchange answered that it is already in
+    place: ..." - never under "Not written", and never as written by the apply. The Exchange Online module sends a
+    request again by itself on some server errors, so such an answer can follow a change its own first try made; and
+    the state asked for is there either way. The read decides each. A removal of an existing calendar permission that
+    Exchange Online answers with "no existing permission entry" is followed by listing the folder again: an entry the
+    folder no longer holds is listed apart ("no calendar permission of <user> (<Exchange's words>)"), its step is not
+    failed by it and the apply goes on; one the folder still holds is a removal that failed ("... Listed again, the
+    folder still holds the entry.") - a room is never told as rid of an earlier holder's entry on that answer alone.
+    An `Add-MailboxFolderPermission` that Exchange Online refuses is read back: with the rights asked for in place the
+    permission is listed apart ("the calendar permission of <user> (<Exchange's words>)") and its step, done, says
+    "Add-MailboxFolderPermission was refused: ... Read back, the permission is in place: it is not counted as written
+    by this apply."; with anything else read back the refusal stands as before.
   - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
     that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
     one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry
@@ -1081,7 +1093,12 @@ Room mailbox metadata configuration and booking policy management.
   the add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
-  nothing on-prem.
+  nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
+  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and says "Exchange
+  answered that it is already in place: Add-DistributionGroupMember failed (<Exchange's words>), and read back the
+  room is on the list. It is not recorded as added by this row." - and one that does not show the room leaves the
+  failure as it was. The on-premises add reads the group's membership back after a refused or failing write in the
+  same way ("Membership confirmed present after Active Directory refused the add as a value already there").
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is
