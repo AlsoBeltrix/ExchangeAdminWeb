@@ -868,16 +868,22 @@ Room mailbox metadata configuration and booking policy management.
     stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
     MailTip**) and was changed since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
     was left in place: it does not match a mail tip the current room-type settings produce." A room whose mail tip Exchange did not report has none
-    cleared, and the apply is Partial and says so. The text the room held is the audit row's old value
+    cleared, and the apply is Partial and says so. The module writes and clears the mail tip itself (`-MailTip`), which
+    Exchange keeps as the `default` entry of the recipient's `MailTipTranslations`; translations for other languages
+    are not ones a room type sets, so they are neither read nor cleared and can outlive a clear (Exchange's documented
+    behaviour for the two properties, not verified against a live server). The text the room held is the audit row's old value
     (`old_mailTip`, beside `new_mailTip` and `mailTipChange`; see *Audit* below): on the apply's own row for a room that
     is not synced, on the on-premises mail tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
     Cleared, Left in place or None - from the tip Exchange Online shows; a synced room's is decided at apply from the
-    one on-premises, and the column says that.
+    one on-premises, and the column says that. A room whose sync state Exchange Online did not report has nothing
+    planned: the column says so and the row carries a warning that the apply will refuse it.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
     was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it
-    lives in: the module's default domain is asked first and, when it does not hold the object, the forest's global
-    catalog (discovered from the forest itself) is asked for the same objectGUID. One writable domain controller of the object's own domain
+    lives in: the module's default domain is asked first and, when it answers that it holds no such object - and only
+    then - the forest's global catalog (discovered from the forest itself) is asked for the same objectGUID. Any other
+    failure of that first read (a controller that does not answer, a credential refused) refuses the apply, with
+    nothing written. One writable domain controller of the object's own domain
     is located when the apply starts (by the DC locator, never named or configured) and confirmed writable by its own
     RootDSE, which must not report a read-only domain controller; the check before the write, the
     write and the read-back all go to that one controller, and the result names it. A located controller that does not
