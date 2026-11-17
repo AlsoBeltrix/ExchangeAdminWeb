@@ -56,7 +56,8 @@ public class SectionAccessSidMigrationTests : IDisposable
             return this;
         }
 
-        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(string name, string? netBiosDomain)
+        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(
+            string name, string? netBiosDomain, CancellationToken cancellationToken = default)
         {
             var during = DuringFirstLookup;
             DuringFirstLookup = null;

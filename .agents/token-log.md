@@ -568,3 +568,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 re-check before write, repairs K1-K15: the same Fable agent resumed in worktree `d1a`, 686,476 tokens, 528 tool calls; merged 0fcaafe1, app 2.37.24; one blind review dispatched; survey recorded.
 - 2026-11-17 re-check repairs review: one Opus pass, 356,674 tokens, 87 tool calls. No CRITICAL or HIGH; one MEDIUM (the servicer grant is not re-asked in four modules), nine LOW; second round sent (worktree `d1b`).
 - 2026-11-17 third permissions round, repairs V1-V8: the same Fable agent, 535,446 tokens, 507 tool calls; handed back at dc48b400 on an old master; sent back to merge current master and restore the calendar's Default and Anonymous on-premises.
+- 2026-11-17 session re-check DC retry: a fresh Fable agent from the stalled agent's draft, 549,608 tokens, 269 tool calls; merged b312c95e, app 2.37.25; one blind review dispatched.
