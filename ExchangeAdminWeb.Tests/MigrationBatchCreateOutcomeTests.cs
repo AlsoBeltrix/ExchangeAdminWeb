@@ -385,9 +385,17 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     [Theory]
     [InlineData("its sentence names another object", "||The operation couldn't be performed because object 'Hybrid-Endpoint' couldn't be found on 'AB1PR01MB0001.PROD.OUTLOOK.COM'")]
     [InlineData("its target is another object", "No object Hybrid-Endpoint exists")]
+    [InlineData("it quotes another object", "The migration endpoint 'Hybrid-Endpoint' does not exist")]
     public async Task ANotFoundThatNamesSomethingElse_IsNotTheNameFree_AndTheNameIsNotChecked(string how, string why)
     {
-        _exchange.NotFound = how == "its target is another object" ? _ => NotFoundByCategory("Hybrid-Endpoint") : NotFoundNaming("Hybrid-Endpoint");
+        _exchange.NotFound = how switch
+        {
+            "its target is another object" => _ => NotFoundByCategory("Hybrid-Endpoint"),
+            // The not-found category, no target, and words that quote the other object.
+            "it quotes another object" => _ => new System.Management.Automation.ErrorRecord(
+                new InvalidOperationException("The migration endpoint 'Hybrid-Endpoint' does not exist."), "StubLookup", System.Management.Automation.ErrorCategory.ObjectNotFound, null),
+            _ => NotFoundNaming("Hybrid-Endpoint"),
+        };
         _exchange.Failures["New-MigrationBatch"] = ServiceError("the operation could not be completed");
 
         var result = await Create(autoStart: false);
