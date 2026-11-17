@@ -484,25 +484,79 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
     // ---- what the rows say: nothing named for an environment ------------------------------------
 
-    // A Deny overrides every allow of the trustee it names, of their own or inherited and wherever it is reported, as
-    // the module's own reading of one grantee's entries has it: they cannot send, so they are not a holder.
+    // Windows weighs an object's entries in this order: a Deny written on it, an allow written on it, an inherited Deny,
+    // an inherited allow. The three tests below are that order.
+
+    // A Deny written on the mailbox itself comes first: its trustee cannot send, whatever allows they have and wherever
+    // the rows are reported, so they are not a holder.
     [Theory]
-    [InlineData(false, false, true)]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, true)]
-    [InlineData(false, true, false)]
-    public void ATrusteeWithADenyBesideTheirAllow_IsNotAHolder(bool allowInherited, bool denyInherited, bool denyFirst)
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void ADenyWrittenOnTheMailbox_RemovesItsTrustee_WhateverTheirAllows(bool allowInherited, bool denyFirst)
     {
         var allow = OnPremEntry("CONTOSO\\frank", inherited: allowInherited);
-        var deny = OnPremEntry("contoso\\FRANK", inherited: denyInherited, deny: true);
+        var deny = OnPremEntry("contoso\\FRANK", deny: true);
         PSObject[] rows = denyFirst ? [deny, allow, OnPremEntry("CONTOSO\\carol")] : [allow, OnPremEntry("CONTOSO\\carol"), deny];
 
         Assert.Equal(["CONTOSO\\carol"], OnPremHolders(rows));
-        Assert.False(MailboxPermissionService.OnPremReading([allow, deny]).Grants); // the module's own reading of the same two rows
 
         var cloudAllow = CloudEntry("frank@contoso.test", inherited: allowInherited);
-        var cloudDeny = CloudEntry("frank@contoso.test", inherited: denyInherited, type: "Deny");
+        var cloudDeny = CloudEntry("frank@contoso.test", type: "Deny");
         Assert.Equal(["carol@contoso.test"], CloudHolders(denyFirst ? [cloudDeny, cloudAllow, CloudEntry("carol@contoso.test")] : [cloudAllow, CloudEntry("carol@contoso.test"), cloudDeny]));
+    }
+
+    // "Deny broadly on the container, allow the exception on the mailbox": the allow written on the mailbox comes before
+    // the inherited Deny, so its trustee can send today, loses it at the move, and is a holder like any other.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnAllowWrittenOnTheMailbox_BeatsAnInheritedDeny_AndItsTrusteeIsAHolder(bool denyFirst)
+    {
+        var allow = OnPremEntry("CONTOSO\\frank");
+        var deny = OnPremEntry("contoso\\FRANK", inherited: true, deny: true);
+
+        Assert.Equal(["CONTOSO\\frank"], OnPremHolders(denyFirst ? [deny, allow] : [allow, deny]));
+
+        var cloudAllow = CloudEntry("frank@contoso.test");
+        var cloudDeny = CloudEntry("frank@contoso.test", inherited: true, type: "Deny");
+        Assert.Equal(["frank@contoso.test"], CloudHolders(denyFirst ? [cloudDeny, cloudAllow] : [cloudAllow, cloudDeny]));
+    }
+
+    // An inherited Deny against allows that are all inherited too: which wins is decided by which container is nearer
+    // the mailbox, and the rows do not say. The trustee is listed, with the doubt - never dropped on a guess.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnInheritedDenyBesideAllowsThatAreAllInherited_ListsTheTrustee_WithTheDoubt(bool denyFirst)
+    {
+        var allow = OnPremEntry("CONTOSO\\frank", inherited: true);
+        var deny = OnPremEntry("contoso\\FRANK", inherited: true, deny: true);
+
+        Assert.Equal(["CONTOSO\\frank (inherited; an inherited Deny may override it)"], OnPremHolders(denyFirst ? [deny, allow] : [allow, deny]));
+
+        var cloudAllow = CloudEntry("frank@contoso.test", inherited: true);
+        var cloudDeny = CloudEntry("frank@contoso.test", inherited: true, type: "Deny");
+        Assert.Equal(["frank@contoso.test (inherited; an inherited Deny may override it)"], CloudHolders(denyFirst ? [cloudDeny, cloudAllow] : [cloudAllow, cloudDeny]));
+    }
+
+    // The whole check: an allow on the mailbox beside an inherited Deny is said as a holder, never as "no one".
+    [Fact]
+    public async Task AnExceptionAllowedOnTheMailbox_UnderADenyOnItsContainer_IsListedByTheCheck()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList
+        {
+            OnPremEntry("CONTOSO\\frank", inherited: true, deny: true),
+            OnPremEntry("CONTOSO\\frank"),
+        };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToCloud()).SendAs);
+
+        Assert.Equal(["CONTOSO\\frank"], sendAs.Holders);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\frank. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain("No one", sendAs.Notice, StringComparison.Ordinal);
     }
 
     // A Deny that names nobody cannot be matched with an allow that names nobody: they may be two principals, so the

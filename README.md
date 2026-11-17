@@ -76,10 +76,14 @@ Check migration eligibility and create move batches between Exchange Online and 
     not try to recognise them
   - **A holder may be a group.** Neither side's entries say what a trustee is, so a group is not marked as one:
     wherever a name is listed the warning says it may be a group, whose members hold Send As through it
-  - **A Deny.** A trustee a Deny entry names is not a holder, whatever allows they also have, of their own or
-    inherited: the Deny overrides them, as Mailbox Permissions' own reading has it, so they cannot send and lose nothing
-    at the move. They are not listed apart for that reason. A Deny on a group is not applied to its members, whose
-    membership the check does not read: a member with an allow of their own stays listed
+  - **A Deny, in the order Windows weighs entries.** A Deny written on the mailbox, then an allow written on it, then
+    an inherited Deny, then an inherited allow. So a trustee a Deny written on the mailbox itself names is not a
+    holder, whatever allows they have: they cannot send and lose nothing at the move, and are not listed apart for that
+    reason. An inherited Deny does not remove a trustee with an allow written on the mailbox - "deny on the container,
+    allow the exception on the mailbox" - who is listed like any other holder. Against a trustee whose allows are all
+    inherited too, which of the two wins depends on which container is nearer the mailbox, and the rows do not say: the
+    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. A Deny on a group is not
+    applied to its members, whose membership the check does not read: a member with an allow of their own stays listed
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
     on-premises when the value arrives with its properties, or a trustee that is itself a SID - against the SID Windows

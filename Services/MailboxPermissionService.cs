@@ -591,8 +591,11 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <summary>One Send As entry judged, by the row's own Deny mark and its own <c>IsInherited</c>: the one judgement every reading here makes.</summary>
     internal static SendAsEntryKind KindOf(PSObject row, Func<PSObject, bool> isDeny) =>
         isDeny(row) ? SendAsEntryKind.Deny
-        : IsTrue(row.Properties["IsInherited"]?.Value) ? SendAsEntryKind.InheritedAllow
+        : IsInherited(row) ? SendAsEntryKind.InheritedAllow
         : SendAsEntryKind.OwnAllow;
+
+    /// <summary>Whether one entry, an allow or a Deny, is one the object inherits: the row's own <c>IsInherited</c>.</summary>
+    private static bool IsInherited(PSObject row) => IsTrue(row.Properties["IsInherited"]?.Value);
 
     /// <summary>
     /// Who holds Send As on a mailbox, from every Send As entry one side reports for it: the trustee of each allowing
@@ -602,14 +605,22 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// An allowing entry lets its trustee send as the mailbox whether it is written on the mailbox or inherited from a
     /// container above it (<c>IsInherited</c>), so both are holders, the inherited one marked. Left out, each by what
     /// the rows themselves say: the mailbox's own entry (<see cref="SendAsTrustee.IsTheMailboxItself"/>), and a trustee
-    /// a Deny entry names - a Deny overrides every allow of theirs, as <see cref="SendAsReading.Grants"/> has it, so they
-    /// cannot send and have nothing to lose at the move. Every other trustee is a holder, Windows' own groups among
-    /// them. A row that names no trustee is counted as one the side could not name, never dropped - and never matched
-    /// with a Deny that names nobody either: a holder nobody can read is still a holder.
+    /// a Deny written on the mailbox itself names - it cannot send and has nothing to lose at the move. Every other
+    /// trustee is a holder, Windows' own groups among them. A row that names no trustee is counted as one the side could
+    /// not name, never dropped - and never matched with a Deny that names nobody either: a holder nobody can read is
+    /// still a holder.
+    /// <para>
+    /// A Deny is weighed in the order Windows weighs the entries of an object: a Deny written on the object, then an
+    /// allow written on it, then an inherited Deny, then an inherited allow. So only a Deny written on the mailbox
+    /// removes its trustee. An inherited Deny loses to an allow written on the mailbox - "deny on the container, allow
+    /// the exception on the mailbox" - whose trustee is a holder like any other. Against a trustee whose every allow is
+    /// inherited too, an inherited Deny wins or loses by which container is nearer, which the rows do not say: that
+    /// trustee is listed, marked that an inherited Deny may override them, never dropped on a guess.
+    /// </para>
     /// <para>
     /// An entry need not name Send As to carry it (<paramref name="routeOf"/>): full control of the account, or every
     /// extended right on it, lets its trustee send as the mailbox too. Such a trustee is a holder by that route unless
-    /// an entry of theirs names Send As, and a Deny of either kind removes them from both.
+    /// an entry of theirs names Send As, and a Deny of either kind counts against both.
     /// </para>
     /// </remarks>
     /// <param name="routeOf">How one row carries Send As - by name, or through a right over the whole account - or null when it carries none.</param>
@@ -621,17 +632,21 @@ public class MailboxPermissionService : ExchangeServiceBase
         var entries = rows
             .Select(row => (Row: row, Route: routeOf(row)))
             .Where(entry => entry.Route is not null)
-            .Select(entry => (Kind: KindOf(entry.Row, isDeny), Trustee: trusteeOf(entry.Row), Route: entry.Route!.Value))
+            .Select(entry => (Kind: KindOf(entry.Row, isDeny), Inherited: IsInherited(entry.Row), Trustee: trusteeOf(entry.Row), Route: entry.Route!.Value))
             .ToList();
-        var denied = entries
-            .Where(entry => entry.Kind == SendAsEntryKind.Deny && entry.Trustee.Shown != UnnamedSendAsHolder)
+
+        // The trustees a Deny names, by where the Deny is written: on the mailbox itself, or inherited.
+        HashSet<string> DeniedBy(bool inheritedDeny) => entries
+            .Where(entry => entry.Kind == SendAsEntryKind.Deny && entry.Inherited == inheritedDeny && entry.Trustee.Shown != UnnamedSendAsHolder)
             .Select(entry => entry.Trustee.Shown)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var deniedOnTheMailbox = DeniedBy(inheritedDeny: false);
+        var deniedByInheritance = DeniedBy(inheritedDeny: true);
 
         var holders = new List<SendAsHolder>();
-        foreach (var (kind, trustee, route) in entries)
+        foreach (var (kind, _, trustee, route) in entries)
         {
-            if (kind == SendAsEntryKind.Deny || denied.Contains(trustee.Shown))
+            if (kind == SendAsEntryKind.Deny || deniedOnTheMailbox.Contains(trustee.Shown))
                 continue;
 
             if (trustee.IsTheMailboxItself(selfName))
@@ -647,7 +662,11 @@ public class MailboxPermissionService : ExchangeServiceBase
             else
                 holders[at] = holders[at] with { Inherited = holders[at].Inherited && inherited, Route = (SendAsRoute)Math.Min((int)holders[at].Route, (int)route) };
         }
-        return holders;
+
+        // An inherited Deny counts only against a holder whose every allow is inherited too, and then only as a doubt.
+        return holders
+            .Select(holder => holder.Inherited && deniedByInheritance.Contains(holder.Name) ? holder with { InheritedDenyMayOverride = true } : holder)
+            .ToList();
     }
 
     /// <summary>
@@ -666,16 +685,32 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal sealed record SendAsHolder(string Name, bool Inherited, SendAsRoute Route = SendAsRoute.ByName)
     {
         /// <summary>
-        /// The holder as the warning lists them: an inherited one marked, and one whose route is every extended right
-        /// marked as that. Full control is not marked here; the sentence that lists such holders says it.
+        /// An inherited Deny names this holder, and every allow of theirs is inherited too: which of the two wins is
+        /// decided by which container is nearer the mailbox, which the rows do not say. They are listed, with the doubt.
         /// </summary>
-        public string Shown => (Route == SendAsRoute.AllExtendedRights, Inherited) switch
+        public bool InheritedDenyMayOverride { get; init; }
+
+        /// <summary>
+        /// The holder as the warning lists them: an inherited one marked, one whose route is every extended right
+        /// marked as that, and one an inherited Deny may override marked with that doubt. Full control is not marked
+        /// here; the sentence that lists such holders says it.
+        /// </summary>
+        public string Shown
         {
-            (true, true) => $"{Name} (all extended rights, inherited)",
-            (true, false) => $"{Name} (all extended rights)",
-            (false, true) => $"{Name} (inherited)",
-            _ => Name,
-        };
+            get
+            {
+                var marks = (Route == SendAsRoute.AllExtendedRights, Inherited) switch
+                {
+                    (true, true) => "all extended rights, inherited",
+                    (true, false) => "all extended rights",
+                    (false, true) => "inherited",
+                    _ => "",
+                };
+                if (InheritedDenyMayOverride)
+                    marks += "; an inherited Deny may override it";
+                return marks.Length == 0 ? Name : $"{Name} ({marks})";
+            }
+        }
     }
 
     /// <summary>How a Send As entry is listed when the side that reported it gave its trustee no name.</summary>
