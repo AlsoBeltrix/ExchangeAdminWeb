@@ -290,7 +290,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(CloudLookupKind.MatchedByName, result.Cloud);
         Assert.Equal(
             ["TicketValidation", "ProtectedPrincipalCheck", "GetADCredentials", "GetGraphCredentials", "ReadPreState", "CloudAccount",
-                "PersistSnapshot", "DisableAD", "ResetPassword", "LockdownMove", "RevokeEntraSessions", "DisableEntra"],
+                "PersistSnapshot", "DisableAD", "ResetPassword", "LockdownMove", "DisableEntra", "RevokeEntraSessions"],
             result.Steps.Select(step => step.Step));
         Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("directory sync", StringComparison.Ordinal));
 
@@ -298,7 +298,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
         Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
         Assert.Equal(
-            [$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"PATCH /v1.0/users/{CloudId}"],
+            [$"PATCH /v1.0/users/{CloudId}", $"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
             _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
 
         // And the run says how the cloud account was found: a row of its own, drawn as a warning, the result, the
@@ -876,7 +876,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         await DisableAsShown(Account);
 
-        Assert.Equal(["GET user", "POST revokeSignInSessions", "PATCH user"], _graphCalls);
+        Assert.Equal(["GET user", "PATCH user", "POST revokeSignInSessions"], _graphCalls);
     }
 
     // ---- the cloud account is bound to the validated account, not named ------------------------------
@@ -891,7 +891,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal($"GET /v1.0/users/{Uri.EscapeDataString(Account.UserPrincipalName)}", _graphPaths[0]);
         Assert.Equal(
-            [$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"PATCH /v1.0/users/{CloudId}"],
+            [$"PATCH /v1.0/users/{CloudId}", $"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
             _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
     }
 
@@ -1596,6 +1596,41 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             $"Account {Account.DisplayName} is disabled on-premises. NOT COMPLETE in the cloud: {owed}",
             SecondSignOutText.Headline(Account.DisplayName, result.SecondSignOut, result.Revoke, result.CloudSynced));
         Assert.DoesNotContain("next directory sync", owed, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACloudAccountThisRunDisablesItself_IsDisabledFirstAndSignedOutAfter_AndADisableThatFailsDoesNotHoldTheRevokeBack(
+        bool disableRefused)
+    {
+        // Not synced: the run disables the cloud account itself. A sign-in between a revoke and a disable that
+        // followed it would keep sessions nobody revoked, so the disable goes first.
+        _synced = false;
+        if (disableRefused)
+            _cloudDisableStatus = HttpStatusCode.Forbidden;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(
+            [$"PATCH /v1.0/users/{CloudId}", $"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
+            _graphRequests.Where(request => !request.StartsWith("GET ", StringComparison.Ordinal) && request != "SEARCH by SID"));
+        Assert.Equal(
+            ["DisableEntra", "RevokeEntraSessions"],
+            result.Steps.Select(step => step.Step).Where(step => step is "DisableEntra" or "RevokeEntraSessions"));
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions").Status);
+        Assert.Equal(disableRefused ? SecondSignOutState.Owed : SecondSignOutState.NotNeeded, result.SecondSignOut);
+    }
+
+    [Fact]
+    public async Task ASyncedAccount_IsSignedOut_AndItsCloudDisableIsLeftToTheSync_InThatOrder()
+    {
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(
+            ["RevokeEntraSessions", "DisableEntra"],
+            result.Steps.Select(step => step.Step).Where(step => step is "DisableEntra" or "RevokeEntraSessions"));
+        Assert.DoesNotContain("PATCH user", _graphCalls);
     }
 
     [Fact]
@@ -2447,8 +2482,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 _revokeConnectionDrops = true;
                 break;
             case "never sent":
-                // The search and the read each get their token; the revoke's is refused.
-                _tokensBeforeTheEndpointRefuses = 2;
+                // The search, the read and the cloud disable each get their token; the revoke's is refused.
+                _tokensBeforeTheEndpointRefuses = 3;
                 break;
             default:
                 _revokeAnswers = false;

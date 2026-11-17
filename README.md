@@ -1065,7 +1065,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
-  no sync changes
+  no sync changes. A cloud account the run disables itself (one that is not synced) is disabled first and signed
+  out after it, so that no sign-in falls between a revoke and a disable that follows it; a disable that is not
+  made does not hold the revoke back. A synced account is signed out, and its cloud disable is the sync's
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
   new sign-in may remain possible (whether it does depends

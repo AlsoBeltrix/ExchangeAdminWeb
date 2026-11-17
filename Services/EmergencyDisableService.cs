@@ -1222,26 +1222,36 @@ public class EmergencyDisableService
                     ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
                     : preEntraEnabled;
 
-                // 6c. Revoke Entra sign-in sessions
-                BetweenSteps("RevokeEntraSessions");
-                (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
-                steps.Add(revokeResult);
-                BetweenSteps("DisableEntra");
-
-                // 6d. Disable Entra account. For synced users accountEnabled is on-prem mastered and
-                // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
-                // next sync, so skip the doomed write and record it as not-applicable rather than failed.
+                // 6c/6d. The revoke of sign-in sessions and the cloud disable, in the order the account calls for.
                 if (ShouldSkipEntraDisable(isSynced))
                 {
+                    // A synced account: revoke, and no cloud disable. accountEnabled is on-prem mastered and
+                    // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
+                    // next sync, so the doomed write is skipped and recorded as not-applicable rather than failed.
+                    BetweenSteps("RevokeEntraSessions");
+                    (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
+                    steps.Add(revokeResult);
+                    BetweenSteps("DisableEntra");
+
                     var skipReason = SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName);
                     _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
                     disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
+                    steps.Add(disableEntraResult);
                 }
                 else
                 {
+                    // A cloud account this run disables itself: the disable first, the revoke after it. Revoked
+                    // first, a sign-in made before the disable landed would keep sessions nobody revoked, with
+                    // nothing owed. A disable that is not made does not hold the revoke back - it is still sent,
+                    // and the account, left enabled, is owed.
+                    BetweenSteps("DisableEntra");
                     disableEntraResult = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
+                    steps.Add(disableEntraResult);
+
+                    BetweenSteps("RevokeEntraSessions");
+                    (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
+                    steps.Add(revokeResult);
                 }
-                steps.Add(disableEntraResult);
 
                 // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
                 // enabled, so it does not cover a sign-in made before the next directory sync. It is a row of
