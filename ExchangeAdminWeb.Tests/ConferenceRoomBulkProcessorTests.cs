@@ -421,6 +421,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
             Success = true,
             Message = "Configured as Video.",
             MailTip = new RoomMailTipChange(RoomMailTipAction.Replace, Held, Set, onPremises),
+            MailTipOutcome = RoomMailTipOutcome.Made,
             OnPremMailTip = onPremises ? new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written) : null,
             OnPremRoomType = onPremises ? new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written) : null,
         };
@@ -438,9 +439,10 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
             "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(),
             oldValues: Arg.Is<Dictionary<string, object?>?>(o => o != null && (string?)o[ConferenceRoomService.MailTipAuditKey] == Held),
             newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && (string?)n[ConferenceRoomService.MailTipAuditKey] == Set && (string?)n["roomType"] == "Standard"),
-            extra: Arg.Is<Dictionary<string, object?>?>(e => onPremises
-                ? e != null && (string?)e[ConferenceRoomService.SideWriteAuditKey] == ConferenceRoomService.MailTipSideWrite
-                : e == null || !e.ContainsKey(ConferenceRoomService.SideAuditKey)));
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && (string?)e[ConferenceRoomService.MailTipChangeAuditKey] == "Made"
+                && (onPremises
+                    ? (string?)e[ConferenceRoomService.SideWriteAuditKey] == ConferenceRoomService.MailTipSideWrite
+                    : !e.ContainsKey(ConferenceRoomService.SideAuditKey))));
         f.Audit.Received(rows - 1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
             "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(),
             oldValues: Arg.Is<Dictionary<string, object?>?>(o => o == null),

@@ -858,11 +858,12 @@ public abstract class ExchangeServiceBase
     // attempt and the gaps between the reads; a read already sent finishes, and the session is still removed, with no token.
     // thenInSession: a further read its caller makes in the same session once both sizes are settled, read or not, so a
     // mailbox that needs both costs one session and one of the server's two slots, not two. It is handed the session's
-    // PowerShell, its pipeline clear, and the session; it keeps its own result. Whatever it throws is logged and dropped -
-    // it cannot lose the sizes - unless the caller's token was cancelled. It is not run when no session could be opened.
-    // Null, the default - every caller but Migration's eligibility check - changes nothing.
+    // PowerShell, its pipeline clear, the session, and the sizes as they were just read - so it can tell, while the
+    // session is still open, whether its read is wanted at all - and it keeps its own result. Whatever it throws is logged
+    // and dropped - it cannot lose the sizes - unless the caller's token was cancelled. It is not run when no session
+    // could be opened. Null, the default - every caller but Migration's eligibility check - changes nothing.
     protected async Task<MailboxSizes> GetOnPremMailboxSizeAsync(string emailAddress, CancellationToken cancellationToken = default,
-        Action<PowerShell, object?>? thenInSession = null)
+        Action<PowerShell, object?, MailboxSizes>? thenInSession = null)
     {
         if (string.IsNullOrEmpty(_onPremServerUri))
         {
@@ -932,7 +933,7 @@ public abstract class ExchangeServiceBase
                     cancellationToken.ThrowIfCancellationRequested(); // between the size reads and the caller's
                     try
                     {
-                        thenInSession(ps, session);
+                        thenInSession(ps, session, sizes);
                     }
                     catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                     {
@@ -968,10 +969,15 @@ public abstract class ExchangeServiceBase
     // remote failure throws here with its record - category, reason, FullyQualifiedErrorId - for IsNotFound to read, where it
     // reached the local error stream as text, or, under SilentlyContinue, not at all.
     protected static void AddOnPremRead(PowerShell ps, object? session, string command, string identity) =>
+        AddOnPremRead(ps, session, $"param($Identity) {command}", new object?[] { identity });
+
+    // The same read for a command that takes more than the identity: a script of one pipeline that names its own
+    // parameters, the identity first, and their values in that order.
+    protected static void AddOnPremRead(PowerShell ps, object? session, string script, object?[] arguments) =>
         ps.AddCommand("Invoke-Command")
           .AddParameter("Session", session)
-          .AddParameter("ScriptBlock", ScriptBlock.Create($"param($Identity) {command}"))
-          .AddParameter("ArgumentList", new object[] { identity })
+          .AddParameter("ScriptBlock", ScriptBlock.Create(script))
+          .AddParameter("ArgumentList", arguments)
           .AddParameter("ErrorAction", "Stop");
 
     // One write in the on-premises session: a script of one pipeline, its values passed as arguments, so it converts to a

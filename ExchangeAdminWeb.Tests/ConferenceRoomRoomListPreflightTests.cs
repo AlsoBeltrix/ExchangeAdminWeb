@@ -199,21 +199,31 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Empty(_h.Writes);
     }
 
-    [Fact]
-    public async Task AProvableRow_ForASyncedRoomList_WritesInTheSameOrderAsBefore()
+    [Theory]
+    [InlineData("refused as on-prem-mastered, as bare text")]
+    [InlineData("refused as on-prem-mastered, in the shape recorded from Exchange Online")]
+    [InlineData("refused with words of its own")]
+    [InlineData("not answered")]
+    public async Task AProvableRow_ForASyncedRoomList_WritesItsMembershipOnPrem_AndNeverRestsOnTheCloudAddBeingRefused(string theCloudAddWould)
     {
-        // Everything the on-prem add needs is there: the row writes what it always wrote, in the
-        // order it always wrote it - the cloud add is still tried first and refused. Since aud-a2j the
-        // on-prem add writes the group's member attribute (Set-ADGroup), not Add-ADGroupMember.
+        // Everything the on-prem add needs is there. Exchange Online refuses a membership write on a synced group, so
+        // the add is not sent there at all: whatever the cloud add would have answered, in whatever shape, the row
+        // writes the group's member attribute on-prem (Set-ADGroup) and completes.
         _h.ListSyncState[List] = true;
-        _h.Failures["Add-DistributionGroupMember"] = OnPremMastered;
+        _h.Failures["Add-DistributionGroupMember"] = theCloudAddWould switch
+        {
+            "refused as on-prem-mastered, as bare text" => OnPremMastered,
+            "refused as on-prem-mastered, in the shape recorded from Exchange Online" => ExchangeWriteHarness.ServiceError(OnPremMastered),
+            "refused with words of its own" => ExchangeWriteHarness.ServiceError("The operation is not allowed."),
+            _ => new HttpRequestException("The request was not answered."),
+        };
 
         var result = await Apply(new Service(_h), Room(), city: "Dublin");
 
         Assert.True(result.Success, result.Message);
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
         Assert.Equal(
-            ["Set-Place", "Set-ADUser", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration",
-             "Add-DistributionGroupMember", "Set-ADGroup"],
+            ["Set-Place", "Set-ADUser", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration", "Set-ADGroup"],
             _h.Writes);
     }
 

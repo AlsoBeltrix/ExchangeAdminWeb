@@ -45,41 +45,54 @@ Check migration eligibility and create move batches between Exchange Online and 
 - **A move does not carry Send As, so the check warns who holds it.** For a mailbox the check finds eligible it reads the
   Send As entries on the side the mailbox lives on today: on-premises for a move to Exchange Online
   (`Get-Mailbox | Get-ADPermission`, in the one on-premises session the mailbox's sizes are read in, under the module's
-  on-premises credential - one session and one of the server's two slots per mailbox; a size that could not be read
-  does not lose the Send As read, nor the reverse),
+  on-premises credential - one session and one of the server's two slots per mailbox. The sizes are applied to the
+  verdict inside that session, and the Send As read is made there only for a mailbox they leave eligible: one over the
+  limit, or whose size could not be read, shows no Send As warning and does not wait on that read. A Send As read that
+  fails does not lose the sizes),
   Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
-  row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,
-  why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox Permissions
-  afterwards
+  row). That field and that row are there only for a holder by name, or a read that could not say whether there is one,
+  so their presence signals a real holder; `sendAsHeldByName` on the record says it in a word (`yes`, `no`,
+  `not known`). The warning never changes the verdict: a read that fails or cannot be made says the holders could not
+  be read, why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox
+  Permissions afterwards
   - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
     the mailbox itself, and of each entry the mailbox inherits from a container above it - a group or service account
     granted Send As on the container that holds the mailboxes - marked `(inherited)` (the entry's own `IsInherited`;
-    the rows do not say which container). A trustee with both is listed once, unmarked. "No one holds Send As" is said
-    only when no allowing entry applies
+    the rows do not say which container). A trustee with both kinds of Send As entry is listed once, unmarked. "No one
+    holds Send As" is said only when no allowing entry applies
   - **Send As without an entry that names it (on-premises).** Full control of the mailbox's account, or every extended
     right on it, carries Send As. An entry that names no extended right and whose `AccessRights` hold the directory's
     extended-right access (`ExtendedRight`, which `GenericAll` includes) lists its trustee apart, in a second sentence:
     "Send As also comes with full control of its account, held by: ...", with `(all extended rights)` where it is not
-    full control. A trustee who also has an entry naming Send As is listed there only. When these are the only holders
-    the check says "No one is granted Send As by name" and names them, without the word Warning: on most directories
-    they are the administrators' and the system's own entries, which every account carries. Unverified against a live
-    server: if on-premises Exchange reports such an entry in another shape, it is not recognised and its trustee is not
-    listed. Exchange Online has no such route
+    full control. A trustee who holds it both ways is listed in both sentences, each listing marked by its own entries:
+    an inherited Send As entry stays `(inherited)` whatever its trustee holds through the account. When these are the
+    only holders the check says "No one is granted Send As by name" and names them, without the word Warning, and
+    records and mails them under names of their own (`sendAsThroughTheAccount`, a `Send As through the account` row):
+    on most directories they are the administrators' and the system's own entries, which every account carries.
+    Whether they are listed at all is one switch in the code (`MigrationService.ListsHoldersThroughTheAccount`); off,
+    the check answers of holders by name only and says so. Unverified against a live server: if on-premises Exchange
+    reports such an entry in another shape, it is not recognised and its trustee is not listed. Exchange Online has no
+    such route
   - **The read never changes a verdict or stops a check.** Every failure of it is "could not be read" for that
     mailbox, a cancellation-type error Exchange or remoting raises of its own (a request that timed out) included: no
     operator's cancel reaches this read, so such an error is the read's failure. A bulk file keeps every row
   - **A list read in part is not the list.** Exchange Online is asked for every entry (`-ResultSize Unlimited`): past
     its default the cmdlet cuts the list short with a warning and no error. If either side's read writes a warning all
     the same, what it read is listed and the check adds "The list may not be complete: ..." with the warning's own
-    words, and never says "No one holds Send As". Any warning counts: its words are the server's, and the check does
-    not try to recognise them
+    words, and never says "No one holds Send As" or "No one is granted Send As by name": of such a list it says no
+    holder was read, and that the list may not be complete. Any warning counts: its words are the server's, and the
+    check does not try to recognise them
   - **A holder may be a group.** Neither side's entries say what a trustee is, so a group is not marked as one:
     wherever a name is listed the warning says it may be a group, whose members hold Send As through it
-  - **A Deny.** A trustee a Deny entry names is not a holder, whatever allows they also have, of their own or
-    inherited: the Deny overrides them, as Mailbox Permissions' own reading has it, so they cannot send and lose nothing
-    at the move. They are not listed apart for that reason. A Deny on a group is not applied to its members, whose
-    membership the check does not read: a member with an allow of their own stays listed
+  - **A Deny, in the order Windows weighs entries.** A Deny written on the mailbox, then an allow written on it, then
+    an inherited Deny, then an inherited allow. So a trustee a Deny written on the mailbox itself names is not a
+    holder, whatever allows they have: they cannot send and lose nothing at the move, and are not listed apart for that
+    reason. An inherited Deny does not remove a trustee with an allow written on the mailbox - "deny on the container,
+    allow the exception on the mailbox" - who is listed like any other holder. Against a trustee whose allows are all
+    inherited too, which of the two wins depends on which container is nearer the mailbox, and the rows do not say: the
+    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. A Deny on a group is not
+    applied to its members, whose membership the check does not read: a member with an allow of their own stays listed
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
     on-premises when the value arrives with its properties, or a trustee that is itself a SID - against the SID Windows
@@ -98,24 +111,41 @@ Check migration eligibility and create move batches between Exchange Online and 
   "the command failed with an error that does not show whether it took effect" (any other error that names no
   refusal; see "What makes a result `Undetermined`"). For the create itself it says to look for the batch in
   Migration Status first, that the auto-start and auto-complete that were ticked were never sent, and - if the batch
-  is found - to do only what was ticked: it never says to start a batch nobody asked to have started. The
-  page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
+  found is this one - to do only what was ticked: it never says to start a batch nobody asked to have started. It
+  never says a batch found under the name is the one that was asked for, because the name does not make it so. It
+  says how to tell: the batch is this one only if it was created at the time of this attempt, which the message
+  gives to the minute in UTC, and holds the mailboxes of this attempt; one that was already there is not this one
+  and must not be started or deleted on the message's say-so. The page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
   `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
   outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
+    whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
+    the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
+    batch that is found refuses the create with nothing sent: "A migration batch named '...' already exists (status
+    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." - a plain failure, so the
+    refusal never rests on recognising Exchange's own. Exchange's "no such batch" lets the create go on, and a
+    create whose own outcome is then unknown says no batch of that name existed when it was checked. A read that
+    could not be made does not stop the create: whatever the create comes to, a success included, ends "Whether a
+    batch named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch
+    Name says the name is checked
   - **A create that throws before anything is sent** - the pool cannot sign in, the protection check or the
     target-database lookup throws - is recorded and mailed too, as a batch or mailbox action's throw is: a
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
     Exchange: ..." and `mutationAttempted` false, and a mail saying nothing was applied. The page shows the cause in
-    its own words, as it did. A throw once a write may have been sent is filed `Undetermined`
+    its own words, as it did. A throw once a write may have been sent is not a failure anybody can vouch for: the page
+    shows it as a warning - "Whether migration batch ... was created, and how far the create got, could not be
+    confirmed", with what was asked for to check it against - and the record and the mail are an undetermined create's,
+    the batch and each ticked option not confirmed
   - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
     ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
     option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
     before it failed); requested, NOT confirmed (its answer never came back). The result's Detail has `Batch:`,
     `Auto-Start:` and `Auto-Complete:` lines in those words; the record has `batchCreated`, `autoStartOutcome` and
     `autoCompleteOutcome`; the mail has an `Options requested` row and an `Applied` row in place of `Options`, and the
-    bulk mail's count says what the mailboxes are in (a batch that exists and is not as requested, or one whose
-    creation is not confirmed). The failed write's further error lines are kept at the end of the Detail
+    bulk mail's count says what the mailboxes are in, and only what is known of it: a batch that exists and is not as
+    requested (a later write was refused); a batch that exists, whether it is as requested not confirmed (a later
+    write's answer was lost - it may be exactly as requested); or a batch whose creation is not confirmed. The failed write's further error lines are kept at the end of the Detail
 - Move-back batches pass all configured databases from `OnPremTargetDatabases` in the Migration module config to Exchange for distribution
 - Built-in move-back database defaults match the approved 2019 database list; no DAG lookup or space balancing is performed
 - **Migration Status supports multi-select, with three bulk actions that have three different targets.** One ticket covers the run and each batch is audited individually. A selection that mixes statuses is never refused: the eligible batches are acted on and every skipped batch is named with the status that disqualified it
@@ -859,20 +889,31 @@ Room mailbox metadata configuration and booking policy management.
     Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
     sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
     with '<new>'." A type with no mail tip (Standard, Exception, CEO - and one whose mail tip setting is stored empty) clears the
-    room's only when it is one a room type sets: its text - without Exchange's html wrapper, white space collapsed - is exactly the tip some type gives, at
-    some site, under the module's settings as they stand: "The room's mail tip '<old>', one a room type sets, was
-    cleared." Any other - written by hand, or set by a type under a setting since changed - stays: "The room's mail tip
-    '<old>' was left in place: it is not one a room type sets." A room whose mail tip Exchange did not report has none
-    cleared, and the apply is Partial and says so. The text replaced or cleared is the audit row's old value
-    (`old_mailTip`, beside `new_mailTip`): on the apply's own row for a room that is not synced, on the on-premises mail
-    tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
+    room's only when it is a room type's. Its text - without Exchange's html wrapper, white space collapsed - is
+    recognised as one when it is a tip the settings produce now for some type at some site, one of the module's
+    built-in texts ("This is a video conference room.", "Only exec admins may book this room."), or one of its built-in
+    templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
+    this room.", and the ADGT one, "... if you need assistance with booking this room."): a tip set under an earlier
+    contact address is still recognised. "The room's mail tip '<old>', one a room type sets, was cleared." Any other
+    stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
+    MailTip**) and was changed since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
+    was left in place: it does not match a mail tip the current room-type settings produce." A room whose mail tip Exchange did not report has none
+    cleared, and the apply is Partial and says so. The module writes and clears the mail tip itself (`-MailTip`), which
+    Exchange keeps as the `default` entry of the recipient's `MailTipTranslations`; translations for other languages
+    are not ones a room type sets, so they are neither read nor cleared and can outlive a clear (Exchange's documented
+    behaviour for the two properties, not verified against a live server). The text the room held is the audit row's old value
+    (`old_mailTip`, beside `new_mailTip` and `mailTipChange`; see *Audit* below): on the apply's own row for a room that
+    is not synced, on the on-premises mail tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
     Cleared, Left in place or None - from the tip Exchange Online shows; a synced room's is decided at apply from the
-    one on-premises, and the column says that.
+    one on-premises, and the column says that. A room whose sync state Exchange Online did not report has nothing
+    planned: the column says so and the row carries a warning that the apply will refuse it.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
     was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it
-    lives in: the module's default domain is asked first and, when it does not hold the object, the forest's global
-    catalog (discovered from the forest itself) is asked for the same objectGUID. One writable domain controller of the object's own domain
+    lives in: the module's default domain is asked first and, when it answers that it holds no such object - and only
+    then - the forest's global catalog (discovered from the forest itself) is asked for the same objectGUID. Any other
+    failure of that first read (a controller that does not answer, a credential refused) refuses the apply, with
+    nothing written. One writable domain controller of the object's own domain
     is located when the apply starts (by the DC locator, never named or configured) and confirmed writable by its own
     RootDSE, which must not report a read-only domain controller; the check before the write, the
     write and the read-back all go to that one controller, and the result names it. A located controller that does not
@@ -883,29 +924,47 @@ Room mailbox metadata configuration and booking policy management.
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
-    UNKNOWN. The tag shows in Exchange Online after the next directory sync.
+    UNKNOWN. A Room Finder row that stops at City/State/Country, or at the time zone, names what it did not go on to:
+    "Not attempted after it: the time zone and working hours, adding the room to room list '<list>'." The tag shows in
+    Exchange Online after the next directory sync.
   - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
     synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
     **AD Delinea Secret ID** writes the room's AD attributes and, through on-premises Exchange, its mail tip, so it needs
     recipient rights there. The recipient is found by the objectGUID of the room's validated AD account, never by the
-    address as typed. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
+    address as typed, and on-premises Exchange is asked through the domain controller located for the domain that
+    account lives in (`-DomainController`, the controller the tag is written through) - for the read that binds the
+    recipient, the write and its read-back. An account in another domain of the forest is so asked for in its own
+    domain, not in whichever one the session's recipient scope covers. When no recipient is found the result says
+    where it was asked and names no remedy: whether the account is no Exchange recipient on-premises, or on-premises
+    Exchange does not search its domain, is not known to the app. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
     Exchange holds the room as a mailbox of its own, `Set-Mailbox -MailTip` is used instead - decided from what
     on-premises Exchange answers. The tip is written after the Exchange Online steps and before the tag, whether or not
     one of those steps failed: it is a notice to senders about the booking policy, which is in place by then. A type
     with no mail tip clears the tip the room holds on-premises when it is one a room type sets (the rule above);
     otherwise nothing is sent. It counts as written only when reading it back on-premises shows the text this apply sent
     (no tip, for a clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
-    the next directory sync." An error on the write with a matching read-back is "read back as set"; a read-back that does
-    not show it is "The mail tip was NOT written on-premises: ..."; one that could not be made is "Whether the mail tip
-    was written on-premises is not known", filed `Undetermined`. A refusal for missing rights says so, naming the cmdlet:
+    the next directory sync." An error on the write with a matching read-back is "read back as set". A read-back that does
+    not show it, or could not be made, after a write on-premises Exchange accepted or one whose failure is not its
+    answer, is "Whether the mail tip was written on-premises is not known: ... Check the room's mail tip on-premises
+    before re-running.", filed `Undetermined`: a write that may have been made is never told as not written. Only a
+    write on-premises Exchange refused, with the read-back showing what the room held before it, is "The mail tip was
+    NOT written on-premises: ...". A refusal for missing rights says so, naming the cmdlet:
     "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
-  - *Checked before anything is written (synced room):* the AD credential is set and readable, the room has a validated AD
-    object, and that object answers by its objectGUID through the server the write will use; and, for the mail tip,
-    `OnPremExchange:ServerUri` is set and is an http or https address, an on-premises Exchange session opens with the
-    module's credential, and on-premises Exchange holds exactly one recipient - a remote mailbox or a mailbox - under the
-    room's validated AD object. Any of these missing refuses the apply with its reason and "Nothing was written."; so
-    does a room whose sync state was not read.
+  - *What refuses the whole apply, and what does not (synced room).* The apply is refused, with its reason and "Nothing
+    was written.", when the room's sync state was not read, the AD credential is not set or cannot be read, the room has
+    no validated AD object, or that object does not answer by its objectGUID through a writable controller of its
+    domain: the tag is the label of the configuration the Exchange Online steps write, so where it will be written is
+    proven before any of them is sent. The mail tip refuses nothing. It needs on-premises Exchange -
+    `OnPremExchange:ServerUri` set to an http or https address, a session that opens with the module's credential, and
+    exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. When any of that is
+    wanting, the mail tip is the part that is not done: the Exchange Online steps and the tag are written as for any
+    synced room, and the result is Partial with a failed step "Mail tip on-premises": "The mail tip could not be read or
+    written on-premises: <reason> <what was to be done>" - the type's mail tip was to be set, the mail tip Exchange
+    Online shows was to be replaced or cleared, or it could not be determined. What was to be done is told from the
+    copy of the mail tip Exchange Online shows, which decides nothing that is written; where that copy leaves nothing to
+    do - none to clear, one that would be left, the type's own already there - the apply is complete and says "The
+    room's mail tip could not be read on-premises: <reason> Exchange Online shows ...".
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
@@ -918,9 +977,15 @@ Room mailbox metadata configuration and booking policy management.
     under "Not written". The apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed,
     and ends "Check the room in Exchange Online before re-running." A refusal Exchange Online answered, and the
     pre-flight error that proves no cmdlet ran, stay "Not written".
-  - *A calendar permission* is sent as `Add-MailboxFolderPermission`, then `Set-MailboxFolderPermission`, and each
-    command's answer is read. A permission the Add granted is in place whatever the Set then answers (its step says
-    what the Set answered); one that already existed refuses the Add and is decided by the Set.
+  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it: an entry
+    that exists - Default and Anonymous always do - is set, and nothing about that rests on how a refusal is read. Only
+    when Exchange Online answers the Set that the user holds no entry on the folder is `Add-MailboxFolderPermission`
+    sent, and the step then says "Granted by Add-MailboxFolderPermission: ...". Any other refusal of the Set is the
+    permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows it; an Add that is refused
+    keeps both commands' words. A Set or an Add that was sent and not answered is read back
+    (`Get-MailboxFolderPermission -User`): in place at the rights asked for, the step says the answer was not received
+    and that the read shows the permission, and the apply carries on to its end; otherwise the permission is not known,
+    the step says what the read showed, and the apply stops there.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
@@ -935,9 +1000,19 @@ Room mailbox metadata configuration and booking policy management.
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false.
+    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. The mail tip values
+    (`old_mailTip`, `new_mailTip`) are the change as the apply planned it - a tip set on a room that held none records
+    `new_mailTip` too - on whichever row the mail tip is written on, whatever became of it; `mailTipChange` beside them
+    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown`. On the apply's own row
+    `writtenDirectoryObject` is the tag's alone, so it is absent beside a tag withheld, not written or only confirmed
+    in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
-- Room list management (add/remove rooms from room lists)
+- Room list management (add/remove rooms from room lists). A room list Exchange reports as synchronized from
+  on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written):
+  the add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
+  never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
+  Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
+  nothing on-prem.
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is

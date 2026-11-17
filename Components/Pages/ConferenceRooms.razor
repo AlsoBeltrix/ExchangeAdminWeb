@@ -254,7 +254,7 @@
                 <div class="card mb-3">
                     <div class="card-header"><strong>Set Room Type</strong></div>
                     <div class="card-body">
-                        <p class="text-muted small mb-3">A type's mail tip replaces the room's; a type with none clears only a mail tip a room type set. A synced room's tag and mail tip are written on-premises, and its tag is withheld when a step fails. The result names what was written and what was not; README has the detail.</p>
+                        <p class="text-muted small mb-3">A type's mail tip replaces the room's; a type with none clears only one that matches a room-type template or current setting. A synced room's tag is written on its AD account and withheld when a step fails; its mail tip needs on-premises Exchange. The result names what was written and what was not; README has the detail.</p>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Room Email</label>
                             <RecipientAutocomplete @bind-Value="typeRoomEmail" Placeholder="room@company.com" Disabled="@IsBusy" />
@@ -1553,7 +1553,7 @@
                     var (tipOld, withTip) = ConferenceRoomService.WithMailTipChange(r, onPremises: false, newValues);
                     AuditTypeAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues: tipOld, newValues: withTip, room: room,
                         refusedAt: r.RefusedBeforeWrite, writtenDirectoryObject: r.WrittenDirectoryObject,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined, applied: r);
                     // A synced room's on-premises side has a row of its own; a room that is not synced has no such side.
                     try { ConferenceRoomService.LogOnPremRoomType(Audit, currentUser, clientIpAddress, "ConferenceRooms_SetType", email, ticket, room, r, newValues); }
                     catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
@@ -1892,17 +1892,21 @@
     private void AuditTypeAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? refusedAt = null, string? writtenDirectoryObject = null,
-        string? attributesConfirmed = null, bool undetermined = false)
+        string? attributesConfirmed = null, bool undetermined = false, RoomOperationResult? applied = null)
     {
         try
         {
+            var extra = ConferenceRoomService.WithUndetermined(
+                ConferenceRoomService.WithRefusal(
+                    ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
+                    refusedAt),
+                undetermined);
+            // What the apply's own row records of the mail tip beside its values: whether the change was made, and the
+            // object a synced room's mail tip was written on, named as the mail tip's.
+            if (applied is not null)
+                extra = ConferenceRoomService.WithMailTipOutcome(extra, applied, onPremises: false);
             Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetType", target, success, ticket,
-                errorDetail: error, oldValues: oldValues, newValues: newValues,
-                extra: ConferenceRoomService.WithUndetermined(
-                    ConferenceRoomService.WithRefusal(
-                        ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
-                        refusedAt),
-                    undetermined));
+                errorDetail: error, oldValues: oldValues, newValues: newValues, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
     }
