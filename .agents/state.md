@@ -652,8 +652,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   blind reviews (2026-11-17): the dev deploy holds; one HIGH on the promotion (Ctrl+C mid-mirror starts prod on a
   partial mirror); and a SAFETY HAZARD IN THE BRANCH'S OWN TESTS - a Pester test makes a junction to the drive root
   inside `TestDrive:`, which a failed cleanup under Windows PowerShell 5.1 could recurse into on this production
-  host (no incident; DO NOT run that branch's Pester suite until round 4's item Z is done). Round 4 sent (Z, Q1-Q18),
-  the agent resumed; a fourth review before any merge.
+  host (no incident; DO NOT run that branch's Pester suite until round 4's item Z is done). Round 4, first part, at 3123b540 (852 Pester, agent-reported): Z
+  DONE - links in tests go only through `tests/ps/TestLinks.ps1` (link and target inside `TestDrive:`), a guard
+  fails a test before cleanup if a link leads out, `TestSuiteIntegrity.Tests.ps1` enforces it; the junction to `C:\`
+  had been made on about a dozen runs on 2026-11-16 with no harm found; a second exposure the agent reported itself
+  (a lock test naming the real drive root) is closed too. Q1 DONE - an interrupted promotion is never taken as
+  complete (prod is left stopped; reproduced by stopping the script's own region in a second runspace). The agent
+  stopped there by its own decision (long session; the record format must be designed once). A FRESH agent was
+  started 2026-11-17 for Q2-Q18 from the previous agent's notes (scratchpad `dep-round4-brief.md`), told to design
+  the record first (host name, a per-machine marker independent of the backup root, unique names, one encoding) and
+  to take Q3 (does IIS restart a stopped pool) from Microsoft's documentation, cited, not from memory. LEFT ON DISK,
+  owner told, not deleted: `C:\Users\mcoelho\AppData\Local\Temp\2\Pester_4ayw` (a stale test folder, no links, two
+  lock files). A fourth review before any merge.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
