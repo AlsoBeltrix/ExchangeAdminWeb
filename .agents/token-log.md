@@ -558,3 +558,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 Conference Rooms repairs, third round (R1-R13): the same Fable agent resumed in worktree `cr3`, 908,646 tokens, 243 tool calls; merged bef471c5, app 2.37.21; one blind review of the repair commits dispatched.
 - 2026-11-17 Conference Rooms third-round repair review: one Opus pass, 349,643 tokens, 61 tool calls. No CRITICAL; one HIGH (a first grant to a grantee whose name carries a connection word; closed by the lost-answer follow-ups), two MEDIUM; a fourth round queued.
 - 2026-11-17 Migration second repair round (G1-G9): the same Fable agent resumed in worktree `h6`, 221,356 tokens this round, 279 tool calls; merged 6f3fe979, app 2.37.22; one blind review dispatched.
+- 2026-11-17 Migration second-round review: one Opus pass. No CRITICAL or HIGH; one MEDIUM (a taken name recorded like a sent-and-refused create), LOW items; third round N1-N8 sent.

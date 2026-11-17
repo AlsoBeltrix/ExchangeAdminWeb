@@ -486,11 +486,16 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   how to tell a batch found under the name is this attempt's (time, mailbox count), never that it is. G8 HELD
   for the owner: one switch, `MigrationService.ListsHoldersThroughTheAccount` (true = as before). Shared code:
   the in-session callback of `GetOnPremMailboxSizeAsync` is handed the sizes; `MailboxPermissionService`'s
-  Send As holder pieces. One blind review of the round dispatched 2026-11-17 (G9 is new behaviour on a write
-  path); worktree `h6` kept until it ends. Agent's open points: the not-found shape of `Get-MigrationBatch` is
-  unverified live (if unrecognised, every create ends with the "could not be checked" note - a dev check); a
-  taken name is filed as an ordinary Failed create without `mutationAttempted: false` (to settle with the
-  review's findings). FINDING for its own slice: Mailbox
+  Send As holder pieces. One blind review of the round (Opus, 2026-11-17): no CRITICAL or HIGH; MEDIUM - a
+  taken name is recorded and mailed like a create that was sent and refused; LOW items -
+  `.agents/review/reviewer-comparison.md`. THIRD ROUND N1-N8 sent to the agent (resumed in `h6`, fast-forwarded
+  to a7216972; scratchpad `brief-h6-r3.md`); it closes on guard proofs. N6 changes behaviour: a create is not
+  sent when the name read shows the session dead (nothing sent, said as that). N8 gives Mailbox Permissions'
+  Send As read-back the same Deny weighing (the finding below), done last because other branches edit that
+  file. Dev checks to add: the not-found text of `Get-MigrationBatch -Identity` (if unrecognised, every create
+  ends with the "could not be checked" note); whether it honours wildcards or resolves a GUID; the Kind of
+  `CreationDateTime`; `Get-ADPermission` rows for property-set-scoped Deny entries and rows without
+  `IsInherited`. FINDING for its own slice (now N8): Mailbox
   Permissions' `SendAsReading.Grants` is blind to the same order (explicit allow beside inherited Deny reads not
   confirmed); the changed reading has no Mailbox Permissions version bump yet. OWNER DECISION ASKED 2026-11-16, not answered: holders
   of full control of the account are now listed in a second sentence, so every on-premises mailbox shows Domain
