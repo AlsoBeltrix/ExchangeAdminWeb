@@ -1278,7 +1278,10 @@ public class ADAttributeEditorService
                     // One record for one refusal. A forward save's is the editor's own, written here; an undo's is
                     // the undo's refused record, which its caller writes from this result.
                     if (!isReversal)
+                    {
                         LogRefusal(target, performedBy, ip, ticket, "Authorization", denied);
+                    }
+
                     return new(false, denied, null, ReauthorizationRefused: true);
                 }
 
