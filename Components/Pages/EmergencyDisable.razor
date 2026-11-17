@@ -175,7 +175,7 @@
                         </div>
                         <div class="mb-3 form-check">
                             <input type="checkbox" class="form-check-input" id="chkConfirm" @bind="confirmed" disabled="@isDisabling" />
-                            <label class="form-check-label" for="chkConfirm">I understand this will immediately lock out <strong>@resolvedPrincipal.DisplayName</strong></label>
+                            <label class="form-check-label" for="chkConfirm">I understand this disables <strong>@resolvedPrincipal.DisplayName</strong> on-premises at once, and in the cloud at once or, for a synced account, at the next directory sync</label>
                         </div>
                         <div class="mb-3 form-check">
                             <input type="checkbox" class="form-check-input" id="chkLockdown" @bind="moveToLockdownOu"

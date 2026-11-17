@@ -1319,6 +1319,17 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public void TheDisablesConfirmation_DoesNotPromiseAnImmediateLockOut_WhichASyncedAccountDoesNotGet()
+    {
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
+
+        Assert.DoesNotContain("immediately lock out", page, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "I understand this disables <strong>@resolvedPrincipal.DisplayName</strong> on-premises at once, and in the cloud at once or, for a synced account, at the next directory sync</label>",
+            page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ThePage_OffersTheControlTheTextsName_AndItsTopNoteStaysShort()
     {
         var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
