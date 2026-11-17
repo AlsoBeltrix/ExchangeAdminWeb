@@ -831,37 +831,6 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
     // ---- an Exchange Online write that threw may still have taken: it is read before it is called failed -----------
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnExchangeOnlineWriteThatThrewAfterItTook_IsUnknown_NotFailed_AndOnPremisesIsNotWrittenOnItsStrength(bool grant)
-    {
-        if (!grant)
-        {
-            _h.SendAsEntries[ExoEntry] = true;
-            _h.SendAsEntries[OnPremEntry] = true;
-        }
-        var command = grant ? "Add-RecipientPermission" : "Remove-RecipientPermission";
-        _h.FailsAfterApplying[command] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
-        var service = new Service(_h);
-
-        var result = await Change(service, grant, Synced(), Bound());
-
-        Assert.False(result.Success);
-        Assert.True(result.Unconfirmed, result.Message);
-        Assert.Equal(["SendAs"], result.UnconfirmedRights);
-        Assert.Contains($"Exchange Online reported an error for the {(grant ? "grant" : "removal")} (The stand-in gave up waiting for its answer), but reading it back shows "
-            + $"Send As {(grant ? "in place" : "gone")}, so the {(grant ? "grant" : "removal")} may have taken. Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
-        Assert.Single(_h.CallsTo(command));
-        Assert.Single(_h.CallsTo("Get-RecipientPermission"));
-        Assert.Equal(0, service.Connects);
-        Assert.Empty(_h.CallsTo("Invoke-Command"));
-        Assert.Equal(SendAsSideState.Unknown, Side(result, SendAsSide.ExchangeOnline).State);
-        var onPrem = Side(result, SendAsSide.OnPremises);
-        Assert.Equal(SendAsSideState.NotAttempted, onPrem.State);
-        Assert.Equal("whether the Exchange Online half took is unknown, so the on-premises half was not attempted", onPrem.Reason);
-    }
-
     [Fact]
     public async Task AnExchangeOnlineWriteThatThrew_AndCannotBeReadBack_IsUnknown_NotFailed()
     {
@@ -877,7 +846,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
-    public async Task AnExchangeOnlineWriteThatThrew_AndDidNotTake_IsStillAFailedRight_ReadOnce()
+    public async Task AnExchangeOnlineWriteExchangeRefused_ThatTheMailboxDoesNotShow_IsStillAFailedRight_ReadAsPatientlyAsAnAcceptedWrite()
     {
         _h.Failures["Add-RecipientPermission"] = ExchangeWriteHarness.Refused("The trustee is not valid for the stand-in.");
         var service = new Service(_h);
@@ -887,8 +856,31 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(result.Success);
         Assert.False(result.Unconfirmed);
         Assert.Contains("The trustee is not valid for the stand-in", result.Message, StringComparison.Ordinal);
-        Assert.Single(_h.CallsTo("Get-RecipientPermission"));
-        Assert.Empty(service.Pauses);
+        // One immediate read can miss a change the refusal followed: it is read three times before it is called failed.
+        Assert.Equal(MailboxPermissionService.ReadBackAttempts, _h.CallsTo("Get-RecipientPermission").Count);
+        Assert.Equal([MailboxPermissionService.ReadBackInterval, MailboxPermissionService.ReadBackInterval], service.Pauses);
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineWriteExchangeRefused_ThatShowsOnlyOnALaterRead_IsInPlace_NotFailed()
+    {
+        // The refusal followed a change that was made - the module sent the request again, say - and the first read
+        // back is stale.
+        _h.FailsAfterApplying["Add-RecipientPermission"] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+        _h.StaleReads["Get-RecipientPermission"] = 1;
+        _h.StaleReadsShow["Get-RecipientPermission"] = false;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, CloudOnly(), onPrem: null);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, _h.CallsTo("Get-RecipientPermission").Count);
+        Assert.Equal([MailboxPermissionService.ReadBackInterval], service.Pauses);
+        // A cloud-only mailbox has no sides: the error is kept in the message, and the right is not said to have changed.
+        Assert.EndsWith(". Note: " + MailboxPermissionService.InPlaceAfterError(granted: true, "The stand-in gave up waiting for its answer") + ".", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["SendAs"], result.UnchangedRights);
+        Assert.Empty(result.ChangedRights);
     }
 
     // ---- an error that names no refusal says nothing of whether the write took: the mailbox decides, read patiently ----
@@ -898,10 +890,14 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
     private const string ReturnedNoRefusal = "that does not show whether it took (A server side error has occurred because of which the operation could not be completed. Please try again after some time)";
 
+    // Whatever the error - Exchange's refusal, or one that names none - a write the mailbox then shows as asked is in
+    // place: said as found, never as granted or removed by this change, with the error kept; and the other side is written.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnExchangeOnlineWriteWhoseErrorNamesNoRefusal_ThatTheMailboxShows_IsConfirmed_AndOnPremisesIsWritten(bool grant)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task AnExchangeOnlineWriteThatReturnedAnError_ThatTheMailboxShows_IsInPlace_SaidAsFound_WithTheErrorKept_AndOnPremisesIsWritten(bool grant, bool refused)
     {
         if (!grant)
         {
@@ -909,7 +905,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             _h.SendAsEntries[OnPremEntry] = true;
         }
         var command = grant ? "Add-RecipientPermission" : "Remove-RecipientPermission";
-        _h.FailsAfterApplying[command] = NamesNoRefusal;
+        const string refusal = "The stand-in gave up waiting for its answer.";
+        _h.FailsAfterApplying[command] = refused ? ExchangeWriteHarness.Refused(refusal) : NamesNoRefusal;
         var service = new Service(_h);
 
         var result = await Change(service, grant, Synced(), Bound());
@@ -918,9 +915,21 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(result.Unconfirmed);
         Assert.Single(_h.CallsTo(command)); // read, never written again
         Assert.Single(_h.CallsTo("Get-RecipientPermission"));
-        Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
         Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry));
+
+        // The Exchange Online side: as a side that had nothing to change is handled, and said as it was found.
+        var side = Side(result, SendAsSide.ExchangeOnline);
+        var error = (refused ? refusal : NamesNoRefusal).TrimEnd('.');
+        Assert.Equal(SendAsSideState.Unchanged, side.State);
+        Assert.True(side.FoundAfterError);
+        Assert.True(side.Attempted);
+        Assert.Equal(MailboxPermissionService.InPlaceAfterError(grant, error), side.Note);
+        Assert.Equal($"Exchange Online: {(grant ? "in place" : "not there")}, but Exchange Online returned an error for the {(grant ? "grant" : "removal")} ({error}); "
+            + $"read back, Send As is {(grant ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known", side.Describe(grant));
+        // The people are told of what this change did: the on-premises half alone.
+        Assert.Equal([$"SendAs ({(grant ? "completed" : "removed")} on-premises; already {(grant ? "in place" : "absent")} in Exchange Online)"],
+            MailboxPermissionService.RightsToTellPeopleOf(["SendAs"], result, grant));
     }
 
     [Theory]
@@ -953,7 +962,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     }
 
     [Fact]
-    public async Task AnExchangeOnlineWriteWhoseErrorNamesNoRefusal_ThatShowsOnlyOnALaterRead_IsConfirmed()
+    public async Task AnExchangeOnlineWriteWhoseErrorNamesNoRefusal_ThatShowsOnlyOnALaterRead_IsInPlace()
     {
         _h.FailsAfterApplying["Add-RecipientPermission"] = NamesNoRefusal;
         _h.StaleReads["Get-RecipientPermission"] = 1;
@@ -1063,7 +1072,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     [Theory]
     [InlineData("refused")]
     [InlineData("not read back")]
-    [InlineData("threw after it took")]
+    [InlineData("refused and not read back")]
     [InlineData("not shown")]
     public async Task AnExchangeOnlineHalfThatIsNotConfirmed_MailsNobody(string how)
     {
@@ -1071,7 +1080,10 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         {
             case "refused": _h.Failures["Add-RecipientPermission"] = ExchangeWriteHarness.Refused("The trustee is not valid for the stand-in."); break;
             case "not read back": _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions."; break;
-            case "threw after it took": _h.FailsAfterApplying["Add-RecipientPermission"] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer."); break;
+            case "refused and not read back":
+                _h.Failures["Add-RecipientPermission"] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+                _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
+                break;
             default: _h.LostWrites["Add-RecipientPermission"] = true; break;
         }
 
@@ -1725,7 +1737,11 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         if (how == "failed")
             _h.Failures[write] = ExchangeWriteHarness.Refused("The trustee is not valid for the stand-in.");
         else
-            _h.FailsAfterApplying[write] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+        {
+            // Refused, and the mailbox cannot be read to bear it out: unknown.
+            _h.Failures[write] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+            _h.Failures["Get-RecipientPermission"] = "The stand-in could not read the permissions.";
+        }
         var service = new Service(_h);
 
         var (email, result) = await Notified(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));

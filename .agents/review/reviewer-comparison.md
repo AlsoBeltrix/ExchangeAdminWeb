@@ -713,5 +713,57 @@ like-for-like tally.
 ## Migration second repair round, merge 6f3fe979 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only) of the branch's own commits in 5866115e..9c847716 dispatched 2026-11-17,
-because the round adds a name read before the batch create; its result is added here when it returns. Until then
-the range is recorded as unreviewed.
+because the round adds a name read before the batch create.
+
+Result (2026-11-17, one Opus pass with the misreported-outcome lens): no CRITICAL, no HIGH. Confirmed sound by
+reading: the name read runs in the create's own session before anything marks the create as sent, never
+throws, and cannot make the pool re-send the create; no throw before the first send reaches the
+undetermined-create path; no duplicate audit rows; every unknown-create arm puts start, complete and delete
+behind "if it is this one"; the time is taken before the send, the count is the count after protection
+exclusions; the Deny weighing matches Windows' order in every combination worked; the other callers of the
+size read are unchanged; no new write and no check removed; the page note is within its limits. Findings,
+triaged by the supervisor from the quoted code:
+
+- MEDIUM: a batch name already taken is refused before anything is sent but recorded and mailed exactly like a
+  create that was sent and refused (no `mutationAttempted: false`, no `refusedAt`, no "Applied: Nothing").
+- LOW: the undetermined-create result drops the protected-principal exclusions and what `progress` already
+  knows, and gives no time; "the name was free" rests on a loose not-found reading and no found batch is
+  compared with the name asked; the free path is tested only in a shape production has not shown and the time
+  test cannot tell before-the-send from after; the hover tip, two README lines and "It is not this one"
+  overstate; the create is still sent on a session the name read found dead; `sendAsHeldByName` says "yes"
+  for a holder carrying only the doubt mark; a row with no `IsInherited` value is read as written on the
+  mailbox; Mailbox Permissions' read-back still reads "any Deny overrides" and now contradicts the Migration
+  listing; the switch-off wording is not what README says. Unconfirmed shapes for the dev check: the Kind of
+  `CreationDateTime`, property-set-scoped Deny rows, wildcard or GUID identities, the real not-found text.
+
+Third round (N1-N8) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+## Lost-answer follow-ups, merge 3ab3a7d3 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, with the misreported-outcome lens) of the branch's own commits in
+fb5dbd8a..a88aacc9 dispatched 2026-11-17, because Send As is now read back after any error and reported "in
+place" when the mailbox shows it.
+
+Result (2026-11-17): no CRITICAL, no HIGH. Checked and found sound: every caller of the declared-read entry
+point runs Get- commands only and a retried read can neither cause nor observe a half-done state; the
+thrown-text guard loses no genuine refusal; both recorded-shape stand-ins are faithful; the Send As
+combinations otherwise say no more than is known. Findings, triaged by the supervisor from the quoted code
+(the bulk-row and the cloud-only claims were re-read in the code):
+
+- MEDIUM, four about the new Send As "found in place after an error" outcome, which is told truthfully only
+  in the banner of a synced mailbox's single change: on a cloud-only mailbox it is told as "has been granted",
+  the audit row is a plain success without Exchange's error, the administrators' mail has no error, and the
+  grantee and the owner are mailed as for a new grant (README says the opposite); a bulk row says "No change:
+  ... already had ... (Exchange reported nothing to grant)" and drops the error; the half-owed mails say "was
+  already in place ... where this change wrote nothing". And a calendar removal answered "no existing
+  permission entry" is filed Failed though the module's own re-send may have removed the entry (end state as
+  asked; the record and the notice are what is off).
+- MEDIUM (the object rule): a genuine refusal naming the object in another form than the command sent reads
+  "could not be confirmed" (noise, safe direction); values nested in an argument list or a hashtable are
+  compared as type names (a plain defect); the rule's protection against a later step's error is weak (not a
+  regression).
+- LOW: one commit does not compile alone; the pool's retry for a call that may write still reads a flag summed
+  over earlier commands while the outcome reads the failure in hand (latent, no reachable caller found); the
+  name cut from the no-entry sentence can hide dead-session words after ", " or ")" and still holds back a
+  name with a full stop and a space; the language-mode id is unverified from the remote endpoint.
+
+Second round (C1-C7) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.

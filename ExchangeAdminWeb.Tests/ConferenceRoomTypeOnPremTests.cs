@@ -767,6 +767,26 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.All(PermissionSteps(result), step => Assert.True(step.Success));
     }
 
+    // The same answer exactly as production has been seen to give a refusal - the module's record, rethrown, its text
+    // "||message" - and for a user whose name holds a word a dead session is read by: the sentence quotes the user, so
+    // the Add follows all the same.
+    [Theory]
+    [InlineData("the user asked for")]
+    [InlineData("Connection Room Coordinators")]
+    [InlineData("session.desk@contoso.test")]
+    public async Task ANoEntryAnswer_InTheShapeRecordedFromProduction_IsFollowedByTheAdd_WhateverTheUserIsCalled(string named)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {named}.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        var sent = PermissionCommands;
+        Assert.Equal(12, sent.Count);
+        Assert.All(sent.Chunk(2), pair => Assert.Equal(["Set-MailboxFolderPermission", "Add-MailboxFolderPermission"], pair));
+        Assert.All(PermissionSteps(result), step => Assert.True(step.Success));
+    }
+
     [Fact]
     public async Task ASetExchangeOnlineRefusesForAnotherReason_IsThePermissionsAnswer_AndNoAddFollowsIt()
     {
