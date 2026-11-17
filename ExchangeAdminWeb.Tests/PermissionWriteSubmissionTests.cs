@@ -132,12 +132,13 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     private Task<PermissionResult> OnPrem(string write, Exception? connectFailure = null)
     {
         var validated = ExchangeWriteHarness.Validated(Checked);
+        var bound = OnPremGrantee.Bound("6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb"); // the account the trustee was bound to: what each command names
         return write switch
         {
-            "AddMailboxPermissionsOnPrem" => new OnPremMailbox(_h, connectFailure).AddMailboxPermissionsOnPremAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true),
-            "RemoveMailboxPermissionsOnPrem" => new OnPremMailbox(_h, connectFailure).RemoveMailboxPermissionsOnPremAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true),
-            "SetCalendarPermissionOnPrem" => new OnPremCalendar(_h, connectFailure).SetCalendarPermissionOnPremAsync(Typed, validated, Trustee, "Reviewer"),
-            _ => new OnPremCalendar(_h, connectFailure).RemoveCalendarPermissionOnPremAsync(Typed, validated, Trustee),
+            "AddMailboxPermissionsOnPrem" => new OnPremMailbox(_h, connectFailure).AddMailboxPermissionsOnPremAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true, onPremGrantee: bound),
+            "RemoveMailboxPermissionsOnPrem" => new OnPremMailbox(_h, connectFailure).RemoveMailboxPermissionsOnPremAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true, onPremGrantee: bound),
+            "SetCalendarPermissionOnPrem" => new OnPremCalendar(_h, connectFailure).SetCalendarPermissionOnPremAsync(Typed, validated, Trustee, "Reviewer", onPremGrantee: bound),
+            _ => new OnPremCalendar(_h, connectFailure).RemoveCalendarPermissionOnPremAsync(Typed, validated, Trustee, onPremGrantee: bound),
         };
     }
 

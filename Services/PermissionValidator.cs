@@ -429,9 +429,9 @@ public class PermissionValidator
     }
 
     /// <summary>
-    /// The on-premises account of the grantee of a right that is written on-premises and nowhere else - Full Access on
-    /// a mailbox that lives on-premises, with no Send As beside it: the one object in the forest a right can name under
-    /// the name given, by the forest lookup <see cref="BindGranteeOnBothSidesAsync"/> makes
+    /// The on-premises account of the grantee of a change that is written on-premises and nowhere else - on a mailbox
+    /// that lives there, Full Access, Send As when the mailbox is not synced, and a calendar permission: the one object
+    /// in the forest a right can name under the name given, by the forest lookup <see cref="BindGranteeOnBothSidesAsync"/> makes
     /// (<see cref="ProtectedPrincipalService.ResolveSecurityPrincipalInForestAsync"/>) and by nothing else. Neither
     /// Exchange Online nor Microsoft Graph is asked: nothing of such a change is written in Exchange Online, so it does
     /// not wait on, or fail for, an answer it has no use for. No protection rule is read. Never throws.
@@ -452,7 +452,7 @@ public class PermissionValidator
 
         return OnPremGrantee.Unbound(status switch
         {
-            ProtectedPrincipalService.ResolutionStatus.NotFound => $"the on-premises directory holds no account or group named '{grantee}'",
+            ProtectedPrincipalService.ResolutionStatus.NotFound => $"no account or group of this forest is named '{grantee}'",
             ProtectedPrincipalService.ResolutionStatus.Ambiguous => $"'{grantee}' names more than one object in the on-premises directory",
             _ => $"the on-premises account of '{grantee}' could not be read",
         });

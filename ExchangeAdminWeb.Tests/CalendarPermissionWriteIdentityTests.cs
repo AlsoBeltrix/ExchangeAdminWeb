@@ -124,7 +124,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public async Task AnOnPremSet_SendsTheValidatedMailbox_AndWritesItsCalendar()
     {
-        var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken);
+        var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.True(result.Success, result.Message);
         // Sweep item 23: the folder read from the validated mailbox, then the Set on that folder - two commands, each one.
@@ -137,10 +137,123 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    // ---- no write names the grantee as typed -----------------------------------------------------------------------
+
+    private const string TrusteeAccount = "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb";
+    private const string EntrySid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+    private static readonly OnPremGrantee BoundTrustee = OnPremGrantee.Bound(TrusteeAccount);
+
+    private const string OnPremOnlyForAnAccount =
+        $"Refused: '{Typed}' lives on-premises, where a calendar permission can be written only for a grantee's on-premises account, and ";
+
+    [Theory]
+    [InlineData("set")]
+    [InlineData("add")]
+    [InlineData("remove")]
+    public async Task AnOnPremisesCalendarWrite_NamesTheAccountBoundForTheGrantee_NeverTheNameTyped(string write)
+    {
+        if (write == "add")
+            _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: jdoe.";
+        var service = new OnPremService(_h);
+
+        var result = write == "remove"
+            ? await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee)
+            : await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
+
+        Assert.True(result.Success, result.Message);
+        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(call => ((string)call["__Command"]!).EndsWith("-MailboxFolderPermission", StringComparison.Ordinal)).ToList();
+        Assert.Equal(write == "add" ? 2 : 1, writes.Count);
+        Assert.All(writes, call => Assert.Equal(TrusteeAccount, ExchangeWriteHarness.Bound(call, "User")?.ToString()));
+        Assert.Contains(Trustee, result.Message, StringComparison.Ordinal); // the message still names the grantee as typed
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesCalendarWrite_WhoseGranteeBindsToNoOneAccount_IsRefused_BeforeACredentialIsAskedFor(bool set)
+    {
+        var service = new OnPremService(_h);
+        var hint = set ? "" : " " + ExchangeServiceBase.RemovalBySidHint;
+        Task<PermissionResult> Write(OnPremGrantee? grantee) => set
+            ? service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, grantee)
+            : service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, grantee);
+
+        var nothingHanded = await Write(null);
+        var noAccount = await Write(OnPremGrantee.Unbound($"no account or group of this forest is named '{Trustee}'"));
+        var several = await Write(OnPremGrantee.Unbound($"'{Trustee}' names more than one object in the on-premises directory"));
+        var notRead = await Write(OnPremGrantee.Unbound($"the on-premises account of '{Trustee}' could not be read"));
+
+        Assert.Equal(OnPremOnlyForAnAccount + "none was bound for this change. Nothing was written." + hint, nothingHanded.Message);
+        Assert.Equal(OnPremOnlyForAnAccount + $"no account or group of this forest is named '{Trustee}'. Nothing was written." + hint, noAccount.Message);
+        Assert.Equal(OnPremOnlyForAnAccount + $"'{Trustee}' names more than one object in the on-premises directory. Nothing was written." + hint, several.Message);
+        Assert.Equal(OnPremOnlyForAnAccount + $"the on-premises account of '{Trustee}' could not be read. Nothing was written." + hint, notRead.Message);
+        Assert.Equal(0, service.CredentialRequests);
+        Assert.Empty(_h.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACalendarRemovalTypedAsASid_NamesThatEntryExactly_WithNothingBoundOrResolved(bool onPrem)
+    {
+        var result = onPrem
+            ? await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), EntrySid, TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), EntrySid, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(EntrySid, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission")), "User")?.ToString());
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+    }
+
+    [Theory]
+    [InlineData("set")]
+    [InlineData("add")]
+    [InlineData("remove")]
+    public async Task AnExchangeOnlineCalendarWrite_NamesTheOneRecipientTheNameAnswersAs_ByItsGuid_NeverTheNameTyped(string write)
+    {
+        if (write == "add")
+            _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: jdoe.";
+        var recipient = Guid.Parse("7c7c7c7c-1111-4222-8333-444444444444");
+        _h.AddRecipient(Trustee, recipient, aliases: "jdoe");
+
+        var result = write == "remove"
+            ? await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "jdoe", TestContext.Current.CancellationToken)
+            : await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "jdoe", CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(call => ((string)call["__Command"]!).EndsWith("-MailboxFolderPermission", StringComparison.Ordinal)).ToList();
+        Assert.Equal(write == "add" ? 2 : 1, writes.Count);
+        Assert.All(writes, call => Assert.Equal(recipient.ToString("D"), ExchangeWriteHarness.Bound(call, "User")?.ToString()));
+        Assert.Equal("jdoe", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
+    }
+
+    [Theory]
+    [InlineData(true, "none")]
+    [InlineData(false, "none")]
+    [InlineData(true, "not read")]
+    [InlineData(false, "not read")]
+    public async Task AnExchangeOnlineCalendarWrite_ForAGranteeExchangeOnlineDoesNotAnswerAsOneRecipient_IsRefused_WithNothingWritten(bool set, string how)
+    {
+        // A GUID names one recipient or none, and the stand-in holds none under this one; a read that fails is not "none".
+        var typed = how == "none" ? "5e5e5e5e-1111-4222-8333-444444444444" : "jdoe";
+        if (how == "not read")
+            _h.Failures["Get-Recipient"] = "The stand-in could not read the recipient.";
+
+        var result = set
+            ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal(how == "none"
+            ? $"Refused: Exchange Online holds no recipient for '{typed}'. Nothing was written." + (set ? "" : " " + ExchangeServiceBase.RemovalBySidHint)
+            : $"Refused: Exchange Online could not be asked who '{typed}' is: The stand-in could not read the recipient. Nothing was written.", result.Message);
+        Assert.Empty(_h.Writes);
+    }
+
     [Fact]
     public async Task AnOnPremRemove_SendsTheValidatedMailbox_AndWritesItsCalendar()
     {
-        var result = await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
+        var result = await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.True(result.Success, result.Message);
         var sent = _h.CallsTo("Invoke-Command");
@@ -158,7 +271,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         var service = new OnPremService(_h);
 
         var result = set
-            ? await service.SetCalendarPermissionOnPremAsync(Typed, null, Trustee, "Reviewer", TestContext.Current.CancellationToken)
+            ? await service.SetCalendarPermissionOnPremAsync(Typed, null, Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee)
             : await service.RemoveCalendarPermissionOnPremAsync(Typed, null, Trustee, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
@@ -174,7 +287,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     {
         _h.Failures["Set-MailboxFolderPermission"] = "There is no existing permission entry found for user: jdoe.";
 
-        var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken);
+        var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.True(result.Success, result.Message);
         var sent = _h.CallsTo("Invoke-Command");
@@ -192,7 +305,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     {
         _h.Failures["Set-MailboxFolderPermission"] = "The user 'jdoe' isn't valid for this operation.";
 
-        var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken);
+        var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.False(result.Success);
         Assert.Contains("isn't valid for this operation", result.Message, StringComparison.Ordinal);
@@ -207,8 +320,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     {
         var service = new OnPremService(_h);
         var result = set
-            ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Vip), Trustee, "Reviewer", TestContext.Current.CancellationToken)
-            : await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Vip), Trustee, TestContext.Current.CancellationToken);
+            ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Vip), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee)
+            : await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Vip), Trustee, TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.True(result.Success, result.Message);
         var written = Assert.Single(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
@@ -224,8 +337,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         var service = new OnPremService(_h);
 
         var result = set
-            ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken)
-            : await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
+            ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee)
+            : await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.False(result.Success);
         Assert.Contains("calendar folder could not be read", result.Message, StringComparison.Ordinal);

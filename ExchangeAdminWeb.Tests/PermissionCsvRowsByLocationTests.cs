@@ -215,12 +215,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var identity = ExchangeWriteHarness.Argument(onPrem, 0)!;
         Assert.Contains(OnPremGuid.ToString("D"), identity, StringComparison.Ordinal);
 
-        // Full Access names the trustee by the on-premises account bound for the row; the calendar write names the
-        // trustee as the row does.
-        if (mailbox)
-            Assert.Equal(_trustee.Guid, Guid.Parse(ExchangeWriteHarness.Argument(onPrem, 1)!));
-        else
-            Assert.Equal(Trustee, ExchangeWriteHarness.Argument(onPrem, 1));
+        // Either module's write names the trustee by the on-premises account bound for the row, never as the row does.
+        Assert.Equal(_trustee.Guid, Guid.Parse(ExchangeWriteHarness.Argument(onPrem, 1)!));
         if (mailbox && grant)
             Assert.Equal("False", ExchangeWriteHarness.Argument(onPrem, 2)); // the row's auto-mapping choice, passed through
 

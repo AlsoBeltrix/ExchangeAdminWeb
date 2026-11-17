@@ -493,7 +493,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal($"Refused: '{Target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-            + "'other' names more than one object in the on-premises directory. Nothing was written.", result.Message);
+            + "'other' names more than one object in the on-premises directory. Nothing was written."
+            + (removal ? " " + ExchangeServiceBase.RemovalBySidHint : ""), result.Message);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Empty(_h.Writes);
         var record = Assert.Single(_h.AuditRows());
@@ -2235,19 +2236,30 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
     [Theory]
     [MemberData(nameof(PagesWithoutTheCredential))]
-    public async Task AnOnPremRemoval_WithoutTheDirectoryReadCredential_IsWritten_TheSelfGrantCheckNotAsked(string page, string shape)
+    public async Task AnOnPremRemoval_WithoutTheDirectoryReadCredential_IsNotAskedTheSelfGrantCheck_AndIsRefusedForItsUnboundGrantee_WhileASidStillRemovesTheEntry(string page, string shape)
     {
-        // aud-a70 (6). Nor does the on-premises write ask it of a removal.
+        // The on-premises write asks the self-grant check of a grant alone. Its command names the grantee's on-premises
+        // account all the same, and that account is bound from the directory: with no credential to read it by, the
+        // removal is refused in the binding's words - and the entry can still be named exactly, by its SID.
+        const string entry = "S-1-5-21-1111111111-2222222222-3333333333-4321";
         _h.WithholdDirectoryReadCredential(shape);
 
-        var (result, _) = await ConfirmOnPrem(page, Other, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);
+        var (byName, _) = await ConfirmOnPrem(page, Other, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);
 
-        Assert.True(result.Success, result.Message);
-        Assert.NotEmpty(_h.CallsTo("Invoke-Command"));
-        Assert.Equal(page == MailboxPage ? "Remove-MailboxPermission" : "Remove-MailboxFolderPermission", Assert.Single(_h.Writes));
-        Assert.Equal(page == MailboxPage ? "OnPrem_RemoveFullAccess" : "OnPrem_RemoveCalendar", Text(Assert.Single(_h.AuditRows()), "action"));
-        Assert.Equal(0, _h.DirectoryReadFetches);
-        Assert.Empty(_h.Forest.Calls);
+        Assert.False(byName.Success);
+        Assert.Equal($"Refused: '{Target}' lives on-premises, where {(page == MailboxPage ? "Full Access" : "a calendar permission")} can be written only for a grantee's on-premises account, and "
+            + $"the on-premises account of '{Other}' could not be read. Nothing was written. {ExchangeServiceBase.RemovalBySidHint}", byName.Message);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.Writes);
+        var refused = Assert.Single(_h.AuditRows());
+        Assert.Equal(page == MailboxPage ? "OnPrem_RemoveFullAccess" : "OnPrem_RemoveCalendar", Text(refused, "action"));
+        Assert.Equal("Failed", Text(refused, "result"));
+
+        var (bySid, _) = await ConfirmOnPrem(page, entry, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);
+
+        Assert.True(bySid.Success, bySid.Message);
+        var write = Assert.Single(_h.CallsTo(page == MailboxPage ? "Remove-MailboxPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Equal(entry, ExchangeWriteHarness.Bound(write, "User")?.ToString());
     }
 
     /// <summary>Keeps every warning a page logs, with its exception.</summary>

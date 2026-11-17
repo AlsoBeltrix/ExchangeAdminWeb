@@ -72,10 +72,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
 
-        // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
-        // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
-        // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
-        // Full Access in the same change names the same recipient, so one change is never for two.
+        // Who Exchange Online is told the right is for: one recipient, by Exchange's own GUID for it, in every command of
+        // the change - never the typed string, which a command would resolve again by rules of its own. On a synced
+        // mailbox it is the recipient the on-premises half was bound from, read back by that GUID below; otherwise the
+        // one recipient Exchange Online answers the name with, read below on the write's own connection.
         var trustee = user;
 
         // Each right is granted in its own try/catch and the successes/failures are
@@ -97,10 +97,9 @@ public class MailboxPermissionService : ExchangeServiceBase
                 try
                 {
                     BindValidatedMailbox(ps, tracker, mailbox);
-                    if (bothSides)
-                        trustee = BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value);
-                    else
-                        ValidateRecipient(ps, user);
+                    trustee = bothSides
+                        ? BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value)
+                        : BindGranteeByName(ps, tracker, user, removal: false);
                 }
                 catch (Exception ex)
                 {
@@ -162,12 +161,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
+
+        // A removal typed as a SID names one entry exactly, on the side the mailbox lives on: nothing is resolved or
+        // bound for it, and it is made there alone - the entry of a holder no directory finds has no other side.
+        var entry = TypedSid(user);
+        if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
             return PermissionResult.Fail(refusal);
 
         // As the grant: on a synced mailbox the removal is made on both sides, counts only when both are confirmed, and
         // is not started when its on-premises half could not be.
-        var bothSides = sendAs && mailbox.Synced == true;
+        var bothSides = entry is null && sendAs && mailbox.Synced == true;
         OnPremHalf? onPremHalf = null;
         if (bothSides)
         {
@@ -180,11 +183,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
 
-        // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
-        // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
-        // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
-        // Full Access in the same change names the same recipient, so one change is never for two.
-        var trustee = user;
+        // Who Exchange Online is told the right is taken from, as the grant names its grantee: one recipient by its own
+        // GUID in every command - or the SID typed for the entry. Never a name a command would resolve for itself.
+        var trustee = entry ?? user;
 
         // Per-right try/catch with aggregation - see AddMailboxPermissionsAsync for why
         // the previous single-Fail RunAsync shape lost partial-success information, and for
@@ -200,8 +201,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                     BindValidatedMailbox(ps, tracker, mailbox);
                     if (bothSides)
                         trustee = BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value);
-                    else
-                        ValidateRecipient(ps, user);
+                    else if (entry is null)
+                        trustee = BindGranteeByName(ps, tracker, user, removal: true);
                 }
                 catch (Exception ex)
                 {
@@ -1589,16 +1590,16 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
 
-                    // Full Access with no Send As beside it is written on-premises alone, and still for the grantee's
+                    // A change that is not bound on both sides is written on-premises alone, and still for the grantee's
                     // on-premises account, bound here from the forest: the name in the row is never handed to
                     // on-premises Exchange to resolve.
-                    var fullAccessGrantee = FullAccessAloneIsBound(targetValidation.Mailbox, fullAccess, sendAs)
+                    var onPremGrantee = GranteeIsBoundInTheForest(targetValidation.Mailbox, sendAs)
                         ? await validator.BindGranteeInForestAsync(row.User)
                         : null;
                     step = PermissionChangeFailure.TheWrite;
                     result = isAdd
-                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap, fullAccessGrantee: fullAccessGrantee)
-                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, fullAccessGrantee: fullAccessGrantee);
+                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap, onPremGrantee: onPremGrantee)
+                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, onPremGrantee: onPremGrantee);
                     (written, writtenRights, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
@@ -1961,45 +1962,27 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// The refusal for Full Access on a synced mailbox that lives on-premises when no on-premises account was bound for
-    /// the grantee. Full Access lives in the mailbox, on-premises, where only an on-premises account can hold it - and
-    /// with none bound the command would name the grantee as typed and on-premises Exchange would decide who that is.
-    /// Nothing is written on either side, Send As included.
+    /// The refusal for Full Access, in a change bound on both sides, for a grantee with no on-premises account. Full
+    /// Access lives in the mailbox, on-premises, where only an on-premises account can hold it - and none was bound, so
+    /// the command would name the grantee as typed and on-premises Exchange would decide who that is. Nothing is
+    /// written on either side, Send As included.
     /// </summary>
-    /// <param name="problem">
-    /// Why none was bound, for Full Access with no Send As beside it, whose grantee is bound in the forest
-    /// (<see cref="PermissionValidator.BindGranteeInForestAsync"/>): no such account, more than one, or a lookup that
-    /// could not be made. Null for a change bound on both sides whose grantee Exchange Online reports as not
-    /// directory-synced, which is said as that.
-    /// </param>
-    internal static string FullAccessNeedsAnOnPremAccount(string target, string user, string? problem = null) =>
-        $"Refused: '{target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-        + (string.IsNullOrWhiteSpace(problem)
-            ? $"'{user}' has none (Exchange Online reports it as not directory-synced). Nothing was written. "
-              + "Send As can be changed on its own for such a grantee: it is written in Exchange Online only."
-            : $"{problem.Trim().TrimEnd('.')}. Nothing was written.");
-
-    /// <summary>Why no account was bound, for a Full Access change handed no binding of its grantee at all.</summary>
-    internal const string FullAccessGranteeNotBound = "none was bound for this change";
+    internal static string FullAccessNeedsAnOnPremAccount(string target, string user) =>
+        OnPremGranteeNotBound(target, "Full Access", $"'{user}' has none (Exchange Online reports it as not directory-synced)")
+        + " Send As can be changed on its own for such a grantee: it is written in Exchange Online only.";
 
     /// <summary>
-    /// Whether an on-premises change is Full Access with no Send As beside it on a mailbox Exchange Online did not
-    /// answer is not synced. Such a change binds nothing in Exchange Online, and its command still names the grantee by
-    /// an on-premises account bound for it (<see cref="PermissionValidator.BindGranteeInForestAsync"/>), never by the
-    /// name typed. A mailbox that is not synced names the grantee as typed; a sync state that was not read is not
-    /// "not synced".
+    /// Whether an on-premises change has its grantee bound in the forest
+    /// (<see cref="PermissionValidator.BindGranteeInForestAsync"/>): every one but a Send As on a mailbox Exchange Online
+    /// did not answer is not synced, whose grantee is bound on both sides. Either way no on-premises command names
+    /// the grantee as typed.
     /// </summary>
-    internal static bool FullAccessAloneIsBound(ValidatedMailbox? mailbox, bool fullAccess, bool sendAs) =>
-        fullAccess && !sendAs && mailbox is { Synced: not false };
+    internal static bool GranteeIsBoundInTheForest(ValidatedMailbox? mailbox, bool sendAs) =>
+        mailbox is not null && !(sendAs && mailbox.Synced != false);
 
-    /// <summary>
-    /// The account such a change (<see cref="FullAccessAloneIsBound"/>) names its grantee by, or the refusal when
-    /// <paramref name="bound"/> carries none: asked before a credential is fetched or a session opened.
-    /// </summary>
-    private static (string? Account, string? Refusal) FullAccessGrantee(string target, string user, OnPremGrantee? bound) =>
-        !string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid)
-            ? (bound.DirectoryObjectGuid, null)
-            : (null, FullAccessNeedsAnOnPremAccount(target, user, bound is null ? FullAccessGranteeNotBound : bound.Problem));
+    /// <summary>The rights of a change as a refusal names them.</summary>
+    private static string RightsSaid(bool fullAccess, bool sendAs) =>
+        fullAccess && sendAs ? "Full Access and Send As" : sendAs ? "Send As" : "Full Access";
 
     /// <summary>The right when the side written first is not settled: failed, or unknown, with that side's reason, and the other side never written.</summary>
     private static RightOutcome FirstSideOutcome(SendAsSide first, SendAsSide second)
@@ -2055,14 +2038,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// refused before anything is written. A mailbox that is not synced has one side and is written as before.
     /// </param>
     /// <param name="autoMapping">Whether Outlook opens the mailbox for the grantee by itself; Exchange's own default when not said.</param>
-    /// <param name="fullAccessGrantee">
-    /// The grantee's on-premises account as <see cref="PermissionValidator.BindGranteeInForestAsync"/> bound it. Read only
-    /// for Full Access with no Send As beside it on a mailbox Exchange Online did not answer is not synced
-    /// (<see cref="FullAccessAloneIsBound"/>): the command names that account, and such a change given none, or one that
-    /// bound nothing, is refused before anything is sent.
+    /// <param name="onPremGrantee">
+    /// The grantee's on-premises account as <see cref="PermissionValidator.BindGranteeInForestAsync"/> bound it. Read for
+    /// every change but a Send As bound on both sides (<see cref="GranteeIsBoundInTheForest"/>): each command names that
+    /// account, and such a change given none, or one that bound nothing, is refused before anything is sent.
     /// </param>
     public async Task<PermissionResult> AddMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
-        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, bool autoMapping = true, OnPremGrantee? fullAccessGrantee = null)
+        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, bool autoMapping = true, OnPremGrantee? onPremGrantee = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
@@ -2079,12 +2061,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
             return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
-        // Full Access with no Send As beside it binds nothing in Exchange Online, and still names an account bound for
-        // the change: one with none is refused here, before a credential is asked for.
-        string? boundForFullAccess = null;
-        if (FullAccessAloneIsBound(mailbox, fullAccess, sendAs))
+        // A change that is not bound on both sides binds nothing in Exchange Online, and still names an account bound
+        // for it in the forest: one with none is refused here, before a credential is asked for.
+        string? boundInTheForest = null;
+        if (both is null)
         {
-            (boundForFullAccess, var unbound) = FullAccessGrantee(targetMailbox, user, fullAccessGrantee);
+            (boundInTheForest, var unbound) = OnPremGranteeIdentity(targetMailbox, user, RightsSaid(fullAccess, sendAs), onPremGrantee, removal: false);
             if (unbound is not null)
                 return PermissionResult.Fail(unbound);
         }
@@ -2106,11 +2088,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        // A change on a synced mailbox names the grantee, in every on-premises command, by the account bound for it -
-        // bound on both sides when Send As is in the change, so one change is never for two, and in the forest when
-        // Full Access is the whole of it - and one whose grantee has no such account was refused above, never written
-        // for the name typed. A mailbox that is not synced names the grantee as typed.
-        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundForFullAccess ?? user;
+        // Every on-premises command of the change names the grantee by the account bound for it - bound on both sides
+        // when the change is a Send As on a synced mailbox, so one change is never for two, and in the forest otherwise.
+        // A change whose grantee has no such account was refused above: no command names the grantee as typed.
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundInTheForest!;
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
@@ -2156,7 +2137,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ps.AddCommand("Invoke-Command")
                           .AddParameter("Session", session)
                           .AddParameter("ScriptBlock", script)
-                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, user });
+                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, grantee });
                         Invoke(ps, sent);
                     }));
                 }
@@ -2182,28 +2163,35 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>The on-premises revoke; bound exactly as <see cref="AddMailboxPermissionsOnPremAsync"/>, its token too (kd-59, kd-58 A6), and its Exchange Online half.</summary>
-    /// <param name="fullAccessGrantee">As on <see cref="AddMailboxPermissionsOnPremAsync"/>: the account a Full Access removal with no Send As beside it names.</param>
+    /// <param name="onPremGrantee">
+    /// As on <see cref="AddMailboxPermissionsOnPremAsync"/>: the account the removal's commands name. A removal typed as
+    /// a SID needs none: it names that entry exactly, on-premises alone (<see cref="ExchangeServiceBase.TypedSid"/>).
+    /// </param>
     public async Task<PermissionResult> RemoveMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
-        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, OnPremGrantee? fullAccessGrantee = null)
+        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, OnPremGrantee? onPremGrantee = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
+
+        // A removal typed as a SID names one entry exactly, on the mailbox's own account: nothing is bound for it, on
+        // either side, and nothing is asked of Exchange Online.
+        var entry = TypedSid(user);
+        if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
             return PermissionResult.Fail(refusal);
 
         // aud-a76: marked as AddMailboxPermissionsOnPremAsync is; kd-58 A6 (E7): and takes the cancel as it does.
         var submission = new PermissionWriteSubmission();
 
         // As the grant: a synced mailbox's Exchange Online recipients are read back before anything is written.
-        var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        var both = entry is null ? BothSidesOf(mailbox, sendAs, exchangeOnline) : null;
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
             return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
-        // As the grant: Full Access with no Send As beside it still names an account bound for the change, or is refused.
-        string? boundForFullAccess = null;
-        if (FullAccessAloneIsBound(mailbox, fullAccess, sendAs))
+        // As the grant: a removal that is not bound on both sides names an account bound in the forest, or is refused.
+        string? boundInTheForest = null;
+        if (both is null)
         {
-            (boundForFullAccess, var unbound) = FullAccessGrantee(targetMailbox, user, fullAccessGrantee);
+            (boundInTheForest, var unbound) = OnPremGranteeIdentity(targetMailbox, user, RightsSaid(fullAccess, sendAs), onPremGrantee, removal: true);
             if (unbound is not null)
                 return PermissionResult.Fail(unbound);
         }
@@ -2223,7 +2211,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundForFullAccess ?? user; // as the grant: the account bound for the change, never the name typed beside one
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundInTheForest!; // as the grant: the account bound for the change - or the SID typed for the entry - never the name typed
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
@@ -2270,7 +2258,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ps.AddCommand("Invoke-Command")
                           .AddParameter("Session", session)
                           .AddParameter("ScriptBlock", script)
-                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, user });
+                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, grantee });
                         Invoke(ps, sent);
                     }));
                 }

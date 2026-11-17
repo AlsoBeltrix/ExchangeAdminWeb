@@ -275,16 +275,17 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
     {
         var validated = ExchangeWriteHarness.Validated(TargetMailbox);
         var service = Service(page, seams);
+        var bound = OnPremGrantee.Bound("6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb"); // the account the grantee was bound to: what each command names
         return (page, grant) switch
         {
             (MailboxPage, true) => ((MailboxPermissionService)service).AddMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound),
             (MailboxPage, false) => ((MailboxPermissionService)service).RemoveMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound),
             (CalendarPage, true) => ((CalendarPermissionService)service).SetCalendarPermissionOnPremAsync(
-                Target, validated, Other, "Reviewer", cancellationToken),
+                Target, validated, Other, "Reviewer", cancellationToken, bound),
             (CalendarPage, false) => ((CalendarPermissionService)service).RemoveCalendarPermissionOnPremAsync(
-                Target, validated, Other, cancellationToken),
+                Target, validated, Other, cancellationToken, bound),
             _ => throw new ArgumentOutOfRangeException(nameof(page), page, "not a page these tests drive"),
         };
     }

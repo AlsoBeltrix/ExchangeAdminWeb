@@ -66,7 +66,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted; to remove an entry whose holder cannot be found, type the entry's SID.</div>
                         </div>
 
                         <div class="mb-3">
@@ -110,7 +110,7 @@
                         <p class="text-muted">Upload a CSV file with the following columns:</p>
                         <ul class="small text-muted">
                             <li><code>Target</code> - Mailbox (SMTP, UPN, or SamAccountName)</li>
-                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName)</li>
+                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName; for a removal, also the entry's SID)</li>
                             <li><code>FullAccess</code> - True/False</li>
                             <li><code>SendAs</code> - True/False</li>
                             <li><code>AutoMapping</code> - (optional) True/False (defaults to True)</li>
@@ -154,7 +154,7 @@
         <div class="row mt-3">
             <div class="col-md-8">
                 <div class="alert alert-warning" role="alert">
-                    <strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. If it is directory-synced, Full Access is written for the one on-premises account or group the User box names, or refused. Send As is then written on each side where the grantee exists, on-premises and in Exchange Online, or reported as failed.
+                    <strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. Each right is written for the one on-premises account or group the User box names, or refused. On a directory-synced mailbox, Send As is written on each side where the grantee exists, on-premises and in Exchange Online, or reported as failed.
                     <div class="mt-2">
                         <button class="btn btn-warning btn-sm me-2" @onclick="ConfirmOnPrem" disabled="@IsBusy">
                             @* No spinner: the on-prem write reports to the status bar. *@
@@ -886,15 +886,15 @@
             var sendAsExchangeOnline = sendAs && onPremValidation.Mailbox?.Synced == true
                 ? new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
                 : null;
-            // Full Access with no Send As beside it is written on-premises alone, and still for the grantee's on-premises
+            // A change that is not bound on both sides is written on-premises alone, and still for the grantee's on-premises
             // account, bound here from the forest: the name typed is never handed to on-premises Exchange to resolve.
-            var fullAccessGrantee = MailboxPermissionService.FullAccessAloneIsBound(onPremValidation.Mailbox, fullAccess, sendAs)
+            var onPremGrantee = MailboxPermissionService.GranteeIsBoundInTheForest(onPremValidation.Mailbox, sendAs)
                 ? await Validator.BindGranteeInForestAsync(user)
                 : null;
             step = PermissionChangeFailure.TheWrite;
             var opResult = isAdd // kd-59, kd-58 A6: the activity's token, the one the navigation guard cancels, to every step before the write's first command - its credential fetch, the server's queue, the session's open and the connect
-                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, fullAccessGrantee)
-                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, fullAccessGrantee);
+                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee)
+                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee);
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
             // Whether every row of the change was written. One row per right, each with that right's own result
