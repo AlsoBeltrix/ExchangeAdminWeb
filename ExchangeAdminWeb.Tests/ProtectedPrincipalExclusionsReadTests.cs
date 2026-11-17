@@ -68,7 +68,7 @@ public sealed class ProtectedPrincipalExclusionsReadTests : IDisposable
     private static Task<AttributeSaveResult> Save(AttributeEditorHarness.HarnessService editor, LocalAd.User user) =>
         editor.SaveAsync(
             AttributeEditorHarness.PrincipalFor(user), new() { ["title"] = "Lead Analyst" }, Actor, Ip, Ticket,
-            AttributeEditorHarness.Operator());
+            AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorized);
 
     /// <summary>Refused at the protection check: no session, nothing set, and one record that says so.</summary>
     private void AssertRefusedAtTheProtectionCheck(AttributeEditorHarness.HarnessService editor, AttributeSaveResult result, string error)

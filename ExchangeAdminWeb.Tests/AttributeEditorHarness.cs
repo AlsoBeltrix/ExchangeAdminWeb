@@ -163,6 +163,12 @@ internal sealed class AttributeEditorHarness : IDisposable
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth"));
     }
 
+    /// <summary>
+    /// The authorization re-check of an operator who still holds the permission when the save asks, immediately
+    /// before its write: the answer every test gives that is not about the re-check.
+    /// </summary>
+    public static Func<Task<string?>> StillAuthorized { get; } = () => Task.FromResult<string?>(null);
+
     /// <summary>The principal a lookup of <paramref name="user"/> would have resolved.</summary>
     public static ResolvedDirectoryPrincipal PrincipalFor(LocalAd.User user) =>
         new("OnPremAD", user.DisplayName, user.Upn, user.Sam, user.Mail, user.Dn, user.Guid.ToString(), null, ObjectSid: user.Sid);

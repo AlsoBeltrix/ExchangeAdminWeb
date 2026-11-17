@@ -921,10 +921,10 @@
 
     /// <summary>
     /// Runs one destructive action against one device behind every gate S3 requires, in order:
-    /// granular authorization re-check (T6), mandatory ticket, protected-principal check on the
-    /// device's PRIMARY USER (T4, T5), then the write. Every path - refusal, fail-closed protection
-    /// outcome, exception, success - audits with the ticket and the device, and every real attempt
-    /// notifies administrators from finally.
+    /// granular authorization (T6), mandatory ticket, protected-principal check on the device's
+    /// PRIMARY USER (T4, T5), the granular authorization again, then the write. Every path -
+    /// refusal, fail-closed protection outcome, exception, success - audits with the ticket and the
+    /// device, and every real attempt notifies administrators from finally.
     /// </summary>
     /// <remarks>
     /// Fail-closed throughout (Known Failure Class 3): no gate falls through to a permissive
@@ -1004,8 +1004,9 @@
         // the SUCCESS audit's extra below and onto the screen.
         string? servicedAuditDetail = null;
         // Notify admins on any real attempt against the device - success, protected refusal,
-        // fail-closed protection outcome or exception - but not on the trivial authorization and
-        // ticket pre-gates, which never reached the device.
+        // fail-closed protection outcome or exception - but not on the ticket and typed-name
+        // pre-gates, which never reached the device, nor on a refused authorization, wherever it
+        // is asked.
         var notifyAdmins = false;
         IntuneDeviceActionResult? result = null;
         // Non-null only when the Entra half actually ran, so its verdict, its audit event and its
@@ -1014,16 +1015,26 @@
 
         try
         {
-            // 1. Granular authorization, re-checked immediately before execution (T6). The page-load
-            //    check hides the buttons; it is not the decision, because a grant can be revoked
-            //    while the page is open.
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            // 1. Granular authorization (T6). The page-load check hides the buttons; it is not the
+            //    decision, because a grant can be revoked while the page is open. Asked here first,
+            //    so an operator without the grant is refused before a ticket or the device's user
+            //    is looked up on their behalf, and again at step 4, immediately before the write.
+            //    Each ask reads the operator afresh and answers with them, or with null when the
+            //    grant is not held.
             var policy = PolicyFor(action);
-            var actionCheck = await AuthorizationService.AuthorizeAsync(authState.User, policy);
-            if (!actionCheck.Succeeded)
+            async Task<System.Security.Claims.ClaimsPrincipal?> ActingOperatorAsync()
             {
-                Refuse($"Authorization denied. {ActionLabel(action)} requires the {PermissionLabel(action)} permission.",
-                    $"Authorization denied - {policy}");
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var actionCheck = await AuthorizationService.AuthorizeAsync(authState.User, policy);
+                return actionCheck.Succeeded ? authState.User : null;
+            }
+
+            var grantRefused = $"Authorization denied. {ActionLabel(action)} requires the {PermissionLabel(action)} permission.";
+            var grantRefusedAudit = $"Authorization denied - {policy}";
+
+            if (await ActingOperatorAsync() is not { } actingOperator)
+            {
+                Refuse(grantRefused, grantRefusedAudit);
                 return;
             }
 
@@ -1068,7 +1079,7 @@
                 {
                     // A user id with no UPN listed still names a user: it is checked by that id.
                     var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
-                        ProtectedPrincipalService, Servicers, device.UserId, upn, authState.User, ServicerModuleId);
+                        ProtectedPrincipalService, Servicers, device.UserId, upn, actingOperator, ServicerModuleId);
                     if (!protection.Allowed)
                     {
                         var reason = protection.Refusal switch
@@ -1098,19 +1109,30 @@
                 return;
             }
 
-            // 4. The write. Reachable only with every gate above passed.
+            // 4. The grant again, as the last thing awaited before the write: the protection check
+            //    above reads Graph and the directory, and an operator whose grant went while it ran
+            //    must not write. Refused in step 1's words and, like step 1, with no administrator
+            //    notification.
+            if (await ActingOperatorAsync() is not { } writingOperator)
+            {
+                Refuse(grantRefused, grantRefusedAudit);
+                notifyAdmins = false;
+                return;
+            }
+
+            // 5. The write. Reachable only with every gate above passed.
             var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId);
             result = applied;
 
-            // 5. The Entra ID device object, SECOND and only when the Intune action actually
+            // 6. The Entra ID device object, SECOND and only when the Intune action actually
             //    succeeded - the operator's intent was conditional on the first step, and removing
             //    the directory object after a failed retire would leave a device that cannot
             //    authenticate and still holds company data. It cannot throw (see
             //    RemoveEntraObjectAsync), so the audit writes below stay reachable.
             if (removeEntraObject && applied.Success)
-                entraResult = await RemoveEntraObjectAsync(authState.User, entraDeviceId);
+                entraResult = await RemoveEntraObjectAsync(writingOperator, entraDeviceId);
 
-            // 6. The affected-user notification (S6 / D2), attempted BEFORE the audit write so the
+            // 7. The affected-user notification (S6 / D2), attempted BEFORE the audit write so the
             //    audit event records what actually happened - "was the user told?" is an audit
             //    question and a silent no is indistinguishable from a failure. It cannot throw and
             //    never changes the reported result of the device action: the device is already wiped

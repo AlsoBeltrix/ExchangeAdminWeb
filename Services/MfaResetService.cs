@@ -52,7 +52,17 @@ public class MfaResetService
         return methods;
     }
 
-    public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName)
+    /// <summary>
+    /// Removes the user's registered methods one by one. Each delete is a write of its own, so the caller's
+    /// authorization re-check is asked as the last thing awaited before each one is sent.
+    /// </summary>
+    /// <param name="reauthorize">
+    /// The caller's re-check: null while the operator may still reset, otherwise the refusal. REQUIRED: none handed
+    /// over, or one that throws, refuses. A refusal before the first delete removes nothing
+    /// (<see cref="MfaResetResult.RefusedBeforeAnyDelete"/>); one after it stops the reset part-way, and the result
+    /// names what was removed and what was not (<see cref="MfaResetResult.StoppedPartWay"/>).
+    /// </param>
+    public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName, Func<Task<string?>>? reauthorize)
     {
         List<AuthMethod> methods;
         try
@@ -69,8 +79,9 @@ public class MfaResetService
         if (methods.Count == 0)
             return new MfaResetResult { Success = true, Message = "No MFA methods to remove.", RemovedCount = 0 };
 
-        var removed = 0;
+        var removed = new List<AuthMethod>();
         var errors = new List<string>();
+        var deletesSent = 0;
 
         var ordered = OrderForRemoval(methods);
 
@@ -83,10 +94,18 @@ public class MfaResetService
                 continue;
             }
 
-            var success = await (await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.")).DeleteAsync(endpoint);
+            var client = await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.");
+
+            // Asked with the client in hand, as the last thing awaited before this delete is sent: the deletes before
+            // it took time, and an operator whose permission went meanwhile removes nothing more.
+            if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an MFA method delete") is { } refusal)
+                return StoppedByTheRecheck(userPrincipalName, refusal, ordered, removed, errors, deletesSent);
+
+            deletesSent++;
+            var success = await client.DeleteAsync(endpoint);
             if (success)
             {
-                removed++;
+                removed.Add(method);
                 _logger.LogInformation("Removed {Type} for {User}", method.MethodType, userPrincipalName);
             }
             else
@@ -100,10 +119,59 @@ public class MfaResetService
         {
             Success = errors.Count == 0,
             Message = errors.Count == 0
-                ? $"Successfully removed {removed} MFA method(s). User will be prompted to re-register at next sign-in."
-                : $"Removed {removed} method(s). Errors: {string.Join("; ", errors)}",
-            RemovedCount = removed,
-            TotalMethods = methods.Count
+                ? $"Successfully removed {removed.Count} MFA method(s). User will be prompted to re-register at next sign-in."
+                : $"Removed {removed.Count} method(s). Errors: {string.Join("; ", errors)}",
+            RemovedCount = removed.Count,
+            TotalMethods = methods.Count,
+            DeletesSent = deletesSent
+        };
+    }
+
+    /// <summary>
+    /// The result of a reset the authorization re-check stopped. Before any delete was sent it is the refusal itself
+    /// and nothing was removed. After one it is a reset stopped part-way: never a success, and it names the methods
+    /// removed and the methods left, so nobody has to work out what state the account is in.
+    /// </summary>
+    private MfaResetResult StoppedByTheRecheck(
+        string userPrincipalName, string refusal, List<AuthMethod> ordered, List<AuthMethod> removed, List<string> errors, int deletesSent)
+    {
+        if (deletesSent == 0)
+        {
+            _logger.LogWarning("MFA reset for {User} refused by the authorization re-check before any method was removed", userPrincipalName);
+            return new MfaResetResult
+            {
+                Success = false,
+                Message = refusal,
+                RemovedCount = 0,
+                TotalMethods = ordered.Count,
+                RecheckRefusal = refusal
+            };
+        }
+
+        var removedTypes = removed.Select(m => m.MethodType).ToArray();
+        var notRemovedTypes = ordered.Where(m => !removed.Contains(m)).Select(m => m.MethodType).ToArray();
+        // Nothing-was-written is true only of a re-check that refused before the first delete.
+        var why = refusal == AuthorizationRecheck.UnreadableNothingWritten ? AuthorizationRecheck.Unreadable : refusal;
+        var message =
+            $"MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed ({why.TrimEnd('.')}). "
+            + $"Removed {removedTypes.Length} of {ordered.Count} method(s): {(removedTypes.Length == 0 ? "none" : string.Join(", ", removedTypes))}. "
+            + $"Not removed: {string.Join(", ", notRemovedTypes)}."
+            + (errors.Count == 0 ? "" : $" Errors: {string.Join("; ", errors)}");
+
+        _logger.LogWarning(
+            "MFA reset for {User} stopped part-way by the authorization re-check: removed {Removed}, not removed {NotRemoved}",
+            userPrincipalName, string.Join(", ", removedTypes), string.Join(", ", notRemovedTypes));
+
+        return new MfaResetResult
+        {
+            Success = false,
+            Message = message,
+            RemovedCount = removedTypes.Length,
+            TotalMethods = ordered.Count,
+            DeletesSent = deletesSent,
+            RecheckRefusal = refusal,
+            RemovedMethodTypes = removedTypes,
+            NotRemovedMethodTypes = notRemovedTypes
         };
     }
 
@@ -170,4 +238,22 @@ public class MfaResetResult
     public string Message { get; set; } = "";
     public int RemovedCount { get; set; }
     public int TotalMethods { get; set; }
+
+    /// <summary>How many deletes had been sent to Graph when the reset ended.</summary>
+    public int DeletesSent { get; set; }
+
+    /// <summary>The refusal of the authorization re-check that stopped the reset; null when none did.</summary>
+    public string? RecheckRefusal { get; set; }
+
+    /// <summary>The re-check refused before any delete was sent: nothing was removed.</summary>
+    public bool RefusedBeforeAnyDelete => RecheckRefusal is not null && DeletesSent == 0;
+
+    /// <summary>The re-check refused after at least one delete had been sent: some methods may be gone and the rest are not.</summary>
+    public bool StoppedPartWay => RecheckRefusal is not null && DeletesSent > 0;
+
+    /// <summary>Of a reset stopped part-way, the methods removed, by type, in the order they were removed.</summary>
+    public string[] RemovedMethodTypes { get; set; } = [];
+
+    /// <summary>Of a reset stopped part-way, the methods still registered, by type: those not reached and those whose delete failed.</summary>
+    public string[] NotRemovedMethodTypes { get; set; } = [];
 }

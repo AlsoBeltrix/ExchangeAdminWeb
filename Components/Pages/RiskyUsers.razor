@@ -809,9 +809,10 @@
 
     /// <summary>
     /// Applies one remediation action to one user behind every gate S6 requires, in order: granular
-    /// authorization re-check, mandatory ticket, protected-principal check, then the write. Every
-    /// path - refusal, fail-closed protection outcome, exception, success - audits with the ticket,
-    /// the target UPN and the action, and every real attempt notifies administrators from finally.
+    /// authorization, mandatory ticket, protected-principal check, the granular authorization again,
+    /// then the write. Every path - refusal, fail-closed protection outcome, exception, success -
+    /// audits with the ticket, the target UPN and the action, and every real attempt notifies
+    /// administrators from finally.
     /// </summary>
     /// <remarks>
     /// Fail-closed throughout (Known Failure Class 3): no gate falls through to a permissive
@@ -852,8 +853,8 @@
         // the SUCCESS audit's extra below.
         string? servicedAuditDetail = null;
         // Notify admins on any real attempt against the identity - success, protected refusal,
-        // fail-closed protection outcome or exception - but not on the trivial authorization and
-        // ticket pre-gates, which never reached it.
+        // fail-closed protection outcome or exception - but not on the ticket pre-gate, which never
+        // reached it, nor on a refused authorization, wherever it is asked.
         var notifyAdmins = false;
         RiskyUserActionResult? result = null;
 
@@ -865,15 +866,25 @@
 
         try
         {
-            // 1. Granular authorization, re-checked immediately before execution. The page-load
-            //    check hides the buttons; it is not the decision, because a grant can be revoked
-            //    while the page is open (Spec, Page Authorization item 3 / AC13).
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var remediateCheck = await AuthorizationService.AuthorizeAsync(authState.User, "RiskyUsersRemediate");
-            if (!remediateCheck.Succeeded)
+            // 1. Granular authorization. The page-load check hides the buttons; it is not the
+            //    decision, because a grant can be revoked while the page is open (Spec, Page
+            //    Authorization item 3 / AC13). Asked here first, so an operator without the grant is
+            //    refused before a ticket or the user is looked up on their behalf, and again at step
+            //    4, immediately before the write. Each ask reads the operator afresh and answers with
+            //    them, or with null when the grant is not held.
+            async Task<System.Security.Claims.ClaimsPrincipal?> RemediatingOperatorAsync()
             {
-                Refuse("Authorization denied. Remediation requires the Risky Users Remediate permission.",
-                    "Authorization denied - RiskyUsersRemediate");
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var remediateCheck = await AuthorizationService.AuthorizeAsync(authState.User, "RiskyUsersRemediate");
+                return remediateCheck.Succeeded ? authState.User : null;
+            }
+
+            const string grantRefused = "Authorization denied. Remediation requires the Risky Users Remediate permission.";
+            const string grantRefusedAudit = "Authorization denied - RiskyUsersRemediate";
+
+            if (await RemediatingOperatorAsync() is not { } remediatingOperator)
+            {
+                Refuse(grantRefused, grantRefusedAudit);
                 return;
             }
 
@@ -886,12 +897,12 @@
 
             notifyAdmins = true;
 
-            // 4. Protected-principal check on the Entra user, BEFORE the write and never after it. The user is resolved by
+            // 3. Protected-principal check on the Entra user, BEFORE the write and never after it. The user is resolved by
             //    its object id, so a synced user's account is checked by its on-premises SID in whatever domain holds it.
             try
             {
                 var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
-                    ProtectedPrincipalService, Servicers, userId, upn, authState.User, ServicerModuleId);
+                    ProtectedPrincipalService, Servicers, userId, upn, remediatingOperator, ServicerModuleId);
                 if (!protection.Allowed)
                 {
                     var reason = protection.Refusal switch
@@ -917,6 +928,17 @@
                 // read as permission (Known Failure Class 3).
                 Logger.LogWarning(ex, "Protected principal check failed for {Upn} - blocking as precaution", upn);
                 Refuse($"Protection check error: {ex.Message}", $"Protection check exception: {ex.Message}");
+                return;
+            }
+
+            // 4. The grant again, as the last thing awaited before the write: the protection check
+            //    above reads Graph and the directory, and an operator whose grant went while it ran
+            //    must not write. Refused in step 1's words and, like step 1, with no administrator
+            //    notification.
+            if (await RemediatingOperatorAsync() is null)
+            {
+                Refuse(grantRefused, grantRefusedAudit);
+                notifyAdmins = false;
                 return;
             }
 
