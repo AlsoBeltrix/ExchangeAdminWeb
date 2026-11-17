@@ -234,8 +234,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData(false, null)]
     public async Task FullAccessAlone_OnASyncedOnPremisesMailbox_NamesTheAccountBoundForTheGrantee_NeverTheNameTyped_AndExchangeOnlineIsNotCalled(bool grant, bool? synced)
     {
-        // The command named the grantee as typed, and on-premises Exchange decided who that was. A sync state that was
-        // not read is not "not synced": it is held to the same binding.
+        // The command names the account bound for the grantee, so on-premises Exchange never resolves the name typed. A
+        // sync state that was not read is not "not synced": it is held to the same binding.
         var service = new Service(_h);
 
         var result = await FullAccessAlone(service, grant, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), OnPremGrantee.Bound(GranteeAccount), user: TypedTrustee);

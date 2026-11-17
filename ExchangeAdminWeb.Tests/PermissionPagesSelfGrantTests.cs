@@ -432,7 +432,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     [InlineData(true)]
     public async Task TheOnPremWrite_OfFullAccessAlone_OnASyncedMailbox_NamesTheGranteesOnPremisesAccount_NeverTheNameTyped(bool removal)
     {
-        // The page handed the service the name typed, and on-premises Exchange decided who that was.
+        // The page binds the grantee from the forest and hands the service that account: on-premises Exchange never
+        // resolves the name typed.
         var (resolver, validator) = ASyncedTarget();
 
         var (result, warnings) = await ConfirmOnPrem(MailboxPage, Other, resolver, _h.Audit, removal: removal, validator: validator);
@@ -753,8 +754,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     [MemberData(nameof(Pages))]
     public async Task AThrowAfterAWriteThatExchangeRefused_LeavesTheRefusalInItsOwnWords_AndNeverSaysTheChangeWasWritten(string page)
     {
-        // The write returned Exchange's refusal, and then the activity's completion threw. The banner and the catch's row
-        // said "The change was written, but a step after the write failed": a refused change read as one that was made.
+        // The write returns Exchange's refusal, and then the activity's completion throws: the banner and the catch's row
+        // keep the refusal in its own words, and neither says the change was written.
         const string refusal = "Access is denied for the stand-in.";
         _h.Failures[page == MailboxPage ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;
         var progress = Substitute.For<IActivityProgress>();

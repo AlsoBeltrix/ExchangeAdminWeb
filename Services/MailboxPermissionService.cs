@@ -2032,7 +2032,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // A change on a synced mailbox names the grantee, in every on-premises command, by the account bound for it -
         // bound on both sides when Send As is in the change, so one change is never for two, and in the forest when
         // Full Access is the whole of it - and one whose grantee has no such account was refused above, never written
-        // for the name typed. A mailbox that is not synced names the grantee as typed, as before.
+        // for the name typed. A mailbox that is not synced names the grantee as typed.
         var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundForFullAccess ?? user;
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;

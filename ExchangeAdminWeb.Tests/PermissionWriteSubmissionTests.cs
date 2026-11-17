@@ -604,8 +604,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     [MemberData(nameof(ResultsAWriteReturned))]
     public void ABulkRowsThrow_OnceItsWriteHasReturned_LeavesTheRowWhatItsResultSays_AndAddsTheStepThatFailed(string what, string status, string said, bool unconfirmed)
     {
-        // A row's write returned, and a step after it threw. The row was said as "The change was written" and flagged
-        // unconfirmed whatever the write had returned: a refusal read as a change that may have been made.
+        // A row's write has returned, and a step after it throws: the row is said as its result says - never as "The
+        // change was written" for a refusal - and is unconfirmed only when the write itself left it so.
         var thrown = PermissionChangeFailure.BulkRowThrow(PermissionChangeFailure.AfterTheWrite, new InvalidOperationException(LaterStep + "."), Returned(what));
 
         Assert.Equal(said, thrown.Said);
@@ -662,8 +662,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     public async Task ABulkRowWhoseLaterStepThrows_OnceItsWriteHasReturned_KeepsItsOwnResult_AndIsNeverUnconfirmed(bool mailbox, bool written)
     {
         // The row's write returns - made, or refused by Exchange - and the step after it throws: the record of the row
-        // cannot be written and the logger its guard tells throws. Both loops said such a row as "The change was
-        // written", flagged it unconfirmed and filed it Undetermined, a refusal included.
+        // cannot be written and the logger its guard tells throws.
         const string refusal = "Access is denied for the stand-in.";
         if (!written)
             _h.Failures[mailbox ? "Add-MailboxPermission" : "Set-MailboxFolderPermission"] = refusal;

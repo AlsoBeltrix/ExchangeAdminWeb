@@ -194,9 +194,9 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     [MemberData(nameof(DomainHalvesTheForestDoesNotMatch))]
     public async Task TheOperatorsOwnAccountName_UnderADomainHalfTheForestDoesNotMatch_IsRefusedByItsName_WhateverExchangeMakesOfIt(string domain, string what)
     {
-        // The string check passed any domain half the logon name does not carry, and the directory then dropped the
-        // operator's own account for a domain it could not match: a recipient Exchange Online named under the string as
-        // somebody else let the grant through.
+        // The directory drops the operator's own account for a domain half it cannot match, so a recipient Exchange
+        // Online names under the string as somebody else would carry the grant through: the name is refused first, on
+        // the forest's own answer.
         Assert.NotEmpty(what);
         ANamesakeInAnotherDomain();
         var typed = $@"{domain}\jdoe";

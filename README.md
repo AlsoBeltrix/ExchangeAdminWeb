@@ -398,7 +398,7 @@ the confirmation, or a CSV row):
 
 Full Access lives in the mailbox and is written only on the side the mailbox lives on. On a synced mailbox that
 lives on-premises its command names the grantee by a bound on-premises account, with Send As beside it or without
-(above); on a mailbox that is not synced, by the name typed, as before. The AutoMapping box is passed
+(above); on a mailbox that is not synced, by the name typed. The AutoMapping box is passed
 to the grant on either side: on-premises `Add-MailboxPermission` takes the same `-AutoMapping` parameter.
 
 ### Admin Settings Page (`/admin-settings`)
