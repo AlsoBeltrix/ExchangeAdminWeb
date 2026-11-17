@@ -710,3 +710,8 @@ definite not-found; the page note is within its limit. Findings, triaged by the 
 
 A fourth round goes to the agent once the lost-answer follow-ups are merged (same function). Not part of the
 like-for-like tally.
+## Migration second repair round, merge 6f3fe979 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only) of the branch's own commits in 5866115e..9c847716 dispatched 2026-11-17,
+because the round adds a name read before the batch create; its result is added here when it returns. Until then
+the range is recorded as unreviewed.
