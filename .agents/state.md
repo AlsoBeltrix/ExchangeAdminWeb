@@ -861,9 +861,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (2a10b81b, `docs/SessionRecheckDcRetry-Plan.md`) and then STALLED from 2026-11-16 19:36 with no process running
   (the weekend's pattern; the owner was notified); the supervisor stopped it at 00:45 on 2026-11-17, committed its
   uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
-  to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
+  to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller.
+  MERGED b312c95e, app 2.37.25 at 1739855b by the supervisor (2026-11-17). The branch had merged master 5bf979c5
+  into itself and passed there: 10839 xUnit (10797 + 42), 19 warnings, format, diff-check, ASCII clean, AGENT-RUN;
+  master had gained only records since and its code after the merge is identical to that tree (verified by diff);
+  worktree and branch removed; `docs/SessionRecheckDcRetry-Plan.md` is Implemented. Each attempt of a membership
+  read first locates a controller (`Services/DomainControllerLocator.cs`, `Get-ADDomainController -Discover
+  -Service ADWS`) and asks it by host name; a failure is retried at once, once, with `-ForceDiscover`, refusing a
+  locator that names the failed host again; a read the second controller answers charges nothing, both failing is
+  one failed read; the counting rule, the interval and the 60 s bound are unchanged; the route lookups take a
+  cancellation token. SUPERVISOR'S RESERVATION, to settle with the review: the read by the domain's own name
+  (today's call) is made only when NO controller could be located; after two located controllers failed it is
+  not tried, so an environment where a located host name cannot be used as `-Server` would end sessions that
+  today's code keeps - the brief required "not worse than today". One blind review dispatched 2026-11-17
+  (authorization path). Dev checks to add, FIRST of this slice: under the app pool identity the locator answers
+  and its host name is accepted as `-Server` by `Get-ADRootDSE`, `Get-ADObject` and `Get-ADUser` (the log shows
+  "Membership read:" warnings at the first re-check if not); `-ForceDiscover` names a different controller when
+  the first is down; how long a read against a powered-off controller takes to fail. Agent-noticed: a fourth
+  copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
+  shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.24). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.25). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

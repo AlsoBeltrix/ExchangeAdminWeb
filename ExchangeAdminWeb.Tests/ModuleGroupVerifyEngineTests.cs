@@ -171,6 +171,21 @@ public sealed class ModuleGroupVerifyEngineTests
         Assert.Equal(2, sectionAccess.Asked.Count);
     }
 
+    // ----- the press's token reaches the section-access lookup, so a cancelled press stops the directory command -----
+
+    [Fact]
+    public async Task ASectionAccessNameLookup_IsHandedThePresssToken()
+    {
+        var sectionAccess = new StandInSectionAccessGroups();
+        sectionAccess.Groups["Ops"] = [new DirectoryGroupMatch(Sid(20), @"CONTOSO\Ops")];
+        using var press = new CancellationTokenSource();
+
+        await Engine(new StandInAccess(Forest()), sectionAccess)
+            .VerifyAsync(Items(VerifyIgnoreList.SectionAccessStore, [new GroupGrantRow(Alias, "Ops")]), press.Token);
+
+        Assert.Equal([press.Token], sectionAccess.Tokens);
+    }
+
     // ----- B.4: a grant stored by name is never ignorable; a SID grant's ignore is display-only -----
 
     [Theory]
@@ -212,9 +227,14 @@ public sealed class ModuleGroupVerifyEngineTests
         public HashSet<string> Unavailable { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<(string Name, string? Domain)> Asked { get; } = [];
 
-        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(string name, string? netBiosDomain)
+        /// <summary>The token each lookup was handed, in order.</summary>
+        public List<CancellationToken> Tokens { get; } = [];
+
+        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(
+            string name, string? netBiosDomain, CancellationToken cancellationToken = default)
         {
             Asked.Add((name, netBiosDomain));
+            Tokens.Add(cancellationToken);
             if (Unavailable.Contains(name))
                 throw new DirectoryUnavailableException($"lookup of '{name}' failed");
             var key = netBiosDomain is null ? name : $"{netBiosDomain}\\{name}";

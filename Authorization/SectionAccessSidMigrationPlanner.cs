@@ -75,6 +75,10 @@ public static class SectionAccessSidMigrationPlanner
     /// administrator as "these groups do not exist", which would send them to fix data that is
     /// perfectly correct. It also must not be a condition an operator can clear by editing the
     /// store.</para>
+    ///
+    /// <para><b>The caller's token reaches every lookup.</b> A cancel stops the directory command that is
+    /// running and throws <see cref="OperationCanceledException"/>; nothing is planned from a lookup that was
+    /// cancelled.</para>
     /// </remarks>
     /// <exception cref="DirectoryUnavailableException">
     /// The directory could not be consulted. The caller must leave the store alone and retry on a
@@ -82,7 +86,8 @@ public static class SectionAccessSidMigrationPlanner
     /// </exception>
     public static SectionAccessMigrationPlan Plan(
         IReadOnlyList<(string PolicyAlias, string GroupValue)> rows,
-        ISectionAccessGroupDirectory directory)
+        ISectionAccessGroupDirectory directory,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(directory);
@@ -101,7 +106,7 @@ public static class SectionAccessSidMigrationPlanner
             // questions to the directory even though they resolve to the same group here.
             if (!resolvedByValue.TryGetValue(value ?? string.Empty, out var resolution))
             {
-                resolution = Resolve(parsed, directory);
+                resolution = Resolve(parsed, directory, cancellationToken);
                 resolvedByValue[value ?? string.Empty] = resolution;
             }
 
@@ -117,7 +122,8 @@ public static class SectionAccessSidMigrationPlanner
             AlreadyMigrated: everySourceWasAlreadyASid);
     }
 
-    private static RowMigrationResult Resolve(StoredGroupValue parsed, ISectionAccessGroupDirectory directory)
+    private static RowMigrationResult Resolve(
+        StoredGroupValue parsed, ISectionAccessGroupDirectory directory, CancellationToken cancellationToken)
     {
         if (parsed.Kind == StoredGroupValueKind.Unusable)
             return Failed(parsed.Raw, parsed.RejectionReason ?? "cannot be interpreted");
@@ -131,7 +137,7 @@ public static class SectionAccessSidMigrationPlanner
         }
 
         // Any DirectoryUnavailableException propagates: see the Plan remarks.
-        var matches = directory.FindGroupsByName(parsed.Name!, parsed.NetBiosDomain);
+        var matches = directory.FindGroupsByName(parsed.Name!, parsed.NetBiosDomain, cancellationToken);
 
         switch (SectionAccessGroupIdentity.ClassifyMatchCount(matches?.Count ?? 0))
         {

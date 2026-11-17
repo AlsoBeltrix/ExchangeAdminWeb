@@ -38,16 +38,28 @@ public static class SectionAccessDirectoryReading
     /// names against a directory the operator did not mean. Returning null (rather than a blank or
     /// a garbage string) is what lets the caller fail closed.
     /// </remarks>
-    public static string? UnwrapDnsRoot(object? value)
+    public static string? UnwrapDnsRoot(object? value) => FirstText(value);
+
+    /// <summary>
+    /// The first value of a directory attribute as text, or null when there is none usable.
+    /// </summary>
+    /// <remarks>
+    /// An attribute that can hold several values arrives as a string, as a collection, or as something else
+    /// depending on how the cmdlet materialised it; the first entry is the one meant. Null, never a blank or the
+    /// <c>ToString()</c> of an empty collection, so the caller can fail closed. One rule for every such value:
+    /// <see cref="UnwrapDnsRoot"/> reads a crossRef's <c>dnsRoot</c> through it, and the domain controller locator a
+    /// controller's host name.
+    /// </remarks>
+    public static string? FirstText(object? value)
     {
-        var dnsRoot = value switch
+        var text = value switch
         {
             string s => s,
             System.Collections.IEnumerable e => e.Cast<object?>().FirstOrDefault()?.ToString(),
             var v => v?.ToString()
         };
 
-        return string.IsNullOrWhiteSpace(dnsRoot) ? null : dnsRoot;
+        return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
     /// <summary>

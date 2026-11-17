@@ -89,6 +89,10 @@ public class SectionAccessGroupDirectoryTests
     private static SectionAccessGroupDirectory Create(FakeCommands commands) =>
         new(() => commands, Substitute.For<ILogger<SectionAccessGroupDirectory>>());
 
+    /// <summary>One lookup through a directory over <paramref name="commands"/>, under the running test's token.</summary>
+    private static IReadOnlyList<DirectoryGroupMatch> Find(FakeCommands commands, string name, string? netBiosDomain) =>
+        Create(commands).FindGroupsByName(name, netBiosDomain, TestContext.Current.CancellationToken);
+
     /// <summary>The two calls a domain-qualified lookup makes before it can query groups.</summary>
     private static FakeCommands WithDomain(string netBios = "ANALOG", string dnsRoot = "ad.analog.com")
     {
@@ -109,7 +113,7 @@ public class SectionAccessGroupDirectoryTests
     {
         var commands = new FakeCommands();
 
-        Assert.Throws<DirectoryUnavailableException>(() => Create(commands).FindGroupsByName(name, null));
+        Assert.Throws<DirectoryUnavailableException>(() => Find(commands, name, null));
 
         // Not merely "it threw": a blank name reaching a directory query would build the filter
         // (|(sAMAccountName=)(cn=)(name=)), which matches every group in the domain.
@@ -125,7 +129,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADGroup", DirectoryCommandOutcome.Success(GroupRow()));
         commands.SidTranslation = @"ANALOG\ExchangeWebAdmins";
 
-        var matches = Create(commands).FindGroupsByName("ExchangeWebAdmins", null);
+        var matches = Find(commands, "ExchangeWebAdmins", null);
 
         var match = Assert.Single(matches);
         Assert.Equal(GroupSid, match.Sid);
@@ -144,7 +148,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADGroup", DirectoryCommandOutcome.Success(GroupRow(sam: "Enterprise Admins")));
         commands.SidTranslation = @"WINROOT\Enterprise Admins";
 
-        var matches = Create(commands).FindGroupsByName("Enterprise Admins", "WINROOT");
+        var matches = Find(commands, "Enterprise Admins", "WINROOT");
 
         Assert.Single(matches);
 
@@ -161,7 +165,7 @@ public class SectionAccessGroupDirectoryTests
         var commands = WithDomain();
         commands.Returns("Get-ADGroup", DirectoryCommandOutcome.Success(GroupRow()));
 
-        Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG");
+        Find(commands, "ExchangeWebAdmins", "ANALOG");
 
         var partitionQuery = commands.LastCall("Get-ADObject").Parameters;
 
@@ -179,7 +183,7 @@ public class SectionAccessGroupDirectoryTests
             GroupRow(sid: DomainSid + "-1", sam: "IAM"),
             GroupRow(sid: DomainSid + "-2", sam: "IAM")));
 
-        var matches = Create(commands).FindGroupsByName("IAM", null);
+        var matches = Find(commands, "IAM", null);
 
         // Two groups answering to one name is the exact collision the SID migration removes.
         // Narrowing here - first, closest, local - would preserve it silently; the caller refuses.
@@ -195,7 +199,7 @@ public class SectionAccessGroupDirectoryTests
         // "The directory answered and there is no such group" is a permanent condition an
         // administrator must fix. Throwing here would make it indistinguishable from an outage,
         // which the caller retries forever instead of reporting.
-        Assert.Empty(Create(commands).FindGroupsByName("NoSuchGroup", null));
+        Assert.Empty(Find(commands, "NoSuchGroup", null));
     }
 
     [Fact]
@@ -206,7 +210,7 @@ public class SectionAccessGroupDirectoryTests
 
         // A PowerShell pipeline can yield a null element (docs/MessageTraceNullRow-Plan.md); the
         // real group beside it must still resolve.
-        Assert.Single(Create(commands).FindGroupsByName("ExchangeWebAdmins", null));
+        Assert.Single(Find(commands, "ExchangeWebAdmins", null));
     }
 
     // ------------------------------------------------------------------ Fail-closed paths
@@ -218,7 +222,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADGroup", new DirectoryCommandOutcome([GroupRow()], "The server is not operational."));
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", null));
+            () => Find(commands, "ExchangeWebAdmins", null));
 
         // The row-plus-error case is the whole point. A run that complained proved nothing about
         // how many groups exist, so reporting the one row it managed would let a partial failure
@@ -235,7 +239,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADObject", DirectoryCommandOutcome.Failure("Access is denied."));
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG"));
+            () => Find(commands, "ExchangeWebAdmins", "ANALOG"));
 
         Assert.Contains("Access is denied.", ex.Message);
 
@@ -251,7 +255,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADRootDSE", DirectoryCommandOutcome.Success(Row(("configurationNamingContext", "   "))));
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG"));
+            () => Find(commands, "ExchangeWebAdmins", "ANALOG"));
 
         Assert.Contains("configuration naming context", ex.Message);
     }
@@ -265,7 +269,7 @@ public class SectionAccessGroupDirectoryTests
         // No rows at all, rather than a row with a blank attribute: both must fail closed, and
         // only one of them would be caught by a null-check on the property.
         Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG"));
+            () => Find(commands, "ExchangeWebAdmins", "ANALOG"));
     }
 
     [Theory]
@@ -280,7 +284,7 @@ public class SectionAccessGroupDirectoryTests
             Enumerable.Range(0, count).Select(_ => (DirectoryObject?)Row(("dnsRoot", "ad.analog.com"))).ToArray()));
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", "NOPE"));
+            () => Find(commands, "ExchangeWebAdmins", "NOPE"));
 
         // The distinct wording is operational, not cosmetic: "not found" sends an administrator to
         // check the stored value, "matched N" sends them to check the forest.
@@ -296,7 +300,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADObject", DirectoryCommandOutcome.Success(Row(("dnsRoot", ""))));
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG"));
+            () => Find(commands, "ExchangeWebAdmins", "ANALOG"));
 
         Assert.Contains("no usable dnsRoot", ex.Message);
     }
@@ -310,7 +314,7 @@ public class SectionAccessGroupDirectoryTests
             GroupRow(sid: DomainSid + "-2", sam: "IAM")));
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("IAM", null));
+            () => Find(commands, "IAM", null));
 
         // Rejecting rather than skipping is load-bearing: dropping the SID-less row silently would
         // leave one match, and the caller refuses only on ambiguity - so two groups where one lost
@@ -324,7 +328,7 @@ public class SectionAccessGroupDirectoryTests
         var commands = new FakeCommands { ThrowOnInvoke = new InvalidOperationException("The ActiveDirectory module is not installed.") };
 
         var ex = Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", null));
+            () => Find(commands, "ExchangeWebAdmins", null));
 
         // An empty list means "no such group", which makes the migration delete a live grant. A
         // failed lookup must stay distinguishable so the store is left untouched for a retry.
@@ -344,7 +348,7 @@ public class SectionAccessGroupDirectoryTests
         // where the search was pointed. A referral can answer from elsewhere.
         commands.SidTranslation = @"WINROOT\ExchangeWebAdmins";
 
-        var match = Assert.Single(Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG"));
+        var match = Assert.Single(Find(commands, "ExchangeWebAdmins", "ANALOG"));
 
         Assert.Equal(@"WINROOT\ExchangeWebAdmins", match.DisplayName);
     }
@@ -356,7 +360,7 @@ public class SectionAccessGroupDirectoryTests
         commands.Returns("Get-ADGroup", DirectoryCommandOutcome.Success(GroupRow()));
         commands.SidTranslation = null;
 
-        var match = Assert.Single(Create(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG"));
+        var match = Assert.Single(Find(commands, "ExchangeWebAdmins", "ANALOG"));
 
         Assert.Equal(@"ANALOG\ExchangeWebAdmins", match.DisplayName);
     }
@@ -367,7 +371,7 @@ public class SectionAccessGroupDirectoryTests
         var commands = new FakeCommands { ThrowOnTranslate = new SystemException("The trust relationship failed.") };
         commands.Returns("Get-ADGroup", DirectoryCommandOutcome.Success(GroupRow()));
 
-        var match = Assert.Single(Create(commands).FindGroupsByName("ExchangeWebAdmins", null));
+        var match = Assert.Single(Find(commands, "ExchangeWebAdmins", null));
 
         // Fail-soft on purpose, and the asymmetry with every other path here is deliberate: this
         // decorates a display string, while the SID is the real product of the lookup. Failing the
@@ -384,7 +388,7 @@ public class SectionAccessGroupDirectoryTests
             Row(("objectSid", GroupSid), ("SamAccountName", "IAM"), ("Name", "IAM-Legacy"), ("DisplayName", "Identity Access"))));
         commands.SidTranslation = @"ANALOG\IAM";
 
-        var match = Assert.Single(Create(commands).FindGroupsByName("IAM", null));
+        var match = Assert.Single(Find(commands, "IAM", null));
 
         // Precedence is proven exhaustively in SectionAccessDirectoryReadingTests; this pins that
         // the service passes the attributes in that order rather than whichever it read first.
@@ -399,7 +403,7 @@ public class SectionAccessGroupDirectoryTests
         var commands = new FakeCommands();
         commands.Returns("Get-ADGroup", DirectoryCommandOutcome.Success());
 
-        Create(commands).FindGroupsByName("$KOO300-S3AMUVVBVMI1", null);
+        Find(commands, "$KOO300-S3AMUVVBVMI1", null);
 
         var parameters = commands.LastCall("Get-ADGroup").Parameters;
 
@@ -421,10 +425,121 @@ public class SectionAccessGroupDirectoryTests
         var commands = new FakeCommands { ThrowOnInvoke = new InvalidOperationException("boom") };
 
         Assert.Throws<DirectoryUnavailableException>(
-            () => Create(commands).FindGroupsByName("ExchangeWebAdmins", null));
+            () => Find(commands, "ExchangeWebAdmins", null));
 
         // The session owns a runspace. Leaking one per failed lookup exhausts the host during
         // exactly the outage that produces repeated failures.
         Assert.True(commands.Disposed);
+    }
+
+    // ------------------------------------------------------------------ Cancellation
+
+    [Fact]
+    public void EveryCommandOfALookup_TheRouteLookupsIncluded_TakesTheCallersToken()
+    {
+        var commands = new StoppableCommands(blockAt: null);
+        using var caller = new CancellationTokenSource();
+
+        Assert.Single(Stoppable(commands).FindGroupsByName("ExchangeWebAdmins", "ANALOG", caller.Token));
+
+        // The stand-in refuses the overload that cannot be stopped, so reaching here means none used it.
+        Assert.Equal(["Get-ADRootDSE", "Get-ADObject", "Get-ADGroup"], commands.Calls.Select(c => c.Command));
+        Assert.All(commands.Calls, call => Assert.Equal(caller.Token, call.Token));
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData("Get-ADRootDSE", "the cancellation itself")]
+    [InlineData("Get-ADObject", "the cancellation itself")]
+    [InlineData("Get-ADGroup", "the cancellation itself")]
+    [InlineData("Get-ADRootDSE", "an error of its own")]
+    public async Task ALookupCancelledInFlight_StopsTheCommand_LeavesNoSession_AndIsNotADirectoryFailure(
+        string blockedCommand, string stoppedCommandEndsWith)
+    {
+        var commands = new StoppableCommands(
+            blockedCommand,
+            stoppedCommandEndsWith == "an error of its own" ? new InvalidOperationException("The pipeline has been stopped.") : null);
+        var directory = Stoppable(commands);
+        var ct = TestContext.Current.CancellationToken;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        var lookup = Task.Run(() => directory.FindGroupsByName("ExchangeWebAdmins", "ANALOG", caller.Token), ct);
+        Assert.True(commands.Started.Wait(TimeSpan.FromSeconds(10), ct), "The command never started.");
+        await caller.CancelAsync();
+
+        // The caller's cancel, never "the directory is unavailable": the caller of a lookup nobody waits for must not
+        // be told of an outage that did not happen.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup);
+        Assert.True(commands.StopRequested.IsSet, "The running command was not stopped.");
+        Assert.True(commands.Disposed, "The session was left open.");
+        Assert.Equal(blockedCommand, commands.Calls[^1].Command);
+    }
+
+    [Fact]
+    public void ALookupWhoseCallerHasAlreadyGone_OpensNoSession()
+    {
+        var opened = 0;
+        var directory = new SectionAccessGroupDirectory(
+            () =>
+            {
+                opened++;
+                return new StoppableCommands(blockAt: null);
+            },
+            Substitute.For<ILogger<SectionAccessGroupDirectory>>());
+        using var caller = new CancellationTokenSource();
+        caller.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => directory.FindGroupsByName("ExchangeWebAdmins", "ANALOG", caller.Token));
+
+        Assert.Equal(0, opened);
+    }
+
+    private static SectionAccessGroupDirectory Stoppable(StoppableCommands commands) =>
+        new(() => commands, Substitute.For<ILogger<SectionAccessGroupDirectory>>());
+
+    /// <summary>
+    /// A session that can be stopped, over one domain holding one group. The command named does not return until the
+    /// session is stopped; the overload that cannot be stopped is refused.
+    /// </summary>
+    private sealed class StoppableCommands(string? blockAt, Exception? stoppedCommandThrows = null) : ICancellableDirectoryCommands
+    {
+        private volatile bool _disposed;
+
+        public List<(string Command, CancellationToken Token)> Calls { get; } = [];
+
+        public ManualResetEventSlim Started { get; } = new();
+
+        public ManualResetEventSlim StopRequested { get; } = new();
+
+        public bool Disposed => _disposed;
+
+        public DirectoryCommandOutcome Invoke(string command, IReadOnlyDictionary<string, object?> parameters)
+            => throw new InvalidOperationException($"'{command}' went through the overload that cannot be stopped.");
+
+        public DirectoryCommandOutcome Invoke(string command, IReadOnlyDictionary<string, object?> parameters,
+            CancellationToken cancellationToken)
+        {
+            Calls.Add((command, cancellationToken));
+            if (command == blockAt)
+            {
+                Started.Set();
+                StopRequested.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                throw stoppedCommandThrows ?? new OperationCanceledException(cancellationToken);
+            }
+
+            return command switch
+            {
+                "Get-ADRootDSE" => DirectoryCommandOutcome.Success(
+                    Row(("configurationNamingContext", "CN=Configuration,DC=ad,DC=analog,DC=com"))),
+                "Get-ADObject" => DirectoryCommandOutcome.Success(Row(("netBIOSName", "ANALOG"), ("dnsRoot", "ad.analog.com"))),
+                "Get-ADGroup" => DirectoryCommandOutcome.Success(GroupRow()),
+                _ => throw new InvalidOperationException($"The stand-in has no '{command}'."),
+            };
+        }
+
+        public void RequestStop() => StopRequested.Set();
+
+        public string? TranslateSidToNTAccount(string sid) => null;
+
+        public void Dispose() => _disposed = true;
     }
 }

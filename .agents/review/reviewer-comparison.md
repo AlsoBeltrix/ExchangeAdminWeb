@@ -859,3 +859,8 @@ audit fields remains. Findings, triaged by the supervisor from the quoted code:
 Second round sent to the agent (scratchpad `brief-d1b.md`): the servicer grant becomes part of one shared
 "everything this write was allowed on" ask, which the modules of the survey will then use. It adds new shared
 behaviour, so it is reviewed once more after merge. Not part of the like-for-like tally.
+## Session re-check retries another domain controller, merge b312c95e - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed and worse-than-before lens) of the branch's own commits
+in 3e0f11c9..83c08dc3 dispatched 2026-11-17. Until its result is added here the range is recorded as
+unreviewed.
