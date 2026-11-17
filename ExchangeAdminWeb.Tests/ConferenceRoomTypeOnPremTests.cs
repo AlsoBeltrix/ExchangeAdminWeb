@@ -482,6 +482,35 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     }
 
     [Fact]
+    public async Task ASetRefusedForOnePermission_InTheShapeRecordedFromProduction_IsReadBack_AndTheApplyStopsThereAsNotKnown()
+    {
+        // The same refusal as production has been seen to give one: nothing in it but its words says Exchange Online
+        // refused. The read-back decides, and does not show the rights asked for: the permission is not known, never
+        // told as not set, and nothing is sent after it.
+        _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = ExchangeWriteHarness.RecordedRefusal("The permission could not be set.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the calendar permissions: ||The permission could not be set. "
+            + "Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions. "
+            + "Outcome not known: the calendar permission of Default. Not written: the other 4 calendar permission(s), the time zone, the working hours. "
+            + "Check the room in Exchange Online before re-running.",
+            result.Message);
+        var step = Assert.Single(PermissionSteps(result), s => !s.Success);
+        Assert.Equal("Permission: Default -> LimitedDetails", step.Stage);
+        Assert.Equal(
+            "Whether the permission was set is not known: " + ShowsNoOutcome("||The permission could not be set.")
+            + " Read back afterwards, the user holds None on the folder, not LimitedDetails.",
+            step.Error);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+    }
+
+    [Fact]
     public async Task AnApplyThatStopsBeforeExchangeOnlineTookAnything_IsAFailure_NotPartial()
     {
         _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
@@ -1050,6 +1079,32 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     }
 
     [Fact]
+    public async Task ASetRefusedForAnotherReason_InTheShapeRecordedFromProduction_IsReadBack_NoAddFollows_AndTheApplyStopsAsNotKnown()
+    {
+        // The refusal above as production has been seen to give one. It names no refusal, so it is not told as one: the
+        // first permission is read back, does not hold the rights asked for, and is not known.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal("Exchange Online refused the change.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the calendar permissions: ||Exchange Online refused the change. "
+            + "Written before that: the booking policy, the room type tag. "
+            + "Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours. "
+            + "Check the room in Exchange Online before re-running.",
+            result.Message);
+        var step = Assert.Single(PermissionSteps(result));
+        Assert.Equal(
+            "Whether the permission was set is not known: " + ShowsNoOutcome("||Exchange Online refused the change.")
+            + " Read back afterwards, the user holds None on the folder, not AvailabilityOnly.",
+            step.Error);
+    }
+
+    [Fact]
     public async Task ASetSentAndNotAnswered_LeavesThePermissionNotKnown_AndNoAddFollowsIt()
     {
         _h.Failures["Set-MailboxFolderPermission"] = AnswerLost();
@@ -1205,6 +1260,35 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
     }
+
+    [Fact]
+    public async Task AnAddRefused_InTheShapeRecordedFromProduction_IsReadBack_AndTheApplyStopsThereAsNotKnown()
+    {
+        // The Add's refusal above as production has been seen to give one. The read-back shows that the user holds no
+        // entry; the Add is not told as refused on that, and nothing is sent after it.
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FolderPermissionRefusals[$"Add-MailboxFolderPermission|{Coordinators}"] = ExchangeWriteHarness.RecordedRefusal("The group cannot be given calendar permissions.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the calendar permissions: ||The group cannot be given calendar permissions. "
+            + "Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions. "
+            + $"Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours. "
+            + "Check the room in Exchange Online before re-running.",
+            result.Message);
+        var step = Assert.Single(PermissionSteps(result), s => !s.Success);
+        Assert.Equal(
+            "Whether the permission was added is not known: " + ShowsNoOutcome("||The group cannot be given calendar permissions.")
+            + " Read back afterwards, the user holds no entry on the folder."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
     // ---- one rule for the status: partial when something was written and something was not, on either side ----
 
     [Fact]

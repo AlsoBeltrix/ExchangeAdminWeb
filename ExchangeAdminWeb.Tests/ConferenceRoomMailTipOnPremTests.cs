@@ -525,6 +525,32 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
     }
 
+    [Fact]
+    public async Task AWriteRefused_InTheShapeRecordedFromProduction_IsReadBack_AndIsNotKnown_NeverToldAsNotWritten()
+    {
+        // The refusal above as production has been seen to give one: nothing in it but its words says the write was
+        // refused. The read-back decides: it shows what the room held before, which proves nothing of a write that may
+        // have taken, so the mail tip is not known and the apply is filed Undetermined.
+        _h.Failures[SetRemote] = ExchangeWriteHarness.RecordedRefusal("The mail tip is longer than Exchange allows.");
+        var service = new Service(_h);
+
+        var result = await Apply(service, Synced());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.Equal(RoomTypeOnPremState.Unknown, result.OnPremMailTip!.State);
+        Assert.Equal(RoomMailTipOutcome.NotKnown, result.MailTipOutcome);
+        Assert.Equal(
+            "Configured as Video in Exchange Online. Whether the mail tip was written on-premises is not known: Set-RemoteMailbox failed on on-premises Exchange: "
+            + "||The mail tip is longer than Exchange allows. Read back afterwards, the room holds no mail tip, not 'This is a video conference room.'; "
+            + $"whether the write was made is not known. Check the room's mail tip on-premises before re-running. {TagNote}",
+            result.Message);
+        // A write that may have taken is read back more than once before it is given up.
+        Assert.NotEmpty(service.Pauses);
+        Assert.Null(_onPremRoom["MailTip"]);
+    }
+
     // ---- a role that has the cmdlet without its DomainController parameter is told as that, and nothing is sent without it ----
 
     private const string NoControllerParameter = "A parameter cannot be found that matches parameter name 'DomainController'.";
