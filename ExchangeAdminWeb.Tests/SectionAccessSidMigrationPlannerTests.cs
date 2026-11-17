@@ -24,6 +24,7 @@ public class SectionAccessSidMigrationPlannerTests
         private readonly Dictionary<string, List<DirectoryGroupMatch>> _byKey = new(StringComparer.OrdinalIgnoreCase);
 
         public List<string> Queries { get; } = [];
+        public List<CancellationToken> Tokens { get; } = [];
         public Exception? ThrowOnLookup { get; set; }
 
         public FakeDirectory Add(string? domain, string name, string sid, string display)
@@ -35,9 +36,11 @@ public class SectionAccessSidMigrationPlannerTests
             return this;
         }
 
-        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(string name, string? netBiosDomain)
+        public IReadOnlyList<DirectoryGroupMatch> FindGroupsByName(
+            string name, string? netBiosDomain, CancellationToken cancellationToken = default)
         {
             Queries.Add(Key(name, netBiosDomain));
+            Tokens.Add(cancellationToken);
 
             if (ThrowOnLookup is not null)
                 throw ThrowOnLookup;
@@ -57,12 +60,17 @@ public class SectionAccessSidMigrationPlannerTests
         .Add("ANALOG", "ExchangeWebAdmins", WebAdminsSid, "ExchangeWebAdmins")
         .Add("winroot", "Enterprise Admins", WinrootEaSid, "Enterprise Admins");
 
+    /// <summary>The planner's plan for <paramref name="rows"/>, made under the running test's token.</summary>
+    private static SectionAccessMigrationPlan Plan(
+        IReadOnlyList<(string PolicyAlias, string GroupValue)> rows, ISectionAccessGroupDirectory directory) =>
+        SectionAccessSidMigrationPlanner.Plan(rows, directory, TestContext.Current.CancellationToken);
+
     // ---------------------------------------------------------------- The happy path
 
     [Fact]
     public void ConvertsBareAndQualifiedNamesToSids()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("SelfServiceGroups", "IAM"), ("MailboxPermissions", @"ANALOG\ExchangeWebAdmins")],
             ProdLikeDirectory());
 
@@ -73,9 +81,21 @@ public class SectionAccessSidMigrationPlannerTests
     }
 
     [Fact]
+    public void EveryLookupIsHandedTheCallersToken()
+    {
+        var directory = ProdLikeDirectory();
+        using var caller = new CancellationTokenSource();
+
+        SectionAccessSidMigrationPlanner.Plan(
+            [("SelfServiceGroups", "IAM"), ("MailboxPermissions", @"ANALOG\ExchangeWebAdmins")], directory, caller.Token);
+
+        Assert.Equal([caller.Token, caller.Token], directory.Tokens);
+    }
+
+    [Fact]
     public void KeepsPolicyAliasWithEachRow()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("SelfServiceGroups", "IAM"), ("BlockedSenders", "IAM")],
             ProdLikeDirectory());
 
@@ -89,7 +109,7 @@ public class SectionAccessSidMigrationPlannerTests
     {
         // The whole point of the display column: $KOO300-S3AMUVVBVMI1 is a sAMAccountName, and an
         // admin page showing it teaches nobody which group it is. AD calls it Employees-All.
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("SelfServiceGroups", "$KOO300-S3AMUVVBVMI1")],
             ProdLikeDirectory());
 
@@ -104,7 +124,7 @@ public class SectionAccessSidMigrationPlannerTests
         // local-domain query returns 0 matches. Dropping the domain half fails this test.
         var directory = ProdLikeDirectory();
 
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("DhcpAuthorization", @"winroot\Enterprise Admins")], directory);
 
         Assert.True(plan.ShouldWrite);
@@ -119,7 +139,7 @@ public class SectionAccessSidMigrationPlannerTests
         // work done while the app is starting.
         var directory = ProdLikeDirectory();
 
-        SectionAccessSidMigrationPlanner.Plan(
+        Plan(
             [("A", "IAM"), ("B", "IAM"), ("C", "IAM"), ("D", "ExchangeWebAdmins")], directory);
 
         Assert.Equal(2, directory.Queries.Count);
@@ -133,7 +153,7 @@ public class SectionAccessSidMigrationPlannerTests
         // a local answer.
         var directory = ProdLikeDirectory();
 
-        SectionAccessSidMigrationPlanner.Plan([("A", "IAM"), ("B", @"ANALOG\IAM")], directory);
+        Plan([("A", "IAM"), ("B", @"ANALOG\IAM")], directory);
 
         Assert.Equal(2, directory.Queries.Count);
         Assert.Contains("IAM", directory.Queries);
@@ -147,7 +167,7 @@ public class SectionAccessSidMigrationPlannerTests
     {
         // The load-bearing rule. A partial migration leaves some rows SIDs and some names, and the
         // dropped ones are access grants that vanished with no audit trail.
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("A", "IAM"), ("B", "NoSuchGroup"), ("C", "ExchangeWebAdmins")],
             ProdLikeDirectory());
 
@@ -159,7 +179,7 @@ public class SectionAccessSidMigrationPlannerTests
     [Fact]
     public void ResolvableRowsAreStillReported_SoTheHaltIsDiagnosable()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("A", "IAM"), ("B", "NoSuchGroup")], ProdLikeDirectory());
 
         Assert.Equal(2, plan.Rows.Count);
@@ -176,7 +196,7 @@ public class SectionAccessSidMigrationPlannerTests
             .Add(null, "Admins", DomainSid + "-1001", "Admins")
             .Add(null, "Admins", DomainSid + "-1002", "Admins");
 
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", "Admins")], directory);
+        var plan = Plan([("A", "Admins")], directory);
 
         Assert.False(plan.ShouldWrite);
         Assert.Contains("2 groups", plan.Failures[0].Failure);
@@ -185,7 +205,7 @@ public class SectionAccessSidMigrationPlannerTests
     [Fact]
     public void MissingGroupHalts()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", "Ghost")], ProdLikeDirectory());
+        var plan = Plan([("A", "Ghost")], ProdLikeDirectory());
 
         Assert.False(plan.ShouldWrite);
         Assert.Contains("no group with that name", plan.Failures[0].Failure);
@@ -194,7 +214,7 @@ public class SectionAccessSidMigrationPlannerTests
     [Fact]
     public void MissingGroupNamesTheDomainItLookedIn()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", @"winroot\Ghost")], ProdLikeDirectory());
+        var plan = Plan([("A", @"winroot\Ghost")], ProdLikeDirectory());
 
         Assert.Contains("winroot", plan.Failures[0].Failure);
     }
@@ -204,7 +224,7 @@ public class SectionAccessSidMigrationPlannerTests
     {
         var directory = ProdLikeDirectory();
 
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", @"ANALOG\SUB\Weird")], directory);
+        var plan = Plan([("A", @"ANALOG\SUB\Weird")], directory);
 
         Assert.False(plan.ShouldWrite);
         Assert.Empty(directory.Queries);
@@ -217,7 +237,7 @@ public class SectionAccessSidMigrationPlannerTests
         // have returned something usable.
         var directory = new FakeDirectory().Add(null, "Everyone", "S-1-1-0", "Everyone");
 
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", "Everyone")], directory);
+        var plan = Plan([("A", "Everyone")], directory);
 
         Assert.False(plan.ShouldWrite);
         Assert.Contains("well-known", plan.Failures[0].Failure);
@@ -235,7 +255,7 @@ public class SectionAccessSidMigrationPlannerTests
         directory.ThrowOnLookup = new DirectoryUnavailableException("domain controller unreachable");
 
         Assert.Throws<DirectoryUnavailableException>(
-            () => SectionAccessSidMigrationPlanner.Plan([("A", "IAM")], directory));
+            () => Plan([("A", "IAM")], directory));
     }
 
     // ---------------------------------------------------------------- Idempotence
@@ -245,7 +265,7 @@ public class SectionAccessSidMigrationPlannerTests
     {
         var directory = ProdLikeDirectory();
 
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", IamSid), ("B", WebAdminsSid)], directory);
+        var plan = Plan([("A", IamSid), ("B", WebAdminsSid)], directory);
 
         Assert.True(plan.AlreadyMigrated);
         Assert.False(plan.ShouldWrite);
@@ -259,7 +279,7 @@ public class SectionAccessSidMigrationPlannerTests
         // sensitivity the design removes.
         var directory = ProdLikeDirectory();
 
-        SectionAccessSidMigrationPlanner.Plan([("A", IamSid)], directory);
+        Plan([("A", IamSid)], directory);
 
         Assert.Empty(directory.Queries);
     }
@@ -271,7 +291,7 @@ public class SectionAccessSidMigrationPlannerTests
         // name. It must complete, not restart or refuse.
         var directory = ProdLikeDirectory();
 
-        var plan = SectionAccessSidMigrationPlanner.Plan([("A", IamSid), ("B", "ExchangeWebAdmins")], directory);
+        var plan = Plan([("A", IamSid), ("B", "ExchangeWebAdmins")], directory);
 
         Assert.True(plan.ShouldWrite);
         Assert.False(plan.AlreadyMigrated);
@@ -283,7 +303,7 @@ public class SectionAccessSidMigrationPlannerTests
     [Fact]
     public void EmptyStoreWritesNothing()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan([], ProdLikeDirectory());
+        var plan = Plan([], ProdLikeDirectory());
 
         Assert.False(plan.ShouldWrite);
         Assert.Empty(plan.Rows);
@@ -294,7 +314,7 @@ public class SectionAccessSidMigrationPlannerTests
     [Fact]
     public void FailureReportNamesEveryOffendingRowAndSaysAccessIsUnaffected()
     {
-        var plan = SectionAccessSidMigrationPlanner.Plan(
+        var plan = Plan(
             [("SelfServiceGroups", "Ghost"), ("BlockedSenders", "AlsoMissing")],
             ProdLikeDirectory());
 
