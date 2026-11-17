@@ -472,7 +472,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   gated tree; worktree `h6` kept). One blind review of the repair commits (Opus, 2026-11-16): no CRITICAL or
   HIGH; the Mailbox Permissions read-back changed only toward the right answer; MEDIUM: an inherited Deny drops a
   trustee whose explicit allow wins (a false "no one") - `.agents/review/reviewer-comparison.md`. Second repair
-  round G1-G7 sent to the agent (resumed, `h6`); it closes on guard proofs. FINDING for its own slice: Mailbox
+  round G1-G7 plus G9 MERGED 6f3fe979, app 2.37.22 at 0fea3f9e by the supervisor (2026-11-17; Migration 1.27.16).
+  The branch had merged master 58bd4680 (master's head) into itself and passed there: 10671 xUnit (10634 + 37),
+  19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master's tree after the merge is identical to that
+  tree (verified by diff). Branch commits: `git log --first-parent --no-merges 5866115e..9c847716` (12). A Deny
+  is weighed in Windows' order (a Deny on the mailbox removes its trustee; an inherited Deny does not beat an
+  allow on the mailbox; allows all inherited beside an inherited Deny are listed with a doubt mark); one listing
+  per way a trustee holds it; a list read in part never says "No one"; the bulk mail's count says only what is
+  known; a throw once a write may have been sent is one undetermined create on page, record and mail; the Send
+  As read is made only for a mailbox its sizes leave Eligible, in the same on-premises session (the second
+  session is gone); G9: the batch NAME is read before `New-MigrationBatch` - taken is refused with nothing sent,
+  free goes on, not read sends the create and says the name could not be checked - and an unknown create says
+  how to tell a batch found under the name is this attempt's (time, mailbox count), never that it is. G8 HELD
+  for the owner: one switch, `MigrationService.ListsHoldersThroughTheAccount` (true = as before). Shared code:
+  the in-session callback of `GetOnPremMailboxSizeAsync` is handed the sizes; `MailboxPermissionService`'s
+  Send As holder pieces. One blind review of the round dispatched 2026-11-17 (G9 is new behaviour on a write
+  path); worktree `h6` kept until it ends. Agent's open points: the not-found shape of `Get-MigrationBatch` is
+  unverified live (if unrecognised, every create ends with the "could not be checked" note - a dev check); a
+  taken name is filed as an ordinary Failed create without `mutationAttempted: false` (to settle with the
+  review's findings). FINDING for its own slice: Mailbox
   Permissions' `SendAsReading.Grants` is blind to the same order (explicit allow beside inherited Deny reads not
   confirmed); the changed reading has no Mailbox Permissions version bump yet. OWNER DECISION ASKED 2026-11-16, not answered: holders
   of full control of the account are now listed in a second sentence, so every on-premises mailbox shows Domain
@@ -635,8 +653,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   built-in template; the on-premises mail tip read, write and read-back name the controller located for the
   account's domain; an accepted write not shown by its read-back is unknown, not "NOT written"; audit rows
   carry `mailTipChange` (Made / NotMade / NotKnown). Shared code: `ExchangeServiceBase` gained an `AddOnPremRead`
-  overload with arguments. One blind review of the repair commits dispatched 2026-11-17 (it fixed a HIGH);
-  the worktree `cr3` and its branch are kept until that review ends. Queued: administrator notices saying FAILED for Partial and Undetermined
+  overload with arguments. One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; one HIGH -
+  a FIRST grant (a group with no entry yet, the CEO group on every CEO apply) whose grantee's name carries
+  "session", "connection" or "runspace" stops Undetermined on every run, because the no-entry recogniser reads
+  those words in Exchange's sentence as a dead session (same in Calendar Permissions; the name case is
+  repaired on the lost-answer follow-up branch); MEDIUM - with on-premises Exchange unusable, "nothing to
+  clear" is decided from Exchange Online's copy and reported as a green success (the supervisor's brief asked
+  for it; wrong, the copy can be behind), and the test stand-in cannot produce a first grant; LOW items -
+  `.agents/review/reviewer-comparison.md`. FOURTH ROUND QUEUED until the lost-answer follow-ups merge (same
+  function): the mail tip step is "not checked" whenever the on-premises tip could not be read, whatever
+  Exchange Online shows; the stand-in folder behaves as Exchange does and first grants are tested under the
+  recorded shape; README says the Add rests on Exchange's sentence; the wording and audit LOWs. The worktree
+  `cr3` and its branch are removed (content verified on master by diff at the merge). Queued: administrator notices saying FAILED for Partial and Undetermined
   (after the shared mail shape in the slice 7 branch merges). Since 2.22.1 a synced room with no
   on-premises Exchange recipient, or a deployment with no on-premises Exchange server setting, gets its room
   type applied with the mail tip step failed (2.22.0 refused the whole apply; the owner had been told that). Agent-noticed: a tip setting stored empty is empty though its help
@@ -691,7 +719,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
   to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.21). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.22). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
