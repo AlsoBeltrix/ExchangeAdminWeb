@@ -82,11 +82,14 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
     // ---- the reset's ask before each delete ----------------------------------------------------------
 
-    [Fact]
-    public async Task PermissionWithdrawnWhileTheMethodsWereRead_RemovesNothing_IsThePlainRefusal_AndMailsNobody()
+    // Each of the reset's asks reads the operator afresh too: withdrawn either way, by the permission or by the circuit.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheMethodsWereRead_RemovesNothing_IsThePlainRefusal_AndMailsNobody(bool byRevokingTheCircuit)
     {
         var page = PageWithMethodsListed();
-        WhenGraphIsSent(ListMethods, () => _h.Permitted = false);
+        WhenGraphIsSent(ListMethods, () => _h.Withdraw(byRevokingTheCircuit));
 
         await Call(page, "ExecuteReset");
 
@@ -113,11 +116,13 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
     }
 
-    [Fact]
-    public async Task PermissionWithdrawnBetweenDeletes_StopsTheReset_NamesWhatWasRemovedAndWhatWasNot_AndMailsAdministrators()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnBetweenDeletes_StopsTheReset_NamesWhatWasRemovedAndWhatWasNot_AndMailsAdministrators(bool byRevokingTheCircuit)
     {
         var page = PageWithMethodsListed();
-        WhenGraphIsSent(DeleteThePhone, () => _h.Permitted = false);
+        WhenGraphIsSent(DeleteThePhone, () => _h.Withdraw(byRevokingTheCircuit));
 
         await Call(page, "ExecuteReset");
 
