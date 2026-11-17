@@ -155,6 +155,14 @@ public sealed class GraphTokenClient
         return (false, response.StatusCode, ExtractGraphError(content));
     }
 
+    /// <summary>
+    /// Acquires the access token a request would need, and sends nothing else. For a caller that must be able
+    /// to say afterwards whether a write was SENT: a failure here is before any request, and a failure of the
+    /// request that follows is not.
+    /// </summary>
+    public async Task EnsureAccessTokenAsync(CancellationToken cancellationToken = default) =>
+        await GetAccessTokenAsync(cancellationToken);
+
     public async Task<bool> PostNoContentAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
     {
         var (ok, _, _) = await PostNoContentWithStatusAsync(endpoint, body, cancellationToken);

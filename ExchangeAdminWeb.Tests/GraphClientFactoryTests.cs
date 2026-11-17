@@ -266,6 +266,9 @@ internal sealed class GraphVaultHarness : IDisposable
         /// <summary>A test's own answer to a Graph request; null, or a null answer, is the empty list every request gets.</summary>
         public Func<HttpRequestMessage, HttpResponseMessage?>? Graph { get; set; }
 
+        /// <summary>A test's own answer to a Graph token request; null, or a null answer, is the hour-long token every request gets.</summary>
+        public Func<HttpResponseMessage?>? GraphToken { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -273,7 +276,7 @@ internal sealed class GraphVaultHarness : IDisposable
             if (path.Contains("/oauth2/v2.0/token", StringComparison.Ordinal))
             {
                 GraphTokenRequests.Add((path, request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
-                return Json("""{"access_token":"graph-token","expires_in":3600}""");
+                return GraphToken?.Invoke() ?? Json("""{"access_token":"graph-token","expires_in":3600}""");
             }
 
             if (path.EndsWith("/oauth2/token", StringComparison.Ordinal))

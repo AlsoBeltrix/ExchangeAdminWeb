@@ -66,6 +66,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // What the answer carries for onPremisesSyncEnabled when it is neither true nor null: nothing ("absent"), or text.
     private string? _syncStateUnanswered;
     private bool _revokeAnswers = true;
+
+    // The revoke's request is taken and no answer comes back: the connection drops.
+    private bool _revokeConnectionDrops;
+
+    // How many Graph token requests are answered before the token endpoint starts refusing; null answers them all.
+    // Each token then lasts a second, so every Graph request asks for one.
+    private int? _tokensBeforeTheEndpointRefuses;
+    private int _tokenRequests;
     private bool _directoryRefusesTheDisable;
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
 
@@ -85,6 +93,22 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         };
         _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
         _h.Network.Graph = AnswerGraph;
+        _h.Network.GraphToken = () =>
+        {
+            if (_tokensBeforeTheEndpointRefuses is not { } answered)
+                return null;
+            return _tokenRequests++ < answered
+                ? Json("""{"access_token":"graph-token","expires_in":1}""")
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        };
+        _h.Network.GraphToken = () =>
+        {
+            if (_tokensBeforeTheEndpointRefuses is not { } answered)
+                return null;
+            return _tokenRequests++ < answered
+                ? Json("""{"access_token":"graph-token","expires_in":1}""")
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        };
 
         _email.AdminRecipients.Returns([Administrators]);
         _email.SendModuleNotificationAsync(
@@ -473,6 +497,104 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         });
     }
 
+    // ---- a revoke that was sent and not answered is not one that was never sent -------------------------
+
+    [Fact]
+    public async Task ARevokeSentAndNotAnswered_IsFiledUndetermined_NotFailed_AndSaysTheSessionsMayHaveEnded()
+    {
+        _cloudEnabled = false;
+        _revokeConnectionDrops = true;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.RevokeUndetermined, result.Outcome);
+        Assert.False(result.Done);
+        Assert.Equal(
+            $"The cloud shows {Account.UserPrincipalName} disabled. Whether the sessions were revoked could not be confirmed: the request was sent and no answer was received (The connection was closed before an answer was received). Use Sign out again to send it again; until it is confirmed the second sign-out is still owed.",
+            result.Message);
+        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(result.Message, Text(row, "error"));
+        Assert.Equal("RevokeUndetermined", Text(row, "outcome"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        Assert.All(mails, mail => Assert.Equal("NOT CONFIRMED", mail.Details["Second sign-out"]));
+    }
+
+    [Fact]
+    public async Task ARevokeThatWasNeverSent_IsARefusal_NothingWasWritten_AndNobodyIsMailed()
+    {
+        // The read is answered; the token for the revoke is not, so the revoke never leaves.
+        _cloudEnabled = false;
+        _tokensBeforeTheEndpointRefuses = 1;
+
+        var result = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.RevokeNotSent, result.Outcome);
+        Assert.StartsWith("The revoke was not sent: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("No session was ended. The second sign-out is still owed.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["GET user"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("RevokeEntraSessions", Text(row, "refusedAt"));
+        Assert.Equal("RevokeNotSent", Text(row, "outcome"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    [Theory]
+    [InlineData("not answered", "UNDETERMINED", "Undetermined", "Undetermined")]
+    [InlineData("never sent", "FAILED", "NotSent", "Failed")]
+    [InlineData("refused", "FAILED", "Refused", "Failed")]
+    public async Task TheDisablesOwnRevoke_SaysWhichOfTheThreeItWas_AndOnlyTheUnansweredOneIsFiledUndetermined(
+        string revoke, string status, string recorded, string filed)
+    {
+        _synced = false;
+        switch (revoke)
+        {
+            case "not answered":
+                _revokeConnectionDrops = true;
+                break;
+            case "never sent":
+                _tokensBeforeTheEndpointRefuses = 1;
+                break;
+            default:
+                _revokeAnswers = false;
+                break;
+        }
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        var step = Assert.Single(result.Steps, s => s.Step == "RevokeEntraSessions");
+        Assert.Equal(status, step.Status);
+        Assert.StartsWith(revoke switch
+        {
+            "not answered" => "Whether the sessions were revoked could not be confirmed: the request was sent and no answer was received (",
+            "never sent" => "The revoke was not sent: ",
+            _ => "Entra ID refused the revoke (503). No session was ended.",
+        }, step.Detail, StringComparison.Ordinal);
+        Assert.Equal(revoke == "never sent", !_graphCalls.Contains("POST revokeSignInSessions"));
+
+        var row = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable");
+        Assert.Equal(filed, Text(row, "result"));
+        Assert.Equal(recorded, Text(row, "revoke"));
+    }
+
+    [Fact]
+    public void AnUnansweredStep_IsDrawnAsAWarning_NotAsAFailure()
+    {
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor("UNDETERMINED"));
+        Assert.Equal("table-danger", EmergencyDisableService.RowClassFor("FAILED"));
+    }
+
     [Fact]
     public async Task WithoutTheModulesGraphSecret_TheSignOutCannotRun_AndIsRecordedAsStillOwed()
     {
@@ -634,6 +756,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         if (request.Method == HttpMethod.Post && path.EndsWith("/revokeSignInSessions", StringComparison.Ordinal))
         {
             _graphCalls.Add("POST revokeSignInSessions");
+            if (_revokeConnectionDrops)
+                throw new HttpRequestException("The connection was closed before an answer was received.");
             return _revokeAnswers ? Json("""{"value":true}""") : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         }
 

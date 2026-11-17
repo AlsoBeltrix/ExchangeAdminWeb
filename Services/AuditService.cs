@@ -255,6 +255,10 @@ public class AuditService
         WriteAuditEvent(evt);
     }
 
+    /// <param name="filedAs">
+    /// As <see cref="LogMailboxPermission"/>'s: Undetermined for a module write that was sent and whose answer was not
+    /// received. Null, the default, files Success or Failed from <paramref name="success"/>, as every row was.
+    /// </param>
     public void LogModuleAction(
         string performedBy,
         string ipAddress,
@@ -264,8 +268,10 @@ public class AuditService
         bool success,
         string ticketNumber = "",
         string? errorDetail = null,
-        Dictionary<string, object?>? extra = null)
+        Dictionary<string, object?>? extra = null,
+        AuditResult? filedAs = null)
     {
+        var result = ResultText(success, filedAs);
         var evt = new Dictionary<string, object?>
         {
             ["ts"] = DateTime.UtcNow.ToString("O"),
@@ -273,10 +279,10 @@ public class AuditService
             ["ip"] = ipAddress,
             ["action"] = action,
             ["category"] = category,
-            ["result"] = success ? "Success" : "Failed",
+            ["result"] = result,
             ["target"] = target,
             ["ticket"] = RecordedTicket(ticketNumber),
-            ["error"] = success ? null : errorDetail
+            ["error"] = result == "Success" ? null : errorDetail
         };
 
         MergeExtra(evt, extra);

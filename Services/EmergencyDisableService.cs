@@ -114,6 +114,35 @@ public static class SecondSignOutText
         $"Entra ID holds no account for {upn}: there are no cloud sessions to revoke, and no sign-out is owed for it. Nothing was sent.";
 }
 
+/// <summary>What became of one revoke of sign-in sessions.</summary>
+public enum RevokeOutcome
+{
+    /// <summary>Entra ID answered that the sessions were revoked.</summary>
+    Revoked,
+
+    /// <summary>The request was never sent: the access token for it could not be had. No session can have been ended.</summary>
+    NotSent,
+
+    /// <summary>Entra ID answered, and refused. No session was ended.</summary>
+    Refused,
+
+    /// <summary>The request was sent and no answer was received: the sessions may or may not have been revoked.</summary>
+    Undetermined
+}
+
+/// <summary>What a run says of a revoke that did not come back as made, one sentence per case.</summary>
+public static class SessionRevokeText
+{
+    public static string NotSent(string cause) =>
+        $"The revoke was not sent: {cause.Trim().TrimEnd('.')}. No session was ended.";
+
+    public static string Refused(int status, string? graphError) =>
+        $"Entra ID refused the revoke ({status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $": {graphError}")}). No session was ended.";
+
+    public static string Undetermined(string cause) =>
+        $"Whether the sessions were revoked could not be confirmed: the request was sent and no answer was received ({cause.Trim().TrimEnd('.')}).";
+}
+
 /// <summary>The cloud account a run acts on: the object Entra ID holds, bound to the validated on-premises account.</summary>
 public sealed record CloudAccount(string ObjectId, bool Enabled, bool IsSynced);
 
@@ -147,7 +176,15 @@ public enum SecondSignOutOutcome
     CloudAccountNotFound,
     CloudAccountNotBound,
     CloudStillEnabled,
+
+    /// <summary>The revoke was never sent; nothing was written.</summary>
+    RevokeNotSent,
+
+    /// <summary>Entra ID answered the revoke, and refused it.</summary>
     RevokeFailed,
+
+    /// <summary>The revoke was sent and not answered: the sessions may or may not have been revoked.</summary>
+    RevokeUndetermined,
     Done
 }
 
@@ -485,7 +522,7 @@ public class EmergencyDisableService
         }
 
         // 6c. Revoke Entra sign-in sessions
-        var revokeResult = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
+        var (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
         steps.Add(revokeResult);
 
         // 6d. Disable Entra account. For synced users accountEnabled is on-prem mastered and
@@ -535,12 +572,20 @@ public class EmergencyDisableService
         var allMutationsSucceeded = IsOverallSuccess(
             disableAdResult.Status, resetPwResult.Status, revokeResult.Status, disableEntraResult.Status, lockdownOutcome);
 
+        // A revoke that was sent and not answered is not a failed step. When it is the only thing in doubt
+        // the run's outcome is unknown, and it is said and filed as that rather than as a failure.
+        var revokeUnconfirmedOnly = revokeOutcome == RevokeOutcome.Undetermined && IsOverallSuccess(
+            disableAdResult.Status, resetPwResult.Status, "OK", disableEntraResult.Status, lockdownOutcome);
+
         var overallSuccess = allMutationsSucceeded;
-        var overallError = allMutationsSucceeded ? null : "One or more steps failed. Review step details and escalate for manual follow-up.";
+        var overallError = allMutationsSucceeded ? null
+            : revokeUnconfirmedOnly ? RevokeUnconfirmedError
+            : "One or more steps failed. Review step details and escalate for manual follow-up.";
 
         // 8. Audit the operation
         LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
-            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut);
+            moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
+            revokeUnconfirmedOnly ? AuditResult.Undetermined : null);
 
         // The owed second sign-out is a durable record of its own: the row above is the disable's, and
         // "which accounts still owe a sign-out?" must be answerable without reading every disable's extra.
@@ -780,6 +825,10 @@ public class EmergencyDisableService
     /// Entra disable step may be OK or SKIPPED (skipped for synced users, see
     /// <see cref="ShouldSkipEntraDisable"/>). Pure for testing.
     /// </summary>
+    /// <summary>What a disable says when every step was made and only the revoke's answer is missing.</summary>
+    internal const string RevokeUnconfirmedError =
+        "Whether the sign-in sessions were revoked could not be confirmed; every other step was made. Review step details and use Sign out again.";
+
     internal static bool IsOverallSuccess(string disableAdStatus, string resetPwStatus, string revokeStatus, string disableEntraStatus, LockdownOutcome lockdown) =>
         disableAdStatus == "OK" &&
         resetPwStatus == "OK" &&
@@ -1177,26 +1226,47 @@ public class EmergencyDisableService
     /// object signed out is the one that was read and shown to be the account's own, not whatever a name
     /// resolves to at the moment of the write.
     /// </summary>
-    private async Task<DisableStepResult> ExecuteRevokeEntraSessions(CloudAccount cloud, string upn, GraphTokenClient graphClient)
+    /// <remarks>
+    /// It says which of four things happened, because they call for different next steps. The token is
+    /// acquired first and on its own: a revoke that stops there was never sent, and no session can have been
+    /// ended. A request that was sent and not answered - a timeout, a dropped connection - is not a failure:
+    /// the sessions may have been revoked, and it is filed as that.
+    /// </remarks>
+    private async Task<(DisableStepResult Step, RevokeOutcome Outcome)> ExecuteRevokeEntraSessions(
+        CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
+        const string command = "POST /users/{id}/revokeSignInSessions";
+
         try
         {
-            var escaped = Uri.EscapeDataString(cloud.ObjectId);
-            var success = await graphClient.PostNoContentAsync($"/users/{escaped}/revokeSignInSessions");
-            if (!success)
-            {
-                _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: "POST /users/{id}/revokeSignInSessions");
-                return new DisableStepResult("RevokeEntraSessions", "FAILED", "Graph API returned non-success for revokeSignInSessions.");
-            }
-
-            _operationTrace.Step("RevokeEntraSessions", "Success", backend: "MicrosoftGraph", command: "POST /users/{id}/revokeSignInSessions", target: upn);
-            return new DisableStepResult("RevokeEntraSessions", "OK", null);
+            await graphClient.EnsureAccessTokenAsync();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "RevokeEntraSessions step failed for {Upn}", upn);
-            _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", exception: ex);
-            return new DisableStepResult("RevokeEntraSessions", "FAILED", ex.Message);
+            _logger.LogError(ex, "RevokeEntraSessions was not sent for {Upn}: no access token", upn);
+            _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: command, exception: ex);
+            return (new DisableStepResult("RevokeEntraSessions", "FAILED", SessionRevokeText.NotSent(ex.Message)), RevokeOutcome.NotSent);
+        }
+
+        try
+        {
+            var (ok, status, safeError) = await graphClient.PostNoContentWithStatusAsync(
+                $"/users/{Uri.EscapeDataString(cloud.ObjectId)}/revokeSignInSessions");
+            if (!ok)
+            {
+                _operationTrace.Step("RevokeEntraSessions", "Failed", backend: "MicrosoftGraph", command: command,
+                    details: new Dictionary<string, object?> { ["status"] = (int)status, ["graphError"] = safeError });
+                return (new DisableStepResult("RevokeEntraSessions", "FAILED", SessionRevokeText.Refused((int)status, safeError)), RevokeOutcome.Refused);
+            }
+
+            _operationTrace.Step("RevokeEntraSessions", "Success", backend: "MicrosoftGraph", command: command, target: upn);
+            return (new DisableStepResult("RevokeEntraSessions", "OK", null), RevokeOutcome.Revoked);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "RevokeEntraSessions for {Upn} was sent and not answered", upn);
+            _operationTrace.Step("RevokeEntraSessions", "Undetermined", backend: "MicrosoftGraph", command: command, exception: ex);
+            return (new DisableStepResult("RevokeEntraSessions", "UNDETERMINED", SessionRevokeText.Undetermined(ex.Message)), RevokeOutcome.Undetermined);
         }
     }
 
@@ -1292,14 +1362,30 @@ public class EmergencyDisableService
                 SecondSignOutText.StillOwed($"The cloud still shows {upn} enabled") + " Try again after the next directory sync.",
                 servicedNote);
 
-        var revokeResult = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
-        var done = revokeResult.Status == "OK";
-        var outcome = done ? SecondSignOutOutcome.Done : SecondSignOutOutcome.RevokeFailed;
-        var message = done
-            ? SecondSignOutText.Done(upn)
-            : $"The cloud shows {upn} disabled, but revoking its sessions failed ({revokeResult.Detail}). The second sign-out is still owed.";
+        var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
 
-        LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null);
+        // Never sent: nothing was written, so it is a refusal like the ones above it, with its row and no mail.
+        if (revoke == RevokeOutcome.NotSent)
+            return NotRevoked(SecondSignOutOutcome.RevokeNotSent, "RevokeEntraSessions",
+                $"{revokeResult.Detail} The second sign-out is still owed.", servicedNote);
+
+        var outcome = revoke switch
+        {
+            RevokeOutcome.Revoked => SecondSignOutOutcome.Done,
+            RevokeOutcome.Undetermined => SecondSignOutOutcome.RevokeUndetermined,
+            _ => SecondSignOutOutcome.RevokeFailed,
+        };
+        var done = outcome == SecondSignOutOutcome.Done;
+        var message = revoke switch
+        {
+            RevokeOutcome.Revoked => SecondSignOutText.Done(upn),
+            RevokeOutcome.Undetermined =>
+                $"The cloud shows {upn} disabled. {revokeResult.Detail} Use {SecondSignOutText.Control} to send it again; until it is confirmed the second sign-out is still owed.",
+            _ => $"The cloud shows {upn} disabled, but its sessions were not revoked. {revokeResult.Detail} The second sign-out is still owed.",
+        };
+
+        LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
+            filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null);
 
         var details = new Dictionary<string, string>
         {
@@ -1307,7 +1393,7 @@ public class EmergencyDisableService
             ["Target DN"] = target.DistinguishedName ?? "(unknown)",
             ["Cloud account"] = "Disabled",
             [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
-            ["Second sign-out"] = done ? "DONE" : "STILL OWED",
+            ["Second sign-out"] = done ? "DONE" : revoke == RevokeOutcome.Undetermined ? "NOT CONFIRMED" : "STILL OWED",
         };
         var notification = await DispatchNoticeAsync(
             target, performedBy, ip, SecondSignOutAction, done, ticket, details, done ? null : message);
@@ -1331,7 +1417,8 @@ public class EmergencyDisableService
         SecondSignOutOutcome outcome,
         string message,
         string? servicedNote,
-        string? refusedAt)
+        string? refusedAt,
+        AuditResult? filedAs = null)
     {
         var done = outcome == SecondSignOutOutcome.Done;
         var extra = refusedAt != null
@@ -1354,7 +1441,8 @@ public class EmergencyDisableService
             done,
             ticket,
             done ? null : message,
-            extra);
+            extra,
+            filedAs);
     }
 
     /// <summary>Disables the cloud account a run has bound, addressed by its object id, as the revoke is.</summary>
@@ -1442,7 +1530,7 @@ public class EmergencyDisableService
     {
         "OK" => "table-success",
         "SKIPPED" or "NOT REQUESTED" => "table-secondary",
-        "OWED" => "table-warning",
+        "OWED" or "UNDETERMINED" => "table-warning",
         _ => "table-danger"
     };
 
@@ -1493,7 +1581,9 @@ public class EmergencyDisableService
         bool lockdownRequested,
         LockdownOutcome lockdownOutcome,
         LockdownStampOutcome lockdownStampOutcome,
-        SecondSignOutState secondSignOut)
+        SecondSignOutState secondSignOut,
+        RevokeOutcome revoke,
+        AuditResult? filedAs)
     {
         var stepSummary = steps
             .Where(s => IsReportedStep(s.Step))
@@ -1512,6 +1602,9 @@ public class EmergencyDisableService
         // A successful row is written with a null error, so "done on-premises, a second sign-out owed"
         // reaches this row through extra or not at all.
         extra["secondSignOut"] = secondSignOut.ToString();
+        // Whether this run's own sign-out was made, refused, never sent or left unanswered: the four are not
+        // one "failed", and what is still to be done for the account differs with each.
+        extra["revoke"] = revoke.ToString();
 
         // The operation trace already records a "Serviced" step, but the trace is diagnostic and
         // the audit log is the durable record - different stores, different retention, different
@@ -1529,7 +1622,8 @@ public class EmergencyDisableService
             success,
             ticket,
             errorDetail ?? (success ? null : string.Join("; ", stepSummary)),
-            extra);
+            extra,
+            filedAs);
     }
 
     internal async Task<SecurityNotificationOutcome> SendSecurityNotificationAsync(
