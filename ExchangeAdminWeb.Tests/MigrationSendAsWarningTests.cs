@@ -25,6 +25,10 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     private const string Ticket = "INC0001";
     private const string Refusal = "the account lacks the role that reads permissions";
 
+    // The mailbox's own entry as this host's Windows names it - the name the service compares a row's with - so the
+    // fixtures hold on a host of any language.
+    private static readonly string Self = MailboxPermissionService.SelfAccountName ?? MailboxPermissionService.SelfSid;
+
     private readonly MigrationStubExchange _exchange = new() { OnPremConfigured = true };
 
     public MigrationSendAsWarningTests()
@@ -61,7 +65,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     {
         _exchange.SendAsEntries[Address] = new ArrayList
         {
-            CloudEntry("NT AUTHORITY\\SELF"),
+            CloudEntry(Self),
             CloudEntry("carol@contoso.test"),
             CloudEntry("dave@contoso.test"),
             CloudEntry("carol@contoso.test"),
@@ -85,7 +89,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     [Fact]
     public async Task NoHolders_IsSaidAsNone_AndAsksNothingOfTheOperator()
     {
-        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("NT AUTHORITY\\SELF") };
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry(Self) };
 
         var result = await ToOnPrem();
 
@@ -148,7 +152,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     {
         _exchange.OnPremPermissionEntries[Address] = new ArrayList
         {
-            OnPremEntry("NT AUTHORITY\\SELF"),
+            OnPremEntry(Self),
             OnPremEntry("CONTOSO\\carol"),
             OnPremEntry("CONTOSO\\dave", right: "Send As"),
             OnPremEntry("CONTOSO\\erin", inherited: true),
@@ -165,8 +169,8 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
-        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
-        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "BUILTIN\\Administrators", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
+        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; BUILTIN\\Administrators; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
         Assert.Contains($"OnPrem Get-Mailbox {Address}", _exchange.CallList());
         Assert.Contains($"OnPrem Get-ADPermission {Address}", _exchange.CallList()); // the stand-in logs the mailbox the pipeline was asked for
     }
@@ -205,17 +209,59 @@ public sealed class MigrationSendAsWarningTests : IDisposable
 
     // ---- what the rows say: nothing named for an environment ------------------------------------
 
+    // The name a server whose Windows is not English gives the mailbox's own entry, as a stand-in: no name is written
+    // in the reading, so this one is as good as any.
+    private const string SelfElsewhere = "NT-AUTORITAET\\SELBST";
+
+    // The mailbox's own entry is the one trustee that is not a holder. It is told by the SID Windows reserves for it,
+    // whatever name the server gives it.
+    [Fact]
+    public void TheMailboxsOwnEntry_IsToldByItsSid_WhateverItIsNamed()
+    {
+        var cloud = Row(("Trustee", SelfElsewhere), ("TrusteeSidString", "S-1-5-10"), ("AccessControlType", "Allow"), ("IsInherited", false));
+        var onPrem = Remoted(Row(("User", new RemotePrincipal(SelfElsewhere, "S-1-5-10")), ("ExtendedRights", new[] { new RemoteRight("Send-As") }),
+            ("IsInherited", false), ("Deny", false), ("InheritanceType", RemoteInheritance.All)));
+        var unresolved = OnPremEntry("S-1-5-10");
+
+        Assert.Empty(MailboxPermissionService.ExchangeOnlineSendAsHolders([cloud], selfName: null));
+        Assert.Empty(MailboxPermissionService.OnPremSendAsHolders([onPrem, unresolved], selfName: null));
+    }
+
+    // Where a row gives a name and no SID, the name is compared with the one the SID goes by, obtained at run time -
+    // never with a name written in the code. A name that cannot be told is listed, not dropped.
+    [Fact]
+    public void WhereOnlyANameArrives_ItIsComparedWithTheNameTheSelfSidGoesBy_AndAnUnknownNameIsListed()
+    {
+        PSObject[] rows = [OnPremEntry(SelfElsewhere), OnPremEntry("NT AUTHORITY\\SELF"), OnPremEntry("CONTOSO\\carol")];
+
+        Assert.Equal(["NT AUTHORITY\\SELF", "CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders(rows, SelfElsewhere));
+        Assert.Equal([SelfElsewhere, "CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders(rows, "nt authority\\self"));
+        Assert.Equal([SelfElsewhere, "NT AUTHORITY\\SELF", "CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders(rows, selfName: null));
+    }
+
+    // The name is this host's own translation of the SID: it yields one, and an entry carrying it is the mailbox's own.
+    [Fact]
+    public void ThisHostNamesTheSelfSid_AndAnEntryOfThatNameIsTheMailboxsOwn()
+    {
+        var self = Assert.IsType<string>(MailboxPermissionService.SelfAccountName);
+        Assert.False(string.IsNullOrWhiteSpace(self));
+        Assert.Equal("S-1-5-10", MailboxPermissionService.SelfSid);
+
+        Assert.Equal(["CONTOSO\\carol"], MailboxPermissionService.OnPremSendAsHolders([OnPremEntry(self), OnPremEntry("CONTOSO\\carol")]));
+    }
+
+    // A grant to one of Windows' own groups is a grant: its members can send as the mailbox, and lose it at the move.
     [Theory]
-    [InlineData("NT AUTHORITY\\SELF", true)]
-    [InlineData("nt authority\\SYSTEM", true)]
-    [InlineData("BUILTIN\\Administrators", true)]
-    [InlineData("S-1-5-10", true)]
-    [InlineData("S-1-5-32-544", true)]
-    [InlineData("S-1-5-21-1-2-3-1104", false)]
-    [InlineData("CONTOSO\\carol", false)]
-    [InlineData("carol@contoso.test", false)]
-    public void AWindowsPrincipal_IsToldFromAnAccount_ByItsAuthorityOrItsSid(string trustee, bool wellKnown) =>
-        Assert.Equal(wellKnown, MailboxPermissionService.IsWellKnownPrincipal(trustee));
+    [InlineData("BUILTIN\\Administrators")]
+    [InlineData("NT AUTHORITY\\Authenticated Users")]
+    [InlineData("Everyone")]
+    [InlineData("S-1-5-32-544")]
+    [InlineData("S-1-5-11")]
+    public void AGrantToOneOfWindowsOwnGroups_IsAHolder(string trustee)
+    {
+        Assert.Equal([trustee], MailboxPermissionService.OnPremSendAsHolders([OnPremEntry(trustee)], SelfElsewhere));
+        Assert.Equal([trustee], MailboxPermissionService.ExchangeOnlineSendAsHolders([CloudEntry(trustee)], SelfElsewhere));
+    }
 
     [Fact]
     public void AnEntryThatNamesNoHolder_IsStillListed()
@@ -229,8 +275,10 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     // ---- rows as remoting delivers them -----------------------------------------------------------
 
     // What a remoted row's values are made from: an object with a text of its own, and the two enums by their numbers.
-    public sealed class RemotePrincipal(string name)
+    public sealed class RemotePrincipal(string name, string? securityIdentifier = null)
     {
+        public string? SecurityIdentifier { get; } = securityIdentifier;
+
         public override string ToString() => name;
     }
 

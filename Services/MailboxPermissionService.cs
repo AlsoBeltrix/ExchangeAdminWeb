@@ -600,12 +600,15 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     /// <remarks>
     /// Left out, each by what the row itself says: a Deny; an entry the object inherits (<c>IsInherited</c>), which is
-    /// its container's and not a grant on this mailbox; and an entry whose trustee is not an account - the mailbox's own
-    /// account and the system's principals (<see cref="IsWellKnownPrincipal"/>). A row that names no trustee is counted
-    /// as one the side could not name, never dropped: a holder nobody can read is still a holder.
+    /// its container's and not a grant on this mailbox; and the mailbox's own entry
+    /// (<see cref="SendAsTrustee.IsTheMailboxItself"/>). Every other trustee is a holder, Windows' own groups among
+    /// them. A row that names no trustee is counted as one the side could not name, never dropped: a holder nobody can
+    /// read is still a holder.
     /// </remarks>
-    /// <param name="trusteeProperty">The row property that names the trustee: <c>Trustee</c> in Exchange Online, <c>User</c> on-premises.</param>
-    internal static IReadOnlyList<string> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs, string trusteeProperty)
+    /// <param name="trusteeOf">The trustee of one row, as that side's rows give it.</param>
+    /// <param name="selfName">The name the mailbox's own entry goes by where a row gives no SID; null when it is not known.</param>
+    internal static IReadOnlyList<string> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs,
+        Func<PSObject, SendAsTrustee> trusteeOf, string? selfName)
     {
         var holders = new List<string>();
         foreach (var row in rows.Where(namesSendAs))
@@ -613,14 +616,12 @@ public class MailboxPermissionService : ExchangeServiceBase
             if (KindOf(row, isDeny) != SendAsEntryKind.OwnAllow)
                 continue;
 
-            var trustee = Text(row.Properties[trusteeProperty]?.Value);
-            if (string.IsNullOrEmpty(trustee))
-                trustee = UnnamedSendAsHolder;
-            else if (IsWellKnownPrincipal(trustee))
+            var trustee = trusteeOf(row);
+            if (trustee.IsTheMailboxItself(selfName))
                 continue;
 
-            if (!holders.Contains(trustee, StringComparer.OrdinalIgnoreCase))
-                holders.Add(trustee);
+            if (!holders.Contains(trustee.Shown, StringComparer.OrdinalIgnoreCase))
+                holders.Add(trustee.Shown);
         }
         return holders;
     }
@@ -628,30 +629,66 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <summary>How a Send As entry is listed when the side that reported it gave its trustee no name.</summary>
     internal const string UnnamedSendAsHolder = "(an entry whose holder was not named)";
 
-    /// <summary>The holders Exchange Online's <c>Get-RecipientPermission -AccessRights SendAs</c> reports for a mailbox.</summary>
-    internal static IReadOnlyList<string> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows) =>
-        SendAsHolders(rows, IsDeny, _ => true, "Trustee");
+    /// <summary>
+    /// The trustee of one permission entry as its row gives it: a name, a SID, both, or neither. A name that is itself
+    /// a SID - an account the side could not resolve - is the SID.
+    /// </summary>
+    internal readonly record struct SendAsTrustee(string? Name, string? Sid)
+    {
+        public static SendAsTrustee Of(string? name, string? sid)
+        {
+            name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+            sid = string.IsNullOrWhiteSpace(sid) ? null : sid.Trim();
+            return new(name, sid ?? (name?.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) == true ? name : null));
+        }
+
+        /// <summary>How the trustee is listed: its name, else its SID, else as an entry nobody named.</summary>
+        public string Shown => Name ?? Sid ?? UnnamedSendAsHolder;
+
+        /// <summary>
+        /// Whether this is the mailbox's own entry, the one trustee that is not a holder: by its SID when the row gives
+        /// one - the SID Windows reserves for an object's own account - and otherwise by <paramref name="selfName"/>,
+        /// the name that SID goes by, obtained at run time (<see cref="SelfAccountName"/>). No name is written here:
+        /// Windows words it in the server's language. A trustee that can be told by neither is not this entry, so it
+        /// is listed, never dropped.
+        /// </summary>
+        public bool IsTheMailboxItself(string? selfName) =>
+            Sid is not null
+                ? string.Equals(Sid, SelfSid, StringComparison.OrdinalIgnoreCase)
+                : Name is not null && selfName is not null && string.Equals(Name, selfName.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The SID Windows reserves for "the object's own account", the trustee of a mailbox's own entry.</summary>
+    internal static readonly string SelfSid = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.SelfSid, null).Value;
+
+    private static readonly Lazy<string?> SelfAccountNameOnThisHost = new(() =>
+    {
+        try
+        {
+            return new System.Security.Principal.SecurityIdentifier(SelfSid).Translate(typeof(System.Security.Principal.NTAccount)).Value;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    });
 
     /// <summary>
-    /// Whether a trustee, as Exchange names it, is one of Windows' own principals and not an account of the directory: a
-    /// name under the <c>NT AUTHORITY</c> or <c>BUILTIN</c> authority - the mailbox's own account is written as
-    /// <c>NT AUTHORITY\SELF</c> - or a SID outside the range domains issue to their accounts (<c>S-1-5-21-</c>). Both are
-    /// Windows' constants, the same in every directory.
+    /// The name this host's Windows gives <see cref="SelfSid"/>, translated once at run time; null when it cannot be
+    /// translated. What a row's trustee name is compared with when the row carries no SID.
     /// </summary>
-    internal static bool IsWellKnownPrincipal(string trustee)
-    {
-        var name = trustee.Trim();
-        if (name.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase))
-            return !name.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase);
+    internal static string? SelfAccountName => SelfAccountNameOnThisHost.Value;
 
-        var separator = name.IndexOf('\\');
-        if (separator <= 0)
-            return false;
+    /// <summary>
+    /// The holders Exchange Online's <c>Get-RecipientPermission -AccessRights SendAs</c> reports for a mailbox; a row's
+    /// trustee is its <c>Trustee</c>, with its <c>TrusteeSidString</c> when the row carries one.
+    /// </summary>
+    internal static IReadOnlyList<string> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows) => ExchangeOnlineSendAsHolders(rows, SelfAccountName);
 
-        var authority = name[..separator].Trim();
-        return string.Equals(authority, "NT AUTHORITY", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(authority, "BUILTIN", StringComparison.OrdinalIgnoreCase);
-    }
+    /// <summary>As <see cref="ExchangeOnlineSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
+    internal static IReadOnlyList<string> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
+        SendAsHolders(rows, IsDeny, _ => true,
+            row => SendAsTrustee.Of(Text(row.Properties["Trustee"]?.Value), Text(row.Properties["TrusteeSidString"]?.Value)), selfName);
 
     /// <summary>
     /// What a side says when a removal is settled - removed, or was not there - and an inherited allowing entry is left:
@@ -1292,8 +1329,21 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// The holders on-premises Exchange's <c>Get-ADPermission</c> reports for a mailbox's account: of the rows
     /// <see cref="OnPremReading"/> counts, by the same two tests.
     /// </summary>
-    internal static IReadOnlyList<string> OnPremSendAsHolders(IEnumerable<PSObject> rows) =>
-        SendAsHolders(rows, OnPremDenies, OnPremSendAsOnTheAccount, "User");
+    internal static IReadOnlyList<string> OnPremSendAsHolders(IEnumerable<PSObject> rows) => OnPremSendAsHolders(rows, SelfAccountName);
+
+    /// <summary>As <see cref="OnPremSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
+    internal static IReadOnlyList<string> OnPremSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
+        SendAsHolders(rows, OnPremDenies, OnPremSendAsOnTheAccount, OnPremTrustee, selfName);
+
+    /// <summary>
+    /// The trustee of one row of <c>Get-ADPermission</c>: its <c>User</c>, by the value's own text, with the SID the
+    /// value carries when it arrives with its properties (<c>SecurityIdentifier</c>) and not as text alone.
+    /// </summary>
+    private static SendAsTrustee OnPremTrustee(PSObject row)
+    {
+        var user = row.Properties["User"]?.Value;
+        return SendAsTrustee.Of(Text(user), user is PSObject carried ? Text(carried.Properties["SecurityIdentifier"]?.Value) : null);
+    }
 
     /// <summary>
     /// Every permission entry on an on-premises mailbox's account, as one pipeline for <c>AddOnPremRead</c>: the mailbox

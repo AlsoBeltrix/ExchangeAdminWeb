@@ -47,11 +47,18 @@ Check migration eligibility and create move batches between Exchange Online and 
   (`Get-Mailbox | Get-ADPermission`, in an on-premises session of its own under the module's on-premises credential),
   Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
-  row). Listed: the trustee of each allowing entry written on the mailbox itself. Not listed: a Deny, an entry the
-  mailbox inherits (the entry's own `IsInherited`), and Windows' own principals - a name under `NT AUTHORITY` or
-  `BUILTIN` (the mailbox's own account is `NT AUTHORITY\SELF`) or a SID outside `S-1-5-21-`. The warning never changes
-  the verdict: a read that fails or cannot be made says the holders could not be read, why, and to check Send As by
-  hand. Nothing is granted again by the move or by this module: use Mailbox Permissions afterwards
+  row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,
+  why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox Permissions
+  afterwards
+  - **Who is listed.** The trustee of each allowing entry written on the mailbox itself. Not listed: a Deny, and an
+    entry the mailbox inherits (the entry's own `IsInherited`)
+  - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
+    when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
+    on-premises when the value arrives with its properties, or a trustee that is itself a SID - against the SID Windows
+    reserves for an object's own account. A row that gives only a name is compared with the name this server's Windows
+    gives that SID, translated once at run time. Where on-premises Exchange words it in another language than this
+    server does, the entry is listed as a holder, never dropped. Every other trustee is a holder, Windows' own groups
+    (Administrators, Authenticated Users, Everyone) included: a grant to one of them is a grant
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
