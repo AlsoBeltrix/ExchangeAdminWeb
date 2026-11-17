@@ -74,8 +74,9 @@ Check migration eligibility and create move batches between Exchange Online and 
   - **A list read in part is not the list.** Exchange Online is asked for every entry (`-ResultSize Unlimited`): past
     its default the cmdlet cuts the list short with a warning and no error. If either side's read writes a warning all
     the same, what it read is listed and the check adds "The list may not be complete: ..." with the warning's own
-    words, and never says "No one holds Send As". Any warning counts: its words are the server's, and the check does
-    not try to recognise them
+    words, and never says "No one holds Send As" or "No one is granted Send As by name": of such a list it says no
+    holder was read, and that the list may not be complete. Any warning counts: its words are the server's, and the
+    check does not try to recognise them
   - **A holder may be a group.** Neither side's entries say what a trustee is, so a group is not marked as one:
     wherever a name is listed the warning says it may be a group, whose members hold Send As through it
   - **A Deny, in the order Windows weighs entries.** A Deny written on the mailbox, then an allow written on it, then

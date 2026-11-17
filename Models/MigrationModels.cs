@@ -101,6 +101,8 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
             {
                 (0, 0) when Incomplete is not null => $"No holder of Send As on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.",
                 (0, 0) => $"No one holds Send As on this mailbox {Where}.",
+                // A list read in part makes no absolute claim either: "no one is granted" is said only of a whole list.
+                (0, _) when Incomplete is not null => $"No holder granted Send As by name on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Check Send As by hand as well.{through}{MayBeAGroup} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
                 (0, _) => $"No one is granted Send As by name on this mailbox {Where}.{through}{inPart}{MayBeAGroup} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
                 _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}.{through}{inPart}{MayBeAGroup} Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
             };

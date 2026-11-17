@@ -324,6 +324,26 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal("the read answered with a warning (the directory answered in part)", sendAs.Incomplete);
     }
 
+    // A list read in part, with holders through the account and none by name: "no one is granted Send As by name" is an
+    // absolute claim, and is not made of a list that may not be whole.
+    [Fact]
+    public async Task AListReadInPart_WithNoHolderByName_NeverSaysNoOneIsGrantedIt()
+    {
+        _exchange.Behaviour["OnPremSendAsReadWarns"] = "the directory answered in part";
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }) };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToCloud()).SendAs);
+
+        Assert.Empty(sendAs.Holders!);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal("No holder granted Send As by name on this mailbox on-premises was read, but the list may not be complete: "
+            + "the read answered with a warning (the directory answered in part). Check Send As by hand as well. "
+            + "Send As also comes with full control of its account, held by: CONTOSO\\ops. "
+            + "A name listed may be a group, whose members hold Send As through it. "
+            + "It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.", sendAs.Notice);
+        Assert.DoesNotContain("No one is granted", sendAs.Notice, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ASessionWithoutTheCmdlet_IsNotRead_AndDoesNotBlock()
     {
