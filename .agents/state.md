@@ -1007,7 +1007,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   inside the unchanged 60 s and is not waited for when it runs out; directory sessions no longer mount the
   `AD:` drive (`ADPS_LoadDefaultDrive=0`, process-wide; nothing in the app uses the drive, by grep); the texts
   use one vocabulary and the new log lines carry the kind of failure, not the cmdlet's words. One blind review
-  dispatched 2026-11-17. DEV CHECKS to add, the first the biggest open item: a read against an unreachable
+  (Opus, 2026-11-17): no CRITICAL, no HIGH; TWO MEDIUM, both from the 30-second abandonment of the first
+  attempt that the supervisor's brief asked for (wrong): a slow-but-answering first controller's late true
+  answer ("no such account") is thrown away while a lagging second one keeps the session open (fail-open, new);
+  and with one reachable controller an attempt of 30-60 s now fails for every operator where it used to
+  succeed; LOW items - `.agents/review/reviewer-comparison.md`. THIRD ROUND sent 2026-11-17 (the agent resumed
+  in worktree `dc3`, branch `fix/session-recheck-dc-retry-3`; scratchpad `brief-dc3.md`): at 30 s a second
+  controller is asked AS WELL, the first is never abandoned before the read's 60 s, and when it answers its
+  answer stands; one forced rediscovery per window is shared by the reads that need it; reviewed once more
+  after merge. UNTIL THAT ROUND MERGES master carries the two MEDIUM defects (not deployed). DEV CHECKS to add, the first the biggest open item: a read against an unreachable
   controller really fails with one of the recognised shapes (if not, no second controller is asked and the log
   line "answered ... with a failure (<type>, <category>)" names the shape to add); the locator's answer
   carries a Domain property; with the drive switch a new session's first command does not wait on the
