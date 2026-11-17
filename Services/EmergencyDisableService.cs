@@ -567,21 +567,25 @@ public static class CloudLookupText
         ];
     }
 
-    /// <summary>What follows from there being no cloud account: nothing to write, and nothing owed.</summary>
-    public const string NothingInTheCloud =
-        "there is no cloud account to disable, there are no cloud sessions to revoke, and no sign-out is owed";
+    /// <summary>
+    /// What "none found" leaves open, said with every such answer: the lookup knows what this app found in the
+    /// tenant it reads, not that the person has no cloud account - one under another name, or a deleted one,
+    /// gives the same answers.
+    /// </summary>
+    public const string NotCovered =
+        "Nothing was done in the cloud. A cloud account this person has under another name, or a deleted one, is not covered: check Entra ID.";
 
     /// <summary>
-    /// Entra ID answered, definitely, that it holds no cloud account for this one. Said with how it was looked
-    /// for: an answer about a name says nothing of a cloud account under another name.
+    /// No cloud account was FOUND for this one - by the object the lookup bound it to, or by its name alone -
+    /// in the tenant the module's Graph credential reads. It is what the lookup found, and no more than that.
     /// </summary>
-    public static string NoCloudAccount(string upn, bool byObjectId) => byObjectId
-        ? $"Entra ID does not hold the cloud account the lookup bound {upn} to: {NothingInTheCloud}."
-        : $"Entra ID holds no account under the name {upn}: {NothingInTheCloud}. It was looked for by that name only, so a cloud account under another name would not be found this way.";
+    public static string NoCloudAccount(string upn, bool byObjectId, string tenant) => byObjectId
+        ? $"No cloud account was found for {upn} in {tenant}: Entra ID does not hold the object the lookup bound it to. {NotCovered}"
+        : $"No cloud account was found under the name {upn} in {tenant}; it was looked for by that name only. {NotCovered}";
 
-    /// <summary>The same, concluded from both answers: none under this account's on-premises SID, and none under its name.</summary>
-    public static string NoCloudAccountBySidOrName(string upn) =>
-        $"Entra ID holds no account under this account's on-premises SID and none under the name {upn}: {NothingInTheCloud}.";
+    /// <summary>The same, from both answers: none found under this account's on-premises SID, and none under its name.</summary>
+    public static string NoCloudAccountBySidOrName(string upn, string tenant) =>
+        $"No cloud account was found for this account in {tenant}: none under its on-premises SID and none under the name {upn}. {NotCovered}";
 
     /// <summary>A search by on-premises SID that was not answered in full: the cloud state is not known.</summary>
     public static string SidSearchNotAnswered(string reason) =>
@@ -1662,14 +1666,23 @@ public class EmergencyDisableService
         if (read.Status == CloudReadStatus.NotFound)
         {
             return new CloudLookup(CloudLookupKind.None, null, sid is not null && !byObjectId
-                ? CloudLookupText.NoCloudAccountBySidOrName(upn)
-                : CloudLookupText.NoCloudAccount(upn, byObjectId));
+                ? CloudLookupText.NoCloudAccountBySidOrName(upn, TenantRead())
+                : CloudLookupText.NoCloudAccount(upn, byObjectId, TenantRead()));
         }
         if (read.Object is not { } found)
             return new CloudLookup(CloudLookupKind.Unreadable, null, read.Problem);
 
         return ClassifyCloudObject(target, found.Account, found.OnPremisesSid);
     }
+
+    /// <summary>
+    /// The tenant the lookup reads, as a run names it: the one the module's Graph credential is for, by the ID
+    /// of the secret that holds it. The tenant's own id is a field of that secret and is not written out.
+    /// </summary>
+    private string TenantRead() =>
+        _moduleConfig?.GetSecretId("EmergencyDisable", "GraphDelineaSecretId") is { } secretId
+            ? $"the tenant the module's Graph credential is for (Graph Delinea Secret ID {secretId})"
+            : "the tenant the module's Graph credential is for";
 
     /// <summary>
     /// What a run does with a cloud account matched to the on-premises account by its name only. One switch:
@@ -3038,6 +3051,9 @@ public class EmergencyDisableService
                 CloudLookupKind.SeveralUnderTheSid => SeveralUnderTheSidNotice,
                 _ => IncompleteInTheCloudNotice,
             })
+            // Done on-premises with no cloud account found: what was done is said, and that none was found -
+            // not a plain SUCCESS, which would say more of the cloud than the lookup knows.
+            : success && cloud == CloudLookupKind.None ? new ModuleNoticeState(NoCloudAccountFoundNotice)
             : secondSignOut switch
         {
             SecondSignOutState.Owed when success => new ModuleNoticeState("INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED"),
@@ -3062,6 +3078,9 @@ public class EmergencyDisableService
 
     /// <summary>What the notice states for a run that disabled the account on-premises and wrote nothing in the cloud because what it found there was not what had been confirmed.</summary>
     internal const string CloudPlanChangedNotice = "INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED";
+
+    /// <summary>What the notice states for a run that disabled the account on-premises and found no cloud account to act on.</summary>
+    internal const string NoCloudAccountFoundNotice = "DISABLED ON-PREMISES - NO CLOUD ACCOUNT FOUND";
 
     /// <summary>What the notice states for a run that disabled the account on-premises and found several cloud accounts under its SID, none of which it touched.</summary>
     internal const string SeveralUnderTheSidNotice = "INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED - SIGN-OUT OWED BY HAND";

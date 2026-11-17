@@ -258,6 +258,11 @@
                             <p class="text-warning"><strong>Disabled on-premises. Not complete in the cloud.</strong></p>
                             <p class="text-muted">@SecondSignOutText.Window @DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
                         }
+                        else if (disableResult.Success && disableResult.Cloud == CloudLookupKind.None)
+                        {
+                            <p class="text-warning"><strong>Disabled on-premises. No cloud account was found.</strong></p>
+                            <p class="text-muted">@DisableNoticeSentence Check Entra ID for a cloud account under another name. A snapshot has been saved for potential re-enablement.</p>
+                        }
                         else if (disableResult.Success)
                         {
                             <p class="text-success"><strong>Account disabled successfully.</strong></p>
@@ -650,10 +655,16 @@
             {
                 operationResult = (false, disableResult.Error ?? "Operation failed or partially completed. Review step results.");
             }
+            else if (noCloudAccount)
+            {
+                // Done on-premises, and no cloud account was found: said as that, and not in green - what was
+                // found is not proof that this person has no cloud account.
+                cloudNotice = $"Account {principal.DisplayName} has been disabled on-premises.{ofTheCloud} {DisableNoticeSentence}";
+            }
             else if (!owed)
             {
                 // Green only for a disable with nothing left to do; an owed second sign-out is the notice above.
-                operationResult = (true, $"Account {principal.DisplayName} has been disabled{(noCloudAccount ? " on-premises" : "")}.{ofTheCloud} {DisableNoticeSentence}");
+                operationResult = (true, $"Account {principal.DisplayName} has been disabled.{ofTheCloud} {DisableNoticeSentence}");
             }
         }
         catch (Exception ex)

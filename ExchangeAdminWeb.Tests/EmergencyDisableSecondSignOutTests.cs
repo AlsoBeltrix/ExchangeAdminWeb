@@ -1108,8 +1108,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // What a run says of an account Entra ID holds nothing for, concluded from both answers: the search by the account's
     // on-premises SID and the read by its name.
     private const string NoCloudAccountByName =
-        "Entra ID holds no account under this account's on-premises SID and none under the name alex.doe@example.test: there is no "
-        + "cloud account to disable, there are no cloud sessions to revoke, and no sign-out is owed.";
+        "No cloud account was found for this account in the tenant the module's Graph credential is for (Graph Delinea Secret ID 42): "
+        + "none under its on-premises SID and none under the name alex.doe@example.test. Nothing was done in the cloud. A cloud account "
+        + "this person has under another name, or a deleted one, is not covered: check Entra ID.";
 
     // ---- the cloud account is looked for by the account's on-premises SID first ------------------------
 
@@ -1278,10 +1279,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(result.Success);
         Assert.Empty(_sidSearches);
         Assert.Equal(
-            "Entra ID holds no account under the name alex.doe@example.test: there is no cloud account to disable, there are no cloud "
-            + "sessions to revoke, and no sign-out is owed. It was looked for by that name only, so a cloud account under another name "
-            + "would not be found this way.",
+            "No cloud account was found under the name alex.doe@example.test in the tenant the module's Graph credential is for "
+            + "(Graph Delinea Secret ID 42); it was looked for by that name only. Nothing was done in the cloud. A cloud account this "
+            + "person has under another name, or a deleted one, is not covered: check Entra ID.",
             result.CloudDetail);
+        Assert.DoesNotContain("no sign-out is owed", result.CloudDetail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1322,11 +1324,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
         Assert.All(mails, mail =>
         {
-            Assert.True(mail.Success);
-            Assert.Null(mail.State);
+            // Not a plain SUCCESS: what was done, and that no cloud account was found.
+            Assert.Null(mail.Success);
+            Assert.Equal(new ModuleNoticeState("DISABLED ON-PREMISES - NO CLOUD ACCOUNT FOUND"), mail.State);
             Assert.Equal($"NONE - {NoCloudAccountByName}", mail.Details["CloudAccount"]);
             Assert.DoesNotContain("What to do", mail.Details.Keys);
         });
+
+        // What was found is not proof that this person has no cloud account, and no surface says so.
+        Assert.DoesNotContain("no sign-out is owed", NoCloudAccountByName, StringComparison.Ordinal);
+        Assert.Contains("is not covered: check Entra ID.", NoCloudAccountByName, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1343,18 +1350,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public void ThePage_AfterTheDisableOfAnAccountWithNoCloudAccount_SaysDisabledOnPremises_AndThatThereIsNoCloudAccount()
+    public async Task ThePage_AfterTheDisableOfAnAccountNoCloudAccountWasFoundFor_SaysSoInAWarning_NotAGreenSuccess()
     {
         _cloudExists = false;
         var page = PageFor();
 
         RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
 
+        // Not green: none was found, which is not proof that there is none.
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
         Assert.Equal(
-            (true, $"Account {Account.DisplayName} has been disabled on-premises. {NoCloudAccountByName} Security team notified of the disable."),
-            Field<(bool success, string message)?>(page, "operationResult")!.Value);
+            $"Account {Account.DisplayName} has been disabled on-premises. {NoCloudAccountByName} Security team notified of the disable.",
+            Field<string>(page, "cloudNotice"));
         Assert.Null(Field<string>(page, "secondSignOutNotice"));
-        Assert.Null(Field<string>(page, "cloudNotice"));
+
+        var html = await Drawn(page);
+        Assert.Contains("Disabled on-premises. No cloud account was found.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account disabled successfully.", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1382,8 +1394,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.CloudAccountNotFound, signOut.Outcome);
         Assert.Equal(
-            "Entra ID does not hold the cloud account the lookup bound alex.doe@example.test to: there is no cloud account to disable, "
-            + "there are no cloud sessions to revoke, and no sign-out is owed. Nothing was sent.",
+            "No cloud account was found for alex.doe@example.test in the tenant the module's Graph credential is for (Graph Delinea "
+            + "Secret ID 42): Entra ID does not hold the object the lookup bound it to. Nothing was done in the cloud. A cloud account "
+            + "this person has under another name, or a deleted one, is not covered: check Entra ID. Nothing was sent.",
             signOut.Message);
         Assert.Equal($"GET /v1.0/users/{CloudId}", Assert.Single(_graphPaths));
     }

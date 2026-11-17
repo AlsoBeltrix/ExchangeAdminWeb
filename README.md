@@ -1044,11 +1044,14 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     SIGN-OUT OWED BY HAND`). Their sessions stand, so a sign-out is owed and recorded as owed BY HAND
     (`secondSignOut: OwedByHand`, an owed row): Sign out again will not act on them, and the page does not offer
     it. In both cases the two cloud step rows say why they were not made;
-  - Entra ID answers that it holds nothing under the SID and nothing under the name (definite answers, not failed
-    reads): the on-premises steps run and nothing is written in the cloud. The run is a success and says so -
-    disabled on-premises, no cloud account, no cloud sessions to revoke, no sign-out owed (`CloudAccount` row NONE).
-    An account with no SID to search by is looked for by name only, and the run says a cloud account under another
-    name would not be found that way;
+  - no cloud account is FOUND - nothing under the SID and nothing under the name, both answers received in full:
+    the on-premises steps run and nothing is written in the cloud (`CloudAccount` row NONE). What is known is that
+    this app found none in the tenant its Graph credential reads (named by the Secret ID that holds it): a cloud
+    account under another name with no SID on it, or a deleted one - deleted cloud accounts are not looked for -
+    gives the same answers. So the run is not presented as a plain success: the page shows a warning, the notice
+    states `DISABLED ON-PREMISES - NO CLOUD ACCOUNT FOUND` (the audit row stays Success, `cloudAccount: None`),
+    and each says that nothing was done in the cloud and to check Entra ID. An account with no SID to search by
+    is looked for by name only, and the run says so;
   - the search or the read is not answered, or Entra ID does not report whether the account is synced (never read
     as "cloud-only"), or the module has no Graph credential: the cloud state is not known, and the whole disable is
     refused before any write - one rule (`CloudStateUnreadableRule`). The refusal says the on-premises account was
