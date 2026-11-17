@@ -116,6 +116,22 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(["AutoCompleteSet"], result.UnconfirmedRights);
     }
 
+    // A failure that proves no command ran - the module's own check that it is connected - is Exchange's "no", not a
+    // lost answer: the batch exists and was not started, which is partial, never undetermined.
+    [Fact]
+    public async Task AStartThatFailsBeforeAnyCommandRan_IsPartial_NotUndetermined()
+    {
+        const string precheck = "You must call the Connect-ExchangeOnline cmdlet before calling any other cmdlets.";
+        _exchange.Failures["Start-MigrationBatch"] = precheck;
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Partial, MigrationService.CreateOutcomeOf(result));
+        Assert.False(result.Unconfirmed);
+        Assert.StartsWith($"Partial: migration batch '{BatchName}' was created with 2 mailbox(es) but NOT started: {precheck.TrimEnd('.')}. The batch exists and has not started.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["Created"], result.AppliedRights);
+    }
+
     // Exchange refused the create itself: no batch exists, and the failure is the plain one it always was.
     [Fact]
     public async Task ACreateExchangeRefused_IsAPlainFailure_AndSendsNothingAfterIt()
@@ -320,6 +336,42 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.False(row.TryGetProperty("outcome", out _));
         Assert.Equal("CreateMigrationBatch_ToCloud", Assert.Single(email.Mails).Action);
+    }
+
+    // The create's own answer lost, at the page: filed Undetermined with nothing done and the create itself unconfirmed,
+    // and the mailboxes counted as in a batch whose creation is not confirmed.
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ACreateWhoseOwnAnswerIsLost_IsShownRecordedAndMailedAsUndetermined_WithNothingDone(string handler)
+    {
+        _exchange.Failures["New-MigrationBatch"] = Dropped;
+        var (page, email, progress) = Page(handler, autoStart: true);
+
+        await Call(page, handler);
+
+        var result = Result(page, handler);
+        Assert.False(result.Success);
+        Assert.Contains($"{Warned} Whether migration batch '{BatchName}' was created could not be confirmed", page.RenderText(), StringComparison.Ordinal);
+
+        var row = BatchRow();
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal("Undetermined", row.GetProperty("outcome").GetString());
+        Assert.Empty(row.GetProperty("stepsDone").EnumerateArray());
+        Assert.Equal(["Created"], row.GetProperty("stepsUnconfirmed").EnumerateArray().Select(step => step.GetString()));
+        Assert.Equal(("NOT confirmed created", "requested, NOT applied", "not requested"),
+            (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+        Assert.Equal(result.Message, row.GetProperty("error").GetString());
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud_UNCONFIRMED", false), (mail.Action, mail.Success));
+        const string applied = "Applied=Batch: NOT confirmed created; AutoStart: requested, NOT applied; AutoComplete: not requested";
+        Assert.Equal(handler == "CreateSingleMigrationBatch"
+            ? [$"Batch={BatchName}", $"Mailbox={First}", "Options requested=AutoStart:True AutoComplete:False", applied]
+            : new[] { $"Batch={BatchName}", "Mailboxes=1 users, in a batch whose creation is not confirmed", "Options requested=AutoStart:True AutoComplete:False", applied },
+            mail.Rows);
+
+        Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
     }
 
     // ---- a create that throws before anything is sent --------------------------------------------
