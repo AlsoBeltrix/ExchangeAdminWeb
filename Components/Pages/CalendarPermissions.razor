@@ -54,7 +54,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted; to remove an entry whose holder cannot be found, type the entry's SID.</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a SID to remove an entry whose holder cannot be found, and Default or Anonymous for the built-in entries of a calendar on an on-premises mailbox.</div>
                         </div>
 
                         <div class="mb-3">
@@ -416,7 +416,7 @@
 
             if (isSet)
             {
-                var selfGrantError = await Validator.ValidateSelfGrantAsync(validationAuthState.User, user);
+                var selfGrantError = await Validator.ValidateCalendarSelfGrantAsync(validationAuthState.User, user);
                 if (selfGrantError is not null)
                 {
                     // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
@@ -821,7 +821,7 @@
                     false, ticket, errorDetail: denial), Logger, target, SelfGrantRefusalRecord.DenialRecord));
                 return;
             }
-            if (isSet && await Validator.ValidateSelfGrantAsync(onPremAuthState.User, user) is { } selfGrantError)
+            if (isSet && await Validator.ValidateCalendarSelfGrantAsync(onPremAuthState.User, user) is { } selfGrantError)
             {
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.AtWrite(selfGrantError),
                     () => Audit.LogCalendarPermission(currentUser, clientIpAddress, "SetCalendar_SelfGrantAttemptAtWrite", target, user,
@@ -832,8 +832,9 @@
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote),
                 onPremValidation.Mailbox);
             // The grantee's on-premises account, bound here from the forest before anything is written: the name typed is
-            // never handed to on-premises Exchange to resolve.
-            var onPremGrantee = await Validator.BindGranteeInForestAsync(user);
+            // never handed to on-premises Exchange to resolve. A calendar's built-in entry (Default, Anonymous) is no
+            // account: nothing is bound or looked up for it.
+            var onPremGrantee = CalendarPermissionService.BuiltInEntry(user) is null ? await Validator.BindGranteeInForestAsync(user) : null;
             step = PermissionChangeFailure.TheWrite;
             PermissionResult opResult;
             if (isSet) // kd-59, kd-58 A7: the activity's token, the one the navigation guard cancels, to every step before the write's command - its credential fetch, the server's queue, the session's open and the connect

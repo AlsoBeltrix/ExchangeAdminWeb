@@ -370,6 +370,61 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal(sent, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxFolderPermission")), "User")?.ToString());
     }
 
+    // ---- a calendar's built-in entries: Default and Anonymous name no account ---------------------------------------------
+
+    [Theory]
+    [InlineData("Default", "Default")]
+    [InlineData("default", "Default")]
+    [InlineData(" ANONYMOUS ", "Anonymous")]
+    [InlineData("Default User", null)]
+    [InlineData("default@contoso.test", null)]
+    [InlineData(@"CONTOSO\Default", null)]
+    [InlineData("Defaults", null)]
+    [InlineData("Anon", null)]
+    [InlineData("", null)]
+    public void OnlyTheNamesDefaultAndAnonymous_InAnyLetterCase_AreACalendarsBuiltInEntry(string typed, string? entry) =>
+        Assert.Equal(entry, CalendarPermissionService.BuiltInEntry(typed));
+
+    [Theory]
+    [InlineData("set", "default", "Default")]
+    [InlineData("add", "Default", "Default")]
+    [InlineData("remove", "ANONYMOUS", "Anonymous")]
+    public async Task AnOnPremisesWriteForABuiltInEntry_NamesTheEntryAsItIs_WithNoAccountBoundForIt(string write, string typed, string entry)
+    {
+        // As these entries were written on-premises before every write named a bound account: by their own name. No
+        // binding is handed, because there is no account to bind.
+        if (write == "add")
+            _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {entry}.");
+        var service = new OnPremService(_h);
+
+        var result = write == "remove"
+            ? await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken)
+            : await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, "Reviewer", TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(call => ((string)call["__Command"]!).EndsWith("-MailboxFolderPermission", StringComparison.Ordinal)).ToList();
+        Assert.Equal(write == "add" ? 2 : 1, writes.Count);
+        Assert.All(writes, call => Assert.Equal(entry, ExchangeWriteHarness.Bound(call, "User")?.ToString()));
+        Assert.Null(result.WrittenGrantee); // an entry of the folder, not an identity bound for the change
+    }
+
+    [Theory]
+    [InlineData(true, "Default", "Default")]
+    [InlineData(false, "anonymous", "Anonymous")]
+    public async Task AnExchangeOnlineChangeToABuiltInEntry_IsRefused_SayingTheModuleDoesNotChangeThemThere_AndNothingIsLookedUp(bool set, string typed, string entry)
+    {
+        var result = set
+            ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: '{entry}' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. Nothing was written.",
+            result.Message);
+        Assert.DoesNotContain("holds no recipient", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, _h.Connects);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

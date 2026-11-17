@@ -1003,6 +1003,32 @@ public class PermissionValidator
         ValidateSelfGrantAsync(actingUser, affectedUser, new SelfGrantRun());
 
     /// <summary>
+    /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string)"/> for a calendar permission. A calendar has two
+    /// built-in entries, Default and Anonymous (<see cref="CalendarPermissionService.BuiltInEntry"/>), which are no
+    /// accounts: nothing is looked up for one. While self-grants are prevented a grant to one is refused - it grants to
+    /// everyone, the operator included - and when they are not, it is no self-grant to ask about. Every other grantee
+    /// is checked as a mailbox right's is.
+    /// </summary>
+    public Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser) =>
+        ValidateCalendarSelfGrantAsync(actingUser, affectedUser, new SelfGrantRun());
+
+    /// <summary><see cref="ValidateCalendarSelfGrantAsync(ClaimsPrincipal, string)"/> within <paramref name="run"/>, as a bulk file's rows share one.</summary>
+    internal Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser, SelfGrantRun run)
+    {
+        if (CalendarPermissionService.BuiltInEntry(affectedUser) is not { } builtIn)
+            return ValidateSelfGrantAsync(actingUser, affectedUser, run);
+        if (!GetPreventSelfGrant())
+            return Task.FromResult<string?>(null);
+
+        _logger.LogWarning("The self-grant check refused a grant to the calendar's built-in entry {Entry}: it grants to everyone, the operator included", builtIn);
+        return Task.FromResult<string?>(GrantToABuiltInCalendarEntry(builtIn));
+    }
+
+    /// <summary>The refusal of a calendar grant to a built-in entry while self-grants are prevented, as a grant to a group that holds the operator is refused.</summary>
+    internal static string GrantToABuiltInCalendarEntry(string entry) =>
+        $"Access denied: '{entry}' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you.";
+
+    /// <summary>
     /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string)"/> within <paramref name="run"/> (aud-a61): a bulk file's
     /// rows share one run, so a group several of them name is read once - and a read that failed is that failure for each.
     /// </summary>

@@ -334,6 +334,50 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         Assert.Equal(searchesBefore, _h.Forest.Searches.Count); // neither side was asked anything
     }
 
+    // ---- a calendar's built-in entries: Default and Anonymous name no account ---------------------------------------------
+
+    [Theory]
+    [InlineData("Default", "Default", true)]
+    [InlineData("anonymous", "Anonymous", true)]
+    [InlineData("Default", "Default", false)]
+    [InlineData("ANONYMOUS", "Anonymous", false)]
+    public async Task ACalendarGrantToABuiltInEntry_IsRefusedWhileSelfGrantsArePrevented_BecauseItGrantsToEveryone_AndNothingIsLookedUpForIt(string typed, string entry, bool prevented)
+    {
+        // The entry stands for everyone, the operator included. With self-grants allowed there is nothing to ask;
+        // either way no directory is asked who it is - it is no account.
+        if (!prevented)
+            _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        var resolver = ExchangeNamesSomebodyElseAs();
+        var searchesBefore = _h.Forest.Searches.Count;
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateCalendarSelfGrantAsync(Jdoe, typed);
+
+        Assert.Equal(prevented
+            ? $"Access denied: '{entry}' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you."
+            : null, result);
+        await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
+        Assert.Equal(searchesBefore, _h.Forest.Searches.Count);
+        Assert.Equal(0, _h.DirectoryReadFetches);
+    }
+
+    [Fact]
+    public async Task TheCalendarCheck_IsTheOrdinaryCheckForEveryOtherGrantee_AndAMailboxRightToThoseTwoNamesIsCheckedAsAnyName()
+    {
+        // Only a calendar has built-in entries. The operator's own address through the calendar check is the self-grant
+        // it always was; and "Default" as the grantee of a mailbox right is a name like any other - one neither
+        // directory holds.
+        var validator = _h.NothingProtectedValidator(ExchangeNamesSomebodyElseAs());
+
+        var ownByTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, Upn);
+        var ownByTheOrdinaryCheck = await validator.ValidateSelfGrantAsync(Jdoe, Upn);
+        var aMailboxRightToDefault = await validator.ValidateSelfGrantAsync(Jdoe, "Default");
+
+        Assert.NotNull(ownByTheCalendarCheck);
+        Assert.Equal(ownByTheOrdinaryCheck, ownByTheCalendarCheck);
+        Assert.Equal(IncompleteBecause("neither Exchange Online nor the on-premises directory holds 'Default', so whether it is you could not be checked"),
+            aMailboxRightToDefault);
+    }
+
     [Theory]
     [InlineData(@"corp\jdoe ", "corp")]
     [InlineData(@"  corp\jdoe", "corp")]
@@ -2085,11 +2129,14 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     {
         // The pages hand over the token the protected-target check was decided against - SubmitSingle's, and ExecuteOnPrem's
         // own re-check's (aud-a50); the bulk loops the principal they already hold for it. The logon name (currentUser)
-        // stays the audit's actor and nothing more.
+        // stays the audit's actor and nothing more. Calendar Permissions asks the check through its own entry point,
+        // which knows a calendar's built-in entries and hands every other grantee to the same check.
         var path = AuditCategoryFilingTests.FindRepoFile(relativePath.Split('/'));
         var code = RazorSyntax.CommentsBlanked(File.ReadAllText(path));
 
-        var calls = Regex.Matches(code, @"ValidateSelfGrantAsync\(\s*([^,]+?)\s*,").Select(call => call.Groups[1].Value).ToArray();
+        var calls = Regex.Matches(code, @"Validate(?:Calendar)?SelfGrantAsync\(\s*([^,]+?)\s*,").Select(call => call.Groups[1].Value).ToArray();
+        Assert.Equal(relativePath.Contains("Calendar", StringComparison.Ordinal) ? principals.Length : 0,
+            Regex.Matches(code, @"ValidateCalendarSelfGrantAsync\(").Count);
 
         Assert.Equal(principals, calls);
     }
