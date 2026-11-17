@@ -45,55 +45,130 @@ public interface IOperatorMembershipDirectory
     string? TranslateGroupName(string groupName);
 }
 
+/// <summary>What a membership read asks a domain controller for.</summary>
+public enum MembershipAskPurpose
+{
+    /// <summary>The forest's partitions, for the DNS name of the account's domain.</summary>
+    Route,
+
+    /// <summary>The account itself: its groups and whether it is enabled.</summary>
+    Account,
+}
+
+/// <summary>How one ask of a membership read stands.</summary>
+public enum MembershipAskState
+{
+    /// <summary>Asked, and no answer has been had yet.</summary>
+    Asking,
+
+    /// <summary>The controller answered what it was asked.</summary>
+    Answered,
+
+    /// <summary>The controller answered, and its answer is a failure: no such account, an attribute it would not give.</summary>
+    AnsweredWithFailure,
+
+    /// <summary>The controller could not be reached, or did not answer in the time it was given.</summary>
+    DidNotAnswer,
+}
+
 /// <summary>
-/// What one membership read has asked so far: which attempt it is on, and the domain controllers it has asked.
+/// What one membership read has asked so far: each domain controller, what it was asked for, and whether it answered.
 /// </summary>
 /// <remarks>
-/// For the caller that stops waiting. A read that fails says in its own failure which controllers it asked; a read
-/// the caller gave up on - its time ran out - says nothing, and this is where the caller reads how far it got.
-/// Written by the read's worker and read by the caller at any moment, so every member is safe to use from both.
+/// The one account of a read, in one vocabulary, for both ways a read can end without a membership: a read that
+/// fails puts it at the head of its own failure, and a read the caller gave up on - its time ran out - says nothing,
+/// so the caller reads here how far it got. Written by the read and read by the caller at any moment, so every
+/// member is safe to use from both.
 /// </remarks>
 public sealed class MembershipReadReport
 {
     private readonly object _sync = new();
-    private readonly List<string> _asked = [];
-    private int _attempts;
+    private readonly List<Ask> _asks = [];
+    private bool _begun;
 
-    /// <summary>How many attempts the read has started.</summary>
-    public int Attempts
+    /// <summary>
+    /// One ask. <see cref="Controller"/> is null where no controller could be named and the domain's own name was
+    /// asked, which leaves the choice of controller to Windows.
+    /// </summary>
+    public sealed record Ask(string? Controller, MembershipAskPurpose Purpose, MembershipAskState State);
+
+    /// <summary>Whether a directory that reports has started this read. A directory that does not report never does.</summary>
+    public bool Begun
     {
         get
         {
             lock (_sync)
-                return _attempts;
+                return _begun;
         }
     }
 
-    /// <summary>The domain controllers asked so far, in the order they were first asked, each once.</summary>
-    public IReadOnlyList<string> ControllersAsked
+    /// <summary>Every ask so far, in the order it was made.</summary>
+    public IReadOnlyList<Ask> Asks
     {
         get
         {
             lock (_sync)
-                return _asked.ToArray();
+                return _asks.ToArray();
         }
     }
 
-    /// <summary>Records that another attempt has started.</summary>
-    public void AttemptStarted()
+    /// <summary>Records that the read has started.</summary>
+    public void Begin()
     {
         lock (_sync)
-            _attempts++;
+            _begun = true;
     }
 
-    /// <summary>Records that <paramref name="controller"/> is being asked.</summary>
-    public void Asking(string controller)
+    /// <summary>
+    /// Records that <paramref name="controller"/> is being asked for <paramref name="purpose"/>, and returns the ask's
+    /// place for <see cref="Settle"/>.
+    /// </summary>
+    public int Asking(string? controller, MembershipAskPurpose purpose)
     {
         lock (_sync)
         {
-            if (!_asked.Contains(controller, StringComparer.OrdinalIgnoreCase))
-                _asked.Add(controller);
+            _begun = true;
+            _asks.Add(new Ask(controller, purpose, MembershipAskState.Asking));
+            return _asks.Count - 1;
         }
+    }
+
+    /// <summary>
+    /// Records how the ask at <paramref name="ask"/> ended. The first word on an ask stands: an attempt the read gave
+    /// up on, whose command returns later, cannot change what the read already said of it.
+    /// </summary>
+    public void Settle(int ask, MembershipAskState state)
+    {
+        lock (_sync)
+        {
+            if (ask >= 0 && ask < _asks.Count && _asks[ask].State == MembershipAskState.Asking)
+                _asks[ask] = _asks[ask] with { State = state };
+        }
+    }
+
+    /// <summary>The asks in words: which controller was asked for what, and which answered.</summary>
+    public string Describe()
+    {
+        var asks = Asks;
+        if (asks.Count == 0)
+            return "No domain controller had been asked.";
+
+        return "Asked: " + string.Join("; ", asks.Select(Said)) + ".";
+    }
+
+    private static string Said(Ask ask)
+    {
+        var whom = ask.Controller ?? "the domain's own name, where Windows picks the domain controller,";
+        var what = ask.Purpose == MembershipAskPurpose.Route ? "the route to the account's domain" : "the account";
+        var how = ask.State switch
+        {
+            MembershipAskState.Answered => "which answered",
+            MembershipAskState.AnsweredWithFailure => "which answered with a failure",
+            MembershipAskState.DidNotAnswer => "which did not answer",
+            _ => "which had not answered yet",
+        };
+
+        return $"{whom} for {what}, {how}";
     }
 }
 

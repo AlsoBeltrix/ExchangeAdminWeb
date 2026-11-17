@@ -99,6 +99,23 @@ public interface ISectionAccessDirectoryCommands : IDisposable
     string? TranslateSidToNTAccount(string sid);
 }
 
+/// <summary>
+/// The directory session itself could not be opened, so no command ran in it and no directory server was asked
+/// anything.
+/// </summary>
+/// <remarks>
+/// A type of its own so that a caller can tell the session failing from a server failing: asking another server, or
+/// the same directory another way, would open the same session and fail the same way. Its message is the cause's own,
+/// so a caller that only reports the text reports what it always did.
+/// </remarks>
+public sealed class DirectorySessionException : Exception
+{
+    public DirectorySessionException(Exception cause)
+        : base((cause ?? throw new ArgumentNullException(nameof(cause))).Message, cause)
+    {
+    }
+}
+
 /// <summary>Opt-in cooperative cancellation for a worker that owns the entire command lifetime.</summary>
 public interface ICancellableDirectoryCommands : ISectionAccessDirectoryCommands
 {

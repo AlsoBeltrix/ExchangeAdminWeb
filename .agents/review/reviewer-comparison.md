@@ -737,6 +737,9 @@ triaged by the supervisor from the quoted code:
   `CreationDateTime`, property-set-scoped Deny rows, wildcard or GUID identities, the real not-found text.
 
 Third round (N1-N8) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+N1-N8 merged 7e524c89 (2026-11-17) on the agent's guard proofs. N6 (no create on a session the name read found
+dead) and N8 (Mailbox Permissions' Send As read-back takes Migration's Deny weighing) change behaviour: they are
+in the scope of the blind review that follows the third permissions round's merge; until then unreviewed.
 ## Lost-answer follow-ups, merge 3ab3a7d3 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, with the misreported-outcome lens) of the branch's own commits in
@@ -924,3 +927,9 @@ Merged 2026-11-17 on the agent's guard proofs and the supervisor's own gates on 
 small round follows; the fourth and fifth are to be reviewed blind together once the fifth merges. Until that
 review's result is added here, the fourth round's commits (a747f144..5b050219, first-parent, no merges) are
 recorded as unreviewed.
+
+## Session re-check, second domain controller - review repairs, merge 3d1b5c02 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
+dispatched 2026-11-17, because the repair changes which failures ask a second controller and abandons a
+first attempt that runs out of time. Until its result is added here the range is recorded as unreviewed.

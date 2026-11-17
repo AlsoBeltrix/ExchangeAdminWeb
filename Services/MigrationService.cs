@@ -346,12 +346,13 @@ public class MigrationService : ExchangeServiceBase
     /// <summary>
     /// The single check's page note on Send As: what the check lists, and no more than it lists. Each account or group
     /// an entry grants Send As, the entry its own or an inherited one - not everyone who can send, since a group's
-    /// members are not looked up - and, when they are listed, the holders of full control of the account, apart.
-    /// Three short sentences, under the page-note limit either way.
+    /// members are not looked up - and, when they are listed, apart from them the holders of full control of the
+    /// account or of every extended right on it, the two rights that list is made of. Three short sentences, under the
+    /// page-note limit either way.
     /// </summary>
     internal static string SendAsPageNote(bool listsHoldersThroughTheAccount) =>
         "A move does not carry Send As. For a mailbox that can be moved, the check names each account or group granted Send As where it lives today, by its own or an inherited entry"
-        + (listsHoldersThroughTheAccount ? ", and apart from them who holds full control of its account" : "")
+        + (listsHoldersThroughTheAccount ? ", and apart from them who holds full control or all extended rights of its account" : "")
         + "; a group's members are not listed. Grant it again after the move with Mailbox Permissions.";
 
     /// <summary>
@@ -362,10 +363,14 @@ public class MigrationService : ExchangeServiceBase
     /// </summary>
     internal static MigrationSendAsHolders HoldersRead(string where, IReadOnlyList<MailboxPermissionService.SendAsHolder> holders, bool listThroughTheAccount)
     {
-        var byName = holders.Where(holder => holder.ByName).Select(holder => holder.Shown).ToList();
-        return listThroughTheAccount
-            ? MigrationSendAsHolders.Read(where, byName, holders.Where(holder => !holder.ByName).Select(holder => holder.Shown).ToList())
-            : MigrationSendAsHolders.Read(where, byName) with { ByNameOnly = true };
+        var byName = holders.Where(holder => holder.ByName).ToList();
+        var listed = byName.Select(holder => holder.Shown).ToList();
+        var read = listThroughTheAccount
+            ? MigrationSendAsHolders.Read(where, listed, holders.Where(holder => !holder.ByName).Select(holder => holder.Shown).ToList())
+            : MigrationSendAsHolders.Read(where, listed) with { ByNameOnly = true };
+
+        // How many of the holders by name are listed with a doubt, from the listing itself and not from its words.
+        return read with { HoldersInDoubt = byName.Count(holder => holder.Doubt is not null) };
     }
 
     /// <summary>
@@ -1095,14 +1100,43 @@ public class MigrationService : ExchangeServiceBase
         // that was created is never reported as a plain failure by a later write's error.
         var progress = new BatchCreateProgress();
         var nameCheck = default(BatchNameCheck);
-        var result = await RunAsync((ps, tracker) =>
+        var threwOnceSent = false;
+
+        // A throw out of the run once a write may have been sent comes from outside the writes - each of those is
+        // settled where it is made (CreateStep). It is made a result here, where what the create recorded of its
+        // steps, its mailboxes and its exclusions is at hand, so none of that is lost with the throw. A log that
+        // fails does not lose it either.
+        async Task<PermissionResult> KnownIfItThrows(Func<Task<PermissionResult>> run)
+        {
+            try
+            {
+                return await run();
+            }
+            catch (Exception ex) when (submission.Submitted)
+            {
+                threwOnceSent = true;
+                try
+                {
+                    _logger.LogError(ex, "The create of {Batch} threw once a write may have been sent; what it recorded of its steps is reported", batchName);
+                }
+                catch (Exception)
+                {
+                    // The log failed: what is known of the create is reported all the same.
+                }
+
+                return CreateThrewOnceSent(ex, batchName, autoStart, autoComplete, progress, allowedEmails.Count, nameCheck.Free, CreatedMessage, Details);
+            }
+        }
+
+        var result = await KnownIfItThrows(() => RunAsync((ps, tracker) =>
         {
             // The name first, on this connection, before anything is sent. A batch that already goes by it is somebody
             // else's - the page defaults the name to the address and takes typed ones, a wave's name reused - so the
             // create is refused here, with nothing written, and never left to Exchange's refusal to be recognised.
+            // Nor is it sent on a session the read found dead: Exchange could not be reached, and nothing was sent.
             nameCheck = CheckBatchName(ps, tracker, batchName);
-            if (nameCheck.TakenBy is { } existing)
-                throw new InvalidOperationException(BatchNameTaken(batchName, existing));
+            if (nameCheck.Stopped(batchName) is { } stopped)
+                throw new InvalidOperationException(stopped);
 
             // Create CSV content in memory
             var csvContent = "EmailAddress\r\n" + string.Join("\r\n", allowedEmails);
@@ -1131,7 +1165,7 @@ public class MigrationService : ExchangeServiceBase
             }
 
             submission.Submitting(); // the first write command is invoked next
-            progress.SentAtUtc = DateTime.UtcNow;
+            progress.SentAtUtc = UtcNow(); // read before the send: the time a batch this attempt creates is created at or after
             CreateStep(ps, tracker, BatchCreateStep.Created, progress);
 
             // Auto-start if requested
@@ -1158,28 +1192,19 @@ public class MigrationService : ExchangeServiceBase
                 CreateStep(ps, tracker, BatchCreateStep.AutoCompleteSet, progress);
             }
 
-        }, () =>
-        {
-            string message;
-            if (autoStart && allowedEmails.Count == 1)
-            {
-                message = $"Mailbox \"{allowedEmails[0]}\" migration is in progress. Please monitor it in the portal.";
-            }
-            else if (autoStart)
-            {
-                message = $"Migration batch '{batchName}' with {allowedEmails.Count} user(s) is in progress. Please monitor it in the portal.";
-            }
-            else if (allowedEmails.Count == 1)
-            {
-                message = $"Mailbox \"{allowedEmails[0]}\" migration batch created. Please monitor it in the portal.";
-            }
-            else
-            {
-                message = $"Migration batch '{batchName}' created successfully with {allowedEmails.Count} user(s). Please monitor it in the portal.";
-            }
+        }, () => (CreatedMessage(), Details())));
 
-            return (message, Details());
-        });
+        // What a create every write of which was accepted says.
+        string CreatedMessage()
+        {
+            if (autoStart && allowedEmails.Count == 1)
+                return $"Mailbox \"{allowedEmails[0]}\" migration is in progress. Please monitor it in the portal.";
+            if (autoStart)
+                return $"Migration batch '{batchName}' with {allowedEmails.Count} user(s) is in progress. Please monitor it in the portal.";
+            if (allowedEmails.Count == 1)
+                return $"Mailbox \"{allowedEmails[0]}\" migration batch created. Please monitor it in the portal.";
+            return $"Migration batch '{batchName}' created successfully with {allowedEmails.Count} user(s). Please monitor it in the portal.";
+        }
 
         // The batch and every mailbox in it, for a create that succeeded and for one that left a batch behind alike:
         // the mailboxes named are the ones in the batch that exists. A create that stopped part-way (stopped) says of
@@ -1223,7 +1248,11 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
+        // A create that threw once sent is already what it recorded of its steps (CreateThrewOnceSent).
+        if (!threwOnceSent && !result.Success && nameCheck.Stopped(batchName) is { } notSent)
+            result = CreateNotSent(notSent); // the name check stopped it: nothing was sent, and the result says so
+        else if (!threwOnceSent && !result.Success
+            && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
             result = shortfall;
 
         // A name that could not be checked did not stop the create, and whatever the create came to says so: without the
@@ -1251,20 +1280,38 @@ https://admin.exchange.microsoft.com/#/migration";
     }
 
     /// <summary>
+    /// The clock a create reads the time of its attempt from, just before its first write is sent: the time an
+    /// unknown create's message tells a batch found under its name by. A test sets it.
+    /// </summary>
+    internal Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
+
+    /// <summary>
     /// What the read of a batch's name came to, made before its create is sent: a batch already goes by it
     /// (<paramref name="TakenBy"/>, what Exchange reported of that batch); the read could not be made
     /// (<paramref name="NotChecked"/>, why); or neither - Exchange answered that it holds no batch of that name.
     /// </summary>
-    internal readonly record struct BatchNameCheck(string? TakenBy, string? NotChecked)
+    /// <param name="Unreachable">
+    /// The read failed in a way that shows its session failed or its answer never came back (why): the create is not
+    /// sent on that session, and nothing was sent.
+    /// </param>
+    internal readonly record struct BatchNameCheck(string? TakenBy, string? NotChecked, string? Unreachable = null)
     {
         /// <summary>The name was read and no batch goes by it.</summary>
-        public bool Free => TakenBy is null && NotChecked is null;
+        public bool Free => TakenBy is null && NotChecked is null && Unreachable is null;
+
+        /// <summary>What the create is told when the check stops it before anything is sent; null when the create goes on.</summary>
+        public string? Stopped(string batchName) =>
+            TakenBy is { } holder ? BatchNameTaken(batchName, holder)
+            : Unreachable is { } why ? BatchNameUnreachable(why)
+            : null;
     }
 
     // The name check of a create: Get-MigrationBatch for exactly that name, on the create's own connection. Exchange's own
-    // "no such batch", read as every not-found here is (ReadUnlessNotFound), is the name being free. A batch that comes
-    // back is the name taken. Any other failure is the read not made - never "free": the create goes on, and its result
-    // says the name was not checked. Never throws; what its invoke classified is carried to the operation's tracker.
+    // "no such batch" about that name (IsNotFoundOf) is the name being free. A batch that comes back carrying the name
+    // is the name taken. Any other failure is the read not made - never "free". One that shows the session failed
+    // or the answer was lost stops the create, with nothing sent (ShowsTheSessionFailed). One Exchange answered on a
+    // session that still answers lets the create go on, and its result says the name was not checked. Never throws;
+    // what its invoke classified is carried to the operation's tracker.
     private static BatchNameCheck CheckBatchName(PowerShell ps, ConnectionErrorTracker operation, string batchName)
     {
         var own = new ConnectionErrorTracker();
@@ -1273,16 +1320,34 @@ https://admin.exchange.microsoft.com/#/migration";
           .AddParameter("ErrorAction", "Stop");
         try
         {
-            var found = ReadUnlessNotFound(ps, own);
+            // Free is Exchange's "no such object" about this name - the error names it, or names nothing - or an answer
+            // with no batch in it. A not-found that names something else says nothing of the name: the read not made.
+            Collection<PSObject> found;
+            try
+            {
+                found = InvokeOptional(ps, own);
+            }
+            catch (Exception ex) when (IsNotFoundOf(ex, batchName))
+            {
+                return default;
+            }
+
             if (found.Count == 0)
                 return default;
 
-            var status = found[0].Properties["Status"]?.Value?.ToString()?.Trim();
+            // Taken is a batch that carries the name asked. Batches of which none does - a wildcard, an identity
+            // Exchange resolved to something else - say nothing of the name: it was not checked.
+            var holder = found.FirstOrDefault(batch => CarriesTheName(batch, batchName));
+            if (holder is null)
+                return new BatchNameCheck(null, $"Exchange answered with {found.Count} batch(es), none of them named '{batchName}'");
+
+            var status = holder.Properties["Status"]?.Value?.ToString()?.Trim();
             return new BatchNameCheck(string.IsNullOrEmpty(status) ? "no status reported" : $"status {status}", null);
         }
         catch (Exception ex)
         {
-            return new BatchNameCheck(null, ResolveFailure(ex).primary.Trim().TrimEnd('.'));
+            var why = ResolveFailure(ex).primary.Trim().TrimEnd('.');
+            return ShowsTheSessionFailed(ex, own) ? new BatchNameCheck(null, null, why) : new BatchNameCheck(null, why);
         }
         finally
         {
@@ -1291,9 +1356,50 @@ https://admin.exchange.microsoft.com/#/migration";
         }
     }
 
+    // Whether a batch Exchange returned goes by the name asked: its Identity - what the module names a batch by
+    // everywhere - or its Name, compared as text, ignoring case.
+    private static bool CarriesTheName(PSObject batch, string batchName) =>
+        new[] { "Identity", "Name" }.Any(property =>
+            string.Equals(batch.Properties[property]?.Value?.ToString()?.Trim(), batchName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    // What a failed read shows of the session it ran on, by the shared reading and none of this module's own: no answer
+    // came back (FailureReading.AnswerLost); its invoke classified a dead or suspect session (the tracker's connection
+    // flag); or the pre-flight error says the session is not connected. A create is not sent on such a session. An
+    // error that came back and shows none of these - answered, or undecided - is a read Exchange did not make good,
+    // on a session that still answers.
+    private static bool ShowsTheSessionFailed(Exception ex, ConnectionErrorTracker own) =>
+        ReadFailure(ex, own) == FailureReading.AnswerLost
+        || own.HasConnectionError
+        || own.HasRetriablePrecheckError
+        || ExoConnectionPool.IsRetriablePrecheckError(ex);
+
+    /// <summary>What a create is told when Exchange could not be reached to check its name: nothing was sent.</summary>
+    internal static string BatchNameUnreachable(string why) =>
+        $"Exchange could not be reached to check the batch name, so nothing was sent: {why}. Try again.";
+
+    /// <summary>The step a create's record names (<c>refusedAt</c>) when its name check stopped it before anything was sent.</summary>
+    internal const string BatchNameCheckStep = "BatchNameCheck";
+
+    /// <summary>What a create's mail says was applied when nothing was sent to Exchange.</summary>
+    internal const string NothingSentApplied = "Nothing: nothing was sent to Exchange";
+
+    /// <summary>
+    /// The result of a create its name check stopped before anything was sent: a failure that carries the step that
+    /// stopped it (<see cref="PermissionResult.RefusedBeforeWrite"/>), so the page records, mails and shows it as a
+    /// refusal before any write - never as a create Exchange was sent and refused.
+    /// </summary>
+    internal static PermissionResult CreateNotSent(string message) =>
+        new() { Success = false, Message = message, RefusedBeforeWrite = BatchNameCheckStep };
+
     /// <summary>The refusal of a create whose name a batch already goes by: nothing was sent, and what to do.</summary>
+    /// <remarks>
+    /// It says what is known - a batch of that name was there before this attempt - and not whose it is: after an
+    /// earlier attempt under the same name whose answer was lost, the batch found may be the one that attempt made.
+    /// </remarks>
     internal static string BatchNameTaken(string batchName, string existing) =>
-        $"A migration batch named '{batchName}' already exists ({existing}). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+        $"A migration batch named '{batchName}' was already there before this attempt ({existing}), and nothing was sent to Exchange. "
+        + "If an earlier attempt of yours under this name could not be confirmed, that batch may be the one it made: "
+        + "check it in Migration Status by its creation time and its mailboxes. Otherwise choose another batch name.";
 
     /// <summary>What a create's result says when the name could not be checked before it was sent.</summary>
     internal static string BatchNameNotChecked(string batchName, string why) =>
@@ -1424,15 +1530,12 @@ https://admin.exchange.microsoft.com/#/migration";
             _ => ("", "it needs nothing more: do not create it again."),
         };
         var checkedFree = nameWasFree ? " No batch of that name existed when it was checked just before the create was sent." : "";
-        var createdWhen = progress.SentAtUtc is { } sent
-            ? $"at about {sent.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, the time of this attempt,"
-            : "at the time of this attempt";
 
         var message = (failedAt, progress.OutcomeUnknown) switch
         {
             (BatchCreateStep.Created, _) =>
                 $"Whether migration batch '{batchName}' was created could not be confirmed: {because} ({reason}).{neverSent}{checkedFree} "
-                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(createdWhen, $"the {mailboxes} mailbox(es) of this attempt")} "
+                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(CreatedWhen(progress), Holding(mailboxes))} "
                 + $"If it is this one, {ifThisOne}",
             (BatchCreateStep.Started, false) =>
                 $"Partial: {batch} but NOT started: {reason}. The batch exists and has not started.{notSet} "
@@ -1490,13 +1593,17 @@ https://admin.exchange.microsoft.com/#/migration";
     internal static IReadOnlyList<KeyValuePair<string, string>> CreateOptionRows(PermissionResult result, bool autoStart, bool autoComplete, string exclusionNote)
     {
         var ticked = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{exclusionNote}";
-        return CreateOutcomeOf(result) is BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined
-            ?
+        return CreateOutcomeOf(result) switch
+        {
+            BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined =>
             [
                 new("Options requested", ticked),
                 new("Applied", $"Batch: {BatchOutcome(result)}; AutoStart: {OptionOutcome(autoStart, BatchCreateStep.Started, result)}; AutoComplete: {OptionOutcome(autoComplete, BatchCreateStep.AutoCompleteSet, result)}"),
-            ]
-            : [new("Options", ticked)];
+            ],
+            // Stopped before anything was sent: the rows a create that threw before its first write is mailed with.
+            BatchCreateOutcome.NotSent => [new("Options requested", ticked), new("Applied", NothingSentApplied)],
+            _ => [new("Options", ticked)],
+        };
     }
 
     /// <summary>
@@ -1515,21 +1622,24 @@ https://admin.exchange.microsoft.com/#/migration";
     };
 
     /// <summary>What a create came to, for the page, the record and the mail.</summary>
-    internal enum BatchCreateOutcome { Created, Partial, Undetermined, Failed }
+    internal enum BatchCreateOutcome { Created, Partial, Undetermined, Failed, NotSent }
 
     /// <summary>
-    /// A create's result read as one of four: created; partial - a batch exists and a later write was refused;
-    /// undetermined - a write's answer never came back; failed - nothing was created.
+    /// A create's result read as one of five: created; partial - a batch exists and a later write was refused;
+    /// undetermined - a write's answer never came back; failed - Exchange was sent the create and answered with a refusal;
+    /// not sent - a check stopped it before any write (<see cref="PermissionResult.RefusedBeforeWrite"/>).
     /// </summary>
     internal static BatchCreateOutcome CreateOutcomeOf(PermissionResult result) =>
         result.Success ? BatchCreateOutcome.Created
+        : result.RefusedBeforeWrite is not null ? BatchCreateOutcome.NotSent
         : result.Unconfirmed ? BatchCreateOutcome.Undetermined
         : result.AppliedRights is { Count: > 0 } ? BatchCreateOutcome.Partial
         : BatchCreateOutcome.Failed;
 
     /// <summary>
     /// What the create's record carries beside its result: the serviced override, as before, and - for a create that is
-    /// partial or undetermined - which it is, the writes Exchange accepted and the one left unknown. Null when there is
+    /// partial or undetermined - which it is, the writes Exchange accepted and the one left unknown; for one a check
+    /// stopped before anything was sent, that nothing was attempted and the step that refused. Null when there is
     /// nothing to add.
     /// </summary>
     /// <remarks>
@@ -1543,10 +1653,19 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         var extra = ProtectedPrincipalServicing.Extra(result.ServicedNote);
         var outcome = CreateOutcomeOf(result);
-        if (outcome is not (BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined))
+        if (outcome is not (BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined or BatchCreateOutcome.NotSent))
             return extra;
 
         extra = extra is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(extra);
+        if (outcome == BatchCreateOutcome.NotSent)
+        {
+            // A refusal before any write, in the convention every refusal is recorded in and by its one builder:
+            // nothing attempted, and the step that refused.
+            foreach (var field in SelfGrantRefusalRecord.RefusalExtra(result.RefusedBeforeWrite!))
+                extra[field.Key] = field.Value;
+            return extra;
+        }
+
         extra["outcome"] = outcome.ToString();
         // The row's autoStart and autoComplete are what was ticked. What became of the batch and of each is said beside
         // them, so the row is not read as a batch that started or will complete by itself when it did not.
@@ -1574,36 +1693,87 @@ https://admin.exchange.microsoft.com/#/migration";
     /// <summary>
     /// The result of a create whose call threw once its first write may have been sent. The throw came from outside the
     /// writes themselves - each of those is settled where it is made (<see cref="CreateStep"/>) - so nothing says how far
-    /// the create got: the batch, and each option that was ticked, is unconfirmed. An undetermined result like any
-    /// other, so the page shows, records and mails it as one, with what was asked for and what is not known of it;
-    /// never the plain failure of a create that made nothing.
+    /// the create got beyond what it recorded: the steps it recorded as accepted stay done, and every other step that
+    /// was asked for is unconfirmed. With nothing recorded (<paramref name="progress"/> null - the page's own catch,
+    /// which has none) the batch and each ticked option are unconfirmed. An undetermined result like any other, so the
+    /// page shows, records and mails it as one, with what was asked for and what is not known of it; never the plain
+    /// failure of a create Exchange refused. When every step asked for was recorded as accepted, the batch is as
+    /// requested and the result is the success it was, saying that the call then failed.
     /// </summary>
-    internal static PermissionResult CreateThrewOnceSent(Exception ex, string batchName, bool autoStart, bool autoComplete)
+    /// <param name="mailboxes">How many mailboxes the create was sent with; null when the caller cannot say.</param>
+    /// <param name="nameWasFree">As <see cref="CreateShortfall"/>'s.</param>
+    /// <param name="createdMessage">What the create says when every write was accepted.</param>
+    /// <param name="detailOf">As <see cref="CreateShortfall"/>'s.</param>
+    internal static PermissionResult CreateThrewOnceSent(Exception ex, string batchName, bool autoStart, bool autoComplete,
+        BatchCreateProgress? progress = null, int? mailboxes = null, bool nameWasFree = false,
+        Func<string>? createdMessage = null, Func<PermissionResult?, string?>? detailOf = null)
     {
         var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-        var askedFor = (autoStart, autoComplete) switch
+        var asked = new List<BatchCreateStep> { BatchCreateStep.Created };
+        if (autoStart)
+            asked.Add(BatchCreateStep.Started);
+        if (autoComplete)
+            asked.Add(BatchCreateStep.AutoCompleteSet);
+        var done = asked.Where(step => progress?.Done.Contains(step) == true).ToList();
+        var unconfirmed = asked.Except(done).ToList();
+
+        static string AskedFor(bool start, bool complete) => (start, complete) switch
         {
             (true, true) => " - started, and set to complete by itself -",
             (true, false) => " - started -",
             (false, true) => " - set to complete by itself -",
             _ => "",
         };
-        var unconfirmed = new List<string> { nameof(BatchCreateStep.Created) };
-        if (autoStart)
-            unconfirmed.Add(nameof(BatchCreateStep.Started));
-        if (autoComplete)
-            unconfirmed.Add(nameof(BatchCreateStep.AutoCompleteSet));
 
-        return new PermissionResult
+        if (unconfirmed.Count == 0)
+        {
+            var created = createdMessage?.Invoke() ?? $"Migration batch '{batchName}' was created.";
+            return new PermissionResult
+            {
+                Success = true,
+                Message = $"{created} Exchange accepted every write; the create's call then failed ({cause}). The batch exists: do not create it again.",
+                Detail = detailOf?.Invoke(null),
+            };
+        }
+
+        string message;
+        if (done.Count == 0)
+        {
+            var checkedFree = nameWasFree ? " No batch of that name existed when it was checked just before the create was sent." : "";
+            message = $"Whether migration batch '{batchName}' was created, and how far the create got, could not be confirmed: {cause}.{checkedFree} "
+                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(CreatedWhen(progress), Holding(mailboxes))} "
+                + $"If it is this one, check it against what was asked for{AskedFor(autoStart, autoComplete)} and put right what is missing, or delete it.";
+        }
+        else
+        {
+            // The batch was recorded as created: it exists, and only what came after it is not known.
+            var with = mailboxes is { } count ? $" with {count} mailbox(es)" : "";
+            var started = done.Contains(BatchCreateStep.Started);
+            message = $"Migration batch '{batchName}' was created{with}{(started ? " and told to start" : "")}, but how far the create got after that could not be confirmed: {cause}. "
+                + $"The batch exists. Check it in Migration Status against what was asked for{AskedFor(autoStart && !started, unconfirmed.Contains(BatchCreateStep.AutoCompleteSet))} "
+                + "and put right what is missing. Do not create it again.";
+        }
+
+        var result = new PermissionResult
         {
             Success = false,
-            Message = $"Whether migration batch '{batchName}' was created, and how far the create got, could not be confirmed: {cause}. "
-                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch("at the time of this attempt", "the mailboxes of this attempt")} "
-                + $"If it is this one, check it against what was asked for{askedFor} and put right what is missing, or delete it.",
-            AppliedRights = [],
-            UnconfirmedRights = unconfirmed,
+            Message = message,
+            AppliedRights = done.Select(step => step.ToString()).ToList(),
+            UnconfirmedRights = unconfirmed.Select(step => step.ToString()).ToList(),
         };
+        return detailOf is null ? result : WithDetail(result, detailOf(result));
     }
+
+    // When a batch this attempt created would have been created: to the minute, in UTC, when the create's first write
+    // was sent; otherwise the attempt's own time, which the reader has.
+    private static string CreatedWhen(BatchCreateProgress? progress) =>
+        progress?.SentAtUtc is { } sent
+            ? $"at about {sent.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, the time of this attempt,"
+            : "at the time of this attempt";
+
+    // What a batch this attempt created would hold.
+    private static string Holding(int? mailboxes) =>
+        mailboxes is { } count ? $"the {count} mailbox(es) of this attempt" : "the mailboxes of this attempt";
 
     /// <summary>
     /// The administrators' mail's action for a create: marked partial or unconfirmed when it is, as Mailbox Permissions
@@ -1675,6 +1845,7 @@ https://admin.exchange.microsoft.com/#/migration";
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
             ServicedNote = servicedSummary,
+            RefusedBeforeWrite = result.RefusedBeforeWrite,
         };
 
     // aud-a23p. How many exclusions of each kind, for every site that names them - the NOTE, the Detail, the page's banners
@@ -1724,6 +1895,7 @@ https://admin.exchange.microsoft.com/#/migration";
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
             ServicedNote = result.ServicedNote,
+            RefusedBeforeWrite = result.RefusedBeforeWrite,
         };
 
     // kd-36. How many of a denied run's names its row carries. A denial can cover the page's largest selection - thousands of
