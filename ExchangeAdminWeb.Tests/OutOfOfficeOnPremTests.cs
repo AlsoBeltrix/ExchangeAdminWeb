@@ -959,9 +959,24 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
         Assert.Equal(mailAction, notice[2]);
         Assert.Equal(true, notice[3]);
+        // The owner's notice goes to the validated mailbox's own address. The string typed names another mailbox
+        // on-premises here, and mail sent to it would reach that one.
         var owner = Assert.Single(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
-        Assert.Equal(Typed, owner[0]);
+        Assert.Equal(OnPremAddress, owner[0]);
         Assert.False(GetField<bool>(page, "isSetting"));
+    }
+
+    // With no address for the validated mailbox the owner's notice is not sent at all - never to the string typed.
+    [Fact]
+    public async Task WithNoAddressForTheValidatedMailbox_TheOwnerIsNotNotified_AndNeverAtTheStringTyped()
+    {
+        var (page, email, _) = BuildPage(primary: " ", Cloud);
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success);
+        Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
     [Fact]

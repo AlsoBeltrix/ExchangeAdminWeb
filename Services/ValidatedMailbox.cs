@@ -26,12 +26,20 @@ public sealed record ValidatedMailbox
     /// <summary>The <c>extra</c> key for the Active Directory object written, when one was.</summary>
     public const string DirectoryAuditKey = "writtenDirectoryObject";
 
-    private ValidatedMailbox(Guid exchangeGuid, string? directoryObjectGuid, bool? synced)
+    private ValidatedMailbox(Guid exchangeGuid, string? directoryObjectGuid, bool? synced, string? primarySmtpAddress)
     {
         ExchangeGuid = exchangeGuid;
         DirectoryObjectGuid = directoryObjectGuid;
         Synced = synced;
+        PrimarySmtpAddress = string.IsNullOrWhiteSpace(primarySmtpAddress) ? null : primarySmtpAddress;
     }
+
+    /// <summary>
+    /// The primary SMTP address the check's resolution carried for this mailbox, or null when it carried none. Where
+    /// mail about this mailbox is sent - its owner's notice - so it reaches the mailbox that was checked and written,
+    /// not whichever mailbox the typed string routes to. Never an identity to write with.
+    /// </summary>
+    public string? PrimarySmtpAddress { get; }
 
     /// <summary>Exchange's mailbox GUID: the mailbox every Exchange write is bound to.</summary>
     public Guid ExchangeGuid { get; }
@@ -69,7 +77,7 @@ public sealed record ValidatedMailbox
         principal?.ExchangeGuid is Guid guid && guid != Guid.Empty
             ? new ValidatedMailbox(guid,
                 string.IsNullOrWhiteSpace(principal.ObjectGuid) ? null : principal.ObjectGuid,
-                principal.ExistsOnPrem)
+                principal.ExistsOnPrem, principal.PrimarySmtpAddress)
             : null;
 
     /// <summary>
@@ -78,7 +86,7 @@ public sealed record ValidatedMailbox
     /// </summary>
     public static ValidatedMailbox? From(ResolvedRecipient? recipient) =>
         recipient?.ExchangeGuid is Guid guid && guid != Guid.Empty
-            ? new ValidatedMailbox(guid, null, recipient.ExistsOnPrem)
+            ? new ValidatedMailbox(guid, null, recipient.ExistsOnPrem, recipient.PrimarySmtpAddress)
             : null;
 
     /// <summary>

@@ -653,14 +653,23 @@
             // The mailbox owner is told of a change that succeeded, and of one in place with a difference when the
             // auto-reply is in the state asked for - then of what is in place, as the service gives it.
             var ownerNotice = setResult.Success ? request : write.OwnerNotice;
-            if (ownerNotice is not null)
+
+            // Sent to the validated mailbox's own address - the mailbox that was checked and written - never to the
+            // string typed, which mail routing may deliver to another mailbox. With no address for the validated
+            // mailbox the notice is not sent, and that is logged; it is never sent to the typed string instead.
+            var ownerAddress = protectedValidation.Mailbox?.PrimarySmtpAddress;
+            if (ownerNotice is not null && ownerAddress is null)
+            {
+                Logger.LogWarning("No address is known for the validated mailbox of {Target}; its owner was not notified of the auto-reply change", target);
+            }
+            else if (ownerNotice is not null)
             {
                 try
                 {
                     // The captured request, not a two-way "enabled"/"disabled" word - a
                     // Scheduled write is reported to the mailbox owner as scheduled, with its window.
                     await Email.SendOofNotificationAsync(
-                        target, currentUser, ownerNotice);
+                        ownerAddress!, currentUser, ownerNotice);
                 }
                 catch (Exception ex)
                 {
