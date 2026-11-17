@@ -540,3 +540,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 re-check before the write, first batch: one Fable agent, resumed once, 793,299 subagent tokens, 368 tool calls; merged 6862b375. Review dispatched; narrow pass 189,315 tokens, 42 tool calls.
 - 2026-11-16 re-check batch blind review, general pass: 275,673 tokens, 66 tool calls. No CRITICAL or HIGH; five MEDIUM.
 - 2026-11-16 third permissions round: one Fable agent, 694,718 subagent tokens, 257 tool calls; merged ec08796f. Review dispatched.
+- 2026-11-16 third permissions round blind review: two Opus passes (general 293,220 tokens, 51 tool calls; narrow 256,611 tokens, 52 tool calls). No CRITICAL or HIGH; two MEDIUM.

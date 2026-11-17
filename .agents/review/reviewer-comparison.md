@@ -432,3 +432,29 @@ triaged by the supervisor from the reviewers' quoted code:
 Sent back to the batch's agent (K1-K15), resumed on the same branch, with a read-only survey of every mutating
 module's last ask as the second batch's work list. Overlap: the MFA throw mid-loop, the "Not removed" grouping
 and the throwing second ask by both. Not part of the like-for-like tally.
+
+## Third permissions round merge ec08796f - same-family only (no agy run)
+
+Two codereview passes, Claude Opus (blind, read-only, same-family) over 1709262f..6f860029, 2026-11-16: a general
+defect hunt (told the self-grant check is security-sensitive) and the narrow write-path pass. No CRITICAL or
+HIGH from either. The narrow pass found no reachable path that misreports a write: every refusal of a Full
+Access-only change returns before a credential or session, the unknown Exchange Online side carries what its
+command named, every row adds one entry and one count. Findings, triaged by the supervisor from the reviewers'
+quoted code:
+
+- MEDIUM (general), security: the new self-grant pre-check can be skipped - its string gate does not trim
+  where the directory parser does (`corp\ jdoe`, or a trailing space in an untrimmed CSV cell), it compares
+  with the logon string rather than the account's real sAMAccountName, and a group the operator belongs to
+  under an unresolved domain is not covered. It bites on writes that hand the typed string to Exchange.
+- MEDIUM (general): Full Access alone on a synced on-premises mailbox can no longer be removed for a grantee
+  the host-forest lookup cannot find (an orphaned SID entry of a deleted account, a trusted-forest principal).
+- LOW (both): a written change followed by a later throw is a red failure on a single change and a SUCCESS row
+  in a CSV run - the write was made, so the CSV is the truthful one; both stay silent about the notices
+  skipped. The whole path needs the record guard's own logger to throw (latent).
+- LOW: the Full Access row does not name the bound account; the confirmation note exceeds 350 characters for
+  a long target and its test measures source text; the "audit row" note and NOT RECORDED flag in the CSV
+  catches can refer to the wrong record; one directory refusal no longer exercised by a test; a namesake grant
+  from an operator with no on-premises account is refused (not reachable today).
+
+Sent back to the round's agent (V1-V8), resumed on the same branch, with the root cause named: the write must
+name the object the self-grant check examined on every path. Not part of the like-for-like tally.

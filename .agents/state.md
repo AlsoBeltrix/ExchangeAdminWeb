@@ -517,7 +517,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   self-grant check refuses the operator's own name under a domain the forest does not resolve (the agent
   confirmed the gap was real); an unknown Exchange Online side carries what its command named; a throw after a
   returned write leaves the write's result standing (`PermissionChangeFailure.Banner(step, ex, written)`). Blind
-  review plus narrow pass: dispatched, NOT YET BACK - unreviewed until recorded. Told to the owner: removals of
+  review plus narrow pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: the new self-grant pre-check can be
+  skipped by white space or a logon name that is not the account name, and misses a group under an unresolved
+  domain; an orphaned or trusted-forest Full Access entry can no longer be removed - 
+  `.agents/review/reviewer-comparison.md`. Repairs V1-V8 sent to the agent, resumed (`r3`). Told to the owner: removals of
   Full Access on a synced on-premises mailbox now need the Directory Read Credential; a display name no longer
   resolves; a written change followed by a later throw is a red failure on a single change but a SUCCESS row in
   a CSV run (the agent left it; reviewers asked). Agent-noticed, unfixed: the Full Access audit row does not
@@ -531,7 +534,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `h6` `fix/hybrid-6-migration` - slice 6's review repairs F1-F14 (the agent resumed on its branch, fast-forwarded to db91238f);
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
-  `r3` `fix/hybrid-review-repairs-3` - merged (above); worktree kept until its review is back;
+  `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
   `d1a` `fix/recheck-before-write-a` - merged (above); the worktree is kept for its review repairs;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
