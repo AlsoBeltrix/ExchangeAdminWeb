@@ -440,8 +440,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   again"; no scheduler (the 2026-06-17 decision removed the app's only hosted service). Blind review plus narrow
   pass (two Opus passes): no CRITICAL or HIGH; MEDIUM: a failed first revoke is never retried because "Sign out
   again" refused until the cloud showed disabled (the supervisor's brief); the disable's own mail says SUCCESS
-  for an incomplete run - `.agents/review/reviewer-comparison.md`. Repairs E1-E12 sent to the agent, resumed on
-  the same branch. Agent choices told to the owner 2026-11-16, no objection recorded and none asked for: a
+  for an incomplete run - `.agents/review/reviewer-comparison.md`. Repairs E1-E12 done at b095b213 (10404 xUnit merged with
+  master, agent-reported; supervisor trial merge 10459 before the Conference Rooms merge) - NOT MERGED: a blind
+  review of the repair round (Opus, 2026-11-16) found two HIGH, both failures to act: the new cloud binding refuses
+  the WHOLE disable, before the on-premises write, for accounts the earlier code disabled (and a definite 404 - no
+  cloud account - always did); after a lockdown-OU move "Sign out again" reads by the stale DN and is refused.
+  Second repair round sent (H1, H1b, H1c, H2, M1, L1-L10), the agent resumed (`h7`); reviewed again before it
+  merges. OWNER DECISION ASKED 2026-11-16, not answered: when the cloud state cannot be READ at all (429, 5xx, no
+  Graph credential) should the on-premises disable proceed with the cloud side recorded as not done (recommended)
+  or the whole disable be refused as today. Agent choices told to the owner 2026-11-16, no objection recorded and none asked for: a
   synced disable keeps audit result Success with `secondSignOut=Owed` plus a separate owed row; "Sign out again"
   is offered for any looked-up account; nothing is owed when the cloud already showed the account disabled.
   Noticed: `ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...` failed once in a baseline run
@@ -460,7 +467,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   auto-complete were not sent; LOW items. General pass back: one HIGH from the supervisor's own brief - inherited Send As
   holders are left out, so the check can say "No one holds Send As" when a group granted on the container does;
   MEDIUM: a cancellation-type exception from the Send As read fails a whole bulk file; LOW items -
-  `.agents/review/reviewer-comparison.md`. Repairs F1-F14 sent to the agent, resumed on the same branch (`h6`). Agent choices told to the owner: Partial is filed Failed with an
+  `.agents/review/reviewer-comparison.md`. Repairs F1-F14 merged 2026-11-16 (Migration 1.27.14, app 2.37.18; the agent merged master first; trial-merged and
+  gated by the supervisor: 10364 xUnit, 19 warnings, format, diff-check, ASCII clean; master's tree identical to the
+  gated tree; worktree `h6` kept). One blind review of the repair commits (Opus, 2026-11-16): no CRITICAL or
+  HIGH; the Mailbox Permissions read-back changed only toward the right answer; MEDIUM: an inherited Deny drops a
+  trustee whose explicit allow wins (a false "no one") - `.agents/review/reviewer-comparison.md`. Second repair
+  round G1-G7 sent to the agent (resumed, `h6`); it closes on guard proofs. FINDING for its own slice: Mailbox
+  Permissions' `SendAsReading.Grants` is blind to the same order (explicit allow beside inherited Deny reads not
+  confirmed); the changed reading has no Mailbox Permissions version bump yet. OWNER DECISION ASKED 2026-11-16, not answered: holders
+  of full control of the account are now listed in a second sentence, so every on-premises mailbox shows Domain
+  Admins and the like and "no one holds Send As" never appears on-premises - keep, or list only holders granted
+  Send As by name (recommended). Dev checks to add: what `Get-ADPermission` delivers through the restricted
+  endpoint (`User` as text or with a SID; rights and inheritance by name or number; the shape of a full-control
+  entry); `Get-RecipientPermission` rows carry `TrusteeSidString` and write no routine warning; on-premises
+  Exchange and the app host name the mailbox's own entry (S-1-5-10) the same. Agent choices told to the owner: Partial is filed Failed with an
   `outcome` extra; each eligible move to Exchange Online opens a second on-premises session (bulk checks take
   about twice as long on-premises). Noticed: `ExtendedLogServiceTests` has load-sensitive tests (two different
   ones failed once each in agents' runs); a create that throws before any write leaves no audit row or mail.
@@ -544,7 +564,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   branch and gate the merged tree before handing back. Blind review plus narrow pass (two Opus passes): one HIGH (unconfirmed
   shape): "Exchange answered" is read from the response envelope, which a 5xx after a commit would also carry;
   MEDIUM: Send As judged by one immediate read-back after an undecided error; on-premises remote errors always
-  a refusal - `.agents/review/reviewer-comparison.md`. Repairs A1-A8 sent, the agent resumed (`lost`). Told to
+  a refusal - `.agents/review/reviewer-comparison.md`. Repairs A1-A8 merged d946a51e, app 2.37.20 at ab076ee8 (2026-11-16; Mailbox Permissions
+  1.8.6, Calendar Permissions 1.4.21, Migration 1.27.15; the branch had merged master 4bf069c0 and passed there:
+  10583 xUnit, 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master's code identical to that tree,
+  verified by diff; the supervisor's own full run rides with the next trial merge). A refusal now needs BOTH far-end
+  origin AND a refusal category or type; response ids alone decide nothing; Send As reads an undecided error back
+  three times and is unknown if not shown; the pool never re-sends a lost answer (two lines in
+  `ExoConnectionPool.cs`). One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; it
+  confirms the Conference Rooms stall as HIGH and ON MASTER (the Add-first permission step under the recorded
+  production shape; REPAIRED on master by bef471c5, below); MEDIUM and LOW items - `.agents/review/reviewer-comparison.md`.
+  Follow-ups B1-B10 sent to the lost-answer agent (worktree `lost2`, branch `fix/lost-answer-followups`); the
+  Migration name collision (G9) to the Migration agent. NOISE, told to the owner: the only Exchange Online refusal on record carries no category and no type, so
+  until a dev check shows otherwise EVERY real Exchange Online refusal of a covered write (Full Access, calendar
+  Set/Add/Remove, Migration create steps, cloud Out of Office, the Conference Rooms room-type apply) will read
+  "could not be confirmed" and be mailed UNCONFIRMED. RULE for all briefs from now: no NORMAL path may depend on a
+  refusal being recognised (the Conference Rooms Add-first permission step did; repaired by bef471c5). The dev
+  check that decides it (record `FullyQualifiedErrorId`, `CategoryInfo.Category`, `CategoryInfo.Reason` and
+  `Exception.Data['RemoteException'].ClassName` for provoked refusals in Exchange Online and through
+  `Invoke-Command` on-premises) goes at the TOP of section 2. Told to
   the owner: THE dev check (provoke a refusal, expect Failed, not "could
   not be confirmed"); several writes pass `allowRetry: true` to the pool (the retry fires only on the
   pre-flight error; pinned); Blocked Senders unblock, cloud Out of Office, Migration batch/user actions and
@@ -568,11 +605,60 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and one holds Trace Search); export jobs queued or running at deploy are refused (Denied) with no mail;
   until Trace Search has a group an error is logged on every page open. The plan's status line still says
   awaiting merge - to set to Implemented with its dev checklist (items 1-13) pending.
+- Conference Rooms mail tip and repairs merged f1e971d4, app 2.37.19 at 3314a24f by the supervisor (2026-11-16;
+  Conference Rooms 2.22.0). The branch had merged master e9d94a2b into itself and passed there: 10508 xUnit, 19
+  warnings, format, diff-check, ASCII clean, AGENT-RUN; master's tree after the merge is identical to that tree
+  (verified by diff); the supervisor's own full run rides with the next trial merge. Branch commits:
+  `git log --first-parent --no-merges 1dcf9ac6..f7bebb97`. A synced room's mail tip is written through
+  on-premises Exchange (`Set-RemoteMailbox -MailTip`, the module's one credential, bound by object GUID, read
+  back); every synced room-type apply pre-checks on-premises Exchange before anything is written; only a mail
+  tip the module's own types set is cleared, any other is left and quoted, old and new texts in the audit row,
+  the preview says what will happen; every Exchange Online write of the apply asks the shared lost-answer
+  rule and the ledger has an "outcome not known" list; the Add-then-Set permission step reads the Add's answer;
+  a controller that does not answer or is read-only is replaced once before any write; a room account in
+  another domain is found through the global catalog; Room Finder's unknown outcome is said as that; an
+  interrupted job's notice counts unknown rows from the stored rows (`IBulkJobRows`). Blind review plus narrow
+  pass (two Opus passes): no CRITICAL; one HIGH on an unverified shape, ON MASTER until repaired - the permission
+  step sends the Add first, the Add is refused on every apply (Anonymous and Default always exist), and if that
+  refusal is not recognised as answered every Room Type apply stops Undetermined; MEDIUM and LOW items -
+  `.agents/review/reviewer-comparison.md`. Repairs R1-R13 MERGED bef471c5, app 2.37.21 at 3555f0f5 by the
+  supervisor (2026-11-17; Conference Rooms 2.22.1). The branch had merged master 28282aaa into itself and passed
+  there: 10634 xUnit, 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master had gained only records
+  since, and its code after the merge is identical to that tree (verified by diff). Branch commits:
+  `git log --first-parent --no-merges 4bf069c0..e6268208` (20). The HIGH is closed: the permission step sends
+  `Set-MailboxFolderPermission` first and the Add only when `CalendarPermissionService.AnsweredNoPermissionEntry`
+  (now internal, shared) recognises the Set's answer; an unanswered Set or Add is read back and the apply goes
+  on when the permission is in place; every room type completes under the recorded refusal shape. Also: a
+  synced room list is written on-premises directly (the cloud add, always refused, is no longer sent); a
+  problem with on-premises Exchange fails only the mail tip step and the rest of the apply proceeds (this
+  replaces the refuse-whole behaviour of 2.22.0); a module tip is recognised by setting, built-in text or
+  built-in template; the on-premises mail tip read, write and read-back name the controller located for the
+  account's domain; an accepted write not shown by its read-back is unknown, not "NOT written"; audit rows
+  carry `mailTipChange` (Made / NotMade / NotKnown). Shared code: `ExchangeServiceBase` gained an `AddOnPremRead`
+  overload with arguments. One blind review of the repair commits (Opus, 2026-11-17): no CRITICAL; one HIGH -
+  a FIRST grant (a group with no entry yet, the CEO group on every CEO apply) whose grantee's name carries
+  "session", "connection" or "runspace" stops Undetermined on every run, because the no-entry recogniser reads
+  those words in Exchange's sentence as a dead session (same in Calendar Permissions; the name case is
+  repaired on the lost-answer follow-up branch); MEDIUM - with on-premises Exchange unusable, "nothing to
+  clear" is decided from Exchange Online's copy and reported as a green success (the supervisor's brief asked
+  for it; wrong, the copy can be behind), and the test stand-in cannot produce a first grant; LOW items -
+  `.agents/review/reviewer-comparison.md`. FOURTH ROUND QUEUED until the lost-answer follow-ups merge (same
+  function): the mail tip step is "not checked" whenever the on-premises tip could not be read, whatever
+  Exchange Online shows; the stand-in folder behaves as Exchange does and first grants are tested under the
+  recorded shape; README says the Add rests on Exchange's sentence; the wording and audit LOWs. The worktree
+  `cr3` and its branch are removed (content verified on master by diff at the merge). Queued: administrator notices saying FAILED for Partial and Undetermined
+  (after the shared mail shape in the slice 7 branch merges). Since 2.22.1 a synced room with no
+  on-premises Exchange recipient, or a deployment with no on-premises Exchange server setting, gets its room
+  type applied with the mail tip step failed (2.22.0 refused the whole apply; the owner had been told that). Agent-noticed: a tip setting stored empty is empty though its help
+  says blank uses the default; `MigrationStubExchange.CallList()` races (one unrelated test failure in one
+  run); one shared DC locator for Conference Rooms and AD Attribute Editor is the right end state. Dev checks
+  to add: `Set-`/`Get-RemoteMailbox` accept the object GUID on the restricted endpoint and `-MailTip $null`
+  clears; the wrapper Exchange keeps a tip in; `Add-MailboxFolderPermission -ErrorAction Stop` refuses an
+  existing entry with an answered error; `Get-ADDomainController -ForceDiscover` returns another controller.
 - IN PROGRESS IN PARALLEL (2026-11-16, owner ruling "use as many agents as you can ...", `.agents/decisions.md`),
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
-  `h6` `fix/hybrid-6-migration` - slice 6's review repairs F1-F14 (the agent resumed on its branch, fast-forwarded to db91238f);
   `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
   6de95b05);
   `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
@@ -586,7 +672,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged. Second pair of blind reviews
   (2026-11-16): the dev deploy is clean of the earlier HIGH; the PROMOTION has the same class (a re-run after a failed
   promotion restores a mix and starts prod) and still starts prod after a failed rollback; MEDIUM and LOW items -
-  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 sent, the agent resumed; a third review before any merge.
+  `.agents/review/reviewer-comparison.md`. Repairs P1-P17 done at 92c52f8a (842 Pester, agent-reported). Third pair of
+  blind reviews (2026-11-17): the dev deploy holds; one HIGH on the promotion (Ctrl+C mid-mirror starts prod on a
+  partial mirror); and a SAFETY HAZARD IN THE BRANCH'S OWN TESTS - a Pester test makes a junction to the drive root
+  inside `TestDrive:`, which a failed cleanup under Windows PowerShell 5.1 could recurse into on this production
+  host (no incident; DO NOT run that branch's Pester suite until round 4's item Z is done). Round 4, first part, at 3123b540 (852 Pester, agent-reported): Z
+  DONE - links in tests go only through `tests/ps/TestLinks.ps1` (link and target inside `TestDrive:`), a guard
+  fails a test before cleanup if a link leads out, `TestSuiteIntegrity.Tests.ps1` enforces it; the junction to `C:\`
+  had been made on about a dozen runs on 2026-11-16 with no harm found; a second exposure the agent reported itself
+  (a lock test naming the real drive root) is closed too. Q1 DONE - an interrupted promotion is never taken as
+  complete (prod is left stopped; reproduced by stopping the script's own region in a second runspace). The agent
+  stopped there by its own decision (long session; the record format must be designed once). A FRESH agent was
+  started 2026-11-17 for Q2-Q18 from the previous agent's notes (scratchpad `dep-round4-brief.md`), told to design
+  the record first (host name, a per-machine marker independent of the backup root, unique names, one encoding) and
+  to take Q3 (does IIS restart a stopped pool) from Microsoft's documentation, cited, not from memory. LEFT ON DISK,
+  owner told, not deleted: `C:\Users\mcoelho\AppData\Local\Temp\2\Pester_4ayw` (a stale test folder, no links, two
+  lock files). A fourth review before any merge.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
@@ -594,11 +695,13 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
-  domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
-  `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
-  Exchange, plus every finding of the Conference Rooms repair-round review.
+  domain controller; route lookups cancellable (owner ruling 2026-11-13). The first agent wrote the plan record
+  (2a10b81b, `docs/SessionRecheckDcRetry-Plan.md`) and then STALLED from 2026-11-16 19:36 with no process running
+  (the weekend's pattern; the owner was notified); the supervisor stopped it at 00:45 on 2026-11-17, committed its
+  uncommitted work as WIP d28c89bf (18 files, never built or tested), and started a FRESH agent from that commit, told
+  to treat it as a draft, to use only file tools, git and dotnet, and to probe no real directory or controller;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.17). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.21). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

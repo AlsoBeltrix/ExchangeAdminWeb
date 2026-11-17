@@ -126,11 +126,14 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     [InlineData("a timeout")]
     [InlineData("a dropped request")]
     [InlineData("no answer, as the module reports it")]
+    [InlineData("a timeout in the pre-flight error's words")]
     public async Task ASetPlaceWhoseAnswerNeverCameBack_IsNotSentAgain_AndIsNoSuccess(string how)
     {
         _h.Failures["Set-Place"] = how switch
         {
             "a timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+            // The words of the one error the pool runs a command again on, on a failure whose type shows a request in flight.
+            "a timeout in the pre-flight error's words" => new TaskCanceledException("You must call Connect-ExchangeOnline before calling any other cmdlet."),
             "a dropped request" => new HttpRequestException("An error occurred while sending the request."),
             _ => "A server side error has occurred because of which the operation could not be completed. Please try again after some time.",
         };
@@ -808,6 +811,96 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
             ["DistinguishedName"] = "CN=Room 3,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn,
         };
 
+    [Fact]
+    public async Task AFinderRowStoppedAtCityStateCountry_SaysWhichStepsAfterItWereNotAttempted()
+    {
+        _h.Failures["Set-ADUser"] = "Insufficient access rights to perform the operation";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.StartsWith("Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(
+            $" Not attempted after it: the time zone and working hours, adding the room to room list '{List}'. Re-run this row after fixing the cause.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
+    }
+
+    [Fact]
+    public async Task AFinderRowWhoseCityStateCountryOutcomeIsNotKnown_SaysWhichStepsAfterItWereNotAttempted()
+    {
+        _h.AttributeReadBackFailure = "The server is not operational.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.True(result.Undetermined);
+        Assert.Contains(
+            $" Not attempted after it: the time zone and working hours, adding the room to room list '{List}'. Check the room's City, State and Country (l, st, co) on-premises before re-running.",
+            result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFinderRowStoppedAtTheTimeZone_SaysTheRoomListWasNotAttempted()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = "The time zone could not be set.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.True(result.Partial);
+        Assert.Equal(
+            "Partial: metadata and City/State/Country were set, but timezone/working-hours failed: The time zone could not be set."
+            + $" Not attempted after it: adding the room to room list '{List}'. Re-run this row after fixing the cause.",
+            result.Message);
+        Assert.Empty(_h.CallsTo("Add-DistributionGroupMember"));
+    }
+
+    [Fact]
+    public async Task ADefaultDomainReadThatFailsForAnotherReasonThanNotFound_RefusesTheRow_AndTheForestsCatalogIsNotAsked()
+    {
+        // The default domain's controller does not answer: that says nothing about where the object lives, so the row is
+        // refused there, with nothing written, and the read is not carried on through the forest's catalog.
+        _h.Failures["Get-ADUser"] = "The server is not operational.";
+
+        var result = await Finder(new Service(_h), Room(), city: "Dublin");
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Nothing was written.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("global catalog", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_h.CallsTo("Get-ADForest"));
+        Assert.Empty(_h.Writes);
+    }
+
+    [Fact]
+    public async Task CityStateAndCountry_OfARoomAccountInAnotherDomainOfTheForest_AreWrittenThroughAControllerOfThatDomain()
+    {
+        // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's
+        // own catalog finds it by its objectGUID, and the write and its read-back go to one controller of the domain its
+        // distinguished name names. The default domain's read alone would refuse it as not found.
+        AddOtherDomainObject();
+        var otherController = ExchangeWriteHarness.DomainController(OtherDomain);
+
+        var result = await Finder(new Service(_h), Room(OtherDomainObject), city: "Dublin");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(OtherDomainObject, result.WrittenDirectoryObject);
+        var (before, _) = AroundSetPlace();
+        var preflight = Named(before, "Get-ADUser");
+        Assert.Null(ExchangeWriteHarness.Bound(preflight[0], "Server"));
+        Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(preflight[1], "Server"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(preflight[2], "Server"));
+        Assert.Equal(OtherDomain, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-ADDomainController")), "DomainName"));
+        var (write, readBack) = TheWriteAndItsReadBack();
+        Assert.Equal(OtherDomainObject, ExchangeWriteHarness.Bound(write, "Identity"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(write, "Server"));
+        Assert.Equal(otherController, ExchangeWriteHarness.Bound(readBack, "Server"));
+        Assert.Equal("Dublin", Text(((System.Collections.Hashtable)_h.DirectoryObjects[OtherDomainObject]!)["l"]));
+        Assert.Contains($"read back from {otherController}", result.Message, StringComparison.Ordinal);
+    }
+
     // The Building's list synchronized from on-premises, refusing the cloud add: the row's room-list add is made on-prem.
     private void SyncedListTakingTheRoomOnPrem()
     {
@@ -1210,11 +1303,10 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     }
 
     [Fact]
-    public async Task ASyncedList_IsReadAndRefusedTheCloudAddByItsGuid_ThenAddedOnPrem()
+    public async Task ASyncedList_IsReadByItsGuid_ThenAddedOnPrem_WithNoCloudAdd()
     {
-        // A synced list makes three Exchange calls on it: the preflight's membership read, the add's, and the
-        // cloud add Exchange refuses as on-prem-mastered. Each names the Guid. (The refusal is thrown before
-        // the stand-in looks at the identity, so here only the pins show a call made by name.)
+        // A synced list makes two Exchange calls on it: the preflight's membership read and the add's. Each names
+        // the Guid. The cloud add, which Exchange refuses for a synced group, is not sent.
         _h.ListGuids[List] = ListGuid;
         _h.ListNamesakes[List] = NamesakeGuid;
         _h.ListSyncState[List] = true;
@@ -1224,7 +1316,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         var calls = ListCalls();
-        Assert.Equal(["Get-DistributionGroupMember", "Get-DistributionGroupMember", "Add-DistributionGroupMember"],
+        Assert.Equal(["Get-DistributionGroupMember", "Get-DistributionGroupMember"],
             calls.Select(c => (string)c["__Command"]!));
         Assert.All(calls, c => Assert.Equal(ListGuid, ExchangeWriteHarness.Bound(c, "Identity")));
         Assert.Single(_h.CallsTo("Set-ADGroup"));

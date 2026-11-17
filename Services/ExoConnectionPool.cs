@@ -591,12 +591,15 @@ public sealed class ExoConnectionPool : IDisposable
     /// a session that drops during/after a cmdlet yields a different transport error that
     /// discards but must NOT retry (it could re-submit an already-accepted single write, e.g.
     /// Start-HistoricalSearch). Every retriable error is also a connection error, so discard
-    /// always fires alongside.
+    /// always fires alongside. Never a failure that carries a lost answer's structure
+    /// (<see cref="ExchangeServiceBase.IsAnswerLost"/>): those words beside a failed transport are
+    /// a request that was in flight, and it is not run again.
     /// </summary>
     public static bool IsRetriablePrecheckError(Exception? ex) =>
         ex != null && (
             ex.Message.Contains("Connect-ExchangeOnline", StringComparison.OrdinalIgnoreCase) ||
-            ex.Message.Contains("GetCurrentConnectionContext", StringComparison.OrdinalIgnoreCase));
+            ex.Message.Contains("GetCurrentConnectionContext", StringComparison.OrdinalIgnoreCase))
+        && !ExchangeServiceBase.IsAnswerLost(ex, CancellationToken.None);
 
     /// <summary>
     /// Pure orchestration core for <see cref="RunWithRetryAsync{T}"/>, expressed over injected

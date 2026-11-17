@@ -225,7 +225,7 @@
             <div class="card mt-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <strong>Results — @JobKindLabel(finderJob)</strong>
-                    <small class="text-muted">@finderJob.SuccessCount ok, @finderJob.PartialCount partial, @finderJob.FailedCount failed of @finderJob.TotalRows</small>
+                    <small class="text-muted">@finderJob.SuccessCount ok, @finderJob.PartialCount partial@(OutcomeUnknownNote(finderRows)), @finderJob.FailedCount failed of @finderJob.TotalRows</small>
                 </div>
                 <div class="card-body p-0" style="overflow-x:auto">
                     <table class="table table-sm mb-0">
@@ -254,7 +254,7 @@
                 <div class="card mb-3">
                     <div class="card-header"><strong>Set Room Type</strong></div>
                     <div class="card-body">
-                        <p class="text-muted small mb-3">A room synchronized from on-premises has its room type tag written on its Active Directory account; it shows in Exchange Online after the next directory sync. The result names what was written and what was not.</p>
+                        <p class="text-muted small mb-3">A type's mail tip replaces the room's; a type with none clears only one that matches a room-type template or current setting. A synced room's tag is written on its AD account and withheld when a step fails; its mail tip needs on-premises Exchange. The result names what was written and what was not; README has the detail.</p>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Room Email</label>
                             <RecipientAutocomplete @bind-Value="typeRoomEmail" Placeholder="room@company.com" Disabled="@IsBusy" />
@@ -371,7 +371,7 @@
                                     <td>@(row.Site != "none" ? row.Site : "")</td>
                                     <td><small>@row.TimeZone</small></td>
                                     <td><small>@row.CustomAttribute9Tag</small></td>
-                                    <td><small class="text-truncate d-inline-block" style="max-width:200px" title="@row.MailTip">@row.MailTip</small></td>
+                                    <td><small class="text-truncate d-inline-block" style="max-width:200px" title="@row.MailTipAction">@row.MailTipAction</small></td>
                                     <td><small>@row.DefaultCalPermission / @row.AnonymousCalPermission</small></td>
                                     <td>
                                         @foreach (var g in row.BookInPolicyGroups)
@@ -433,7 +433,7 @@
     {
         <div class="row mt-3">
             <div class="col-md-8">
-                <div class="alert @(result.Success ? "alert-success" : (result.AdAttributeFixRequired || result.Partial) ? "alert-warning" : "alert-danger") alert-dismissible">
+                <div class="alert @(result.Success ? "alert-success" : (result.AdAttributeFixRequired || result.Partial || result.Undetermined) ? "alert-warning" : "alert-danger") alert-dismissible">
                     @result.Message
                     @if (result.AdAttributeFixRequired)
                     {
@@ -1037,12 +1037,10 @@
            : ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.IsOutcomeUnknown(row) ? "UNKNOWN"
            : row.Status == ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Partial ? "PARTIAL" : "FAILED";
 
-    // How many of a job's partial rows are rows whose outcome is not known, for the summary beside its counts.
+    // How many of a job's partial rows are rows whose outcome is not known, for the summary beside its counts: the
+    // count the job's completion notice makes, from the same recorded rows.
     private static string OutcomeUnknownNote(IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow> rows)
-    {
-        var unknown = rows.Count(ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.IsOutcomeUnknown);
-        return unknown > 0 ? $" ({unknown} with outcome unknown)" : "";
-    }
+        => ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.OutcomeUnknownNote(rows);
 
     public void Dispose()
     {
@@ -1156,7 +1154,8 @@
 
                     op.Complete(r.Success, r.Message);
 
-                    AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed);
+                    AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
+                        undetermined: r.Undetermined); // a City/State/Country write whose read-back could not be made is filed Undetermined
                     await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed);
                     return r;
                 });
@@ -1550,18 +1549,21 @@
                         ["roomType"] = typeName, ["timezone"] = tz,
                         ["site"] = site, ["removePerms"] = removePerms
                     };
-                    AuditTypeAction(email, r.Success, ticket, r.Success ? null : r.Message, newValues: newValues, room: room,
+                    // A mail tip the apply replaced or cleared in Exchange Online is this row's old value, the type's its new one.
+                    var (tipOld, withTip) = ConferenceRoomService.WithMailTipChange(r, onPremises: false, newValues);
+                    AuditTypeAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues: tipOld, newValues: withTip, room: room,
                         refusedAt: r.RefusedBeforeWrite, writtenDirectoryObject: r.WrittenDirectoryObject,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined, applied: r);
                     // A synced room's on-premises side has a row of its own; a room that is not synced has no such side.
                     try { ConferenceRoomService.LogOnPremRoomType(Audit, currentUser, clientIpAddress, "ConferenceRooms_SetType", email, ticket, room, r, newValues); }
                     catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
 
                     activity.Step("notifying the administrators");
                     // A tag the read-back found in place after the write reported an error is told to the administrators
-                    // as that, on a row of its own, as Room Finder's City/State/Country are.
+                    // as that, on a row of its own, as Room Finder's City/State/Country are; and so is a mail tip.
                     await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow,
+                        mailTipConfirmed: r.OnPremMailTip is { State: RoomTypeOnPremState.ConfirmedInPlace } tipInPlace ? tipInPlace.Reason : null);
                     return r;
                 });
         }
@@ -1656,17 +1658,18 @@
                 string displayName = "";
                 bool resolved = false;
                 string? resolveError = null;
+                RoomInfo? room = null; // the room as read, for what the apply will do with its mail tip
                 try
                 {
                     var info = await RoomService.GetRoomInfoAsync(row.Email);
-                    if (info != null) { resolved = true; displayName = info.DisplayName; }
+                    if (info != null) { resolved = true; displayName = info.DisplayName; room = info; }
                     else resolveError = "Room not found";
                 }
                 catch (Exception ex) { resolveError = ex.Message; }
 
                 var preview = RoomService.BuildTypePreview(
                     row.Email, displayName, roomType, row.TimeZone,
-                    row.Site, row.Arbiter, row.RemoveExistingPermissions);
+                    row.Site, row.Arbiter, row.RemoveExistingPermissions, room);
                 preview.RowIndex = pr.RowIndex;
                 preview.RoomResolved = resolved;
                 preview.ResolveError = resolveError;
@@ -1826,13 +1829,13 @@
     // Fail-safe: a send failure logs but never changes the operation result. Single-room
     // paths call this per apply; bulk paths call it once with a summary after the loop.
     private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null,
-        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow)
+        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null)
     {
         try
         {
             await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action,
                 success, ticket,
-                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow),
+                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow, mailTipConfirmed),
                 success ? null : errorDetail);
         }
         catch (Exception ex)
@@ -1866,16 +1869,19 @@
     } // kd-52/kd-29: a refusal before any write, the aud-a28 fields
     private void AuditFinderAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
-        ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false)
+        ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false,
+        bool undetermined = false)
     {
         try
         {
-            var extra = ConferenceRoomService.WithRefusal(
-                ConferenceRoomService.WithAttributesConfirmed(
-                    ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
-                        membershipConfirmed),
-                    attributesConfirmed),
-                refusedAt);
+            var extra = ConferenceRoomService.WithUndetermined(
+                ConferenceRoomService.WithRefusal(
+                    ConferenceRoomService.WithAttributesConfirmed(
+                        ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
+                            membershipConfirmed),
+                        attributesConfirmed),
+                    refusedAt),
+                undetermined);
             Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: cancelled ? AuditService.FiledCancelled(extra) : extra);
@@ -1886,17 +1892,21 @@
     private void AuditTypeAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? refusedAt = null, string? writtenDirectoryObject = null,
-        string? attributesConfirmed = null, bool undetermined = false)
+        string? attributesConfirmed = null, bool undetermined = false, RoomOperationResult? applied = null)
     {
         try
         {
+            var extra = ConferenceRoomService.WithUndetermined(
+                ConferenceRoomService.WithRefusal(
+                    ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
+                    refusedAt),
+                undetermined);
+            // What the apply's own row records of the mail tip beside its values: whether the change was made, and the
+            // object a synced room's mail tip was written on, named as the mail tip's.
+            if (applied is not null)
+                extra = ConferenceRoomService.WithMailTipOutcome(extra, applied, onPremises: false);
             Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetType", target, success, ticket,
-                errorDetail: error, oldValues: oldValues, newValues: newValues,
-                extra: ConferenceRoomService.WithUndetermined(
-                    ConferenceRoomService.WithRefusal(
-                        ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
-                        refusedAt),
-                    undetermined));
+                errorDetail: error, oldValues: oldValues, newValues: newValues, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
     }

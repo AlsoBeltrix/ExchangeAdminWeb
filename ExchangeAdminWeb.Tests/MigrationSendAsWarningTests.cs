@@ -21,8 +21,13 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class MigrationSendAsWarningTests : IDisposable
 {
     private const string Address = "shared.box@contoso.test";
+    private const string Other = "other.box@contoso.test";
     private const string Ticket = "INC0001";
     private const string Refusal = "the account lacks the role that reads permissions";
+
+    // The mailbox's own entry as this host's Windows names it - the name the service compares a row's with - so the
+    // fixtures hold on a host of any language.
+    private static readonly string Self = MailboxPermissionService.SelfAccountName ?? MailboxPermissionService.SelfSid;
 
     private readonly MigrationStubExchange _exchange = new() { OnPremConfigured = true };
 
@@ -53,6 +58,17 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     private static PSObject OnPremEntry(string user, string right = "Send-As", bool inherited = false, bool deny = false, string applies = "All") =>
         Row(("User", user), ("ExtendedRights", new[] { right }), ("IsInherited", inherited), ("Deny", deny), ("InheritanceType", applies));
 
+    // The holders a side's rows come to, as the warning lists them.
+    private static string[] OnPremHolders(IEnumerable<PSObject> rows) => [.. MailboxPermissionService.OnPremSendAsHolders(rows).Select(holder => holder.Shown)];
+
+    private static string[] OnPremHolders(IEnumerable<PSObject> rows, string? selfName) =>
+        [.. MailboxPermissionService.OnPremSendAsHolders(rows, selfName).Select(holder => holder.Shown)];
+
+    private static string[] CloudHolders(IEnumerable<PSObject> rows) => [.. MailboxPermissionService.ExchangeOnlineSendAsHolders(rows).Select(holder => holder.Shown)];
+
+    private static string[] CloudHolders(IEnumerable<PSObject> rows, string? selfName) =>
+        [.. MailboxPermissionService.ExchangeOnlineSendAsHolders(rows, selfName).Select(holder => holder.Shown)];
+
     // ---- the move back on-premises: Exchange Online's entries ------------------------------------
 
     [Fact]
@@ -60,7 +76,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     {
         _exchange.SendAsEntries[Address] = new ArrayList
         {
-            CloudEntry("NT AUTHORITY\\SELF"),
+            CloudEntry(Self),
             CloudEntry("carol@contoso.test"),
             CloudEntry("dave@contoso.test"),
             CloudEntry("carol@contoso.test"),
@@ -74,17 +90,62 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         Assert.Empty(result.IneligibilityReasons);
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
-        Assert.Equal(["carol@contoso.test", "dave@contoso.test"], sendAs.Holders);
+        Assert.Equal(["carol@contoso.test", "dave@contoso.test", "erin@contoso.test (inherited)"], sendAs.Holders);
         Assert.True(sendAs.NeedsAttention);
-        Assert.Equal("Send As on this mailbox is held in Exchange Online by: carol@contoso.test; dave@contoso.test. "
-            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.Equal("Send As on this mailbox is held in Exchange Online by: carol@contoso.test; dave@contoso.test; erin@contoso.test (inherited). "
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
         Assert.Contains($"Get-RecipientPermission {Address}", _exchange.CallList());
+    }
+
+    // A group or a service account granted Send As on the container that holds the mailboxes: every mailbox shows the
+    // entry as inherited, its trustee can send today, and loses it at the move. It is a holder, never "no one".
+    [Fact]
+    public async Task AHolderWhoseOnlyEntryIsInherited_IsListedAndMarked_NeverSaidAsNoOne()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry(Self), OnPremEntry("CONTOSO\\helpdesk", inherited: true) };
+
+        var result = await ToCloud();
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Equal(["CONTOSO\\helpdesk (inherited)"], sendAs.Holders);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal("Send As on this mailbox is held on-premises by: CONTOSO\\helpdesk (inherited). "
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // An entry of the trustee's own on the mailbox outranks an inherited one, in whichever order they are reported.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHolderWithAnEntryOfItsOwnAndAnInheritedOne_IsListedOnce_Unmarked(bool inheritedFirst)
+    {
+        PSObject[] rows = inheritedFirst
+            ? [OnPremEntry("CONTOSO\\carol", inherited: true), OnPremEntry("CONTOSO\\carol")]
+            : [OnPremEntry("CONTOSO\\carol"), OnPremEntry("CONTOSO\\carol", inherited: true)];
+
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders(rows));
+        Assert.Equal(["carol@contoso.test"], CloudHolders([CloudEntry("carol@contoso.test", inherited: inheritedFirst), CloudEntry("carol@contoso.test", inherited: !inheritedFirst)]));
+    }
+
+    // Neither side's entries say what a trustee is, so wherever a name is listed the warning says it may be a group -
+    // and says nothing of the kind where no name is.
+    [Fact]
+    public void WhereverAHolderIsListed_TheWarningSaysItMayBeAGroup()
+    {
+        const string group = " A name listed may be a group, whose members hold Send As through it.";
+        Assert.Equal(group, MigrationSendAsHolders.MayBeAGroup);
+
+        Assert.Contains(group, MigrationSendAsHolders.Read("on-premises", ["CONTOSO\\helpdesk"]).Notice, StringComparison.Ordinal);
+        Assert.Contains(group, MigrationSendAsHolders.Read("on-premises", [], ["CONTOSO\\ops"]).Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(group, MigrationSendAsHolders.Read("on-premises", []).Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(group, MigrationSendAsHolders.NotRead("on-premises", "the read failed").Notice, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task NoHolders_IsSaidAsNone_AndAsksNothingOfTheOperator()
     {
-        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("NT AUTHORITY\\SELF") };
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry(Self) };
 
         var result = await ToOnPrem();
 
@@ -118,6 +179,151 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
     }
 
+    // ---- a cancellation-type failure of the read is the read's failure ---------------------------
+
+    // Exchange and remoting raise cancellation-type exceptions of their own - a request that timed out - and no caller's
+    // token is in play on this path. Such a failure is "could not be read" for that mailbox, never a changed verdict.
+    public static TheoryData<string, MigrationDirection> CancellationTypes()
+    {
+        var data = new TheoryData<string, MigrationDirection>();
+        // The two a stand-in can raise as themselves. A PipelineStoppedException thrown from a stand-in does not arrive as
+        // one, so a case for it would pass whatever the catch did; the catch has no filter, which covers it.
+        foreach (var type in new[] { nameof(OperationCanceledException), nameof(TaskCanceledException) })
+        {
+            data.Add(type, MigrationDirection.ToOnPrem);
+            data.Add(type, MigrationDirection.ToCloud);
+        }
+        return data;
+    }
+
+    private static Exception CancellationOf(string type) => type == nameof(TaskCanceledException)
+        ? new TaskCanceledException("the request timed out")
+        : new OperationCanceledException("the request was cancelled by the transport");
+
+    private void TheSendAsReadRaises(Exception failure, MigrationDirection direction) =>
+        _exchange.Behaviour[direction == MigrationDirection.ToCloud ? "OnPremSendAsReadThrows" : "SendAsReadThrows"] = failure;
+
+    [Theory]
+    [MemberData(nameof(CancellationTypes))]
+    public async Task ACancellationTypeRaisedByTheSendAsRead_IsNotRead_AndTheMailboxStaysEligible(string type, MigrationDirection direction)
+    {
+        TheSendAsReadRaises(CancellationOf(type), direction);
+
+        var result = direction == MigrationDirection.ToCloud ? await ToCloud() : await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        Assert.Empty(result.IneligibilityReasons);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Null(sendAs.Holders);
+        Assert.StartsWith($"Who holds Send As on this mailbox {sendAs.Where} could not be read: ", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // The bulk check has no catch around a row: a throw out of one row's check loses every row of the file.
+    [Theory]
+    [MemberData(nameof(CancellationTypes))]
+    public async Task ACancellationTypeRaisedByTheSendAsRead_LosesNoRowOfABulkFile(string type, MigrationDirection direction)
+    {
+        foreach (var address in new[] { Address, Other })
+        {
+            if (direction == MigrationDirection.ToCloud)
+                _exchange.OnPremMailboxes[address] = Row(("Identity", address));
+            else
+                _exchange.Mailboxes[address] = CloudMailbox(address);
+        }
+        TheSendAsReadRaises(CancellationOf(type), direction);
+
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes($"EmailAddress\n{Address}\n{Other}\n"));
+        var checkedRows = await _exchange.Service().CheckBulkMigrationEligibilityAsync(csv, direction);
+
+        Assert.Equal((2, 2, 0), (checkedRows.TotalUsers, checkedRows.EligibleUsers, checkedRows.UndeterminedUsers));
+        Assert.All(checkedRows.EligibilityResults, row => Assert.Null(Assert.IsType<MigrationSendAsHolders>(row.SendAs).Holders));
+    }
+
+    [Fact]
+    public async Task TheSingleCheck_WhoseSendAsReadRaisesACancellationType_StaysEligible_AndSaysTheReadFailed()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        TheSendAsReadRaises(new TaskCanceledException("the request timed out"), MigrationDirection.ToOnPrem);
+        var page = Page(_exchange.Email());
+        Field("singleEmail").SetValue(page, Address);
+        Field("singleTicketNumber").SetValue(page, Ticket);
+        Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
+
+        await Call(page, "CheckSingleEligibility");
+
+        Assert.Equal(MigrationStatus.Eligible, Assert.IsType<MigrationEligibilityResult>(Field("singleResult").GetValue(page)).Status);
+        var text = page.RenderText();
+        Assert.Contains("Who holds Send As on this mailbox in Exchange Online could not be read: ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be determined", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A cancel of the caller's own token, if one is ever passed, is still a cancel.
+    [Fact]
+    public async Task ACancelOfTheCallersOwnToken_StillCancels()
+    {
+        _exchange.Mailboxes[Address] = CloudMailbox(Address);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _exchange.Service().ReadSendAsHoldersAsync(Address, MigrationDirection.ToOnPrem, cancelled.Token));
+    }
+
+    // ---- a list read in part is not the list ----------------------------------------------------
+
+    private const string CutShort = "There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter.";
+
+    // Past its default result size the cmdlet cuts the list with a warning and no error: every entry is asked for.
+    [Fact]
+    public async Task EveryEntryIsAskedFor_SoALongListIsNotCutAtTheDefaultSize()
+    {
+        _exchange.Behaviour["SendAsDefaultResultSize"] = 2;
+        _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("carol@contoso.test"), CloudEntry("dave@contoso.test"), CloudEntry("erin@contoso.test") };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToOnPrem()).SendAs);
+
+        Assert.Equal(["carol@contoso.test", "dave@contoso.test", "erin@contoso.test"], sendAs.Holders);
+        Assert.Null(sendAs.Incomplete);
+    }
+
+    // A read that answered with a warning all the same is not taken as the whole list: what it read is listed, and the
+    // warning says the list may not be complete, in the read's own words.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReadThatAnswersWithAWarning_IsListedAsPossiblyIncomplete_NeverAsNoOne(bool anyRead)
+    {
+        _exchange.Behaviour["SendAsReadWarns"] = CutShort;
+        if (anyRead)
+            _exchange.SendAsEntries[Address] = new ArrayList { CloudEntry("carol@contoso.test") };
+
+        var result = await ToOnPrem();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        var reason = $"the read answered with a warning ({CutShort.TrimEnd('.')})";
+        Assert.Equal(reason, sendAs.Incomplete);
+        Assert.True(sendAs.NeedsAttention);
+        Assert.Equal(anyRead
+            ? $"Send As on this mailbox is held in Exchange Online by: carol@contoso.test. The list may not be complete: {reason}. Check Send As by hand as well. "
+                + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions."
+            : $"No holder of Send As on this mailbox in Exchange Online was read, but the list may not be complete: {reason}. "
+                + "Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+        Assert.DoesNotContain("No one holds", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOnPremisesReadThatAnswersWithAWarning_IsListedAsPossiblyIncomplete()
+    {
+        _exchange.Behaviour["OnPremSendAsReadWarns"] = "the directory answered in part";
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToCloud()).SendAs);
+
+        Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
+        Assert.Equal("the read answered with a warning (the directory answered in part)", sendAs.Incomplete);
+    }
+
     [Fact]
     public async Task ASessionWithoutTheCmdlet_IsNotRead_AndDoesNotBlock()
     {
@@ -145,9 +351,9 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     [Fact]
     public async Task AMoveToExchangeOnline_NamesWhoHoldsSendAsOnPremises_FromTheAccountsOwnEntries()
     {
-        _exchange.OnPremPermissionEntries.AddRange(new[]
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList
         {
-            OnPremEntry("NT AUTHORITY\\SELF"),
+            OnPremEntry(Self),
             OnPremEntry("CONTOSO\\carol"),
             OnPremEntry("CONTOSO\\dave", right: "Send As"),
             OnPremEntry("CONTOSO\\erin", inherited: true),
@@ -156,55 +362,374 @@ public sealed class MigrationSendAsWarningTests : IDisposable
             OnPremEntry("CONTOSO\\henry", applies: "Descendents"),
             OnPremEntry("BUILTIN\\Administrators"),
             OnPremEntry("S-1-5-21-1-2-3-1104"),
-        });
+        };
+        // Another mailbox's entries, which the read of this one must not be answered with.
+        _exchange.OnPremPermissionEntries[Other] = new ArrayList { OnPremEntry("CONTOSO\\zed") };
 
         var result = await ToCloud();
 
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
-        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
-        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.Equal(["CONTOSO\\carol", "CONTOSO\\dave", "CONTOSO\\erin (inherited)", "BUILTIN\\Administrators", "S-1-5-21-1-2-3-1104"], sendAs.Holders);
+        Assert.StartsWith("Send As on this mailbox is held on-premises by: CONTOSO\\carol; CONTOSO\\dave; CONTOSO\\erin (inherited); BUILTIN\\Administrators; S-1-5-21-1-2-3-1104. ", sendAs.Notice, StringComparison.Ordinal);
         Assert.Contains($"OnPrem Get-Mailbox {Address}", _exchange.CallList());
         Assert.Contains($"OnPrem Get-ADPermission {Address}", _exchange.CallList()); // the stand-in logs the mailbox the pipeline was asked for
     }
 
-    [Theory]
-    [InlineData("OnPrem Get-ADPermission", "the on-premises read failed: " + Refusal)]
-    [InlineData("OnPrem Credentials on-prem Send As holders read", Refusal)]
-    public async Task AnOnPremisesReadThatFails_IsSaidAsNotRead_AndDoesNotBlock(string step, string reason)
+    // Two mailboxes in one file, each with entries of its own: each row is answered with its own, never the other's.
+    [Fact]
+    public async Task TwoMailboxesInOneFile_AreEachAnsweredWithTheirOwnEntries()
     {
-        _exchange.Failures[step] = Refusal;
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremMailboxes[Other] = Row(("Identity", Other));
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+        _exchange.OnPremPermissionEntries[Other] = new ArrayList { OnPremEntry("CONTOSO\\zed") };
 
-        var result = await ToCloud();
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes($"EmailAddress\n{Address}\n{Other}\n"));
+        var checkedRows = await _exchange.Service().CheckBulkMigrationEligibilityAsync(csv, MigrationDirection.ToCloud);
+
+        Assert.Equal(["CONTOSO\\carol"], checkedRows.EligibilityResults[0].SendAs!.Holders);
+        Assert.Equal(["CONTOSO\\zed"], checkedRows.EligibilityResults[1].SendAs!.Holders);
+    }
+
+    // The Send As read failing the ways a read fails - the cmdlet refuses, the session has no such cmdlet, on-premises
+    // Exchange holds no such mailbox - is its own answer, beside sizes that were read and stand.
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("no such cmdlet")]
+    [InlineData("no such mailbox")]
+    public async Task AnOnPremisesSendAsReadThatFails_IsSaidAsNotRead_DoesNotBlock_AndLosesNoSize(string how)
+    {
+        if (how == "refused")
+            _exchange.Failures["OnPrem Get-ADPermission"] = Refusal;
+        else if (how == "no such cmdlet")
+            _exchange.Missing.Add("OnPrem Get-ADPermission");
+
+        var result = how == "no such mailbox"
+            ? await _exchange.Service().CheckMigrationEligibilityAsync(Address, MigrationDirection.ToCloud)
+            : await ToCloud();
 
         Assert.Equal(MigrationStatus.Eligible, result.Status);
         Assert.Empty(result.IneligibilityReasons);
+        Assert.Null(result.MailboxSizeUnreadable);
+        Assert.Null(result.ArchiveSizeUnreadable);
+        Assert.Equal((2.5, 0.5), (result.MailboxSizeGB, result.ArchiveSizeGB));
         var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
         Assert.Null(sendAs.Holders);
-        Assert.StartsWith($"Who holds Send As on this mailbox on-premises could not be read: {reason}. ", sendAs.Notice, StringComparison.Ordinal);
+        Assert.StartsWith("Who holds Send As on this mailbox on-premises could not be read: the on-premises read failed: ", sendAs.Notice, StringComparison.Ordinal);
+        if (how == "refused")
+            Assert.Contains(Refusal, sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    // ---- one on-premises session for a mailbox's sizes and its Send As ---------------------------
+
+    [Fact]
+    public async Task AMoveToExchangeOnline_ReadsItsSizesAndItsSendAs_InOneOnPremisesSession()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+
+        var result = await ToCloud();
+
+        Assert.Equal(1, _exchange.OnPremSessions);
+        Assert.Equal(["CONTOSO\\carol"], result.SendAs!.Holders);
+        Assert.Equal(
+            [$"OnPrem Get-MailboxStatistics {Address}", $"OnPrem Get-MailboxStatistics -Archive {Address}", $"OnPrem Get-Mailbox {Address}", $"OnPrem Get-ADPermission {Address}"],
+            _exchange.CallList().Where(call => call.StartsWith("OnPrem ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task ABulkFile_OpensOneOnPremisesSessionPerMailbox()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremMailboxes[Other] = Row(("Identity", Other));
+
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes($"EmailAddress\n{Address}\n{Other}\n"));
+        var checkedRows = await _exchange.Service().CheckBulkMigrationEligibilityAsync(csv, MigrationDirection.ToCloud);
+
+        Assert.Equal(2, checkedRows.EligibleUsers);
+        Assert.Equal(2, _exchange.OnPremSessions);
+    }
+
+    // A size that could not be read does not lose the Send As read made in the same session after it.
+    [Theory]
+    [InlineData("OnPrem Get-MailboxStatistics")]
+    [InlineData("OnPrem Get-MailboxStatistics -Archive")]
+    public async Task ASizeThatCouldNotBeRead_DoesNotLoseTheSendAsRead(string sizeRead)
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+        _exchange.Failures[sizeRead] = Refusal;
+
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable);
+        Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
+        Assert.Equal(1, _exchange.OnPremSessions);
+    }
+
+    // No session, so neither read: the Send As answer says so, with the reason the sizes give, and is never "no one".
+    [Fact]
+    public async Task WhenNoOnPremisesSessionCouldBeOpened_TheSendAsAnswerSaysSo()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.Failures["OnPrem Connect"] = Refusal;
+
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, TestContext.Current.CancellationToken);
+
+        Assert.Equal(Refusal, sizes.MailboxUnreadable);
+        Assert.Null(sendAs.Holders);
+        Assert.Equal($"the on-premises session it is read in was not opened: {Refusal}", sendAs.Unreadable);
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("OnPrem Get-ADPermission", StringComparison.Ordinal));
     }
 
     // ---- what the rows say: nothing named for an environment ------------------------------------
 
+    // A Deny overrides every allow of the trustee it names, of their own or inherited and wherever it is reported, as
+    // the module's own reading of one grantee's entries has it: they cannot send, so they are not a holder.
     [Theory]
-    [InlineData("NT AUTHORITY\\SELF", true)]
-    [InlineData("nt authority\\SYSTEM", true)]
-    [InlineData("BUILTIN\\Administrators", true)]
-    [InlineData("S-1-5-10", true)]
-    [InlineData("S-1-5-32-544", true)]
-    [InlineData("S-1-5-21-1-2-3-1104", false)]
-    [InlineData("CONTOSO\\carol", false)]
-    [InlineData("carol@contoso.test", false)]
-    public void AWindowsPrincipal_IsToldFromAnAccount_ByItsAuthorityOrItsSid(string trustee, bool wellKnown) =>
-        Assert.Equal(wellKnown, MailboxPermissionService.IsWellKnownPrincipal(trustee));
+    [InlineData(false, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void ATrusteeWithADenyBesideTheirAllow_IsNotAHolder(bool allowInherited, bool denyInherited, bool denyFirst)
+    {
+        var allow = OnPremEntry("CONTOSO\\frank", inherited: allowInherited);
+        var deny = OnPremEntry("contoso\\FRANK", inherited: denyInherited, deny: true);
+        PSObject[] rows = denyFirst ? [deny, allow, OnPremEntry("CONTOSO\\carol")] : [allow, OnPremEntry("CONTOSO\\carol"), deny];
+
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders(rows));
+        Assert.False(MailboxPermissionService.OnPremReading([allow, deny]).Grants); // the module's own reading of the same two rows
+
+        var cloudAllow = CloudEntry("frank@contoso.test", inherited: allowInherited);
+        var cloudDeny = CloudEntry("frank@contoso.test", inherited: denyInherited, type: "Deny");
+        Assert.Equal(["carol@contoso.test"], CloudHolders(denyFirst ? [cloudDeny, cloudAllow, CloudEntry("carol@contoso.test")] : [cloudAllow, CloudEntry("carol@contoso.test"), cloudDeny]));
+    }
+
+    // A Deny that names nobody cannot be matched with an allow that names nobody: they may be two principals, so the
+    // allow is still listed. A Deny that does not apply to the account denies nothing on it.
+    [Fact]
+    public void ADenyThatCannotBeMatched_OrDoesNotApplyToTheAccount_RemovesNoHolder()
+    {
+        Assert.Equal([MailboxPermissionService.UnnamedSendAsHolder], OnPremHolders([OnPremEntry(""), OnPremEntry("", deny: true)]));
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([OnPremEntry("CONTOSO\\carol"), OnPremEntry("CONTOSO\\carol", deny: true, applies: "Descendents")]));
+    }
+
+    // ---- Send As without an entry that names it: a right over the whole account -------------------
+
+    // An entry that names no extended right: what it grants is in its AccessRights alone.
+    private static PSObject AccountEntry(string user, object rights, bool inherited = false, bool deny = false, string applies = "All") =>
+        Row(("User", user), ("AccessRights", rights), ("ExtendedRights", null), ("IsInherited", inherited), ("Deny", deny), ("InheritanceType", applies));
+
+    [Fact]
+    public async Task FullControlOfTheAccount_CarriesSendAs_AndItsHoldersAreListedApart()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList
+        {
+            AccountEntry(Self, new[] { "GenericAll" }),
+            OnPremEntry("CONTOSO\\carol"),
+            AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }),
+            AccountEntry("CONTOSO\\Domain Admins", new[] { "GenericAll" }, inherited: true),
+            AccountEntry("CONTOSO\\auditors", new[] { "ReadProperty, ExtendedRight" }),
+            AccountEntry("CONTOSO\\readers", new[] { "ReadProperty, WriteProperty" }),
+            OnPremEntry("CONTOSO\\resetters", right: "User-Force-Change-Password"),
+            AccountEntry("CONTOSO\\below", new[] { "GenericAll" }, applies: "Descendents"),
+        };
+
+        var result = await ToCloud();
+
+        Assert.Equal(MigrationStatus.Eligible, result.Status);
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
+        Assert.Equal(["CONTOSO\\ops", "CONTOSO\\Domain Admins (inherited)", "CONTOSO\\auditors (all extended rights)"], sendAs.ThroughTheAccount);
+        Assert.Equal("Send As on this mailbox is held on-premises by: CONTOSO\\carol. "
+            + "Send As also comes with full control of its account, held by: CONTOSO\\ops; CONTOSO\\Domain Admins (inherited); CONTOSO\\auditors (all extended rights). "
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.", sendAs.Notice);
+    }
+
+    // Nobody is granted Send As by name, yet someone can send: it is said as that, never as "no one holds Send As",
+    // and without the word Warning - the holders of full control are the account's administrators more often than not.
+    [Fact]
+    public async Task HoldersThroughTheAccountAlone_AreSaid_NeverAsNoOne()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }) };
+
+        var result = await ToCloud();
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(result.SendAs);
+        Assert.Empty(sendAs.Holders!);
+        Assert.False(sendAs.NeedsAttention);
+        Assert.True(sendAs.HasSomethingToSay);
+        Assert.Equal("No one is granted Send As by name on this mailbox on-premises. "
+            + "Send As also comes with full control of its account, held by: CONTOSO\\ops. "
+            + "A name listed may be a group, whose members hold Send As through it. It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.", sendAs.Notice);
+        Assert.DoesNotContain("No one holds Send As", sendAs.Notice, StringComparison.Ordinal);
+    }
+
+    [Flags]
+    public enum RemoteRights { ReadProperty = 0x10, WriteProperty = 0x20, ExtendedRight = 0x100, GenericAll = 0xF01FF }
+
+    // The access is read by its name, as a remoted flags value carries it, or by its number.
+    [Fact]
+    public void TheAccessAnEntryGrants_IsReadByNameOrByNumber()
+    {
+        var remoted = Remoted(Row(("User", new RemotePrincipal("CONTOSO\\ops")), ("AccessRights", new[] { RemoteRights.GenericAll }), ("ExtendedRights", null),
+            ("IsInherited", false), ("Deny", false), ("InheritanceType", RemoteInheritance.All)));
+        var holders = MailboxPermissionService.OnPremSendAsHolders(
+            [remoted, AccountEntry("CONTOSO\\byNumber", 983551), AccountEntry("CONTOSO\\extended", 256), AccountEntry("CONTOSO\\reader", 0x30)], SelfElsewhere);
+
+        Assert.Equal(
+            [("CONTOSO\\ops", MailboxPermissionService.SendAsRoute.FullControl), ("CONTOSO\\byNumber", MailboxPermissionService.SendAsRoute.FullControl),
+                ("CONTOSO\\extended", MailboxPermissionService.SendAsRoute.AllExtendedRights)],
+            holders.Select(holder => (holder.Name, holder.Route)));
+    }
+
+    // One holder per trustee, listed by the most particular route they hold; and a Deny of either kind - of Send As, or
+    // of the whole account - removes them from both.
+    [Fact]
+    public void ATrusteeIsListedOnceByTheirMostParticularRoute_AndADenyOfEitherKindRemovesThem()
+    {
+        var both = MailboxPermissionService.OnPremSendAsHolders(
+            [AccountEntry("CONTOSO\\carol", new[] { "GenericAll" }, inherited: true), OnPremEntry("CONTOSO\\carol")], SelfElsewhere);
+        Assert.Equal(new MailboxPermissionService.SendAsHolder("CONTOSO\\carol", Inherited: false, MailboxPermissionService.SendAsRoute.ByName), Assert.Single(both));
+
+        Assert.Empty(OnPremHolders([OnPremEntry("CONTOSO\\frank"), AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }, deny: true)], SelfElsewhere));
+        Assert.Empty(OnPremHolders([AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }), OnPremEntry("CONTOSO\\frank", deny: true)], SelfElsewhere));
+    }
+
+    // The name a server whose Windows is not English gives the mailbox's own entry, as a stand-in: no name is written
+    // in the reading, so this one is as good as any.
+    private const string SelfElsewhere = "NT-AUTORITAET\\SELBST";
+
+    // The mailbox's own entry is the one trustee that is not a holder. It is told by the SID Windows reserves for it,
+    // whatever name the server gives it.
+    [Fact]
+    public void TheMailboxsOwnEntry_IsToldByItsSid_WhateverItIsNamed()
+    {
+        var cloud = Row(("Trustee", SelfElsewhere), ("TrusteeSidString", "S-1-5-10"), ("AccessControlType", "Allow"), ("IsInherited", false));
+        var onPrem = Remoted(Row(("User", new RemotePrincipal(SelfElsewhere, "S-1-5-10")), ("ExtendedRights", new[] { new RemoteRight("Send-As") }),
+            ("IsInherited", false), ("Deny", false), ("InheritanceType", RemoteInheritance.All)));
+        var unresolved = OnPremEntry("S-1-5-10");
+
+        Assert.Empty(CloudHolders([cloud], selfName: null));
+        Assert.Empty(OnPremHolders([onPrem, unresolved], selfName: null));
+    }
+
+    // Where a row gives a name and no SID, the name is compared with the one the SID goes by, obtained at run time -
+    // never with a name written in the code. A name that cannot be told is listed, not dropped.
+    [Fact]
+    public void WhereOnlyANameArrives_ItIsComparedWithTheNameTheSelfSidGoesBy_AndAnUnknownNameIsListed()
+    {
+        PSObject[] rows = [OnPremEntry(SelfElsewhere), OnPremEntry("NT AUTHORITY\\SELF"), OnPremEntry("CONTOSO\\carol")];
+
+        Assert.Equal(["NT AUTHORITY\\SELF", "CONTOSO\\carol"], OnPremHolders(rows, SelfElsewhere));
+        Assert.Equal([SelfElsewhere, "CONTOSO\\carol"], OnPremHolders(rows, "nt authority\\self"));
+        Assert.Equal([SelfElsewhere, "NT AUTHORITY\\SELF", "CONTOSO\\carol"], OnPremHolders(rows, selfName: null));
+    }
+
+    // The name is this host's own translation of the SID: it yields one, and an entry carrying it is the mailbox's own.
+    [Fact]
+    public void ThisHostNamesTheSelfSid_AndAnEntryOfThatNameIsTheMailboxsOwn()
+    {
+        var self = Assert.IsType<string>(MailboxPermissionService.SelfAccountName);
+        Assert.False(string.IsNullOrWhiteSpace(self));
+        Assert.Equal("S-1-5-10", MailboxPermissionService.SelfSid);
+
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([OnPremEntry(self), OnPremEntry("CONTOSO\\carol")]));
+    }
+
+    // A grant to one of Windows' own groups is a grant: its members can send as the mailbox, and lose it at the move.
+    [Theory]
+    [InlineData("BUILTIN\\Administrators")]
+    [InlineData("NT AUTHORITY\\Authenticated Users")]
+    [InlineData("Everyone")]
+    [InlineData("S-1-5-32-544")]
+    [InlineData("S-1-5-11")]
+    public void AGrantToOneOfWindowsOwnGroups_IsAHolder(string trustee)
+    {
+        Assert.Equal([trustee], OnPremHolders([OnPremEntry(trustee)], SelfElsewhere));
+        Assert.Equal([trustee], CloudHolders([CloudEntry(trustee)], SelfElsewhere));
+    }
 
     [Fact]
     public void AnEntryThatNamesNoHolder_IsStillListed()
     {
-        var holders = MailboxPermissionService.ExchangeOnlineSendAsHolders(
+        var holders = CloudHolders(
             [CloudEntry(""), CloudEntry("carol@contoso.test")]);
 
         Assert.Equal([MailboxPermissionService.UnnamedSendAsHolder, "carol@contoso.test"], holders);
+    }
+
+    // ---- rows as remoting delivers them -----------------------------------------------------------
+
+    // What a remoted row's values are made from: an object with a text of its own, and the two enums by their numbers.
+    public sealed class RemotePrincipal(string name, string? securityIdentifier = null)
+    {
+        public string? SecurityIdentifier { get; } = securityIdentifier;
+
+        public override string ToString() => name;
+    }
+
+    public sealed class RemoteRight(string name)
+    {
+        public override string ToString() => name;
+    }
+
+    public enum RemoteInheritance { None, All, Descendents, SelfAndChildren, Children }
+
+    public enum RemoteAccess { Allow, Deny }
+
+    // A row serialized and deserialized, as a remoting boundary does to it: an object arrives as a property bag whose
+    // own text is the original's, and an enum as its number whose own text is its name.
+    private static PSObject Remoted(PSObject row) => (PSObject)PSSerializer.Deserialize(PSSerializer.Serialize(row, 3));
+
+    private static PSObject RemotedOnPremEntry(string user, RemoteInheritance applies = RemoteInheritance.All, bool deny = false) =>
+        Remoted(Row(("User", new RemotePrincipal(user)), ("ExtendedRights", new[] { new RemoteRight("Send-As") }),
+            ("IsInherited", false), ("Deny", deny), ("InheritanceType", applies)));
+
+    [Fact]
+    public void ARemotedRow_IsReadByItsValuesOwnText_NotByTheirBaseObjects()
+    {
+        var carol = RemotedOnPremEntry("CONTOSO\\carol");
+        var childOnly = RemotedOnPremEntry("CONTOSO\\henry", RemoteInheritance.Descendents);
+        var childrenOnly = RemotedOnPremEntry("CONTOSO\\ivy", RemoteInheritance.Children);
+
+        // The shapes are remoting's: the trustee is no longer its type, and the enum is a number.
+        var user = Assert.IsType<PSObject>(carol.Properties["User"].Value);
+        Assert.IsNotType<RemotePrincipal>(user.BaseObject);
+        Assert.NotEqual("CONTOSO\\carol", user.BaseObject.ToString());
+        Assert.IsType<int>(Assert.IsType<PSObject>(childOnly.Properties["InheritanceType"].Value).BaseObject);
+
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([carol, childOnly, childrenOnly]));
+        // The module's own reading is the same reading: an entry for the objects below the account grants nothing on it.
+        Assert.True(MailboxPermissionService.OnPremReading([carol]).Allows);
+        Assert.False(MailboxPermissionService.OnPremReading([childOnly]).Allows);
+        Assert.False(MailboxPermissionService.OnPremReading([childrenOnly]).Allows);
+    }
+
+    // Where only the number of an enum arrives, the number is read: 2 and 4 are the two child-only inheritance values,
+    // and 1 is Deny.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void AnInheritanceTypeThatArrivesAsItsNumber_IsReadByItsNumber(int inheritance, bool appliesToTheAccount)
+    {
+        var row = Row(("User", "CONTOSO\\carol"), ("ExtendedRights", new[] { "Send-As" }), ("IsInherited", false), ("Deny", false), ("InheritanceType", inheritance));
+
+        Assert.Equal(appliesToTheAccount, MailboxPermissionService.OnPremReading([row]).Allows);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnExchangeOnlineDeny_IsReadWhetherItArrivesAsItsNameOrItsNumber(bool asNumber)
+    {
+        var remoted = Remoted(Row(("Trustee", "carol@contoso.test"), ("AccessControlType", RemoteAccess.Deny), ("IsInherited", false)));
+        var row = asNumber ? Row(("Trustee", "carol@contoso.test"), ("AccessControlType", 1), ("IsInherited", false)) : remoted;
+
+        Assert.Empty(CloudHolders([row]));
     }
 
     // ---- the page: shown, recorded, mailed -------------------------------------------------------
@@ -223,7 +748,7 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         await Call(page, "CheckSingleEligibility");
 
         const string notice = "Send As on this mailbox is held in Exchange Online by: carol@contoso.test. "
-            + "Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.";
+            + "A name listed may be a group, whose members hold Send As through it. Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.";
         var text = page.RenderText();
         Assert.Contains($"{Address} IS eligible to migrate to On-Premises", text, StringComparison.Ordinal);
         Assert.Contains("Warning: ", text, StringComparison.Ordinal);
@@ -256,6 +781,31 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Contains($"Who holds Send As on this mailbox in Exchange Online could not be read: Get-RecipientPermission failed: {Refusal}.", text, StringComparison.Ordinal);
         Assert.DoesNotContain("No one holds Send As", text, StringComparison.Ordinal);
         Assert.DoesNotContain("could not be determined", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Holders through the account alone: shown, recorded and mailed, in the same place, without the word Warning.
+    [Fact]
+    public async Task TheSingleCheck_WithHoldersThroughTheAccountAlone_ShowsRecordsAndMailsThem_WithoutTheWordWarning()
+    {
+        _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }) };
+        var email = _exchange.Email();
+        var page = Page(email);
+        Field("singleEmail").SetValue(page, Address);
+        Field("singleTicketNumber").SetValue(page, Ticket);
+        Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToCloud);
+
+        await Call(page, "CheckSingleEligibility");
+
+        const string notice = "No one is granted Send As by name on this mailbox on-premises. "
+            + "Send As also comes with full control of its account, held by: CONTOSO\\ops. "
+            + "A name listed may be a group, whose members hold Send As through it. It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.";
+        var text = page.RenderText();
+        Assert.Contains(notice, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Warning: ", text, StringComparison.Ordinal);
+        Assert.Contains($"Send As={notice}", Assert.Single(email.Mails).Rows);
+        var row = Assert.Single(_exchange.AuditEvents(), e => e.GetProperty("action").GetString() == "CheckMigrationEligibility");
+        Assert.Equal(notice, row.GetProperty("sendAsWarning").GetString());
     }
 
     [Fact]

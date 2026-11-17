@@ -15,8 +15,76 @@ public class RoomInfo
     public string State { get; set; } = "";
     public string TimeZone { get; set; } = "";
     public string? CustomAttribute9 { get; set; }
+
+    // The room's mail tip as Exchange Online reports it, its text alone; null for none. MailTipReported is false when
+    // the read carried no mail tip at all, so that "none" is never read from a tip that was not reported.
     public string? MailTip { get; set; }
+    public bool MailTipReported { get; set; }
+
+    // Whether the room is synchronized from on-premises, as Exchange Online reports it; null when it did not say.
+    public bool? Synced { get; set; }
     public string RecipientTypeDetails { get; set; } = "";
+}
+
+/// <summary>What a Room Type apply does with the mail tip a room holds.</summary>
+public enum RoomMailTipAction
+{
+    /// <summary>The type has no mail tip and the room holds none: nothing is sent.</summary>
+    None,
+
+    /// <summary>The type's mail tip is set, on a room that holds none, holds that same text, or did not report its own.</summary>
+    Set,
+
+    /// <summary>The type's mail tip is set over a different one the room holds.</summary>
+    Replace,
+
+    /// <summary>The type has no mail tip, and the one the room holds is one a room type sets: it is cleared.</summary>
+    Clear,
+
+    /// <summary>The type has no mail tip, and the one the room holds does not match a room type's: it is left in place.</summary>
+    Leave,
+
+    /// <summary>The type has no mail tip, and the room's own was not reported: nothing is cleared.</summary>
+    NotRead,
+}
+
+/// <summary>Whether the mail tip write a Room Type apply planned was made.</summary>
+public enum RoomMailTipOutcome
+{
+    /// <summary>The mail tip asked for is in place.</summary>
+    Made,
+
+    /// <summary>It was refused, withheld or never sent: the room's mail tip is as it was.</summary>
+    NotMade,
+
+    /// <summary>It was sent, and whether it was made could not be told.</summary>
+    NotKnown,
+}
+
+/// <summary>
+/// What a Room Type apply does with a room's mail tip: the <see cref="Action"/>, the text the room held
+/// (<see cref="Previous"/>), the type's text (<see cref="New"/>), and whether the tip is written
+/// <see cref="OnPremises"/> - a synced room's - or in Exchange Online. Decided once, from the tip read on the side it is
+/// written on; the apply acts on it and the Type CSV preview shows it.
+/// </summary>
+public sealed record RoomMailTipChange(RoomMailTipAction Action, string? Previous, string? New, bool OnPremises)
+{
+    /// <summary>True when the apply sends a mail tip write.</summary>
+    public bool Writes => Action is RoomMailTipAction.Set or RoomMailTipAction.Replace or RoomMailTipAction.Clear;
+
+    /// <summary>True when the write takes away a text the room held: the audit records that text as the old value.</summary>
+    public bool Changes => Action is RoomMailTipAction.Replace or RoomMailTipAction.Clear;
+
+    /// <summary>What will happen to the mail tip, as the Type CSV preview says it for a row.</summary>
+    public string Planned => Action switch
+    {
+        RoomMailTipAction.Set => Previous is null ? $"Set: {New}" : $"Set (the room already holds it): {New}",
+        RoomMailTipAction.Replace => $"Replaced: '{Previous}' with '{New}'",
+        RoomMailTipAction.Clear => $"Cleared: '{Previous}'",
+        RoomMailTipAction.Leave => $"Left in place: '{Previous}' (does not match a mail tip the current room-type settings produce)",
+        RoomMailTipAction.NotRead => "Not cleared: the room's mail tip was not reported",
+        _ => "None: the type has no mail tip and the room holds none",
+    };
 }
 
 public enum RoomType
@@ -103,6 +171,10 @@ public class RoomTypePreviewRow
     public string Arbiter { get; set; } = "";
     public bool RemoveExistingPermissions { get; set; }
     public string MailTip { get; set; } = "";
+
+    // What the apply will do with the room's mail tip - set, replaced, cleared or left in place, with the texts - as the
+    // preview's MailTip column says it for the row. The type's own tip alone for a room that was not read.
+    public string MailTipAction { get; set; } = "";
     public string AdditionalResponse { get; set; } = "";
     public string CustomAttribute9Tag { get; set; } = "";
     public string DefaultCalPermission { get; set; } = "";
@@ -225,39 +297,64 @@ public class RoomOperationResult
     // any write - neither has an on-premises side. The audit gives it a row of its own.
     public RoomTypeOnPremOutcome? OnPremRoomType { get; set; }
 
+    // The mail tip of a Room Type apply on a room synchronized from on-premises: what became of it on the room's
+    // on-premises Exchange recipient, where it is written - Exchange Online refuses it for a synced room. Null for a room
+    // that is not synced, for an apply refused before any write, and for an apply with no mail tip to write or clear
+    // there. The audit gives it a row of its own, beside the tag's.
+    public RoomTypeOnPremOutcome? OnPremMailTip { get; set; }
+
+    // What a Room Type apply decided to do with the room's mail tip, and the text the room held, on whichever side the
+    // tip is written. Null for an apply refused, or failed, before the room's mail tip was read. Whether the write it
+    // names was made is the result's to say; the audit records the text it takes away as the old value.
+    public RoomMailTipChange? MailTip { get; set; }
+
+    // Whether the mail tip write MailTip names was made, for an apply that planned one: made when it is in place, not
+    // made when it was refused, withheld or never sent, not known when it was sent and its outcome could not be told.
+    // Null when the apply planned no mail tip write. The audit records it beside the planned old and new values.
+    public RoomMailTipOutcome? MailTipOutcome { get; set; }
+
+    // The objectGUID of the Active Directory object a synced room's mail tip was written on, when the read-back showed
+    // the write. Apart from WrittenDirectoryObject, which for a Room Type apply is the room type tag's alone: the two
+    // writes go to the same account, and the audit names which of them an identifier belongs to.
+    public string? MailTipWrittenDirectoryObject { get; set; }
+
     // Set, with the step that refused, when a Room Type apply was refused before anything was sent to Exchange Online or
     // Active Directory because of the room's sync state or its on-premises preflight. The audit records it as refusedAt,
     // with mutationAttempted false. Null otherwise.
     public string? RefusedBeforeWrite { get; set; }
 
-    // True when the Exchange Online side was written and whether the on-premises side was is not known: not a success,
-    // and not a change known to have failed. The audit files the row Undetermined.
+    // True when a write of the apply was sent and whether it was written is not known - an Exchange Online write whose
+    // answer did not come back, or an on-premises write whose read-back could not be made: not a success, and not a change
+    // known to have failed. The audit files the row Undetermined.
     public bool Undetermined { get; set; }
 }
 
-/// <summary>What became of the room type tag on a synced room's Active Directory account.</summary>
+/// <summary>
+/// What became of one on-premises write of a Room Type apply on a synced room: the room type tag, on the room's Active
+/// Directory account, or the mail tip, on its on-premises Exchange recipient.
+/// </summary>
 public enum RoomTypeOnPremState
 {
-    /// <summary>Set-ADUser was sent and the tag read back as written.</summary>
+    /// <summary>The write was sent and the value read back as written.</summary>
     Written,
 
-    /// <summary>Set-ADUser reported an error and the tag read back in place all the same.</summary>
+    /// <summary>The write reported an error and the value read back in place all the same.</summary>
     ConfirmedInPlace,
 
-    /// <summary>The tag is not there: the write was refused before it was sent, or was sent and the read-back does not show it.</summary>
+    /// <summary>The value is not there: the write was refused before it was sent, or was sent and the read-back does not show it.</summary>
     Failed,
 
-    /// <summary>Set-ADUser was sent and its effect could not be read back.</summary>
+    /// <summary>The write was sent and its effect could not be read back.</summary>
     Unknown,
 
-    /// <summary>Never started: the Exchange Online side did not complete, or a step of it other than the mail tip failed.</summary>
+    /// <summary>Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed.</summary>
     NotAttempted,
 }
 
 /// <summary>
-/// The on-premises side of a Room Type apply: its <see cref="State"/>, whether Set-ADUser was <see cref="Sent"/>, the
-/// <see cref="Reason"/> when the tag is not confirmed written by this apply, and the objectGUID of the
-/// <see cref="DirectoryObject"/> the write was sent to, when one was.
+/// One on-premises write of a Room Type apply - the tag or the mail tip: its <see cref="State"/>, whether the write was
+/// <see cref="Sent"/>, the <see cref="Reason"/> when the value is not confirmed written by this apply, and the objectGUID
+/// of the <see cref="DirectoryObject"/> the write was sent to, when one was.
 /// </summary>
 public sealed record RoomTypeOnPremOutcome(RoomTypeOnPremState State, bool Sent, string? Reason, string? DirectoryObject)
 {
