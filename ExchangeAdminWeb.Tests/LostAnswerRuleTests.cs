@@ -130,6 +130,31 @@ public class LostAnswerRuleTests
         });
     }
 
+    // A module that fails to load throws file-system exceptions, which are IOExceptions too: no request was in flight,
+    // so none is a lost answer by its type. (It decides nothing either, and so reads unknown - never a refusal.)
+    [Theory]
+    [InlineData(nameof(FileNotFoundException))]
+    [InlineData(nameof(FileLoadException))]
+    [InlineData(nameof(DirectoryNotFoundException))]
+    [InlineData(nameof(DriveNotFoundException))]
+    [InlineData(nameof(PathTooLongException))]
+    public void AFileThatCouldNotBeFoundOrLoaded_IsNoTransportFailure_ThoughItIsAnIOException(string type)
+    {
+        IOException file = type switch
+        {
+            nameof(FileNotFoundException) => new FileNotFoundException("Could not load file or assembly 'Microsoft.Exchange.Management.RestApiClient'."),
+            nameof(FileLoadException) => new FileLoadException("Could not load file or assembly 'Microsoft.Identity.Client'."),
+            nameof(DirectoryNotFoundException) => new DirectoryNotFoundException("Could not find a part of the path."),
+            nameof(DriveNotFoundException) => new DriveNotFoundException("Could not find the drive."),
+            _ => new PathTooLongException("The specified path is too long."),
+        };
+
+        Assert.False(ExchangeServiceBase.IsAnswerLost(file, TestContext.Current.CancellationToken));
+        Assert.False(ExchangeServiceBase.IsAnswerLost(new InvalidOperationException("the module could not be loaded", file), TestContext.Current.CancellationToken));
+        // A stream that broke is still one.
+        Assert.True(ExchangeServiceBase.IsAnswerLost(new EndOfStreamException("Unable to read beyond the end of the stream."), TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public void WordsAlone_AreNoTransportFailure()
     {
