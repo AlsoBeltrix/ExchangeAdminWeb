@@ -1144,13 +1144,16 @@ sign-in logs, and the answer says how far it can be trusted.
     primary group. When the membership is confirmed but the groups between cannot be read, the refusal says so
   - A grantee typed `DOMAIN\name` is the account of that domain only, the same object a write is bound to: an
     account of the operator's name in another domain of the forest is not the operator. The domain half (NetBIOS or
-    DNS name) is read against the forest's own domains. When the name half is the operator's own account name, the
-    grant is refused before anything else is compared unless that read names a domain of the forest other than the
-    operator's: their own domain under either of its names is refused as a self-grant, and so is a domain the
-    forest does not hold - a trailing dot, an alias, a domain of another forest - which cannot be told from their
-    own and is taken to be it ("... carries your own account name, and the forest holds no domain named ..., so it
-    is taken to be you"); name such a grantee by an address instead. A domain that cannot be read refuses the grant
-    as incomplete. Under any other name, a domain the forest does not hold names nobody
+    DNS name) is read against the forest's own domains for every grantee typed that way, whoever it names, before
+    anything else is compared. A domain the forest does not hold - a trailing dot, an alias, a domain of another
+    forest - refuses the grant ("... is not an account of this forest: the forest holds no domain named ..."): the
+    checks can examine only an account or group of this forest, so an account of a trusted forest cannot be
+    granted to here; name a grantee of this forest by an address or by its own domain. A domain that cannot be read
+    refuses the grant as incomplete. The operator's own account under either name of their domain is refused as a
+    self-grant, told from their account's own sAMAccountName, whatever name they signed in with. The string is read
+    as a name once, for every check: white space round it is not part of it, and a backslash that separates no
+    well-formed domain and name (a half missing, white space beside the backslash, a control character) is refused
+    as malformed before anything is asked
   - **Needs the Directory Read Credential** (Admin Settings, Protected principals) - the credential the
     protected-principal check reads with. While the check is on (Prevent Self-Grant, the default), every grant needs
     it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever

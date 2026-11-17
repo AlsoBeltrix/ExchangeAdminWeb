@@ -199,6 +199,37 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Empty(_h.Forest.Errors);
     }
 
+    public static TheoryData<string, string, string> PagesAndSpellingsOfTheOperatorsOwnName => new()
+    {
+        { MailboxPage, @"corp\ jdoe", "is not a well-formed DOMAIN\\name" },
+        { CalendarPage, @"corp\ jdoe", "is not a well-formed DOMAIN\\name" },
+        { MailboxPage, @"contoso.test.\jdoe", "the forest holds no domain named 'contoso.test.'" },
+        { CalendarPage, @"contoso.test.\jdoe", "the forest holds no domain named 'contoso.test.'" },
+    };
+
+    [Theory]
+    [MemberData(nameof(PagesAndSpellingsOfTheOperatorsOwnName))]
+    public async Task ASingleGrant_ToTheOperatorsOwnNameUnderASpellingNoDomainOfTheForestAnswers_IsRefused_AndRecorded_WhateverExchangeMakesOfIt(
+        string page, string typed, string refusal)
+    {
+        // Exchange Online names somebody else under the string, so nothing but the reading of the name itself refuses it.
+        _h.Forest.AddDomainCrossRefs();
+        _h.Forest.DefaultDomainDn = SelfGrantDirectoryStandIn.DomainDn; // the domain the stand-in's root DSE answers for
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+        resolver.ResolveRecipientAsync(typed).Returns(new ResolvedRecipient(Other, "ext-other", "UserMailbox", ExistsOnPrem: true, ExchangeGuid: Guid.NewGuid()));
+
+        var (result, _) = await Submit(page, resolver, _h.Audit, grantee: typed);
+
+        Assert.False(result.Success);
+        Assert.StartsWith($"Access denied: '{typed}' ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(refusal, result.Message, StringComparison.Ordinal);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.EndsWith("_SelfGrantAttempt", Text(record, "action"), StringComparison.Ordinal);
+        Assert.Equal(result.Message, Text(record, "error"));
+        Assert.Empty(_h.Writes);
+        await resolver.DidNotReceive().ResolveRecipientAsync(typed);
+    }
+
     // ---- aud-a44: the banner when the refusal's record cannot be written ---------------------------------------
 
     /// <summary>An audit service with no writer: the record throws, as a writer that throws would.</summary>
