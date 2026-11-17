@@ -2653,6 +2653,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(3, longest.Split(". ").Length);
     }
 
+    [Fact]
+    public void ThePagesNoteAndInstructions_SayToSignOutAgainWhenTheResultSaysTo_NowAsWellAsAfterTheSync()
+    {
+        // A run can leave a sign-out owed NOW - its own revoke was not made - and not only after the next sync.
+        var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
+        const string when = "Use Sign out again when the result says to: at once if it says NOW, and after the next directory sync for a synced account";
+
+        Assert.Contains($"audited. {when}.@(SecurityRecipientConfigured", page, StringComparison.Ordinal);
+        Assert.Contains($"<p class=\"text-muted mb-0\">5. {when}</p>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("use Sign out again after it", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("sign out again after the next directory sync", page, StringComparison.Ordinal);
+
+        // What the result says, when it says NOW, is the word the note and the instructions point at.
+        Assert.Contains("NOW", SecondSignOutText.For(SecondSignOutState.OwedNow, RevokeOutcome.Refused), StringComparison.Ordinal);
+        Assert.Contains("NOW", SecondSignOutText.For(SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined), StringComparison.Ordinal);
+    }
+
     // ---- stand-ins -------------------------------------------------------------------------------------
 
     /// <summary>
