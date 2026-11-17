@@ -1181,8 +1181,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // wanting refuses the apply, with nothing written. The mail tip is one part of the apply and labels nothing:
         // what it needs of on-premises Exchange - the server setting, a session opened with that same credential, and
         // the one recipient on-premises Exchange holds under the room's validated AD object, whose mail tip there the
-        // same read reports - refuses nothing. Found wanting, the mail tip is the part that is not done, and the rest
-        // of the apply goes on. A room that is not synced asks for none of it.
+        // same read reports - refuses nothing. Found wanting, the room's mail tip there was not read: the mail tip is
+        // the part that is not checked, and the rest of the apply goes on. A room that is not synced asks for none of it.
         using var directory = new ConferenceRoomDirectorySession();
         string? adServer = null;
         OnPremRecipient? onPremRecipient = null;
@@ -1213,14 +1213,24 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // (PlanMailTip): the type's tip is set over whatever is there, and a type with none clears the room's only when
         // it is one a room type sets. A synced room's is written on-premises, after the Exchange Online steps, and what
         // it holds there is what the pre-check's read of its on-premises recipient reported - the read that bound the
-        // recipient. A room that is not synced is decided inside the apply, from the apply's own read of the room.
-        var tipPlan = onPremRecipient is null ? null : PlanMailTip(roomType, site, onPremRecipient.MailTip, onPremRecipient.MailTipReported, onPremises: true);
+        // recipient. A synced room whose mail tip could not be read there has nothing decided for it: it is not checked,
+        // whatever Exchange Online's copy of the tip shows. A room that is not synced is decided inside the apply, from
+        // the apply's own read of the room.
+        var tipPlan = onPremRecipient is not null
+            ? PlanMailTip(roomType, site, onPremRecipient.MailTip, onPremRecipient.MailTipReported, onPremises: true)
+            : onPremTipProblem is not null ? new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true) : null;
         result.MailTip = tipPlan;
         var writesOnPremMailTip = tipPlan is { Writes: true };
         // A mail tip write that is planned is not made until it is known to be: every way out before it is settled
-        // leaves it so.
+        // leaves it so. One that was not checked leaves whether a change was due not known, on every way out.
         if (writesOnPremMailTip)
             result.MailTipOutcome = RoomMailTipOutcome.NotMade;
+        else if (onPremTipProblem is not null)
+            result.MailTipOutcome = RoomMailTipOutcome.NotKnown;
+
+        // The copy of the mail tip Exchange Online shows of a synced room whose mail tip could not be read on-premises,
+        // as the result quotes it: information, which can be behind what the room holds on-premises, and decides nothing.
+        string? exchangeOnlineCopy = null;
 
         // What became of a mail tip the room held in Exchange Online, once it is known: said in the result, whatever
         // the apply's outcome.
@@ -1257,13 +1267,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             }
             else if (onPremTipProblem is not null)
             {
-                // On-premises Exchange could not be asked what the room holds there. What the mail tip part would have
-                // done is told from the copy of the mail tip Exchange Online shows of a synced room: it is what the
-                // result says was to be done, and decides nothing that is written.
+                // On-premises Exchange could not be asked what the room holds there. The copy of the mail tip this
+                // read shows is kept to be quoted, as a copy: nothing is planned from it.
                 var shown = mailbox.Properties["MailTip"];
-                result.MailTip = tipPlan = PlanMailTip(roomType, site, shown?.Value?.ToString(), shown is not null, onPremises: true);
-                if (tipPlan.Writes)
-                    result.MailTipOutcome = RoomMailTipOutcome.NotMade;
+                exchangeOnlineCopy = shown is null
+                    ? "Exchange Online did not report the room's mail tip either."
+                    : $"Exchange Online currently shows {(MailTipText(shown.Value?.ToString()) is { } text ? SaidTip(text) : "none")}; it can be behind.";
             }
 
             // The plan, before the first write. A room that is not synced has its tag written here, with the type's
@@ -1330,7 +1339,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     var existingPerms = InvokeBestEffort(ps, tracker, out var readErrors);
                     removalErrors.AddRange(readErrors);
                     var users = existingPerms
-                        .Select(perm => perm.Properties["User"]?.Value?.ToString() ?? "")
+                        .Select(FolderUser)
                         .Where(user => !user.Equals("Default", StringComparison.OrdinalIgnoreCase)
                             && !user.Equals("Anonymous", StringComparison.OrdinalIgnoreCase))
                         .ToList();
@@ -1443,11 +1452,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = tagStage,
                         Success = false,
-                        Error = (tagAnswer.Answer == WriteAnswer.Unanswered
-                            ? mailTip != null
+                        Error = tagAnswer.Answer == WriteAnswer.Unanswered
+                            ? (mailTip != null
                                 ? "Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: "
-                                : "Whether the room type tag (CustomAttribute9) was set is not known: "
-                            : mailTip != null
+                                : "Whether the room type tag (CustomAttribute9) was set is not known: ") + tagAnswer.NotKnownBecause
+                            : (mailTip != null
                                 ? "The room type tag (CustomAttribute9) and the mail tip were not set: "
                                 : "The room type tag (CustomAttribute9) was not set: ") + tagAnswer.Said
                     });
@@ -1487,9 +1496,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         {
                             Stage = MailTipStage,
                             Success = false,
-                            Error = (clearing.Answer == WriteAnswer.Unanswered
-                                ? "Whether the room's mail tip was cleared is not known: "
-                                : "The room's mail tip was not cleared: ") + clearing.Said
+                            Error = clearing.Answer == WriteAnswer.Unanswered
+                                ? "Whether the room's mail tip was cleared is not known: " + clearing.NotKnownBecause
+                                : "The room's mail tip was not cleared: " + clearing.Said
                         });
                     sent.Settle(MailTipClearing, clearing.Answer);
                     result.MailTipOutcome = MailTipOutcomeOf(clearing.Answer);
@@ -1583,19 +1592,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // and never names a configuration that is not there; and the mail tip is a notice about a booking policy
             // that may not be in place.
             const string notStarted = "the Exchange Online changes did not complete";
+            // A mail tip that could not be read on-premises was not attempted and was not read: said as that, so a
+            // re-run is not expected to write it, and nothing Exchange Online shows of it is told as what the room holds.
+            var tipNotRead = onPremTipProblem is null ? null
+                : $"The mail tip was not attempted, because {notStarted}, and was not read on-premises: {Sentence(onPremTipProblem)}";
             var onPremises = !synced ? ""
                 : writesOnPremMailTip ? $" Neither the mail tip nor the room type was written on-premises, because {notStarted}."
-                : $" The room type was not written on-premises, because {notStarted}."
-                    // On-premises Exchange could not be used for the mail tip either way: said, so a re-run is not
-                    // expected to write it.
-                    + (onPremTipProblem is null ? "" : $" The mail tip could not be read or written on-premises: {Sentence(onPremTipProblem)}");
+                : $" The room type was not written on-premises, because {notStarted}." + (tipNotRead is null ? "" : $" {tipNotRead}");
             if (synced)
             {
                 result.OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, notStarted, null);
                 if (writesOnPremMailTip)
                     result.OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, notStarted, null);
-                else if (onPremTipProblem is not null)
-                    result.OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, Sentence(onPremTipProblem), null);
+                else if (tipNotRead is not null)
+                    result.OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, tipNotRead, null);
             }
 
             var stoppedAt = stopped?.At ?? sent.UnderWay ?? "a step that writes nothing";
@@ -1652,37 +1662,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         string? tipSaid = null;
         if (onPremTipProblem is not null)
         {
-            // On-premises Exchange could not be used, so the mail tip was neither read nor written there. What that
-            // part of the apply would have done is told from the copy of the mail tip Exchange Online shows, which
-            // decides nothing that is written. Where that copy leaves nothing to do, the apply is complete without the
-            // mail tip and says what that rests on; otherwise the mail tip is a failed step, saying what was to be done
-            // - or that it could not be determined.
-            var problem = Sentence(onPremTipProblem);
-            var nothingToDo = tipPlan switch
+            // On-premises Exchange could not be read, so the mail tip was not checked: nothing of it was read or written
+            // there, and whether a mail tip was to be set, replaced or cleared is not known. Never a success and never
+            // "nothing to do", whatever the copy of the mail tip Exchange Online shows: that copy is quoted, as a copy
+            // that can be behind, and decides nothing. One sentence, whatever the cause, which it names; and what to do.
+            var notChecked = string.Join(" ", new[]
             {
-                { Action: RoomMailTipAction.None } => "Exchange Online shows none, so there was nothing to clear.",
-                { Action: RoomMailTipAction.Leave } => $"Exchange Online shows {SaidTip(tipPlan.Previous)}, and {MailTipNotRecognised}, so it was left in place.",
-                { Action: RoomMailTipAction.Set, Previous: not null } => $"Exchange Online shows the type's mail tip {SaidTip(tipPlan.New)} already, so there was nothing to set.",
-                _ => null,
-            };
-            if (nothingToDo is not null)
-            {
-                tipSaid = $"The room's mail tip could not be read on-premises: {problem} {nothingToDo}";
-            }
-            else
-            {
-                var wanted = tipPlan switch
-                {
-                    { Action: RoomMailTipAction.Set } => $"The type's mail tip {SaidTip(tipPlan.New)} was to be set.",
-                    { Action: RoomMailTipAction.Replace } => $"The room's mail tip {SaidTip(tipPlan.Previous)}, as Exchange Online shows it, was to be replaced with {SaidTip(tipPlan.New)}.",
-                    { Action: RoomMailTipAction.Clear } => $"The room's mail tip {SaidTip(tipPlan.Previous)}, as Exchange Online shows it, was to be cleared.",
-                    _ => "Whether a mail tip was to be cleared could not be determined: Exchange Online did not report the room's mail tip either.",
-                };
-                tip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, $"{problem} {wanted}", null);
-                result.OnPremMailTip = tip;
-                result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremUnusableStage, Success = false, Error = $"The mail tip could not be read or written on-premises: {tip.Reason}" });
-                tipSaid = $"The mail tip could not be read or written on-premises: {tip.Reason}";
-            }
+                $"The mail tip was not checked - it could not be read on-premises: {Sentence(onPremTipProblem)}",
+                exchangeOnlineCopy,
+                "Re-apply once on-premises Exchange answers for the room.",
+            }.OfType<string>());
+            tip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notChecked, null);
+            result.OnPremMailTip = tip;
+            result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremUnusableStage, Success = false, Error = notChecked });
+            tipSaid = notChecked;
         }
         else if (writesOnPremMailTip)
         {
@@ -1804,7 +1797,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>The step a synced room's mail tip, written through on-premises Exchange with <paramref name="cmdlet"/>, is shown as.</summary>
     internal static string MailTipOnPremStage(string cmdlet) => $"Mail tip on-premises ({cmdlet})";
 
-    /// <summary>The failed step a synced room's mail tip is shown as when on-premises Exchange could not be used to read or write it.</summary>
+    /// <summary>The failed step a synced room's mail tip is shown as when it could not be read on-premises, and so was not checked.</summary>
     internal const string MailTipOnPremUnusableStage = "Mail tip on-premises";
 
     // What a Room Type apply writes in Exchange Online, as its result names each: the words a result that is not a clean
@@ -1888,10 +1881,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// True when the failure is the one answer the sender asked <see cref="SendWrite"/> to recognise: a refusal of a kind
     /// the sender follows with another command.
     /// </param>
-    private readonly record struct SentWrite(WriteAnswer Answer, string? Error, string? Detail, bool Named = false)
+    /// <param name="Because">
+    /// For a write whose outcome is not known, what its failure shows of why, in the words every Exchange write uses
+    /// (<see cref="ExchangeServiceBase.UnknownOutcomeCause"/>): no answer came back, or an error did that does not show
+    /// whether the command took effect.
+    /// </param>
+    private readonly record struct SentWrite(WriteAnswer Answer, string? Error, string? Detail, bool Named = false, string? Because = null)
     {
         /// <summary>Everything the failure said, as a step shows it.</summary>
         public string Said => Detail is null ? Error ?? "" : $"{Error} | {Detail}";
+
+        /// <summary>Why the outcome of a write that was sent is not known, as a step says it: the cause, then the failure's own words.</summary>
+        public string NotKnownBecause => $"{Because ?? ErrorShowsNoOutcome} ({Said.Trim().TrimEnd('.')}).";
     }
 
     /// <summary>What an Exchange Online write's answer makes of the mail tip change it carried.</summary>
@@ -1931,7 +1932,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var (primary, detail) = ResolveFailure(ex);
             if (named?.Invoke(ex, own) == true)
                 return new SentWrite(WriteAnswer.Refused, primary, detail, Named: true);
-            return new SentWrite(OutcomeUnknown(ex, own) ? WriteAnswer.Unanswered : WriteAnswer.Refused, primary, detail);
+            return OutcomeUnknown(ex, own)
+                ? new SentWrite(WriteAnswer.Unanswered, primary, detail, Because: UnknownOutcomeCause(ex, own))
+                : new SentWrite(WriteAnswer.Refused, primary, detail);
         }
         finally
         {
@@ -2062,7 +2065,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // a room whose mailbox lives on-premises. Exchange's own not-found is the one failure that is an answer
     // (ReadUnlessNotFound); any other is the read's failure, told as the cmdlet's - or as the account's missing right to
     // run it. More than one answer, or another recipient's, binds nothing. Returns the recipient, or why there is none
-    // to read or write - a clause that follows "could not be read or written on-premises:" - and the failure behind it.
+    // to read or write - a clause that follows "it could not be read on-premises:" - and the failure behind it.
     private static (OnPremRecipient? recipient, string? problem, Exception? failure) ReadOnPremRecipient(PowerShell ps, object? session, string objectGuid, string? domainController)
     {
         if (session is null)
@@ -2293,13 +2296,41 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private static readonly System.Text.RegularExpressions.Regex WhiteSpaceRun =
         new(@"\s+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    // What a failed on-premises Exchange command is told as: that the module's account may not run it, when that is
-    // what Exchange answered - naming the cmdlet, at whatever point Exchange reports it - and otherwise that the cmdlet
-    // failed, in Exchange's own words.
-    private static string OnPremCommandFailed(string cmdlet, Exception ex) =>
-        IsMissingRights(ex)
-            ? $"The module's account may not run {cmdlet} on on-premises Exchange: {Sentence(ResolveFailure(ex).primary)}"
-            : $"{cmdlet} failed on on-premises Exchange: {Sentence(ResolveFailure(ex).primary)}";
+    // What a failed on-premises Exchange command is told as: that the account's role does not let it name a domain
+    // controller on the cmdlet, when the parameter that names one is what on-premises Exchange did not find - with what
+    // to do about it, since the app does not ask again without the controller; that the module's account may not run
+    // the cmdlet, when that is what Exchange answered - naming the cmdlet, at whatever point Exchange reports it; and
+    // otherwise that the cmdlet failed, in Exchange's own words.
+    private static string OnPremCommandFailed(string cmdlet, Exception ex)
+    {
+        var said = Sentence(ResolveFailure(ex).primary);
+        if (LacksDomainControllerParameter(ex))
+        {
+            return $"The role the module's account holds on on-premises Exchange does not allow naming a domain controller on {cmdlet} (its DomainController parameter): {said} "
+                + $"Give the account a management role in which {cmdlet} has the DomainController parameter, then re-apply.";
+        }
+        return IsMissingRights(ex)
+            ? $"The module's account may not run {cmdlet} on on-premises Exchange: {said}"
+            : $"{cmdlet} failed on on-premises Exchange: {said}";
+    }
+
+    /// <summary>
+    /// Whether on-premises Exchange refused a command for the DomainController parameter, which names the controller the
+    /// app reads and writes the room's recipient through: the session holds a cmdlet without a parameter the account's
+    /// roles do not give it. Read from the failure's own words, anywhere in its chain, as
+    /// <see cref="IsMissingRights"/> reads a missing right.
+    /// </summary>
+    /// <remarks>
+    /// *Assumption, PowerShell's own error text, not probed against a live endpoint.* A refusal of the parameter in
+    /// words this does not match is still told as the account's missing right, or as the cmdlet's failure.
+    /// </remarks>
+    internal static bool LacksDomainControllerParameter(Exception error)
+    {
+        static bool Says(string? text) =>
+            text is not null && text.Contains("parameter name 'DomainController'", StringComparison.OrdinalIgnoreCase);
+
+        return ExceptionsCarriedBy(error).Any(e => Says(e.Message) || (e.Data[PsErrorsDataKey] is string[] captured && captured.Any(Says)));
+    }
 
     /// <summary>
     /// Whether on-premises Exchange refused a command because the account may not run it: the session does not hold the
@@ -2735,10 +2766,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return new PermissionAnswer(WriteAnswer.Taken, null);
         }
 
-        // A command sent and not answered may have taken, so the permission is read back before it is given up as not
-        // known. In place at the rights asked for, the permission is done: its step says the answer was not received
-        // and that the read shows it, and the apply carries on. Anything else - a read that fails included - leaves it
-        // not known, and the apply stops there.
+        // A command whose outcome is not known may have taken, so the permission is read back before it is given up as
+        // not known. In place at the rights asked for, the permission is done: its step says why the command's own
+        // outcome was not known - no answer came back, or an error did that does not show it - and that the read shows
+        // the permission, and the apply carries on. Anything else - a read that fails included - leaves it not known,
+        // and the apply stops there.
         PermissionAnswer NotAnswered(string command, string asked, SentWrite sent, string after = "")
         {
             var (inPlace, read) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights);
@@ -2747,13 +2779,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     Stage = stage,
                     Success = true,
-                    Error = $"Exchange Online's answer to {command} was not received: {Sentence(sent.Said)} Read back, the permission is in place.",
+                    Error = $"{command} was sent, and {sent.NotKnownBecause} Read back, the permission is in place.",
                 }
                 : new RoomOperationStep
                 {
                     Stage = stage,
                     Success = false,
-                    Error = $"Whether the permission was {asked} is not known: {Sentence(sent.Said)} {read}{after}",
+                    Error = $"Whether the permission was {asked} is not known: {sent.NotKnownBecause} {read}{after}",
                 });
             return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.Error);
         }
@@ -2789,8 +2821,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     // A calendar permission read back after a command for it was sent and not answered: whether the user holds exactly
     // the rights asked for on the folder, and otherwise what the read showed, in words - what the user holds, that the
-    // user holds no entry, or that the read failed too. Exchange's answer that the user holds no entry is a reading,
-    // told by the piece that recognises it for a Set.
+    // user holds no entry, or that the read failed too. The user's entry is asked for by the identity the command was
+    // sent with, which Exchange resolves. Exchange's answer that the user holds no entry is a reading, told by the
+    // piece that recognises it for a Set. A failure of that read which is not so recognised is not taken for an
+    // unreadable folder on its words: the folder is listed - a read that does not fail for an entry that is not there
+    // - and when it answers, the step says that the folder was read, what Exchange Online answered for the user, and
+    // whose entries the folder holds. Reading the permission back failed only when the folder cannot be listed either,
+    // or the read for the user was not answered at all.
     private static (bool InPlace, string Said) ReadPermissionBack(
         PowerShell ps, ConnectionErrorTracker apply, string calFolderPath, string user, string accessRights)
     {
@@ -2813,13 +2850,45 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
         catch (Exception ex)
         {
-            return (false, $"Reading the permission back failed too: {Sentence(ResolveFailure(ex).primary)}");
+            var failed = Sentence(ResolveFailure(ex).primary);
+            if (ReadFailure(ex, own) != FailureReading.AnswerLost && FolderEntryHolders(ps, apply, calFolderPath) is { } holders)
+            {
+                var held = holders.Count == 0 ? "holds no entries" : $"holds entries for: {string.Join(", ", holders)}";
+                return (false, $"Read back afterwards, Exchange Online did not return the user's entry: {failed} The folder itself was read, and {held}.");
+            }
+            return (false, $"Reading the permission back failed too: {failed}");
         }
         finally
         {
             CalendarPermissionService.Carry(own, apply);
         }
     }
+
+    // The users who hold an entry on a calendar folder, each as Exchange lists it - the read the removal of a room's
+    // existing permissions lists them by, which answers the entries there are and fails for none that is missing. Null
+    // when the folder could not be listed.
+    private static List<string>? FolderEntryHolders(PowerShell ps, ConnectionErrorTracker apply, string calFolderPath)
+    {
+        ps.AddCommand("Get-MailboxFolderPermission")
+          .AddParameter("Identity", calFolderPath)
+          .AddParameter("ErrorAction", "Stop");
+        var own = new ConnectionErrorTracker();
+        try
+        {
+            return [.. Invoke(ps, own).Select(FolderUser).Where(holder => holder.Length > 0)];
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        finally
+        {
+            CalendarPermissionService.Carry(own, apply);
+        }
+    }
+
+    // The user one folder permission row is held by, as Exchange names it.
+    private static string FolderUser(PSObject row) => row.Properties["User"]?.Value?.ToString() ?? "";
 
     // The rights one folder permission row holds, each as its text: Exchange answers them as a collection, and a row
     // that crossed a serialisation boundary may carry them as one text.
@@ -4382,12 +4451,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     /// <summary>
     /// The on-premises side's own audit rows for a Room Type apply on a synced room, under the operation's
-    /// <paramref name="action"/>: one for the mail tip, when the apply had one to write or clear there, and one for the
-    /// room type tag, in the order they are written. Each carries its own result, the reason when its write is not
-    /// confirmed, the Active Directory object written when the read-back showed the write, and <c>mutationAttempted</c>
-    /// false when nothing was sent. Writes nothing for an apply that has no on-premises side - a room that is not
-    /// synced, or a refusal before any write. Both Room Type audit surfaces - the page and the bulk processor - call it,
-    /// so they record the side alike.
+    /// <paramref name="action"/>: one for the mail tip, when the apply had one to write or clear there or could not read
+    /// it there, and one for the room type tag, in the order they are written. Each carries its own result, the reason
+    /// when its write is not confirmed, the Active Directory object written when the read-back showed the write, and
+    /// <c>mutationAttempted</c> false when nothing was sent. Writes nothing for an apply that has no on-premises side -
+    /// a room that is not synced, or a refusal before any write. Both Room Type audit surfaces - the page and the bulk
+    /// processor - call it, so they record the side alike.
     /// </summary>
     public static void LogOnPremRoomType(AuditService audit, string performedBy, string ipAddress, string action, string target,
         string ticket, ValidatedMailbox room, RoomOperationResult result, Dictionary<string, object?>? newValues = null)
@@ -4403,7 +4472,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>
     /// The <c>extra</c> key saying whether the mail tip change a row's old and new mail tip values describe was made:
     /// <c>Made</c>, <c>NotMade</c> or <c>NotKnown</c> (<see cref="RoomMailTipOutcome"/>). The values are the change as
-    /// planned, whatever became of it; this says what did.
+    /// planned, whatever became of it; this says what did. On the row of a mail tip that could not be read on-premises
+    /// it is <c>NotKnown</c> beside no values: none was read there, so none is recorded as what the room held.
     /// </summary>
     public const string MailTipChangeAuditKey = "mailTipChange";
 
@@ -4424,8 +4494,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     {
         if (!onPremises && result.MailTipWrittenDirectoryObject is { } written)
             (extra ??= new Dictionary<string, object?>())[MailTipDirectoryAuditKey] = written;
-        if (result.MailTip is { Writes: true } tip && tip.OnPremises == onPremises && result.MailTipOutcome is { } outcome)
+        if (result.MailTip is { } tip && (tip.Writes || tip.Action == RoomMailTipAction.NotChecked)
+            && tip.OnPremises == onPremises && result.MailTipOutcome is { } outcome)
+        {
             (extra ??= new Dictionary<string, object?>())[MailTipChangeAuditKey] = outcome.ToString();
+        }
         return extra;
     }
 

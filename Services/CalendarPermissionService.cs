@@ -37,12 +37,15 @@ public class CalendarPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        if (BuiltInEntry(user) is { } builtIn)
+            return PermissionResult.Fail(BuiltInEntryNotChangedInExchangeOnline(builtIn));
 
         string? calendarPath = null;
         string? resolvedMailbox = null;
         var unanswered = false; // the write command's own failure left its outcome unknown (OutcomeUnknown)
         var cancelledBeforeTheSet = false; // kd-81: the look inside the call saw the operator's cancel
         var setChangedNothing = false; // sweep item 21: Exchange warned the Set changed nothing
+        string? named = null; // who the Set was sent for, once it was sent: the result carries it for the record
 
         // aud-a76. RunAsync makes every failure of the operation a result, so the one throw that leaves is the pool's - its
         // borrow, before the mark below - and it leaves as a PermissionWriteNotSubmittedException: nothing was sent. kd-81: and
@@ -55,7 +58,10 @@ public class CalendarPermissionService : ExchangeServiceBase
             var setResult = await RunAsync((ps, tracker) =>
             {
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
-                ValidateRecipient(ps, user);
+
+                // The one recipient Exchange Online answers the name with, by its own GUID: what the Set and the Add
+                // name, so neither resolves the typed string again for itself.
+                var grantee = BindGranteeByName(ps, tracker, user, removal: false);
 
                 // aud-a2d. The folder identity was built from the primary address the TYPED string
                 // resolved to, and Exchange resolved that address again on write. It is built from the
@@ -76,10 +82,11 @@ public class CalendarPermissionService : ExchangeServiceBase
 
                 ps.AddCommand("Set-MailboxFolderPermission")
                   .AddParameter("Identity", calendarPath)
-                  .AddParameter("User", user)
+                  .AddParameter("User", grantee)
                   .AddParameter("AccessRights", level)
                   .AddParameter("ErrorAction", "Stop");
                 submission.Submitting(); // aud-a76: the write command is invoked next
+                named = grantee;
                 // The Set and its Add fallback each read their own failure, on a tracker of their own: carried to the attempt's
                 // tracker, which the pool reads to discard the connection, and asked whether the command's outcome is unknown,
                 // which Unanswered reads.
@@ -101,7 +108,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     ps.Streams.Error.Clear();
                     ps.AddCommand("Add-MailboxFolderPermission")
                       .AddParameter("Identity", calendarPath)
-                      .AddParameter("User", user)
+                      .AddParameter("User", grantee)
                       .AddParameter("AccessRights", level)
                       .AddParameter("ErrorAction", "Stop");
                     var add = new ConnectionErrorTracker();
@@ -143,7 +150,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken);
             return setResult.Success && setChangedNothing ? setResult.WithUnchangedRights([CalendarRight]) : setResult;
         });
-        return Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed");
+        return Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed")
+            .WithWrittenGrantee(named);
     }
 
     /// <param name="mailbox">As on <see cref="SetCalendarPermissionAsync"/>: null refuses.</param>
@@ -158,11 +166,15 @@ public class CalendarPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        if (BuiltInEntry(user) is { } builtIn)
+            return PermissionResult.Fail(BuiltInEntryNotChangedInExchangeOnline(builtIn));
 
         string? calendarPath = null;
         string? resolvedMailbox = null;
         var unanswered = false; // as the Set's: the removal command's own failure left its outcome unknown
+        var noEntry = false; // Exchange answered the removal that the user holds no entry on the folder
         var cancelledBeforeTheRemoval = false; // kd-81: as the Set's
+        string? named = null; // as the Set's: who the removal was sent for, once it was sent
 
         // kd-58 A7 (E4). The token the removal's borrow takes: the caller's, until the removal claims its send - then none. The
         // pool runs this removal again when its session answers with the pre-flight error, and that retry's borrow comes after
@@ -194,7 +206,10 @@ public class CalendarPermissionService : ExchangeServiceBase
             var removal = await RunAsync((ps, tracker) =>
             {
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
-                ValidateRecipient(ps, user);
+
+                // As the Set names its grantee: the one recipient the name answers as, by its GUID - or, for a removal
+                // typed as a SID, that entry exactly, with nothing resolved for it.
+                var grantee = TypedSid(user) ?? BindGranteeByName(ps, tracker, user, removal: true);
 
                 // The validated mailbox's folder, by its GUID - see SetCalendarPermissionAsync.
                 calendarPath = GetCalendarFolderName(ps, mailbox.Identity);
@@ -217,9 +232,10 @@ public class CalendarPermissionService : ExchangeServiceBase
 
                 ps.AddCommand("Remove-MailboxFolderPermission")
                   .AddParameter("Identity", calendarPath)
-                  .AddParameter("User", user)
+                  .AddParameter("User", grantee)
                   .AddParameter("Confirm", false);
                 submission.Submitting(); // aud-a76: the write command is invoked next
+                named = grantee;
                 try
                 {
                     Invoke(ps, tracker);
@@ -228,7 +244,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     // Whether this attempt's command left its outcome unknown, for Unanswered: a retry's attempt replaces
                     // the first's, which the pool retries only on the pre-flight error. The failure goes on as it is.
-                    unanswered = OutcomeUnknown(removalFailure, tracker);
+                    // Exchange's answer that the user holds no entry is known whatever its shape: there is nothing of
+                    // theirs on the folder, and the removal is the plain failure that says so.
+                    noEntry = AnsweredNoPermissionEntry(removalFailure, tracker);
+                    unanswered = !noEntry && OutcomeUnknown(removalFailure, tracker);
                     throw;
                 }
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,
@@ -238,8 +257,18 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken); // kd-81: as the Set's, inside the mark: nothing was sent
             return removal;
         });
-        return Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed");
+        if (noEntry && !result.Success)
+            result = result.WithMessage($"{result.Message.Trim().TrimEnd('.')}.{NoEntryNow(user)}");
+        return Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed")
+            .WithWrittenGrantee(named);
     }
+
+    /// <summary>
+    /// What a removal Exchange answered "no existing permission entry" says beside Exchange's words, on either side: the
+    /// state Exchange reports, and nothing of how it came about. The user may never have held an entry, or an earlier
+    /// send of this very command - the Exchange Online module sends a request again by itself - may have removed it.
+    /// </summary>
+    internal static string NoEntryNow(string user) => $" Exchange reports no permission entry for {user} on this calendar now.";
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
     internal static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
@@ -298,7 +327,41 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         var reading = ReadFailure(setFailure, set);
         return reading != FailureReading.AnswerLost
-            && (reading == FailureReading.Answered || !(set.HasConnectionError || IsConnectionError(setFailure)));
+            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure, set.Sent));
+    }
+
+    // Whether the failure's own words say its session failed - a dead session's words, the pre-flight error's - in every
+    // text the failure carries: its messages, its records, the errors its invoke captured. Read outside the user the
+    // no-entry sentence names: "... found for user: <name>" ends with a name, and a grantee called Session Host, or one
+    // at connection.example, is no dead session.
+    private static bool SaysItsSessionFailed(Exception failure, IReadOnlyCollection<string> sent)
+    {
+        for (var (e, depth) = (failure, 0); e is not null && depth < 16; e = e.InnerException, depth++)
+        {
+            var texts = (e.Data[PsErrorsDataKey] as string[] ?? [])
+                .Append(e.Message)
+                .Append((e as IContainsErrorRecord)?.ErrorRecord?.ToString());
+            if (texts.Any(text => text is not null && IsConnectionError(new InvalidOperationException(WithoutTheUserNamed(text, sent)))))
+                return true;
+        }
+
+        return false;
+    }
+
+    // The fallback, for a name Exchange echoes in another form than the one sent: the no-entry sentence up to its
+    // colon, and the name after it left out - to the full stop that ends the sentence, to a comma, a semicolon or a
+    // closing bracket, or to the end of the line or of one captured error. What follows is still read.
+    private static readonly System.Text.RegularExpressions.Regex UserNamedByTheSentence =
+        new(@"(no (?:existing )?permission entry[^:|\r\n]*:)[^|\r\n,;)]*?(?=\.(?:\s|$)|[|\r\n,;)]|$)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    // A failure's text without the user it names. First, exactly, every value the command itself was given - the user
+    // among them, whatever punctuation the name holds - the longest first; then the fallback's cut.
+    private static string WithoutTheUserNamed(string text, IReadOnlyCollection<string> sent)
+    {
+        foreach (var value in sent.Where(value => value.Length > 1).OrderByDescending(value => value.Length))
+            text = text.Replace(value, "", StringComparison.OrdinalIgnoreCase);
+        return UserNamedByTheSentence.Replace(text, "$1");
     }
 
     private static readonly string[] NoPermissionEntryMarks =
@@ -439,7 +502,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 if (isSet)
                 {
                     // aud-a43: the signed-in principal, never currentUser - the logon name is the record's actor only.
-                    var selfGrantError = await validator.ValidateSelfGrantAsync(actingUser, row.User, selfGrantRun);
+                    var selfGrantError = await validator.ValidateCalendarSelfGrantAsync(actingUser, row.User, selfGrantRun);
                     if (selfGrantError is not null)
                     {
                         // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
@@ -515,13 +578,18 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // aud-a2d: this ROW's validated mailbox, never row.Target. A mailbox that lives on-premises is written by
                 // the single on-premises change's own write, and recorded as an on-premises row.
                 PermissionResult result;
+
+                // A row for a mailbox that lives on-premises is written for the grantee's on-premises account, bound here
+                // from the forest: the name in the row is never handed to on-premises Exchange to resolve. A calendar's
+                // built-in entry is no account: nothing is bound or looked up for it.
+                var onPremGrantee = route.OnPrem && BuiltInEntry(row.User) is null ? await validator.BindGranteeInForestAsync(row.User) : null;
                 step = PermissionChangeFailure.TheWrite;
                 if (route.OnPrem)
                 {
                     action += "_OnPrem";
                     result = isSet
-                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, level)
-                        : await RemoveCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User);
+                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, level, onPremGrantee: onPremGrantee)
+                        : await RemoveCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, onPremGrantee: onPremGrantee);
                 }
                 else
                 {
@@ -540,7 +608,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                 recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, action, row.Target, row.User,
                     isSet ? level : null, result.Success, ticketNumber,
-                    extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox),
+                    extra: MailboxPermissionService.WithWrittenGrantee(
+                        ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result, route.OnPrem),
                     errorDetail: result.Success ? null : result.Message,
                     filedAs: PermissionChangeFailure.FiledAs(result)), // a write whose outcome is unknown files the row Undetermined
                     _logger, row.Target, MailboxPermissionService.BulkRowRecord);
@@ -560,8 +629,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // answered as changing nothing (the entry already at that level).
                 var notifyPermType = isSet ? $"Calendar {level}" : "Calendar Access";
                 var changedNothing = result.UnchangedRights is { Count: > 0 };
+                step = PermissionChangeFailure.TellingTheGrantee;
                 digest.Record(result.Success && !changedNothing ? [notifyPermType] : [], $"{row.Target} (Calendar)",
                     row.Target, row.User);
+                step = PermissionChangeFailure.Finishing;
 
                 // As the Mailbox Permissions loop: the row is counted once its entry is in the report.
                 if (result.Success)
@@ -593,11 +664,36 @@ public class CalendarPermissionService : ExchangeServiceBase
                     errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                 }
             }
+            catch (Exception ex) when (written is not null)
+            {
+                // As the Mailbox Permissions loop: the write has returned, so its result is the row's, and a throw after
+                // it changes nothing of what the row says about the write; the entry adds the step that failed.
+                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
+                    people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && written.Success && written.UnchangedRights is not { Count: > 0 }),
+                    followUp: false,
+                    (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar{PermissionChangeFailure.LaterStepRecordSuffix}",
+                        row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs),
+                    _logger, row.Target);
+                entries.Add(new BulkOperationEntry
+                {
+                    Target = row.Target,
+                    User = row.User,
+                    Permission = writtenLevel,
+                    Status = later.Status,
+                    Message = later.Said,
+                    Unconfirmed = later.Unconfirmed,
+                    AuditRowNotWritten = later.AuditRowNotWritten, // a row that was written, whose own record is not in the audit log
+                });
+                if (written.Success)
+                    successCount++;
+                else
+                    errors.Add($"{row.Target}/{row.User}: {later.Said}");
+            }
             catch (Exception ex)
             {
-                // As the Mailbox Permissions loop: once the write has returned its result is the row's, and a throw after it
-                // changes nothing of what the row says about the write. Only a throw during the write is unconfirmed.
-                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex, written);
+                // Nothing came back from the write: a throw before it, or for a write never sent, wrote nothing, and one
+                // during the write leaves the row unconfirmed.
+                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex);
                 var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar_Error",
                     row.Target, row.User, null, false, ticketNumber,
@@ -606,17 +702,12 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     Target = row.Target,
                     User = row.User,
-                    Permission = written is null ? "Calendar" : writtenLevel,
+                    Permission = "Calendar",
                     Status = thrown.Status,
                     Message = thrown.Said + unrecorded,
                     Unconfirmed = thrown.Unconfirmed,
-                    // A row that was written, with neither its own record nor this one in the audit log.
-                    AuditRowNotWritten = written is { Success: true } && !recorded && unrecorded.Length > 0,
                 });
-                if (written is { Success: true })
-                    successCount++;
-                else
-                    errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
+                errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
             }
         }
 
@@ -663,11 +754,22 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// <see cref="PermissionWriteNotSubmittedException"/> - nothing was sent - with the cancellation as its cause; a session
     /// already opened is still removed. Nothing after the mark takes it: once the command is sent the write runs on.
     /// </param>
+    /// <param name="onPremGrantee">
+    /// The grantee's on-premises account as <see cref="PermissionValidator.BindGranteeInForestAsync"/> bound it: what the
+    /// Set and the Add name, never the name typed. A change given none, or one that bound nothing, is refused before a
+    /// credential is asked for.
+    /// </param>
     public async Task<PermissionResult> SetCalendarPermissionOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, string accessRight,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, OnPremGrantee? onPremGrantee = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        var builtIn = BuiltInEntry(user); // an entry of the folder, named as it is: no account is bound for it
+        var (grantee, unbound) = builtIn is null
+            ? OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: false)
+            : ((string?)builtIn, (string?)null);
+        if (grantee is null)
+            return PermissionResult.Fail(unbound!);
 
         // aud-a76: the credentials, the throttle, the runspace, the connect and the session read come before the mark, so a
         // throw from any of them leaves as a PermissionWriteNotSubmittedException: nothing was sent. A throw from the
@@ -678,7 +780,8 @@ public class CalendarPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        return await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
+        var sent = false; // once the Set is sent, the result names who it was sent for
+        var result = await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
         {
             using var runspace = OpenOnPremRunspace(cancellationToken); // kd-58 E7: a look before the open and once it has opened
             using var ps = PowerShell.Create();
@@ -701,20 +804,21 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // try { Set } catch { Add } as script text, which the endpoint refuses - nothing ran, and the refusal's words
                 // ("... not supported by this runspace ...") read as a dead session, so the grant was filed unconfirmed. Set
                 // first; Add only on Exchange's answer that the user holds no entry, as the cloud path does (kd-43).
-                AddOnPremWrite(ps, session, OnPremSetScript, folder, user, accessRight);
+                AddOnPremWrite(ps, session, OnPremSetScript, folder, grantee, accessRight);
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
-                var sent = new ConnectionErrorTracker();
+                sent = true;
+                var set = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, sent);
+                    Invoke(ps, set);
                 }
-                catch (Exception setFailure) when (AnsweredNoPermissionEntry(setFailure, sent))
+                catch (Exception setFailure) when (AnsweredNoPermissionEntry(setFailure, set))
                 {
                     // The one refusal an Add follows; a Set whose session failed once sent is followed by nothing.
                     ps.Commands.Clear();
                     ps.Streams.Error.Clear();
-                    AddOnPremWrite(ps, session, OnPremAddScript, folder, user, accessRight);
+                    AddOnPremWrite(ps, session, OnPremAddScript, folder, grantee, accessRight);
                     var added = new ConnectionErrorTracker();
                     try
                     {
@@ -727,7 +831,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 }
                 catch (Exception ex)
                 {
-                    return OnPremSetFailed(ex, sent, targetMailbox, user, accessRight);
+                    return OnPremSetFailed(ex, set, targetMailbox, user, accessRight);
                 }
 
                 return new PermissionResult { Success = true, Message = $"{user} granted {accessRight} on {targetMailbox} calendar (on-premises)." };
@@ -743,10 +847,32 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
+        return sent && builtIn is null ? result.WithWrittenGrantee(grantee) : result; // a built-in entry is no identity bound for the change
     }
 
     // Sweep item 23. The on-premises writes, each one pipeline with the folder identity passed in whole (built here from
     // the mailbox's own folder path), so each converts to a single command for the no-language endpoint.
+    /// <summary>What an on-premises calendar change writes, as a refusal for an unbound grantee names it.</summary>
+    private const string CalendarPermissionSaid = "a calendar permission";
+
+    private static readonly string[] BuiltInEntries = ["Default", "Anonymous"];
+
+    /// <summary>
+    /// The built-in entry of a calendar that <paramref name="user"/> names - Default or Anonymous - in Exchange's own
+    /// spelling, or null. Exactly those two names, in any letter case, white space round them aside: they are entries of
+    /// the folder that stand for everyone, not accounts, so no directory answers to them and nothing is bound or looked
+    /// up for them. On a mailbox that lives on-premises the write names the entry as it is; in Exchange Online the
+    /// module does not change them (<see cref="BuiltInEntryNotChangedInExchangeOnline"/>).
+    /// </summary>
+    internal static string? BuiltInEntry(string? user) =>
+        user?.Trim() is { Length: > 0 } name
+            ? BuiltInEntries.FirstOrDefault(entry => string.Equals(entry, name, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    /// <summary>The refusal of a change to a calendar's built-in entry on a mailbox in Exchange Online. Nothing is written.</summary>
+    internal static string BuiltInEntryNotChangedInExchangeOnline(string entry) =>
+        $"Refused: '{entry}' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. {NothingWritten}";
+
     internal const string OnPremSetScript = "param($Folder, $User, $AccessRights) Set-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremAddScript = "param($Folder, $User, $AccessRights) Add-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremRemoveScript = "param($Folder, $User) Remove-MailboxFolderPermission -Identity $Folder -User $User -Confirm:$false -ErrorAction Stop";
@@ -796,11 +922,21 @@ public class CalendarPermissionService : ExchangeServiceBase
     }
 
     /// <summary>The on-premises revoke; bound exactly as <see cref="SetCalendarPermissionOnPremAsync"/>, its token too (kd-59, kd-58 A7).</summary>
+    /// <param name="onPremGrantee">
+    /// As on <see cref="SetCalendarPermissionOnPremAsync"/>: the account the removal names. A removal typed as a SID needs
+    /// none: it names that entry exactly (<see cref="ExchangeServiceBase.TypedSid"/>).
+    /// </param>
     public async Task<PermissionResult> RemoveCalendarPermissionOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, OnPremGrantee? onPremGrantee = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        var builtIn = BuiltInEntry(user); // as the Set's: an entry of the folder, named as it is
+        var (grantee, unbound) = builtIn is null
+            ? OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: true)
+            : ((string?)builtIn, (string?)null);
+        if (grantee is null)
+            return PermissionResult.Fail(unbound!);
 
         // aud-a76: marked as SetCalendarPermissionOnPremAsync is; kd-58 A7 (E7): and takes the cancel as it does.
         var submission = new PermissionWriteSubmission();
@@ -808,7 +944,8 @@ public class CalendarPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        return await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
+        var sent = false; // as the Set's: once the removal is sent, the result names who it was sent for
+        var result = await submission.TrackAsync(() => ThrottledAsync(async () => await Task.Run(() =>
         {
             using var runspace = OpenOnPremRunspace(cancellationToken); // kd-58 E7: a look before the open and once it has opened
             using var ps = PowerShell.Create();
@@ -826,22 +963,24 @@ public class CalendarPermissionService : ExchangeServiceBase
                 if (folder is null)
                     return PermissionResult.Fail(unreadable!);
 
-                AddOnPremWrite(ps, session, OnPremRemoveScript, folder, user);
+                AddOnPremWrite(ps, session, OnPremRemoveScript, folder, grantee);
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
-                var sent = new ConnectionErrorTracker();
+                sent = true;
+                var removal = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, sent);
+                    Invoke(ps, removal);
                 }
                 catch (Exception ex)
                 {
                     // aud-a70 (12), (14): as SetCalendarPermissionOnPremAsync's.
                     _logger.LogWarning(ex, "The on-premises calendar permission removal on {Target} failed", targetMailbox);
                     var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-                    return OutcomeUnknown(ex, sent)
+                    var noEntry = AnsweredNoPermissionEntry(ex, removal); // no entry of theirs to remove is known, whatever its shape
+                    return OutcomeUnknown(ex, removal) && !noEntry
                         ? NotConfirmed($"Whether the calendar permissions of {user} on {targetMailbox} (on-premises) were removed could not be confirmed: {cause}. Check the permissions before trying again.")
-                        : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.");
+                        : PermissionResult.Fail($"Failed on {targetMailbox} calendar (on-premises): {cause}.{(noEntry ? NoEntryNow(user) : "")}");
                 }
 
                 return new PermissionResult { Success = true, Message = $"Calendar permissions removed for {user} on {targetMailbox} (on-premises)." };
@@ -857,5 +996,6 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
+        return sent && builtIn is null ? result.WithWrittenGrantee(grantee) : result; // as the Set's
     }
 }

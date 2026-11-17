@@ -811,7 +811,7 @@ public static class ProgressRegistry
                 [
                     "Tickets.CheckAsync(",
                     "Validator.ValidateTargetMailboxAsync(",
-                    "Validator.ValidateSelfGrantAsync(",
+                    "Validator.ValidateCalendarSelfGrantAsync(",
                     "CalendarService.GetMailboxLocationAsync(",
                     "CalendarService.SetCalendarPermissionAsync(",
                     "CalendarService.RemoveCalendarPermissionAsync(",

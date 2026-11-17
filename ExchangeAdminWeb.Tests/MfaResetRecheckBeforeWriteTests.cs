@@ -28,17 +28,30 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
     private const string DeleteTheAuthenticator = $"DELETE /users/{Target}/authentication/microsoftAuthenticatorMethods/m2";
     private const string DeleteTheEmail = $"DELETE /users/{Target}/authentication/emailMethods/m3";
 
+    // What each method is called in the result, the row and the mail: its type, for the phone its kind, and its id.
+    private const string Phone = "Phone (mobile, id m1)";
+    private const string Authenticator = "MicrosoftAuthenticator (id m2)";
+    private const string Email = "Email (id m3)";
+    private const string Undeletable = "#microsoft.graph.platformCredentialAuthenticationMethod (id m4)";
+
+    // What the methods' details are, which stay on the page: the phone's number, the address, the device names.
+    private static readonly string[] Details = ["+1 555 0100", "555 0100", "jo@contoso.com", "Phone app", "Jos-MacBook"];
+
     private readonly RecheckBeforeWriteHarness _h = new();
 
     public void Dispose() => _h.Dispose();
 
     // ---- the page's own second ask, before the reset is called -------------------------------------
 
-    [Fact]
-    public async Task PermissionWithdrawnWhileTheProtectionCheckRan_RemovesNothing_AndRecordsTheRefusal()
+    // Withdrawn either way: the permission taken away, or the circuit revoked - which only an ask that reads the
+    // operator afresh can see.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheProtectionCheckRan_RemovesNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
     {
         var page = PageWithMethodsListed();
-        _h.DuringTheProtectionCheck = () => _h.Permitted = false;
+        _h.DuringTheProtectionCheck = () => _h.Withdraw(byRevokingTheCircuit);
 
         await Call(page, "ExecuteReset");
 
@@ -47,13 +60,36 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
     }
 
-    // ---- the reset's ask before each delete ----------------------------------------------------------
-
-    [Fact]
-    public async Task PermissionWithdrawnWhileTheMethodsWereRead_RemovesNothing_IsThePlainRefusal_AndMailsNobody()
+    // A permission that cannot be read is a refusal like any other - nothing was removed - and not a failed reset: one
+    // row in the shared piece's words, and no mail. Whichever of the page's two asks it is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APermissionThatCannotBeReadAtThePagesAsk_IsRefused_RemovesNothing_AndMailsNobody(bool afterTheProtectionCheck)
     {
         var page = PageWithMethodsListed();
-        WhenGraphIsSent(ListMethods, () => _h.Permitted = false);
+        const string unreadable = "the section access store could not be read";
+        if (afterTheProtectionCheck)
+            _h.DuringTheProtectionCheck = () => _h.PermissionUnreadable = unreadable;
+        else
+            _h.PermissionUnreadable = unreadable;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Empty(_h.Graph.Requests);
+        AssertThePlainRefusal(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // ---- the reset's ask before each delete ----------------------------------------------------------
+
+    // Each of the reset's asks reads the operator afresh too: withdrawn either way, by the permission or by the circuit.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheMethodsWereRead_RemovesNothing_IsThePlainRefusal_AndMailsNobody(bool byRevokingTheCircuit)
+    {
+        var page = PageWithMethodsListed();
+        WhenGraphIsSent(ListMethods, () => _h.Withdraw(byRevokingTheCircuit));
 
         await Call(page, "ExecuteReset");
 
@@ -63,11 +99,30 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
     }
 
-    [Fact]
-    public async Task PermissionWithdrawnBetweenDeletes_StopsTheReset_NamesWhatWasRemovedAndWhatWasNot_AndMailsAdministrators()
+    // Withdrawn while the reset signs in to Graph, which it does once and before anything else: its first ask refuses.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnWhileTheResetGotItsToken_RemovesNothing_IsThePlainRefusal_AndMailsNobody(bool byRevokingTheCircuit)
     {
         var page = PageWithMethodsListed();
-        WhenGraphIsSent(DeleteThePhone, () => _h.Permitted = false);
+        _h.Graph.OnTokenRequest = () => _h.Withdraw(byRevokingTheCircuit);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods], _h.Graph.Requests);
+        Assert.Equal(1, _h.Graph.TokenRequests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+        AssertThePlainRefusal(page, "Authorization denied.", "Authorization denied");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionWithdrawnBetweenDeletes_StopsTheReset_NamesWhatWasRemovedAndWhatWasNot_AndMailsAdministrators(bool byRevokingTheCircuit)
+    {
+        var page = PageWithMethodsListed();
+        WhenGraphIsSent(DeleteThePhone, () => _h.Withdraw(byRevokingTheCircuit));
 
         await Call(page, "ExecuteReset");
 
@@ -76,8 +131,8 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
         const string stopped =
             "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed (Authorization denied). "
-            + "Removed 1 of 3 method(s): Phone. Not removed: MicrosoftAuthenticator, Email.";
-        AssertStoppedPartWay(page, stopped, removed: ["Phone"], notRemoved: ["MicrosoftAuthenticator", "Email"]);
+            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
     }
 
     [Fact]
@@ -92,8 +147,122 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
         const string stopped =
             "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed (Authorization could not be re-checked). "
-            + "Removed 2 of 3 method(s): Phone, MicrosoftAuthenticator. Not removed: Email.";
-        AssertStoppedPartWay(page, stopped, removed: ["Phone", "MicrosoftAuthenticator"], notRemoved: ["Email"]);
+            + $"Removed 2 of 3 method(s): {Phone}, {Authenticator}. Never attempted: {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone, Authenticator], notAttempted: [Email]);
+    }
+
+    // ---- what became of each method, group by group ------------------------------------------------
+
+    // A delete Graph refuses and one it answers 404 are different things, and neither is a method never reached. The
+    // permission then goes, so the last method is never attempted: every group in one result, each said apart.
+    [Fact]
+    public async Task AResetStoppedPartWay_SaysEachGroupApart_OnThePageInTheRowAndInTheMail()
+    {
+        var page = PageWithMethodsListed(withAMethodThatCannotBeDeleted: true);
+        _h.Graph[DeleteThePhone] = (HttpStatusCode.Forbidden, """{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges."}}""");
+        _h.Graph[DeleteTheAuthenticator] = (HttpStatusCode.NotFound, "{}");
+        WhenGraphIsSent(DeleteTheAuthenticator, () => _h.Permitted = false);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator], _h.Graph.Requests);
+        const string stopped =
+            "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed (Authorization denied). "
+            + $"Removed 0 of 4 method(s): none. Never attempted: {Email}. Refused by Graph: {Phone} (403 Forbidden). "
+            + $"Already gone when its delete was sent (Graph answered 404 Not Found): {Authenticator}. "
+            + $"Cannot be deleted here (no delete endpoint for this kind of method): {Undeletable}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [], notAttempted: [Email], refusedByGraph: [$"{Phone} (403 Forbidden)"],
+            alreadyGone: [Authenticator], undeletable: [Undeletable], total: 4);
+    }
+
+    // ---- a reset that throws once deletes have been sent ---------------------------------------------
+
+    // A delete that fails with no answer may have reached Graph. The reset stops there as a part-way result with the
+    // cause, and that method is listed as outcome unknown - not as never attempted, and not as still registered.
+    [Fact]
+    public async Task ADeleteThatThrowsMidWay_IsThePartWayResultWithTheCause_AndItsMethodIsListedAsOutcomeUnknown()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.Faults[DeleteTheAuthenticator] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator], _h.Graph.Requests);
+        const string stopped =
+            $"MFA reset stopped part-way: no answer came back to the delete of {Authenticator} (The connection was reset). "
+            + $"Removed 1 of 3 method(s): {Phone}. "
+            + $"Outcome unknown - no answer came back to its delete, so it may or may not have been removed: {Authenticator}. "
+            + $"Never attempted: {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Email], outcomeUnknown: [Authenticator]);
+    }
+
+    // The first delete of all is no different: it was sent, so the result is the part-way one and not a bare error.
+    [Fact]
+    public async Task TheFirstDeleteThrowing_IsStillThePartWayResult_WithItsMethodOutcomeUnknown()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.Faults[DeleteThePhone] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone], _h.Graph.Requests);
+        const string stopped =
+            $"MFA reset stopped part-way: no answer came back to the delete of {Phone} "
+            + "(The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing). "
+            + "Removed 0 of 3 method(s): none. "
+            + $"Outcome unknown - no answer came back to its delete, so it may or may not have been removed: {Phone}. "
+            + $"Never attempted: {Authenticator}, {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [], notAttempted: [Authenticator, Email], outcomeUnknown: [Phone]);
+    }
+
+    // The Graph sign-in running out between deletes and failing to renew: nothing was sent for the method it was
+    // renewed for, so that one was never attempted, and the deletes before it stand.
+    [Fact]
+    public async Task ASignInThatCannotBeRenewedMidWay_IsThePartWayResultWithTheCause_AndSendsNothingMore()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.TokenLifetimeSeconds = 60;
+        _h.Graph.OnTokenRequest = () =>
+        {
+            if (_h.Graph.Requests.Contains(DeleteThePhone))
+                throw new HttpRequestException("login.microsoftonline.com could not be reached.");
+        };
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone], _h.Graph.Requests);
+        const string stopped =
+            $"MFA reset stopped part-way: the Graph sign-in could not be renewed before the delete of {Authenticator} "
+            + "(login.microsoftonline.com could not be reached). "
+            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
+    }
+
+    [Theory]
+    [InlineData("Phone", "mobile", "3179e48a", "Phone (mobile, id 3179e48a)")]
+    [InlineData("Phone", "", "3179e48a", "Phone (id 3179e48a)")]
+    [InlineData("Email", "", "3ddfcfc8", "Email (id 3ddfcfc8)")]
+    public void AMethodIsNamedByItsTypeItsKindOfPhoneAndItsId_NeverByWhatItHolds(string type, string phoneType, string id, string expected)
+    {
+        var method = new AuthMethod { Id = id, MethodType = type, PhoneType = phoneType, Detail = "+1 555 0100" };
+
+        Assert.Equal(expected, MfaResetService.NameOf(method));
+    }
+
+    // The reset that runs to its end with a delete Graph refused: the same account of it, and no longer a bare count.
+    [Fact]
+    public async Task AResetThatFinishesWithADeleteGraphRefused_SaysEachGroupApart_AndIsAFailedReset()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph[DeleteTheAuthenticator] = (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"The method cannot be deleted."}}""");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        const string finished =
+            $"MFA reset finished without removing every method. Removed 2 of 3 method(s): {Phone}, {Email}. "
+            + $"Refused by Graph: {Authenticator} (400 BadRequest).";
+        AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], refusedByGraph: [$"{Authenticator} (400 BadRequest)"]);
     }
 
     [Fact]
@@ -107,11 +276,20 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         // The page before the lookup and again before the reset; the reset before each of its three deletes.
         Assert.Equal([Policy, ProtectionCheck, Policy, Policy, Policy, Policy], _h.Asked);
 
+        // One Graph sign-in for the whole reset, made before its first ask: nothing but the delete follows each ask.
+        const string ask = $"ask {Policy}";
+        Assert.Equal(
+            [
+                ask, ProtectionCheck, ask, StandInGraph.TokenRequest, ListMethods,
+                ask, DeleteThePhone, ask, DeleteTheAuthenticator, ask, DeleteTheEmail,
+            ],
+            _h.Sequence);
+
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("MfaReset_Execute", Text(row, "action"));
         Assert.Equal("Success", Text(row, "result"));
         Assert.Equal(3, row.GetProperty("removedCount").GetInt32());
-        Assert.False(row.TryGetProperty("removedMethodTypes", out _));
+        Assert.False(row.TryGetProperty("removedMethods", out _));
         Assert.True(Shown(page).Success, Shown(page).Message);
         Assert.True(Assert.Single(_h.AdminNotices()).Success);
     }
@@ -143,6 +321,9 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal(recorded, Text(row, "error"));
         Assert.False(row.TryGetProperty("removedCount", out _));
+        // The refusal's own fields, as the ticket refusal on this page carries them: where, and that nothing was tried.
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
 
         var shown = Shown(page);
         Assert.False(shown.Success);
@@ -150,27 +331,43 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
-    /// <summary>The reset stopped part-way: never a success, and the page, the row and the mail all carry the same account of it.</summary>
-    private void AssertStoppedPartWay(Page page, string stopped, string[] removed, string[] notRemoved)
+    /// <summary>
+    /// The reset left methods behind: never a success, and the page, the row and the mail all carry the same account of
+    /// it - the sentence, and in the row one field for each group.
+    /// </summary>
+    private void AssertNotEveryMethodRemoved(Page page, string said, string[] removed, string[]? notAttempted = null,
+        string[]? refusedByGraph = null, string[]? alreadyGone = null, string[]? undeletable = null, int total = 3,
+        string[]? outcomeUnknown = null)
     {
         var shown = Shown(page);
         Assert.False(shown.Success);
-        Assert.Equal(stopped, shown.Message);
+        Assert.Equal(said, shown.Message);
 
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("MfaReset_Execute", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(Target, Text(row, "target"));
-        Assert.Equal(stopped, Text(row, "error"));
+        Assert.Equal(said, Text(row, "error"));
         Assert.Equal(removed.Length, row.GetProperty("removedCount").GetInt32());
-        Assert.Equal(3, row.GetProperty("totalMethods").GetInt32());
-        Assert.Equal(removed, Strings(row, "removedMethodTypes"));
-        Assert.Equal(notRemoved, Strings(row, "notRemovedMethodTypes"));
+        Assert.Equal(total, row.GetProperty("totalMethods").GetInt32());
+        Assert.Equal(removed, Strings(row, "removedMethods"));
+        Assert.Equal(outcomeUnknown ?? [], Strings(row, "outcomeUnknownMethods"));
+        Assert.Equal(notAttempted ?? [], Strings(row, "notAttemptedMethods"));
+        Assert.Equal(refusedByGraph ?? [], Strings(row, "refusedByGraphMethods"));
+        Assert.Equal(alreadyGone ?? [], Strings(row, "alreadyGoneMethods"));
+        Assert.Equal(undeletable ?? [], Strings(row, "undeletableMethods"));
 
         // Mailed as a failed reset is: administrators must know the account is left with some methods removed.
         var (success, error) = Assert.Single(_h.AdminNotices());
         Assert.False(success);
-        Assert.Equal(stopped, error);
+        Assert.Equal(said, error);
+
+        // Each method is identified, and nothing of what it holds - a number, an address, a device's name - left the page.
+        foreach (var detail in Details)
+        {
+            Assert.DoesNotContain(detail, row.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain(detail, error, StringComparison.Ordinal);
+        }
     }
 
     private static string[] Strings(JsonElement row, string name) =>
@@ -189,14 +386,18 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
                 then();
         };
 
-    private void ListsThreeMethods()
+    /// <param name="andOneThatCannotBeDeleted">A fourth method, of a kind the reset has no delete endpoint for.</param>
+    private void ListsThreeMethods(bool andOneThatCannotBeDeleted = false)
     {
+        var undeletable = andOneThatCannotBeDeleted
+            ? """, {"@odata.type":"#microsoft.graph.platformCredentialAuthenticationMethod","id":"m4","displayName":"Jos-MacBook"}"""
+            : "";
         _h.Graph[ListMethods] = (HttpStatusCode.OK,
-            """
+            $$"""
             {"value":[
               {"@odata.type":"#microsoft.graph.emailAuthenticationMethod","id":"m3","emailAddress":"jo@contoso.com"},
-              {"@odata.type":"#microsoft.graph.phoneAuthenticationMethod","id":"m1","phoneNumber":"+1 555 0100"},
-              {"@odata.type":"#microsoft.graph.microsoftAuthenticatorAuthenticationMethod","id":"m2","displayName":"Phone app"}
+              {"@odata.type":"#microsoft.graph.phoneAuthenticationMethod","id":"m1","phoneNumber":"+1 555 0100","phoneType":"mobile"},
+              {"@odata.type":"#microsoft.graph.microsoftAuthenticatorAuthenticationMethod","id":"m2","displayName":"Phone app"}{{undeletable}}
             ]}
             """);
         _h.Graph[DeleteThePhone] = (HttpStatusCode.NoContent, "");
@@ -205,9 +406,9 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
     }
 
     /// <summary>The page with the user's methods listed, a ticket typed and the confirmation accepted.</summary>
-    private Page PageWithMethodsListed()
+    private Page PageWithMethodsListed(bool withAMethodThatCannotBeDeleted = false)
     {
-        ListsThreeMethods();
+        ListsThreeMethods(withAMethodThatCannotBeDeleted);
 
         var page = new Page();
         _h.Inject(page);

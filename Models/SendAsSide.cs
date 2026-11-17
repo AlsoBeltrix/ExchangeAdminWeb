@@ -69,6 +69,12 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     /// </summary>
     public bool AnsweredByTheWrite { get; init; }
 
+    /// <summary>
+    /// True for a side whose write returned an error and whose read-back then showed it as asked: it is in place, and
+    /// nothing says whether this change made it so. Said as found, never as already there and never as changed.
+    /// </summary>
+    public bool FoundAfterError { get; init; }
+
     /// <summary>Whether a write was sent to this side. False for a side that was never asked to change anything.</summary>
     public bool Attempted => AnsweredByTheWrite || State is SendAsSideState.Confirmed or SendAsSideState.Failed
         or SendAsSideState.NotConfirmed or SendAsSideState.Unknown;
@@ -81,6 +87,7 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
         return State switch
         {
             SendAsSideState.Confirmed => $"{Side}: {(grant ? "granted" : "removed")} and confirmed{note}",
+            SendAsSideState.Unchanged when FoundAfterError => $"{Side}: {(grant ? "in place" : "not there")}{note}",
             SendAsSideState.Unchanged => $"{Side}: {(grant ? "already in place" : "was not there")}, nothing changed{note}",
             SendAsSideState.NotNeeded => $"{Side}: not needed{reason}",
             SendAsSideState.NotAttempted => $"{Side}: NOT attempted{reason}",

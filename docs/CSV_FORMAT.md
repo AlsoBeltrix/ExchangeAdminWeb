@@ -4,7 +4,7 @@
 
 ### Columns
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName)
-- `User` - User to grant/revoke permissions (accepts SMTP, UPN, or SamAccountName)
+- `User` - User to grant/revoke permissions (accepts SMTP, UPN, or SamAccountName; for a removal, also the entry's SID)
 - `FullAccess` - Grant/revoke Full Access permission (True/False)
 - `SendAs` - Grant/revoke Send As permission (True/False)
 - `AutoMapping` - (Optional) Auto-add to Outlook for Full Access (True/False, defaults to True)
@@ -35,7 +35,7 @@ finance@example.com,jdoe,True,False
 
 ### Columns (Remove Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName)
+- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID)
 
 ### AccessRight Values
 - `Owner` - Full control

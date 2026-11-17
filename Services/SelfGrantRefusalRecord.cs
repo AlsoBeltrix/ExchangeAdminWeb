@@ -102,8 +102,24 @@ internal static class SelfGrantRefusalRecord
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to write audit for {Record} on {Target}; the change stands", record, target);
+            Unthrown(() => logger.LogWarning(ex, "Failed to write audit for {Record} on {Target}; the change stands", record, target));
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The guard's own log line, which cannot throw: a logger that fails leaves the guard's answer standing, so nothing
+    /// the guard is for - a record, and the telling that it was not written - can take the change's result with it.
+    /// </summary>
+    private static void Unthrown(Action log)
+    {
+        try
+        {
+            log();
+        }
+        catch (Exception)
+        {
+            // Nothing left to tell: the caller is handed that the row was not written.
         }
     }
 
@@ -136,7 +152,7 @@ internal static class SelfGrantRefusalRecord
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to write audit for {Record} on {Target}", record, target);
+            Unthrown(() => logger.LogWarning(ex, "Failed to write audit for {Record} on {Target}", record, target));
             return refusal + " " + AuditRowNotWritten;
         }
     }

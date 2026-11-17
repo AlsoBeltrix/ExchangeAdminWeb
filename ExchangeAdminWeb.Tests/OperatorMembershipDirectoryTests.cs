@@ -16,6 +16,12 @@ namespace ExchangeAdminWeb.Tests;
 /// answers each command from a queue, so a lookup that works takes two Get-ADUser answers
 /// (<see cref="FakeCommands.ReturnsAccount"/>). <see cref="BaseSearchOnlyDirectory"/> answers as Active
 /// Directory does on the point kd-87 is about.
+/// <para>
+/// Every stand-in here is a domain of one controller, <see cref="LocatedController"/>, which every discovery names -
+/// the one told to look again included. A failure scripted as a text or a plain error shows nothing about whether
+/// that controller can be reached, so it is the controller's answer and the read fails on it at once. A controller
+/// that does not answer, and a second one that does, are <see cref="MembershipReadSecondControllerTests"/>'s subject.
+/// </para>
 /// </remarks>
 public class OperatorMembershipDirectoryTests
 {
@@ -30,6 +36,9 @@ public class OperatorMembershipDirectoryTests
     private const string OperatorDn = @"CN=Operator\, Test,OU=Staff,DC=contoso,DC=test";
 
     private const string BaseSearchRefusal = "The requested search operation is only supported for base searches.";
+
+    // The one domain controller of the stand-in domain, as the locator names it.
+    private const string LocatedController = "dc1.contoso.test";
 
     [Fact]
     public async Task TheAccountIsReadBySidFromItsOwnDomainWithItsTransitiveGroups()
@@ -50,7 +59,7 @@ public class OperatorMembershipDirectoryTests
         var lookup = reads[0];
         Assert.Equal(OperatorSid, lookup["Identity"]);
         Assert.False(lookup.ContainsKey("Properties"));
-        Assert.Equal("contoso.test", lookup["Server"]);
+        Assert.Equal(LocatedController, lookup["Server"]);
         Assert.Equal("Stop", lookup["ErrorAction"]);
 
         // Then tokenGroups and Enabled by a base-scope search at the name the first read returned,
@@ -63,13 +72,16 @@ public class OperatorMembershipDirectoryTests
         var properties = Assert.IsType<string[]>(groupRead["Properties"]);
         Assert.Contains("tokenGroups", properties);
         Assert.Contains("Enabled", properties);
-        Assert.Equal("contoso.test", groupRead["Server"]);
+        Assert.Equal(LocatedController, groupRead["Server"]);
         Assert.Equal("Stop", groupRead["ErrorAction"]);
 
         // The domain was found in the forest's partitions, not named anywhere.
         var partitions = commands.LastCall("Get-ADObject").Parameters;
         Assert.Equal("CN=Partitions,CN=Configuration,DC=contoso,DC=test", partitions["SearchBase"]);
         Assert.Contains("(netBIOSName=CONTOSO)", (string)partitions["LDAPFilter"]!, StringComparison.Ordinal);
+
+        // And the controller both reads named was located for that domain - the partition's DNS root - not named either.
+        Assert.Equal("contoso.test", commands.LastCall("Get-ADDomainController").Parameters["DomainName"]);
     }
 
     [Fact]
@@ -85,7 +97,7 @@ public class OperatorMembershipDirectoryTests
 
         Assert.Single(commands.Calls, c => c.Command == "Get-ADRootDSE");
         Assert.Equal(4, commands.Calls.Count(c => c.Command == "Get-ADUser"));
-        Assert.All(commands.Calls.Where(c => c.Command == "Get-ADUser"), c => Assert.Equal("contoso.test", c.Parameters["Server"]));
+        Assert.All(commands.Calls.Where(c => c.Command == "Get-ADUser"), c => Assert.Equal(LocatedController, c.Parameters["Server"]));
     }
 
     [Theory]
@@ -116,10 +128,12 @@ public class OperatorMembershipDirectoryTests
 
         await Create(commands).GetMembershipAsync(OperatorSid, null, Ct);
 
+        // No domain to look up, and none named to the locator: the controller it names is one of the host's own domain.
         Assert.DoesNotContain(commands.Calls, c => c.Command == "Get-ADRootDSE");
+        Assert.False(Assert.Single(commands.Calls, c => c.Command == "Get-ADDomainController").Parameters.ContainsKey("DomainName"));
         var reads = commands.Calls.Where(c => c.Command == "Get-ADUser").ToList();
         Assert.Equal(2, reads.Count);
-        Assert.All(reads, c => Assert.False(c.Parameters.ContainsKey("Server")));
+        Assert.All(reads, c => Assert.Equal(LocatedController, c.Parameters["Server"]));
     }
 
     [Fact]
@@ -260,7 +274,22 @@ public class OperatorMembershipDirectoryTests
     }
 
     [Fact]
-    public async Task TheCommandSessionIsDisposedAfterEveryRead()
+    public async Task TheCommandSessionOfEveryAttemptIsDisposed()
+    {
+        // The one controller cannot be contacted, as the module says it: the only failure a second attempt is made for.
+        var commands = WithDomain().Throws("Get-ADUser", new Microsoft.ActiveDirectory.Management.ADServerDownException());
+
+        await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => Create(commands).GetMembershipAsync(OperatorSid, "CONTOSO", Ct));
+
+        // A session for the attempt whose controller did not answer and one for the second, which asked the locator
+        // and nothing else.
+        Assert.Equal(2, commands.Disposals);
+        Assert.Single(commands.Calls, c => c.Command == "Get-ADUser");
+    }
+
+    [Fact]
+    public async Task AReadThatFailsOnAnAnswer_OpensOneSession_AndDisposesIt()
     {
         var commands = WithDomain().Returns("Get-ADUser", DirectoryCommandOutcome.Failure("boom"));
 
@@ -268,6 +297,8 @@ public class OperatorMembershipDirectoryTests
             () => Create(commands).GetMembershipAsync(OperatorSid, "CONTOSO", Ct));
 
         Assert.Equal(1, commands.Disposals);
+        Assert.Single(commands.Calls, c => c.Command == "Get-ADUser");
+        Assert.Equal(2, commands.Calls.Count(c => c.Command == "Get-ADDomainController"));
     }
 
     [Theory(Timeout = 20000)]
@@ -281,7 +312,7 @@ public class OperatorMembershipDirectoryTests
 
         var lookup = directory.GetMembershipAsync(OperatorSid, null, cancel.Token);
         Assert.True(commands.Started.Wait(TimeSpan.FromSeconds(10), Ct), "The command never started.");
-        Assert.Equal(blockedRead == "the group read" ? 2 : 1, commands.Calls.Count);
+        Assert.Equal(blockedRead == "the group read" ? 2 : 1, commands.Calls.Count(c => c.Command == "Get-ADUser"));
         await cancel.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup);
@@ -299,10 +330,22 @@ public class OperatorMembershipDirectoryTests
 
         var reads = directory.Calls.Where(c => c.Command == "Get-ADUser").ToList();
         Assert.Equal(2, reads.Count);
+        // Each attempt runs under a token of its own, which the caller's cancel cancels - that it does, command by
+        // command, is MembershipReadSecondControllerTests' - so what is seen here is a token that can be cancelled.
         Assert.All(reads, read =>
         {
             Assert.True(read.Cancellable, "A read went through the overload that cannot be stopped.");
-            Assert.Equal(cancel.Token, read.Token);
+            Assert.True(read.Token.CanBeCanceled, "A read ran under a token that cannot be cancelled.");
+        });
+
+        // So do the commands before them: the two discoveries and the two route lookups.
+        var before = directory.Calls.Where(c => c.Command != "Get-ADUser").ToList();
+        Assert.Equal(
+            ["Get-ADDomainController", "Get-ADRootDSE", "Get-ADObject", "Get-ADDomainController"], before.Select(c => c.Command));
+        Assert.All(before, call =>
+        {
+            Assert.True(call.Cancellable, $"{call.Command} went through the overload that cannot be stopped.");
+            Assert.True(call.Token.CanBeCanceled, $"{call.Command} ran under a token that cannot be cancelled.");
         });
     }
 
@@ -391,7 +434,7 @@ public class OperatorMembershipDirectoryTests
         Assert.Equal(0, directory.Refusals);
         var reads = directory.Calls.Where(c => c.Command == "Get-ADUser").ToList();
         Assert.Equal(2, reads.Count);
-        Assert.All(reads, read => Assert.Equal("contoso.test", read.Parameters["Server"]));
+        Assert.All(reads, read => Assert.Equal(LocatedController, read.Parameters["Server"]));
     }
 
     [Fact]
@@ -446,6 +489,10 @@ public class OperatorMembershipDirectoryTests
     private static FakeCommands WithDomain() =>
         new FakeCommands().Returns("Get-ADRootDSE", RootDse()).Returns("Get-ADObject", Partition());
 
+    // What a discovery answers in these stand-ins: the domain's one controller.
+    private static DirectoryCommandOutcome LocatedOne() =>
+        DirectoryCommandOutcome.Success(Row(("HostName", LocatedController)));
+
     private sealed record RecordedCall(string Command, IReadOnlyDictionary<string, object?> Parameters);
 
     private sealed class FakeCommands : ISectionAccessDirectoryCommands
@@ -470,6 +517,10 @@ public class OperatorMembershipDirectoryTests
 
             if (_responses.TryGetValue(command, out var queue) && queue.Count > 0)
                 return queue.Dequeue()();
+
+            // The locator of a one-controller domain: every discovery, scripted otherwise or not, names that controller.
+            if (command == "Get-ADDomainController")
+                return LocatedOne();
 
             // An unscripted command is a test bug, not an empty directory.
             throw new InvalidOperationException($"No response scripted for '{command}'.");
@@ -511,6 +562,9 @@ public class OperatorMembershipDirectoryTests
             CancellationToken cancellationToken)
         {
             Calls.Add(new RecordedCall(command, parameters));
+            if (command == "Get-ADDomainController")
+                return LocatedOne();
+
             if (_answers.Count > 0)
                 return _answers.Dequeue();
 
@@ -590,6 +644,7 @@ public class OperatorMembershipDirectoryTests
             Calls.Add(new StandInCall(command, parameters, cancellable, token));
             return command switch
             {
+                "Get-ADDomainController" => LocatedOne(),
                 "Get-ADRootDSE" => RootDse(),
                 "Get-ADObject" => Partition(),
                 "Get-ADUser" => GetUser(parameters),

@@ -224,6 +224,14 @@ internal sealed class MigrationStubExchange : IDisposable
     /// </summary>
     public static Func<string, ErrorRecord> ServiceError(string message) => Refused(message, ErrorCategory.NotSpecified);
 
+    /// <summary>
+    /// A refusal in the one shape recorded from production (<see cref="NotFoundAsBareText"/> is the same, for a lookup):
+    /// Exchange's words as "||message" over a plain exception, no category, the reason "Exception", an id of the server
+    /// and request that names no type - written by the module's proxy and rethrown, so the stub rethrows it too. The rule
+    /// reads it as an error that names no refusal; a flow Exchange refuses in ordinary use must come out right with it.
+    /// </summary>
+    public static Func<string, ErrorRecord> RecordedRefusal(string message) => _ => BareText($"||{message}");
+
     /// <summary>PowerShell's own "not found": the ObjectNotFound category.</summary>
     public static ErrorRecord NotFoundByCategory(string identity) =>
         new(new InvalidOperationException($"No object {identity} exists."), "StubLookup", ErrorCategory.ObjectNotFound, identity);
@@ -379,7 +387,9 @@ internal sealed class MigrationStubExchange : IDisposable
     }
 
     /// <param name="connects">False: opening the connection throws, before any cmdlet runs.</param>
-    public MigrationService Service(bool connects = true) => new StubMigrationService(this, connects);
+    /// <param name="logger">The service's log; unset, one that keeps nothing. A test hands in one that fails, for a throw out of the service once a write was sent.</param>
+    public MigrationService Service(bool connects = true, Microsoft.Extensions.Logging.ILogger<MigrationService>? logger = null) =>
+        new StubMigrationService(this, connects, logger);
 
     /// <summary>
     /// aud-a23j. The real service, its Active Directory session the stand-in's: <see cref="DirectoryStandIn"/>, a runspace of
@@ -387,8 +397,8 @@ internal sealed class MigrationStubExchange : IDisposable
     /// failing as <see cref="Failures"/> says, like the Exchange stubs. No directory. aud-a23m: with <see cref="Protection"/>
     /// set, its protected-principal check is the stand-in's too; unset, it has none, and that check fails closed.
     /// </summary>
-    internal sealed class StubMigrationService(MigrationStubExchange exchange, bool connects)
-        : MigrationService(exchange.ServiceConfig(), exchange.Pool(connects), null!, NullLogger<MigrationService>.Instance,
+    internal sealed class StubMigrationService(MigrationStubExchange exchange, bool connects, Microsoft.Extensions.Logging.ILogger<MigrationService>? logger = null)
+        : MigrationService(exchange.ServiceConfig(), exchange.Pool(connects), null!, logger ?? NullLogger<MigrationService>.Instance,
             exchange._moduleConfig, null!, exchange._trace,
             exchange.Protection is null ? null! : exchange.ProtectionStandIn(),
             exchange.Protection is null ? null! : exchange.Servicers())
@@ -782,7 +792,11 @@ internal sealed class MigrationStubExchange : IDisposable
             """),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
-        ("New-MigrationBatch", "[string] $Name, [object] $CSVData, [object] $SourceEndpoint, [object] $TargetEndpoint, [object] $TargetDeliveryDomain, [object] $TargetDatabases, [object] $NotificationEmails, [object] $AutoStart, [object] $AutoComplete", ""),
+        // A batch that is created is held from then on, as Exchange holds it: Get-MigrationBatch finds it and
+        // Set-MigrationBatch writes it. One already held under the name is left as it is.
+        ("New-MigrationBatch", "[string] $Name, [object] $CSVData, [object] $SourceEndpoint, [object] $TargetEndpoint, [object] $TargetDeliveryDomain, [object] $TargetDatabases, [object] $NotificationEmails, [object] $AutoStart, [object] $AutoComplete", """
+            if (-not $Batches.ContainsKey($Name)) { $Batches[$Name] = [pscustomobject]@{ Identity = $Name; TotalCount = 1; CompleteAfter = $null; Status = 'Created' } }
+            """),
         // aud-a23k. MailboxSize / ArchiveSize: the TotalItemSize reported instead (null: no row); NoArchive: the archive read
         // is Exchange's not-found; StatisticsCancelled: a cancellation, which neither read's own catch takes.
         // RecipientLookupAccuracy E3: StatisticsRow, a row the mailbox read answers whole, for the properties beyond the size.
@@ -829,7 +843,9 @@ internal sealed class MigrationStubExchange : IDisposable
         if ($null -ne $failure) {
             if ($failure -is [array]) { foreach ($entry in $failure) { Write-Error -ErrorRecord ($entry.Invoke([string]$Identity)) -ErrorAction Continue }; $PSCmdlet.WriteError($failure[0].Invoke([string]$Identity)); return }
             if ($failure -is [string] -or $failure -is [System.Exception]) { throw $failure; return }
-            $PSCmdlet.WriteError($failure.Invoke([string]$Identity)); return
+            $record = $failure.Invoke([string]$Identity)
+            if ($record.Exception.Data.Contains('{{Rethrown}}')) { try { Write-StandInRecord -Record $record } catch { throw $_ }; return }
+            $PSCmdlet.WriteError($record); return
         }
         {{answer}}
         """;

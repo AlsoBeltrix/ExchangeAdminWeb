@@ -180,7 +180,9 @@ internal sealed class ModuleGroupVerifyAdapter : IVerifyStoreAdapter
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!byValue.TryGetValue(item.StoredValue, out var finding))
                 {
-                    finding = IsUnusableSid(item.StoredValue) ? UnusableSidFinding(item.StoredValue) : ResolveSectionAccessName(item, directory);
+                    finding = IsUnusableSid(item.StoredValue)
+                        ? UnusableSidFinding(item.StoredValue)
+                        : ResolveSectionAccessName(item, directory, cancellationToken);
                     byValue[item.StoredValue] = finding;
                 }
                 findings.Add(finding);
@@ -189,12 +191,14 @@ internal sealed class ModuleGroupVerifyAdapter : IVerifyStoreAdapter
         }, cancellationToken);
     }
 
-    private static VerifyFinding ResolveSectionAccessName(VerifyItem item, ISectionAccessGroupDirectory directory)
+    // The press's token goes to the lookup, so a press that was cancelled stops the directory command it was waiting for.
+    private static VerifyFinding ResolveSectionAccessName(
+        VerifyItem item, ISectionAccessGroupDirectory directory, CancellationToken cancellationToken)
     {
         RowMigrationResult row;
         try
         {
-            row = SectionAccessSidMigrationPlanner.Plan([(item.RowKey, item.StoredValue)], directory).Rows[0];
+            row = SectionAccessSidMigrationPlanner.Plan([(item.RowKey, item.StoredValue)], directory, cancellationToken).Rows[0];
         }
         catch (DirectoryUnavailableException ex)
         {

@@ -85,6 +85,14 @@ public class PermissionResult
             : [];
 
     /// <summary>
+    /// The identity the change's commands named its grantee by, on the side the mailbox lives on - a recipient's GUID in
+    /// Exchange Online, an account's objectGUID on-premises, the SID a removal was typed as - once a command naming it
+    /// was sent. Null when nothing was sent, and for every change that names no grantee. A record carries it beside the
+    /// grantee as typed.
+    /// </summary>
+    public string? WrittenGrantee { get; init; }
+
+    /// <summary>
     /// False when the operation succeeded without changing anything. See
     /// <see cref="NoChange"/>.
     /// </summary>
@@ -101,6 +109,13 @@ public class PermissionResult
     /// <c>errorDetail</c>, which is discarded on a successful action.
     /// </remarks>
     public string? ServicedNote { get; init; }
+
+    /// <summary>
+    /// The step that stopped this operation before any write was sent, when one did: nothing was attempted, and its
+    /// record says so (<c>mutationAttempted</c> false, <c>refusedAt</c> this step). Null for every other result - a
+    /// write was sent, or may have been. A field, so that no reader takes "nothing was sent" from the message's words.
+    /// </summary>
+    public string? RefusedBeforeWrite { get; init; }
 
     public static PermissionResult Ok(string message = "Operation completed successfully.", string? servicedNote = null) =>
         new() { Success = true, Message = message, ServicedNote = servicedNote };
@@ -149,6 +164,8 @@ public class PermissionResult
                 Changed = Changed,
                 ServicedNote = servicedNote,
                 SendAsSides = SendAsSides,
+                WrittenGrantee = WrittenGrantee,
+                RefusedBeforeWrite = RefusedBeforeWrite,
             };
 
     /// <summary>
@@ -168,6 +185,8 @@ public class PermissionResult
         Changed = Changed,
         ServicedNote = ServicedNote,
         SendAsSides = SendAsSides,
+        WrittenGrantee = WrittenGrantee,
+        RefusedBeforeWrite = RefusedBeforeWrite,
     };
 
     /// <summary>
@@ -187,6 +206,8 @@ public class PermissionResult
         Changed = Changed,
         ServicedNote = ServicedNote,
         SendAsSides = sides,
+        WrittenGrantee = WrittenGrantee,
+        RefusedBeforeWrite = RefusedBeforeWrite,
     };
 
     /// <summary>
@@ -208,5 +229,30 @@ public class PermissionResult
             Changed = Changed,
             ServicedNote = ServicedNote,
             SendAsSides = SendAsSides,
+            WrittenGrantee = WrittenGrantee,
+            RefusedBeforeWrite = RefusedBeforeWrite,
+        };
+
+    /// <summary>
+    /// The same result naming <paramref name="identity"/> as <see cref="WrittenGrantee"/>, every other field carried as
+    /// it is (<c>PermissionResultCopyTests</c>). Returns this result when there is none to name, or it is named already.
+    /// </summary>
+    public PermissionResult WithWrittenGrantee(string? identity) => string.IsNullOrWhiteSpace(identity) || WrittenGrantee == identity
+        ? this
+        : new()
+        {
+            Success = Success,
+            Message = Message,
+            Detail = Detail,
+            ExcludedTargets = ExcludedTargets,
+            UnverifiedTargets = UnverifiedTargets,
+            AppliedRights = AppliedRights,
+            UnconfirmedRights = UnconfirmedRights,
+            UnchangedRights = UnchangedRights,
+            Changed = Changed,
+            ServicedNote = ServicedNote,
+            SendAsSides = SendAsSides,
+            WrittenGrantee = identity,
+            RefusedBeforeWrite = RefusedBeforeWrite,
         };
 }

@@ -87,6 +87,31 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
     /// <summary>Whether there is anyone, or any failure, to tell the operator of: everything but "no one holds Send As".</summary>
     public bool HasSomethingToSay => NeedsAttention || ThroughTheAccount.Count > 0;
 
+    /// <summary>
+    /// The read was of holders by name only: those who hold Send As through the account were not listed, so nothing is
+    /// said of them - and "no one holds Send As" is not said either, only that no one is granted it by name.
+    /// </summary>
+    public bool ByNameOnly { get; init; }
+
+    /// <summary>
+    /// How many of <see cref="Holders"/> are listed with a doubt: an entry names them, and a Deny may override it
+    /// (the mark on each says which). Such a holder may not hold Send As at all.
+    /// </summary>
+    public int HoldersInDoubt { get; init; }
+
+    /// <summary>
+    /// Whether anyone is granted Send As on the mailbox by an entry that names it, for a record that must say so in a
+    /// word: "yes" - at least one holder by name listed without a doubt; "no" - a whole list with none; "not known" -
+    /// the read failed, or read none in a list that may not be whole, or every holder by name it lists is in doubt.
+    /// Holders through the account do not make it "yes".
+    /// </summary>
+    public string HeldByName => Holders switch
+    {
+        null => "not known",
+        { Count: > 0 } => HoldersInDoubt >= Holders.Count ? "not known" : "yes",
+        _ => Incomplete is null ? "no" : "not known",
+    };
+
     /// <summary>What the page, the record and the mail say of it.</summary>
     public string Notice
     {
@@ -97,11 +122,17 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
 
             var through = ThroughTheAccount.Count == 0 ? "" : $" Send As also comes with full control of its account, held by: {string.Join("; ", ThroughTheAccount)}.";
             var inPart = Incomplete is null ? "" : $" The list may not be complete: {Incomplete}. Check Send As by hand as well.";
+            // A read of holders by name only says so of whatever it lists, and of a list with none.
+            var holder = ByNameOnly ? "holder granted Send As by name" : "holder of Send As";
             return (Holders.Count, ThroughTheAccount.Count) switch
             {
-                (0, 0) when Incomplete is not null => $"No holder of Send As on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.",
+                (0, 0) when Incomplete is not null => $"No {holder} on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Send As does not move with the mailbox: check it by hand, and grant it again after the move with Mailbox Permissions.",
+                (0, 0) when ByNameOnly => $"No one is granted Send As by name on this mailbox {Where}.",
                 (0, 0) => $"No one holds Send As on this mailbox {Where}.",
+                // A list read in part makes no absolute claim either: "no one is granted" is said only of a whole list.
+                (0, _) when Incomplete is not null => $"No holder granted Send As by name on this mailbox {Where} was read, but the list may not be complete: {Incomplete}. Check Send As by hand as well.{through}{MayBeAGroup} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
                 (0, _) => $"No one is granted Send As by name on this mailbox {Where}.{through}{inPart}{MayBeAGroup} It does not move with the mailbox: after the move, grant Send As with Mailbox Permissions to anyone listed who sends as this mailbox.",
+                _ when ByNameOnly => $"Send As on this mailbox is granted by name {Where} to: {string.Join("; ", Holders)}. Only holders granted it by name are listed.{inPart}{MayBeAGroup} Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
                 _ => $"Send As on this mailbox is held {Where} by: {string.Join("; ", Holders)}.{through}{inPart}{MayBeAGroup} Send As does not move with the mailbox: grant it again after the move with Mailbox Permissions.",
             };
         }

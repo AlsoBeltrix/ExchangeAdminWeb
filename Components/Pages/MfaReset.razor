@@ -289,18 +289,22 @@
         ProtectedPrincipalServicing.Extra(note);
 
     /// <summary>
-    /// The outcome row's extra fields: the servicer note when there is one, and for a reset the permission re-check
-    /// stopped part-way, the methods it removed and the methods it left.
+    /// The outcome row's extra fields: the servicer note when there is one, and for a reset that did not remove every
+    /// method - however it ended - what became of each, one field per group, so the row can be searched by any of them.
     /// </summary>
     private static Dictionary<string, object?>? OutcomeExtra(string? servicedNote, MfaResetResult outcome)
     {
         var extra = ServicedExtra(servicedNote);
-        if (!outcome.StoppedPartWay)
+        if (!outcome.LeftMethodsBehind)
             return extra;
 
         extra ??= new Dictionary<string, object?>();
-        extra["removedMethodTypes"] = outcome.RemovedMethodTypes;
-        extra["notRemovedMethodTypes"] = outcome.NotRemovedMethodTypes;
+        extra["removedMethods"] = outcome.MethodsThat(MfaMethodFate.Removed);
+        extra["outcomeUnknownMethods"] = outcome.MethodsThat(MfaMethodFate.OutcomeUnknown);
+        extra["notAttemptedMethods"] = outcome.MethodsThat(MfaMethodFate.NotAttempted);
+        extra["refusedByGraphMethods"] = outcome.MethodsThat(MfaMethodFate.RefusedByGraph);
+        extra["alreadyGoneMethods"] = outcome.MethodsThat(MfaMethodFate.AlreadyGone);
+        extra["undeletableMethods"] = outcome.MethodsThat(MfaMethodFate.CannotDelete);
         return extra;
     }
 
@@ -383,24 +387,32 @@
 
             const string permissionRefused = "Authorization denied.";
 
+            // Every ask goes through the shared re-check, so one that throws or does not answer is a refusal - nothing
+            // was written - and not an exception for the catch below to file as a failed reset.
+            Task<OperatorRecheck> AskPermissionAsync() =>
+                AuthorizationRecheck.OperatorAsync(ResettingOperatorAsync, permissionRefused, Logger, "an MFA reset");
+
             // A refused permission with nothing removed: shown and recorded the same way wherever it is asked, and sent
-            // to no administrator. A re-check that could not be made at all says so instead.
-            void RefusePermission(string? couldNotBeMade = null)
+            // to no administrator. A re-check that could not be made at all says so, in the shared piece's words.
+            void RefusePermission(string refusal)
             {
-                result = new MfaResetResult { Success = false, Message = couldNotBeMade ?? permissionRefused };
+                result = new MfaResetResult { Success = false, Message = refusal };
                 Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
-                    errorDetail: couldNotBeMade ?? "Authorization denied");
+                    errorDetail: refusal == permissionRefused ? "Authorization denied" : refusal,
+                    extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
                 notifyAdmins = false;
             }
 
             // Asked here first, so an operator who may not reset is refused before the user is looked up on their behalf
             // and they are told whether it is protected.
-            if (await ResettingOperatorAsync() is not { } resettingOperator)
+            var firstAsk = await AskPermissionAsync();
+            if (!firstAsk.Granted)
             {
-                RefusePermission();
+                RefusePermission(firstAsk.Refusal);
                 return;
             }
 
+            var resettingOperator = firstAsk.Operator;
             notifyAdmins = true;
 
             // Protected principal check, of the Entra user the reset names: Graph is asked for the user by its UPN, so a synced
@@ -446,9 +458,9 @@
 
             // Asked again, as the last thing awaited before the reset: the protection check above reads Graph and the
             // directory, and an operator whose permission went while it ran must not reset.
-            if (await ResettingOperatorAsync() is null)
+            if ((await AskPermissionAsync()).Refusal is { } refusedBeforeTheReset)
             {
-                RefusePermission();
+                RefusePermission(refusedBeforeTheReset);
                 return;
             }
 
@@ -457,9 +469,9 @@
                 async () => await ResettingOperatorAsync() is null ? permissionRefused : null);
 
             // Refused before the first delete: nothing was removed, so it is the refusal above and no more.
-            if (reset.RefusedBeforeAnyDelete)
+            if (reset.RefusedBeforeAnyDelete && reset.RecheckRefusal is { } refusedByTheReset)
             {
-                RefusePermission(reset.RecheckRefusal == permissionRefused ? null : reset.RecheckRefusal);
+                RefusePermission(refusedByTheReset);
                 return;
             }
 
@@ -468,8 +480,8 @@
             // The serviced note rides `extra`, never errorDetail: this call is the SUCCESS path,
             // and LogMfaResetAction writes ["error"] = success ? null : errorDetail - so the one
             // field explaining why a protected user's MFA could be reset would be dropped exactly
-            // when it matters. A reset the re-check stopped part-way is recorded as the failed reset
-            // it is, with the methods it removed and the methods it left.
+            // when it matters. A reset that did not remove every method - stopped part-way, or refused
+            // a delete by Graph - is recorded as the failed reset it is, with what became of each method.
             Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, reset.Success, ticket,
                 errorDetail: reset.Success ? null : reset.Message,
                 removedCount: reset.RemovedCount,

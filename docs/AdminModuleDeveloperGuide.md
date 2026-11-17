@@ -817,25 +817,48 @@ Required pattern for identity writes:
 9. Apply the write.
 
 Step 8 is the Constitution's rule: nothing that takes time or can change the
-outcome stands between the re-check and the write. Where the write is inside a
-service - it re-reads first, or it sends more than one write - the page cannot ask
-at the right moment, so it hands the service its check as a delegate
-(`Func<Task<string?>>`: null while the operator may still act, otherwise the
-refusal) and the service asks it through `AuthorizationRecheck.RefusalAsync`
-immediately before each write. A delegate that is missing, or that throws,
-refuses. AD Attribute Editor's save asks it once the object is re-read and
-verified, for a page save and for an undo from the Event Log, which passes the
-Event Log's own check; MFA Reset's service asks it before each method it deletes,
-and a reset stopped part-way reports what it removed and what it left.
+outcome stands between the re-check and the write. That includes what the write
+itself waits for: a pooled Exchange Online connection, a Graph client and its
+access token, a directory session, a throttle slot. A page cannot ask after those,
+so wherever the write is inside a service the page hands the service its check and
+the service asks it there, through `AuthorizationRecheck`: a check that is missing,
+throws or does not answer within its bound refuses, and nothing is written.
+
+What the check must be:
+
+- Of the operator as read when it is asked - `AuthStateProvider.GetAuthenticationStateAsync()`
+  inside the check - never of a principal read earlier. A revoked circuit is seen
+  only in the authentication state.
+- Of everything the write was allowed on, not the module permission alone: an
+  attribute level, a servicer grant, the module's kill switch.
+- Asked before each write, and again before a retry.
+
+The shapes in use:
+
+- `Func<Task<string?>>` - null while the operator may still act, otherwise the
+  refusal - asked with `AuthorizationRecheck.RefusalAsync`. For an Exchange Online
+  write it is passed to `ExchangeServiceBase.RunAsync` as `beforeFirstCommand`, which
+  asks it with the connection held, on every attempt (Blocked Senders). For a Graph
+  write the service gets its client, calls `EnsureTokenAsync`, asks, then sends
+  (Risky Users, Intune Devices); a service that sends several writes keeps one
+  client for all of them and asks before each (MFA Reset).
+- Where the service's own rules depend on who the operator is, the check answers
+  with the operator and what they hold, and the service applies its rules again to
+  that answer: `AttributeEditAuthority` for an AD Attribute Editor save, and
+  `UndoAuthority` for an undo from the Event Log, whose module asks again for what
+  it allowed the undo on.
 
 A page may also check before step 1, so that the target is not looked up for an
-operator who may not act; that check is in addition to step 8, never instead of it. Blocked
-Senders, MFA Reset, AD Attribute Editor, Risky Users and Intune Devices do. The
-code differs from the order above in three modules: in Mailbox Permissions and
-Calendar Permissions the re-check runs before the protection check of step 3, and
-Out of Office, which runs the protection check and then the re-check, reads the
-current auto-reply state between the re-check and the write. A new module follows
-the order above.
+operator who may not act, and again before it calls the service; those checks are
+in addition to step 8, never instead of it.
+
+The modules brought to this so far are Blocked Senders, MFA Reset, Risky Users,
+Intune Devices and AD Attribute Editor with its undo from the Event Log. Every other
+mutating module is to be taken as not yet brought to it until it is added to that
+list: in the ones read when the list was written, awaited work still stood between
+the last check and the write, or one check covered several writes, and no complete
+audit of every write has been made. A new module follows the order above, not an
+existing page.
 
 Ambiguous lookup results must fail closed.
 

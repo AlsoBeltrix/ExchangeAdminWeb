@@ -1250,9 +1250,13 @@ public class EmailService
     /// True when the side that is in order was already so before this change - the entry already in place for a grant,
     /// already absent for a removal - so the mail does not say this change granted, removed or confirmed it.
     /// </param>
+    /// <param name="settledSideFoundAfterError">
+    /// True when the side that is in order was found so after its write returned an error: it is in place, and nothing
+    /// shows whether this change made it so - so the mail says neither that it was written nor that it already was.
+    /// </param>
     public virtual async Task SendHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
         string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false,
-        bool settledSideUnchanged = false)
+        bool settledSideUnchanged = false, bool settledSideFoundAfterError = false)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
@@ -1261,7 +1265,7 @@ public class EmailService
         }
 
         var (subject, body) = HalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold, exchangeOnlineOwed,
-            settledSideUnchanged);
+            settledSideUnchanged, settledSideFoundAfterError);
         foreach (var email in SplitAddresses(_adminEmail))
             await SendEmailAsync(email, subject, body);
     }
@@ -1303,13 +1307,18 @@ public class EmailService
     /// </param>
     internal static (string Subject, string Body) HalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
         string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false,
-        bool settledSideUnchanged = false)
+        bool settledSideUnchanged = false, bool settledSideFoundAfterError = false)
     {
         var w = HalfAppliedWords.For(exchangeOnlineOwed);
 
-        // What is true of the side that is in order: written and confirmed by this change, or as it already was.
-        var done = settledSideUnchanged ? (isGrant ? "already in place" : "already absent") : (isGrant ? "granted" : "removed");
-        var settled = settledSideUnchanged
+        // What is true of the side that is in order: written and confirmed by this change, as it already was, or found
+        // so after its write returned an error - in place, with nothing to show whether this change made it so.
+        var done = settledSideFoundAfterError ? (isGrant ? "in place" : "absent")
+            : settledSideUnchanged ? (isGrant ? "already in place" : "already absent")
+            : (isGrant ? "granted" : "removed");
+        var settled = settledSideFoundAfterError
+            ? $"is {(isGrant ? "in place" : "absent")} {w.DoneWhere}, where Exchange returned an error for the write and whether this change made it so is not known,"
+            : settledSideUnchanged
             ? (isGrant ? $"was already in place {w.DoneWhere}, where this change wrote nothing," : $"was already absent {w.DoneWhere}, where this change removed nothing,")
             : (isGrant ? $"was granted {w.DoneWhere} and confirmed," : $"was removed {w.DoneWhere} and confirmed,");
         var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} {w.DoneWhere}, {w.Owed} half owed - {targetMailbox} - Ticket #{ticketNumber}";
