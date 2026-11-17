@@ -1096,7 +1096,35 @@ public class MigrationService : ExchangeServiceBase
         // that was created is never reported as a plain failure by a later write's error.
         var progress = new BatchCreateProgress();
         var nameCheck = default(BatchNameCheck);
-        var result = await RunAsync((ps, tracker) =>
+        var threwOnceSent = false;
+
+        // A throw out of the run once a write may have been sent comes from outside the writes - each of those is
+        // settled where it is made (CreateStep). It is made a result here, where what the create recorded of its
+        // steps, its mailboxes and its exclusions is at hand, so none of that is lost with the throw. A log that
+        // fails does not lose it either.
+        async Task<PermissionResult> KnownIfItThrows(Func<Task<PermissionResult>> run)
+        {
+            try
+            {
+                return await run();
+            }
+            catch (Exception ex) when (submission.Submitted)
+            {
+                threwOnceSent = true;
+                try
+                {
+                    _logger.LogError(ex, "The create of {Batch} threw once a write may have been sent; what it recorded of its steps is reported", batchName);
+                }
+                catch (Exception)
+                {
+                    // The log failed: what is known of the create is reported all the same.
+                }
+
+                return CreateThrewOnceSent(ex, batchName, autoStart, autoComplete, progress, allowedEmails.Count, nameCheck.Free, CreatedMessage, Details);
+            }
+        }
+
+        var result = await KnownIfItThrows(() => RunAsync((ps, tracker) =>
         {
             // The name first, on this connection, before anything is sent. A batch that already goes by it is somebody
             // else's - the page defaults the name to the address and takes typed ones, a wave's name reused - so the
@@ -1133,7 +1161,7 @@ public class MigrationService : ExchangeServiceBase
             }
 
             submission.Submitting(); // the first write command is invoked next
-            progress.SentAtUtc = DateTime.UtcNow;
+            progress.SentAtUtc = UtcNow(); // read before the send: the time a batch this attempt creates is created at or after
             CreateStep(ps, tracker, BatchCreateStep.Created, progress);
 
             // Auto-start if requested
@@ -1160,28 +1188,19 @@ public class MigrationService : ExchangeServiceBase
                 CreateStep(ps, tracker, BatchCreateStep.AutoCompleteSet, progress);
             }
 
-        }, () =>
-        {
-            string message;
-            if (autoStart && allowedEmails.Count == 1)
-            {
-                message = $"Mailbox \"{allowedEmails[0]}\" migration is in progress. Please monitor it in the portal.";
-            }
-            else if (autoStart)
-            {
-                message = $"Migration batch '{batchName}' with {allowedEmails.Count} user(s) is in progress. Please monitor it in the portal.";
-            }
-            else if (allowedEmails.Count == 1)
-            {
-                message = $"Mailbox \"{allowedEmails[0]}\" migration batch created. Please monitor it in the portal.";
-            }
-            else
-            {
-                message = $"Migration batch '{batchName}' created successfully with {allowedEmails.Count} user(s). Please monitor it in the portal.";
-            }
+        }, () => (CreatedMessage(), Details())));
 
-            return (message, Details());
-        });
+        // What a create every write of which was accepted says.
+        string CreatedMessage()
+        {
+            if (autoStart && allowedEmails.Count == 1)
+                return $"Mailbox \"{allowedEmails[0]}\" migration is in progress. Please monitor it in the portal.";
+            if (autoStart)
+                return $"Migration batch '{batchName}' with {allowedEmails.Count} user(s) is in progress. Please monitor it in the portal.";
+            if (allowedEmails.Count == 1)
+                return $"Mailbox \"{allowedEmails[0]}\" migration batch created. Please monitor it in the portal.";
+            return $"Migration batch '{batchName}' created successfully with {allowedEmails.Count} user(s). Please monitor it in the portal.";
+        }
 
         // The batch and every mailbox in it, for a create that succeeded and for one that left a batch behind alike:
         // the mailboxes named are the ones in the batch that exists. A create that stopped part-way (stopped) says of
@@ -1225,9 +1244,11 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && nameCheck.Stopped(batchName) is { } notSent)
+        // A create that threw once sent is already what it recorded of its steps (CreateThrewOnceSent).
+        if (!threwOnceSent && !result.Success && nameCheck.Stopped(batchName) is { } notSent)
             result = CreateNotSent(notSent); // the name check stopped it: nothing was sent, and the result says so
-        else if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
+        else if (!threwOnceSent && !result.Success
+            && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
             result = shortfall;
 
         // A name that could not be checked did not stop the create, and whatever the create came to says so: without the
@@ -1253,6 +1274,12 @@ https://admin.exchange.microsoft.com/#/migration";
 
         return result;
     }
+
+    /// <summary>
+    /// The clock a create reads the time of its attempt from, just before its first write is sent: the time an
+    /// unknown create's message tells a batch found under its name by. A test sets it.
+    /// </summary>
+    internal Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
 
     /// <summary>
     /// What the read of a batch's name came to, made before its create is sent: a batch already goes by it
@@ -1488,15 +1515,12 @@ https://admin.exchange.microsoft.com/#/migration";
             _ => ("", "it needs nothing more: do not create it again."),
         };
         var checkedFree = nameWasFree ? " No batch of that name existed when it was checked just before the create was sent." : "";
-        var createdWhen = progress.SentAtUtc is { } sent
-            ? $"at about {sent.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, the time of this attempt,"
-            : "at the time of this attempt";
 
         var message = (failedAt, progress.OutcomeUnknown) switch
         {
             (BatchCreateStep.Created, _) =>
                 $"Whether migration batch '{batchName}' was created could not be confirmed: {because} ({reason}).{neverSent}{checkedFree} "
-                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(createdWhen, $"the {mailboxes} mailbox(es) of this attempt")} "
+                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(CreatedWhen(progress), Holding(mailboxes))} "
                 + $"If it is this one, {ifThisOne}",
             (BatchCreateStep.Started, false) =>
                 $"Partial: {batch} but NOT started: {reason}. The batch exists and has not started.{notSet} "
@@ -1653,36 +1677,87 @@ https://admin.exchange.microsoft.com/#/migration";
     /// <summary>
     /// The result of a create whose call threw once its first write may have been sent. The throw came from outside the
     /// writes themselves - each of those is settled where it is made (<see cref="CreateStep"/>) - so nothing says how far
-    /// the create got: the batch, and each option that was ticked, is unconfirmed. An undetermined result like any
-    /// other, so the page shows, records and mails it as one, with what was asked for and what is not known of it;
-    /// never the plain failure of a create that made nothing.
+    /// the create got beyond what it recorded: the steps it recorded as accepted stay done, and every other step that
+    /// was asked for is unconfirmed. With nothing recorded (<paramref name="progress"/> null - the page's own catch,
+    /// which has none) the batch and each ticked option are unconfirmed. An undetermined result like any other, so the
+    /// page shows, records and mails it as one, with what was asked for and what is not known of it; never the plain
+    /// failure of a create that made nothing. When every step asked for was recorded as accepted, the batch is as
+    /// requested and the result is the success it was, saying that the call then failed.
     /// </summary>
-    internal static PermissionResult CreateThrewOnceSent(Exception ex, string batchName, bool autoStart, bool autoComplete)
+    /// <param name="mailboxes">How many mailboxes the create was sent with; null when the caller cannot say.</param>
+    /// <param name="nameWasFree">As <see cref="CreateShortfall"/>'s.</param>
+    /// <param name="createdMessage">What the create says when every write was accepted.</param>
+    /// <param name="detailOf">As <see cref="CreateShortfall"/>'s.</param>
+    internal static PermissionResult CreateThrewOnceSent(Exception ex, string batchName, bool autoStart, bool autoComplete,
+        BatchCreateProgress? progress = null, int? mailboxes = null, bool nameWasFree = false,
+        Func<string>? createdMessage = null, Func<PermissionResult?, string?>? detailOf = null)
     {
         var cause = ResolveFailure(ex).primary.Trim().TrimEnd('.');
-        var askedFor = (autoStart, autoComplete) switch
+        var asked = new List<BatchCreateStep> { BatchCreateStep.Created };
+        if (autoStart)
+            asked.Add(BatchCreateStep.Started);
+        if (autoComplete)
+            asked.Add(BatchCreateStep.AutoCompleteSet);
+        var done = asked.Where(step => progress?.Done.Contains(step) == true).ToList();
+        var unconfirmed = asked.Except(done).ToList();
+
+        static string AskedFor(bool start, bool complete) => (start, complete) switch
         {
             (true, true) => " - started, and set to complete by itself -",
             (true, false) => " - started -",
             (false, true) => " - set to complete by itself -",
             _ => "",
         };
-        var unconfirmed = new List<string> { nameof(BatchCreateStep.Created) };
-        if (autoStart)
-            unconfirmed.Add(nameof(BatchCreateStep.Started));
-        if (autoComplete)
-            unconfirmed.Add(nameof(BatchCreateStep.AutoCompleteSet));
 
-        return new PermissionResult
+        if (unconfirmed.Count == 0)
+        {
+            var created = createdMessage?.Invoke() ?? $"Migration batch '{batchName}' was created.";
+            return new PermissionResult
+            {
+                Success = true,
+                Message = $"{created} Exchange accepted every write; the create's call then failed ({cause}). The batch exists: do not create it again.",
+                Detail = detailOf?.Invoke(null),
+            };
+        }
+
+        string message;
+        if (done.Count == 0)
+        {
+            var checkedFree = nameWasFree ? " No batch of that name existed when it was checked just before the create was sent." : "";
+            message = $"Whether migration batch '{batchName}' was created, and how far the create got, could not be confirmed: {cause}.{checkedFree} "
+                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch(CreatedWhen(progress), Holding(mailboxes))} "
+                + $"If it is this one, check it against what was asked for{AskedFor(autoStart, autoComplete)} and put right what is missing, or delete it.";
+        }
+        else
+        {
+            // The batch was recorded as created: it exists, and only what came after it is not known.
+            var with = mailboxes is { } count ? $" with {count} mailbox(es)" : "";
+            var started = done.Contains(BatchCreateStep.Started);
+            message = $"Migration batch '{batchName}' was created{with}{(started ? " and told to start" : "")}, but how far the create got after that could not be confirmed: {cause}. "
+                + $"The batch exists. Check it in Migration Status against what was asked for{AskedFor(autoStart && !started, unconfirmed.Contains(BatchCreateStep.AutoCompleteSet))} "
+                + "and put right what is missing. Do not create it again.";
+        }
+
+        var result = new PermissionResult
         {
             Success = false,
-            Message = $"Whether migration batch '{batchName}' was created, and how far the create got, could not be confirmed: {cause}. "
-                + $"Look for it in Migration Status before creating it again. {HowToTellItIsThisBatch("at the time of this attempt", "the mailboxes of this attempt")} "
-                + $"If it is this one, check it against what was asked for{askedFor} and put right what is missing, or delete it.",
-            AppliedRights = [],
-            UnconfirmedRights = unconfirmed,
+            Message = message,
+            AppliedRights = done.Select(step => step.ToString()).ToList(),
+            UnconfirmedRights = unconfirmed.Select(step => step.ToString()).ToList(),
         };
+        return detailOf is null ? result : WithDetail(result, detailOf(result));
     }
+
+    // When a batch this attempt created would have been created: to the minute, in UTC, when the create's first write
+    // was sent; otherwise the attempt's own time, which the reader has.
+    private static string CreatedWhen(BatchCreateProgress? progress) =>
+        progress?.SentAtUtc is { } sent
+            ? $"at about {sent.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, the time of this attempt,"
+            : "at the time of this attempt";
+
+    // What a batch this attempt created would hold.
+    private static string Holding(int? mailboxes) =>
+        mailboxes is { } count ? $"the {count} mailbox(es) of this attempt" : "the mailboxes of this attempt";
 
     /// <summary>
     /// The administrators' mail's action for a create: marked partial or unconfirmed when it is, as Mailbox Permissions

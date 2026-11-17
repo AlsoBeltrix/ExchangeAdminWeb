@@ -151,9 +151,15 @@ Check migration eligibility and create move batches between Exchange Online and 
     `MigrationBatch` record filed `Failed` with "Nothing was written: the create failed before anything was sent to
     Exchange: ..." and `mutationAttempted` false, and a mail saying nothing was applied. The page shows the cause in
     its own words, as it did. A throw once a write may have been sent is not a failure anybody can vouch for: the page
-    shows it as a warning - "Whether migration batch ... was created, and how far the create got, could not be
-    confirmed", with what was asked for to check it against - and the record and the mail are an undetermined create's,
-    the batch and each ticked option not confirmed
+    shows it as a warning, and the record and the mail are an undetermined create's - but it keeps what the create
+    recorded before the throw. The writes Exchange had accepted stay done and only the rest is unconfirmed: with none
+    accepted, "Whether migration batch ... was created, and how far the create got, could not be confirmed", with the
+    same minute, mailbox count and name-check sentence as any other unknown create and what was asked for to check it
+    against; with the batch accepted, "Migration batch ... was created with N mailbox(es), but how far the create got
+    after that could not be confirmed ... The batch exists", `batchCreated` `created` and `stepsDone` `Created`. The
+    mailboxes the protection check left out are recorded and mailed as on any create, and the count is of the
+    mailboxes that were sent. When every write had been accepted the result is the success it was, saying that the
+    call then failed
   - **What was ticked and what became of it.** The record's `autoStart` and `autoComplete` are what the operator
     ticked. On a partial or undetermined create all three say, beside them, what became of the batch and of each
     option - not requested; requested and applied; requested, NOT applied (refused, or never sent because a write
