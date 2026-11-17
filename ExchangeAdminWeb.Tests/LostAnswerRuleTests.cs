@@ -808,4 +808,43 @@ public class LostAnswerRuleTests
         Assert.False(ExoConnectionPool.IsRetriablePrecheckError(sent));
         Assert.True(ExchangeServiceBase.OutcomeUnknown(sent, write));
     }
+
+    // ---- the pre-flight error is read from the failure in hand, never from what an earlier command left on the tracker ----
+
+    [Theory]
+    [InlineData("no answer, as the module reports it")]
+    [InlineData("an error that names no refusal")]
+    public void AnUndecidedFailure_OnATrackerAnEarlierCommandFlaggedForThePreFlightError_IsStillUnknown(string how)
+    {
+        var tracker = new Tracker { HasRetriablePrecheckError = true, HasConnectionError = true };
+        var failure = Base.Failure(how == "no answer, as the module reports it"
+            ? Proxy + "Set-Thing"
+            : Proxy + "Set-Thing -Record (New-Answer 'The server encountered an internal error.')", tracker);
+
+        Assert.Equal(Reading.Undecided, tracker.Reading);
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
+    [Fact]
+    public void ThePreFlightError_OfTheCommandInHand_IsKnown_WhereverItsInvokeFoundIt()
+    {
+        // The second of two errors on the stream: not the failure's message, which is the first.
+        const string second = $$"""
+            function Send-Both {
+                [CmdletBinding()] param()
+                Write-Error -Message 'The first error says something else.'
+                Write-Error -Message '{{PreFlight}}'
+            }
+            Send-Both
+            """;
+        var tracker = new Tracker();
+        var failure = Base.Failure(second, tracker);
+
+        Assert.DoesNotContain("Connect-ExchangeOnline", failure.Message, StringComparison.Ordinal);
+        Assert.True(tracker.HasRetriablePrecheckError);
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+        // And with nothing on the tracker at all: the failure itself says so.
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, new Tracker()));
+    }
+
 }

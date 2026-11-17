@@ -1583,7 +1583,7 @@ public abstract class ExchangeServiceBase
         var reading = ReadFailure(ex, tracker);
         if (reading == FailureReading.AnswerLost)
             return true;
-        if (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex))
+        if (MetPreFlight(ex))
             return false;
 
         return reading != FailureReading.Answered;
@@ -1651,6 +1651,24 @@ public abstract class ExchangeServiceBase
         // write is not run again on it. A call that writes nothing (a read's tracker says so) is: running it again is safe
         // whatever the failure shows, and the reconnect is what heals a session that was never connected.
         bool precheck = saidPreFlight && (tracker.IsRead || reading != FailureReading.AnswerLost);
+
+    // Whether the failure in hand is the pre-flight error: in its own words, or in those of an error its invoke captured
+    // from the stream before it threw. Read from the failure alone, never from the tracker's flag: a tracker carries the
+    // flag of every command of its operation, and one an earlier command met says nothing of this one.
+    private static bool MetPreFlight(Exception ex)
+    {
+        // The invoke's wrapper and what it wraps: one failure.
+        for (var cause = ex; cause is not null; cause = cause.InnerException)
+        {
+            if (ExoConnectionPool.SaysPreFlight(cause.Message)
+                || (cause.Data[PsErrorsDataKey] is string[] captured && captured.Any(ExoConnectionPool.SaysPreFlight)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
         if (conn || precheck) tracker.HasConnectionError = true;
         if (precheck) tracker.HasRetriablePrecheckError = true;
