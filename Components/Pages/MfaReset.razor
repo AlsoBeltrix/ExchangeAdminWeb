@@ -289,18 +289,21 @@
         ProtectedPrincipalServicing.Extra(note);
 
     /// <summary>
-    /// The outcome row's extra fields: the servicer note when there is one, and for a reset the permission re-check
-    /// stopped part-way, the methods it removed and the methods it left.
+    /// The outcome row's extra fields: the servicer note when there is one, and for a reset that did not remove every
+    /// method - however it ended - what became of each, one field per group, so the row can be searched by any of them.
     /// </summary>
     private static Dictionary<string, object?>? OutcomeExtra(string? servicedNote, MfaResetResult outcome)
     {
         var extra = ServicedExtra(servicedNote);
-        if (!outcome.StoppedPartWay)
+        if (!outcome.LeftMethodsBehind)
             return extra;
 
         extra ??= new Dictionary<string, object?>();
-        extra["removedMethodTypes"] = outcome.RemovedMethodTypes;
-        extra["notRemovedMethodTypes"] = outcome.NotRemovedMethodTypes;
+        extra["removedMethods"] = outcome.MethodsThat(MfaMethodFate.Removed);
+        extra["notAttemptedMethods"] = outcome.MethodsThat(MfaMethodFate.NotAttempted);
+        extra["refusedByGraphMethods"] = outcome.MethodsThat(MfaMethodFate.RefusedByGraph);
+        extra["alreadyGoneMethods"] = outcome.MethodsThat(MfaMethodFate.AlreadyGone);
+        extra["undeletableMethods"] = outcome.MethodsThat(MfaMethodFate.CannotDelete);
         return extra;
     }
 
@@ -476,8 +479,8 @@
             // The serviced note rides `extra`, never errorDetail: this call is the SUCCESS path,
             // and LogMfaResetAction writes ["error"] = success ? null : errorDetail - so the one
             // field explaining why a protected user's MFA could be reset would be dropped exactly
-            // when it matters. A reset the re-check stopped part-way is recorded as the failed reset
-            // it is, with the methods it removed and the methods it left.
+            // when it matters. A reset that did not remove every method - stopped part-way, or refused
+            // a delete by Graph - is recorded as the failed reset it is, with what became of each method.
             Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, reset.Success, ticket,
                 errorDetail: reset.Success ? null : reset.Message,
                 removedCount: reset.RemovedCount,

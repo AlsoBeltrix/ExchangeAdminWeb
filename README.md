@@ -584,9 +584,13 @@ Reset user MFA authentication methods via Microsoft Graph API.
   users" under Security & Compliance)
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
   last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
-  is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is removed and the
-  refusal is recorded. If it goes between deletes the reset stops part-way and is reported as a failed reset: the
-  page, the audit record and the administrators' mail name the methods removed and the methods left
+  is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
+  removed and the refusal is recorded. If it goes between deletes the reset stops part-way
+- A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
+  failed reset. The page, the audit record and the administrators' mail say what became of every method, each group
+  apart: removed, never attempted, refused by Graph (with Graph's status), already gone (Graph answered 404), and not
+  deletable here. The audit record carries one field per group (`removedMethods`, `notAttemptedMethods`,
+  `refusedByGraphMethods`, `alreadyGoneMethods`, `undeletableMethods`)
 - **Requires:** Separate Graph app registration with `UserAuthenticationMethod.ReadWrite.All` application permission (per-module registration pattern)
 - Section access key: `MfaReset`
 
