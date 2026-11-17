@@ -803,21 +803,32 @@ Required pattern for identity writes:
 5. If `IsProtected`, stop and audit the blocked attempt. The one exception: in a
    module on the servicer list (`ModuleConfig.razor`), an operator who holds that
    module's servicer grant proceeds, and the audit row carries the servicer note.
-6. Re-check authorization immediately before the write.
-7. Re-read the object by the bound immutable identity.
-8. Verify the immutable ID still matches.
+6. Re-read the object by the bound immutable identity.
+7. Verify the immutable ID still matches.
+8. Re-check authorization: the last thing awaited before the write is sent, after
+   every read that prepares it.
 9. Apply the write.
 
-Step 6 is the Constitution's rule. The code differs in three modules, where the
-re-check runs before the protection check of step 3: AD Attribute Editor (the page
-re-checks, and the protection check runs afterwards inside its save service),
-Mailbox Permissions and Calendar Permissions. Blocked Senders, MFA Reset, Risky
-Users and Intune Devices check twice: before step 1, so that nothing is looked up
-for an operator who may not act, and again at step 6, as the last thing the page
-awaits before it calls the write. What a service does after that call is not
-re-checked: MFA Reset's service reads the user's methods and then deletes them one
-by one. Out of Office runs the steps in the order above. A new module follows the
-order above.
+Step 8 is the Constitution's rule: nothing that takes time or can change the
+outcome stands between the re-check and the write. Where the write is inside a
+service - it re-reads first, or it sends more than one write - the page cannot ask
+at the right moment, so it hands the service its check as a delegate
+(`Func<Task<string?>>`: null while the operator may still act, otherwise the
+refusal) and the service asks it through `AuthorizationRecheck.RefusalAsync`
+immediately before each write. A delegate that is missing, or that throws,
+refuses. AD Attribute Editor's save asks it once the object is re-read and
+verified, for a page save and for an undo from the Event Log, which passes the
+Event Log's own check; MFA Reset's service asks it before each method it deletes,
+and a reset stopped part-way reports what it removed and what it left.
+
+A page may also check before step 1, so that the target is not looked up for an
+operator who may not act; that check is in addition to step 8, never instead of it. Blocked
+Senders, MFA Reset, AD Attribute Editor, Risky Users and Intune Devices do. The
+code differs from the order above in three modules: in Mailbox Permissions and
+Calendar Permissions the re-check runs before the protection check of step 3, and
+Out of Office, which runs the protection check and then the re-check, reads the
+current auto-reply state between the re-check and the write. A new module follows
+the order above.
 
 Ambiguous lookup results must fail closed.
 
