@@ -1382,8 +1382,10 @@ public abstract class ExchangeServiceBase
     /// The response's ids alone are the envelope of ANY error response - a failure at the service's edge after the write
     /// was committed, a timeout between its front and back ends, a throttling answer - and prove no refusal: an error that
     /// carries them and names no refusal by the cmdlet (a transient, service or unrecognised category or type) is
-    /// undecided. A category or type on an error made on THIS side is no evidence either: the module's proxies are script,
-    /// and one of their own commands can fail after the response came back.
+    /// undecided. So is an error that came back over a remoting session and names none: on-premises Exchange reporting a
+    /// lost answer of its own - its directory or store call timed out, a transient directory error - or the remoting
+    /// client reporting a failed job. A category or type on an error made on THIS side is no evidence either: the
+    /// module's proxies are script, and one of their own commands can fail after the response came back.
     /// <para>
     /// ASSUMPTION, unverified (no live call): that a refusal by an Exchange cmdlet carries one of those marks. The one
     /// Exchange Online refusal on record (kd-89, a not-found: no category, the reason "Exception", an id of the server and
@@ -1403,7 +1405,7 @@ public abstract class ExchangeServiceBase
 
         foreach (var cause in Causes(ex))
         {
-            if (cause is RemoteException || NeverStarted(cause, invoked) || IsRefusalType(ServerExceptionClass(cause)))
+            if (NeverStarted(cause, invoked) || IsRefusalType(ServerExceptionClass(cause)))
                 return true;
 
             // Never the id of an error a throw statement raised from text, which PowerShell makes of the thrown text: an

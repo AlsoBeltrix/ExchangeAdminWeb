@@ -347,6 +347,85 @@ public class LostAnswerRuleTests
         Assert.True(ExchangeServiceBase.OutcomeUnknown(new InvalidOperationException(failure.Message, failure), new Tracker()));
     }
 
+    // ---- over a remoting session: the same evidence, and no other ----------------------------------
+
+    private static RemotingErrorRecord FromTheFarEnd(ErrorRecord remote) => new(remote, new OriginInfo("onprem01", Guid.Empty));
+
+    // An error that came back from on-premises Exchange. That it came back is not a refusal: on-premises Exchange
+    // reports a lost answer of its own that way - its directory call timed out, a transient directory error - and the
+    // remoting client a failed job. It is a refusal when the remote record names one.
+    private static Exception Remote(string what) => what switch
+    {
+        "a not-found, by its failure category" => Thrown(FromTheFarEnd(Record(new RemoteException(RefusalNamingAConnection),
+            RemotingIds + " [FailureCategory=Cmdlet-ManagementObjectNotFoundException] 2B5E15D7,Microsoft.Exchange.Management.RecipientTasks.AddADPermission"))),
+        "an argument refused, by its category" =>
+            Thrown(FromTheFarEnd(Record(new RemoteException(RefusalNamingAConnection), "StandIn", ErrorCategory.InvalidArgument))),
+        "a permission denied, on a record that is a remote exception's" =>
+            Thrown(Record(new RemoteException(RefusalNamingAConnection), "StandIn", ErrorCategory.PermissionDenied)),
+        "no permission entry, by its reason" =>
+            Thrown(FromTheFarEnd(Record(new RemoteException(RefusalNamingAConnection), "StandIn", reason: "UserNotFoundInPermissionEntryException"))),
+        "a remote exception and nothing else" => new RemoteException(RefusalNamingAConnection),
+        "a remoting error record and nothing else" => Thrown(FromTheFarEnd(Record(new RemoteException(RefusalNamingAConnection)))),
+        "a transient directory error" => Thrown(FromTheFarEnd(Record(
+            new RemoteException("Active Directory operation failed on DC01. The connection to the server is not operational."),
+            RemotingIds + " [FailureCategory=Cmdlet-ADTransientException] 1A2B3C4D,Microsoft.Exchange.Management.RecipientTasks.AddADPermission",
+            ErrorCategory.ResourceUnavailable, "ADTransientException"))),
+        "a timeout of its own" => Thrown(FromTheFarEnd(Record(
+            new RemoteException("The session's call to the directory timed out before it answered."),
+            RemotingIds + " [FailureCategory=Cmdlet-TimeoutException] 1A2B3C4D,Microsoft.Exchange.Management.RecipientTasks.AddADPermission",
+            ErrorCategory.OperationTimeout, "TimeoutException"))),
+        "a client job failure" =>
+            Thrown(FromTheFarEnd(Record(new RuntimeException("The background job of the remote session failed."), "JobFailure", ErrorCategory.OpenError))),
+        _ => throw new ArgumentOutOfRangeException(nameof(what), what, null),
+    };
+
+    [Theory]
+    [InlineData("a not-found, by its failure category", false)]
+    [InlineData("an argument refused, by its category", false)]
+    [InlineData("a permission denied, on a record that is a remote exception's", false)]
+    [InlineData("no permission entry, by its reason", false)]
+    [InlineData("a remote exception and nothing else", true)]
+    [InlineData("a remoting error record and nothing else", true)]
+    [InlineData("a transient directory error", true)]
+    [InlineData("a timeout of its own", true)]
+    [InlineData("a client job failure", true)]
+    public void AnErrorThatCameBackOverRemoting_IsARefusalOnlyWhenItNamesOne(string what, bool unknown)
+    {
+        var failure = Remote(what);
+
+        Assert.False(ExchangeServiceBase.IsAnswerLost(failure, TestContext.Current.CancellationToken)); // the premise: none is a failed transport by its type
+        Assert.Equal(!unknown, ExchangeServiceBase.IsAnsweredError(failure));
+        Assert.Equal(unknown, ExchangeServiceBase.OutcomeUnknown(failure, new Tracker()));
+    }
+
+    // As remoting hands back an error of the far end to a write: a record on Invoke-Command's error stream, which does
+    // not throw - the write's Invoke-Command sets no -ErrorAction.
+    private const string RemoteSession = """
+        function Invoke-Remote {
+            [CmdletBinding()] param($Text, $Id = 'StandIn', $Category = 'NotSpecified', $Reason = 'RemoteException')
+            $record = [System.Management.Automation.ErrorRecord]::new([System.Management.Automation.RemoteException]::new($Text), $Id, $Category, $null)
+            $record.CategoryInfo.Reason = $Reason
+            $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                $record, [System.Management.Automation.Remoting.OriginInfo]::new('onprem01', [guid]::Empty)))
+        }
+
+        """;
+
+    [Theory]
+    [InlineData("'Access to the session is denied.' 'StandIn' 'PermissionDenied'", false)]
+    [InlineData("'The object could not be found.' '" + RemotingIds + " [FailureCategory=Cmdlet-ManagementObjectNotFoundException] 2B5E15D7,AddADPermission'", false)]
+    [InlineData("'The remote command failed.'", true)]
+    [InlineData("'Active Directory operation failed on DC01. The server is not operational.' '" + RemotingIds + " [FailureCategory=Cmdlet-ADTransientException] 1A2B3C4D,AddADPermission' 'ResourceUnavailable' 'ADTransientException'", true)]
+    [InlineData("'The background job of the remote session failed.' 'JobFailure' 'OpenError' 'RuntimeException'", true)]
+    public void AnErrorOfTheFarEnd_OnTheErrorStream_ThroughTheBasesInvoke_IsARefusalOnlyWhenItNamesOne(string remoteError, bool unknown)
+    {
+        var tracker = new Tracker();
+        var failure = Base.Failure(RemoteSession + "Invoke-Remote " + remoteError, tracker);
+
+        Assert.Equal(unknown ? Reading.Undecided : Reading.Answered, tracker.Reading);
+        Assert.Equal(unknown, ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
     [Theory]
     [InlineData(" -ErrorAction Stop")] // thrown: the record rides the exception
     [InlineData("")]                    // written: the record is on the error stream, which the invoke clears
@@ -440,8 +519,9 @@ public class LostAnswerRuleTests
         Assert.Equal(Reading.AnswerLost, tracker.Reading);
         Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
 
-        // In one exception: an answered error that wraps a timeout.
-        var both = new InvalidOperationException(RefusalNamingAConnection, new RemoteException(RefusalNamingAConnection, new TimeoutException("The operation has timed out.")));
+        // In one exception: a refusal that wraps a timeout.
+        var both = new InvalidOperationException(RefusalNamingAConnection, new RuntimeException(RefusalNamingAConnection,
+            new TimeoutException("The operation has timed out."), Record(new Exception(RefusalNamingAConnection), ResponseIds, ErrorCategory.PermissionDenied)));
         Assert.True(ExchangeServiceBase.IsAnsweredError(both));
         Assert.True(ExchangeServiceBase.OutcomeUnknown(both, new Tracker()));
     }

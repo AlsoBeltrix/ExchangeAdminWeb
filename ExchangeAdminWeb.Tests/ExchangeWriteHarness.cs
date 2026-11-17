@@ -100,7 +100,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Command name to error message: that stand-in records its call, then throws the message - or, given an
-    /// exception, throws it as it is, so it becomes the <c>InnerException</c> of what PowerShell throws (aud-a2n).
+    /// exception, throws it as it is, so it becomes the <c>InnerException</c> of what PowerShell throws; or,
+    /// given an error record (<see cref="Refused"/>, <see cref="ServiceError"/>), throws that record, as the Exchange
+    /// Online module's proxy rethrows the one it wrote. A message alone is a failure that shows neither a refusal nor a
+    /// lost answer: its outcome reads unknown.
     /// </summary>
     /// <remarks>
     /// Only for a command the code calls with <c>-ErrorAction Stop</c> (or none). Called with
@@ -141,10 +144,24 @@ internal sealed class ExchangeWriteHarness : IDisposable
         new(new Exception(message), AnsweredErrorId, category, null);
 
     /// <summary>
-    /// <see cref="Refused"/> for a command run in the on-premises session: on-premises Exchange's own answer, as remoting
-    /// hands back an error of the far end - a <see cref="RemoteException"/>, <paramref name="message"/> its words.
+    /// <see cref="Refused"/>, named for a command run in the on-premises session. The same refusal: the stand-in remote
+    /// session hands an error Exchange answered the remote command with back as remoting does - a
+    /// <see cref="RemotingErrorRecord"/> over a <see cref="RemoteException"/>, with the remote record's id and category, on
+    /// the error stream of the stand-in <c>Invoke-Command</c>. Non-terminating, as in production, where a write's
+    /// <c>Invoke-Command</c> sets no <c>-ErrorAction</c>; a read's sets Stop, and throws it.
     /// </summary>
-    public static Exception RefusedOnPrem(string message) => new RemoteException(message);
+    public static ErrorRecord RefusedOnPrem(string message, ErrorCategory category = ErrorCategory.InvalidArgument) => Refused(message, category);
+
+    /// <summary>
+    /// A failure for <see cref="Failures"/> that the far end answered with and that names no refusal by the cmdlet: the
+    /// same record under <see cref="AnsweredErrorId"/>, in a category that is no refusal's - none by default, as a failure
+    /// at the service's edge or a throttling answer carries; <see cref="ErrorCategory.ResourceUnavailable"/> or
+    /// <see cref="ErrorCategory.OperationTimeout"/> for a transient failure of the cmdlet's own, such as an unavailable
+    /// directory. It does not say what became of the command. On-premises it comes back as <see cref="RefusedOnPrem"/>'s
+    /// does.
+    /// </summary>
+    public static ErrorRecord ServiceError(string message, ErrorCategory category = ErrorCategory.NotSpecified) =>
+        new(new Exception(message), AnsweredErrorId, category, null);
 
     /// <summary>
     /// Command name (<c>Set-Mailbox</c>, <c>Remove-MailboxFolderPermission</c>) to anything: that stand-in records its call
@@ -1501,7 +1518,21 @@ internal sealed class ExchangeWriteHarness : IDisposable
                     'ScriptsNotAllowed', [System.Management.Automation.ErrorCategory]::ParserError, $null))
                 return
             }
-            & $ScriptBlock @ArgumentList
+            # An error Exchange answered the remote command with comes back as remoting hands it back: a record of the far
+            # end - a RemotingErrorRecord over a RemoteException, with the remote record's id, category and reason - on
+            # this command's error stream. Non-terminating, so a write, whose Invoke-Command sets no -ErrorAction, does not
+            # throw here; a read's sets Stop, which throws it. Any other failure of the script leaves as it did.
+            try { & $ScriptBlock @ArgumentList }
+            catch {
+                if (-not "$($_.FullyQualifiedErrorId)".StartsWith($global:AnsweredErrorId)) { throw }
+                $answer = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new($_.Exception.Message),
+                    $_.FullyQualifiedErrorId, $_.CategoryInfo.Category, $_.TargetObject)
+                $answer.CategoryInfo.Reason = $_.CategoryInfo.Reason
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $answer, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+                return
+            }
             # aud-a70 (14). The session breaking once the command was sent: it ran, and its answer never came back.
             foreach ($key in @($global:OnPremTransportFailures.Keys)) {
                 if ($ScriptBlock.ToString().Contains("$key")) {
