@@ -618,7 +618,8 @@ bulk counts come from stored rows. Findings, triaged by the supervisor from the 
   unverified Exchange/AD shapes for the dev check.
 
 Sent back to the agent (R1-R13), resumed in a new worktree (`cr3`); the notice labels wait for the shared mail
-shape another branch adds. Not part of the like-for-like tally.
+shape another branch adds. Not part of the like-for-like tally. Repairs merged bef471c5 (2026-11-17); one blind
+review of the repair commits dispatched, because the round fixes a HIGH - its result gets its own section.
 
 ## Lost-answer repair-round merge d946a51e - same-family only (no agy run)
 

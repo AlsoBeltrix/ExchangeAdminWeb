@@ -859,20 +859,31 @@ Room mailbox metadata configuration and booking policy management.
     Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
     sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
     with '<new>'." A type with no mail tip (Standard, Exception, CEO - and one whose mail tip setting is stored empty) clears the
-    room's only when it is one a room type sets: its text - without Exchange's html wrapper, white space collapsed - is exactly the tip some type gives, at
-    some site, under the module's settings as they stand: "The room's mail tip '<old>', one a room type sets, was
-    cleared." Any other - written by hand, or set by a type under a setting since changed - stays: "The room's mail tip
-    '<old>' was left in place: it is not one a room type sets." A room whose mail tip Exchange did not report has none
-    cleared, and the apply is Partial and says so. The text replaced or cleared is the audit row's old value
-    (`old_mailTip`, beside `new_mailTip`): on the apply's own row for a room that is not synced, on the on-premises mail
-    tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
+    room's only when it is a room type's. Its text - without Exchange's html wrapper, white space collapsed - is
+    recognised as one when it is a tip the settings produce now for some type at some site, one of the module's
+    built-in texts ("This is a video conference room.", "Only exec admins may book this room."), or one of its built-in
+    templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
+    this room.", and the ADGT one, "... if you need assistance with booking this room."): a tip set under an earlier
+    contact address is still recognised. "The room's mail tip '<old>', one a room type sets, was cleared." Any other
+    stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
+    MailTip**) and was changed since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
+    was left in place: it does not match a mail tip the current room-type settings produce." A room whose mail tip Exchange did not report has none
+    cleared, and the apply is Partial and says so. The module writes and clears the mail tip itself (`-MailTip`), which
+    Exchange keeps as the `default` entry of the recipient's `MailTipTranslations`; translations for other languages
+    are not ones a room type sets, so they are neither read nor cleared and can outlive a clear (Exchange's documented
+    behaviour for the two properties, not verified against a live server). The text the room held is the audit row's old value
+    (`old_mailTip`, beside `new_mailTip` and `mailTipChange`; see *Audit* below): on the apply's own row for a room that
+    is not synced, on the on-premises mail tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
     Cleared, Left in place or None - from the tip Exchange Online shows; a synced room's is decided at apply from the
-    one on-premises, and the column says that.
+    one on-premises, and the column says that. A room whose sync state Exchange Online did not report has nothing
+    planned: the column says so and the row carries a warning that the apply will refuse it.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
     was bound to by objectGUID, never on the address as typed. The object is found in whichever domain of the forest it
-    lives in: the module's default domain is asked first and, when it does not hold the object, the forest's global
-    catalog (discovered from the forest itself) is asked for the same objectGUID. One writable domain controller of the object's own domain
+    lives in: the module's default domain is asked first and, when it answers that it holds no such object - and only
+    then - the forest's global catalog (discovered from the forest itself) is asked for the same objectGUID. Any other
+    failure of that first read (a controller that does not answer, a credential refused) refuses the apply, with
+    nothing written. One writable domain controller of the object's own domain
     is located when the apply starts (by the DC locator, never named or configured) and confirmed writable by its own
     RootDSE, which must not report a read-only domain controller; the check before the write, the
     write and the read-back all go to that one controller, and the result names it. A located controller that does not
@@ -883,29 +894,47 @@ Room mailbox metadata configuration and booking policy management.
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
-    UNKNOWN. The tag shows in Exchange Online after the next directory sync.
+    UNKNOWN. A Room Finder row that stops at City/State/Country, or at the time zone, names what it did not go on to:
+    "Not attempted after it: the time zone and working hours, adding the room to room list '<list>'." The tag shows in
+    Exchange Online after the next directory sync.
   - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
     synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
     **AD Delinea Secret ID** writes the room's AD attributes and, through on-premises Exchange, its mail tip, so it needs
     recipient rights there. The recipient is found by the objectGUID of the room's validated AD account, never by the
-    address as typed. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
+    address as typed, and on-premises Exchange is asked through the domain controller located for the domain that
+    account lives in (`-DomainController`, the controller the tag is written through) - for the read that binds the
+    recipient, the write and its read-back. An account in another domain of the forest is so asked for in its own
+    domain, not in whichever one the session's recipient scope covers. When no recipient is found the result says
+    where it was asked and names no remedy: whether the account is no Exchange recipient on-premises, or on-premises
+    Exchange does not search its domain, is not known to the app. A room whose mailbox is in Exchange Online is a remote mailbox on-premises; where on-premises
     Exchange holds the room as a mailbox of its own, `Set-Mailbox -MailTip` is used instead - decided from what
     on-premises Exchange answers. The tip is written after the Exchange Online steps and before the tag, whether or not
     one of those steps failed: it is a notice to senders about the booking policy, which is in place by then. A type
     with no mail tip clears the tip the room holds on-premises when it is one a room type sets (the rule above);
     otherwise nothing is sent. It counts as written only when reading it back on-premises shows the text this apply sent
     (no tip, for a clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
-    the next directory sync." An error on the write with a matching read-back is "read back as set"; a read-back that does
-    not show it is "The mail tip was NOT written on-premises: ..."; one that could not be made is "Whether the mail tip
-    was written on-premises is not known", filed `Undetermined`. A refusal for missing rights says so, naming the cmdlet:
+    the next directory sync." An error on the write with a matching read-back is "read back as set". A read-back that does
+    not show it, or could not be made, after a write on-premises Exchange accepted or one whose failure is not its
+    answer, is "Whether the mail tip was written on-premises is not known: ... Check the room's mail tip on-premises
+    before re-running.", filed `Undetermined`: a write that may have been made is never told as not written. Only a
+    write on-premises Exchange refused, with the read-back showing what the room held before it, is "The mail tip was
+    NOT written on-premises: ...". A refusal for missing rights says so, naming the cmdlet:
     "The module's account may not run Set-RemoteMailbox on on-premises Exchange: ...".
-  - *Checked before anything is written (synced room):* the AD credential is set and readable, the room has a validated AD
-    object, and that object answers by its objectGUID through the server the write will use; and, for the mail tip,
-    `OnPremExchange:ServerUri` is set and is an http or https address, an on-premises Exchange session opens with the
-    module's credential, and on-premises Exchange holds exactly one recipient - a remote mailbox or a mailbox - under the
-    room's validated AD object. Any of these missing refuses the apply with its reason and "Nothing was written."; so
-    does a room whose sync state was not read.
+  - *What refuses the whole apply, and what does not (synced room).* The apply is refused, with its reason and "Nothing
+    was written.", when the room's sync state was not read, the AD credential is not set or cannot be read, the room has
+    no validated AD object, or that object does not answer by its objectGUID through a writable controller of its
+    domain: the tag is the label of the configuration the Exchange Online steps write, so where it will be written is
+    proven before any of them is sent. The mail tip refuses nothing. It needs on-premises Exchange -
+    `OnPremExchange:ServerUri` set to an http or https address, a session that opens with the module's credential, and
+    exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. When any of that is
+    wanting, the mail tip is the part that is not done: the Exchange Online steps and the tag are written as for any
+    synced room, and the result is Partial with a failed step "Mail tip on-premises": "The mail tip could not be read or
+    written on-premises: <reason> <what was to be done>" - the type's mail tip was to be set, the mail tip Exchange
+    Online shows was to be replaced or cleared, or it could not be determined. What was to be done is told from the
+    copy of the mail tip Exchange Online shows, which decides nothing that is written; where that copy leaves nothing to
+    do - none to clear, one that would be left, the type's own already there - the apply is complete and says "The
+    room's mail tip could not be read on-premises: <reason> Exchange Online shows ...".
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
@@ -920,9 +949,15 @@ Room mailbox metadata configuration and booking policy management.
     error from Exchange Online that names one, which the one refusal recorded from production does not - and the
     pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
     "Outcome not known" too.
-  - *A calendar permission* is sent as `Add-MailboxFolderPermission`, then `Set-MailboxFolderPermission`, and each
-    command's answer is read. A permission the Add granted is in place whatever the Set then answers (its step says
-    what the Set answered); one that already existed refuses the Add and is decided by the Set.
+  - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it: an entry
+    that exists - Default and Anonymous always do - is set, and nothing about that rests on how a refusal is read. Only
+    when Exchange Online answers the Set that the user holds no entry on the folder is `Add-MailboxFolderPermission`
+    sent, and the step then says "Granted by Add-MailboxFolderPermission: ...". Any other refusal of the Set is the
+    permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows it; an Add that is refused
+    keeps both commands' words. A Set or an Add that was sent and not answered is read back
+    (`Get-MailboxFolderPermission -User`): in place at the rights asked for, the step says the answer was not received
+    and that the read shows the permission, and the apply carries on to its end; otherwise the permission is not known,
+    the step says what the read showed, and the apply stops there.
   - *One rule for the status.* Failed only when nothing was written; Partial when something was written and something
     was not, on either side: "Partially configured as <type>. N step(s) failed: ... Written in Exchange Online: ...".
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
@@ -937,9 +972,19 @@ Room mailbox metadata configuration and booking policy management.
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false.
+    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. The mail tip values
+    (`old_mailTip`, `new_mailTip`) are the change as the apply planned it - a tip set on a room that held none records
+    `new_mailTip` too - on whichever row the mail tip is written on, whatever became of it; `mailTipChange` beside them
+    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown`. On the apply's own row
+    `writtenDirectoryObject` is the tag's alone, so it is absent beside a tag withheld, not written or only confirmed
+    in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
-- Room list management (add/remove rooms from room lists)
+- Room list management (add/remove rooms from room lists). A room list Exchange reports as synchronized from
+  on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written):
+  the add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
+  never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
+  Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
+  nothing on-prem.
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is

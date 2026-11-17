@@ -978,10 +978,15 @@ public abstract class ExchangeServiceBase
     // remote failure throws here with its record - category, reason, FullyQualifiedErrorId - for IsNotFound to read, where it
     // reached the local error stream as text, or, under SilentlyContinue, not at all.
     protected static void AddOnPremRead(PowerShell ps, object? session, string command, string identity) =>
+        AddOnPremRead(ps, session, $"param($Identity) {command}", new object?[] { identity });
+
+    // The same read for a command that takes more than the identity: a script of one pipeline that names its own
+    // parameters, the identity first, and their values in that order.
+    protected static void AddOnPremRead(PowerShell ps, object? session, string script, object?[] arguments) =>
         ps.AddCommand("Invoke-Command")
           .AddParameter("Session", session)
-          .AddParameter("ScriptBlock", ScriptBlock.Create($"param($Identity) {command}"))
-          .AddParameter("ArgumentList", new object[] { identity })
+          .AddParameter("ScriptBlock", ScriptBlock.Create(script))
+          .AddParameter("ArgumentList", arguments)
           .AddParameter("ErrorAction", "Stop");
 
     // One write in the on-premises session: a script of one pipeline, its values passed as arguments, so it converts to a

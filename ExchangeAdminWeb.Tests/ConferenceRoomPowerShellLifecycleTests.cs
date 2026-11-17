@@ -13,8 +13,8 @@ namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
 /// Runs the service's actual permission sequence against harmless local SDK functions.
-/// The first add records its simulated effect before throwing once, as a remote mutation can: its answer is a
-/// refusal, so its user's Set follows and decides that permission.
+/// The first Set throws once with Exchange's answer that the user holds no entry on the folder, so its user's Add
+/// follows and grants that permission; every other user's Set is taken.
 /// No Exchange/AD module, credential or network connection is used.
 /// </summary>
 public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
@@ -29,12 +29,12 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
     }
 
     [Fact]
-    public void CalendarPermissionSequence_AFailedAddIsNotReplayed()
+    public void CalendarPermissionSequence_ASetThatFailedIsNotReplayed()
     {
         var (result, calls, effects) = RunPermissionSequence();
 
         Assert.Equal(new[] { "Anonymous", "Default", Admin }, effects);
-        Assert.Single(calls, call => call == $"Add|{Folder}|Anonymous|Reviewer");
+        Assert.Single(calls, call => call == $"Set|{Folder}|Anonymous|Reviewer");
         AssertEachPermissionIsDecidedByItsOwnCommands(result);
     }
 
@@ -43,22 +43,20 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
     {
         var (result, calls, _) = RunPermissionSequence();
 
-        // The Add that failed is followed by its own user's Set, which decides that permission, and by nothing of its
-        // own again: each later user's Add and Set are that user's alone.
+        // The Set that answered "no entry" is followed by its own user's Add, which grants that permission, and by
+        // nothing of its own again: each later user's Set is that user's alone, and no Add follows a Set that was taken.
         Assert.Equal(new[]
         {
-            $"Add|{Folder}|Anonymous|Reviewer",
             $"Set|{Folder}|Anonymous|Reviewer",
-            $"Add|{Folder}|Default|Reviewer",
+            $"Add|{Folder}|Anonymous|Reviewer",
             $"Set|{Folder}|Default|Reviewer",
-            $"Add|{Folder}|{Admin}|Editor",
             $"Set|{Folder}|{Admin}|Editor"
         }, calls);
         AssertEachPermissionIsDecidedByItsOwnCommands(result);
     }
 
-    // The first user's Add failed and its Set took, so that permission is in place; the later users' steps carry
-    // nothing of the first user's failure.
+    // The first user's Set answered that there was no entry and its Add granted one, so that permission is in place and
+    // its step says which command granted it; the later users' steps carry nothing of the first user's.
     private static void AssertEachPermissionIsDecidedByItsOwnCommands(RoomOperationResult result)
     {
         Assert.Collection(result.Steps,
@@ -66,7 +64,7 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
             {
                 Assert.Equal("Permission: Anonymous -> Reviewer", first.Stage);
                 Assert.True(first.Success);
-                Assert.Null(first.Error);
+                Assert.Equal("Granted by Add-MailboxFolderPermission: Set-MailboxFolderPermission answered that the user held no entry on the folder.", first.Error);
             },
             second =>
             {
@@ -81,7 +79,6 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
                 Assert.Null(third.Error);
             });
     }
-
     private (RoomOperationResult result, List<string> calls, List<string> effects) RunPermissionSequence()
     {
         Directory.CreateDirectory(_root);
@@ -101,24 +98,23 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
         var effects = new List<string>();
         runspace.SessionStateProxy.SetVariable("calls", calls);
         runspace.SessionStateProxy.SetVariable("effects", effects);
-        // The first Add's failure is Exchange's own answer - a refusal, told by what it holds and not by its words.
-        runspace.SessionStateProxy.SetVariable("refusal", ExchangeWriteHarness.Refused("first add failed after its effect"));
         // Plain ErrorAction parameters keep this injected throw terminating at the SDK boundary;
         // an advanced function would let SilentlyContinue consume it as a cmdlet error instead.
         ps.AddScript("""
             $global:failedOnce = $false
+            function global:Set-MailboxFolderPermission {
+                param($Identity, $AccessRights, $User, $ErrorAction)
+                $global:calls.Add("Set|$Identity|$User|$AccessRights")
+                if (-not $global:failedOnce) {
+                    $global:failedOnce = $true
+                    throw "There is no existing permission entry found for user: $User."
+                }
+                $global:effects.Add($User)
+            }
             function global:Add-MailboxFolderPermission {
                 param($Identity, $AccessRights, $User, $ErrorAction)
                 $global:calls.Add("Add|$Identity|$User|$AccessRights")
                 $global:effects.Add($User)
-                if (-not $global:failedOnce) {
-                    $global:failedOnce = $true
-                    throw $global:refusal
-                }
-            }
-            function global:Set-MailboxFolderPermission {
-                param($Identity, $AccessRights, $User, $ErrorAction)
-                $global:calls.Add("Set|$Identity|$User|$AccessRights")
             }
             """);
         ps.Invoke();
