@@ -552,3 +552,6 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-16 hybrid slice 7 repair review (pre-merge): one Opus pass, 304,703 tokens, 56 tool calls. Two HIGH (failures to act); not merged; second repair round sent.
 - 2026-11-16 Conference Rooms mail tip blind review: two Opus passes (general 320,309 tokens, 70 tool calls; narrow 291,859 tokens, 64 tool calls). One HIGH (unverified shape), MEDIUM items; repairs sent.
 - 2026-11-16 lost-answer rule repairs: the same agent resumed, 409,779 tokens this round, 348 tool calls; merged d946a51e; one blind review of the repair commits dispatched. Deploy backup round 3: 340,692 tokens, 586 tool calls; third pre-merge review dispatched.
+- 2026-11-17 lost-answer repair review: one Opus pass, 344,212 tokens, 64 tool calls. No CRITICAL; one HIGH (the Conference Rooms stall, on master), MEDIUM items. Deploy backup third review, narrow pass: 300,498 tokens, 25 tool calls; one HIGH (Ctrl+C mid-promotion starts prod on a partial mirror).
+- 2026-11-17 deploy backup third review, general pass: 409,235 tokens, 52 tool calls. No HIGH confirmed by it; a test-suite junction hazard; round 4 sent.
+- 2026-11-17 deploy backup round 4, first part (Z and Q1): the same agent, 577,462 tokens this round, 152 tool calls; stopped by its own decision. A fresh Fable agent started for Q2-Q18.
