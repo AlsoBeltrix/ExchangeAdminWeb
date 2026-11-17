@@ -45,6 +45,13 @@
         <div class="alert alert-warning">@secondSignOutNotice</div>
     }
 
+    @if (cloudNotice != null)
+    {
+        @* Neither green nor red either: the on-premises steps are done and a cloud account under the name was
+           left untouched. It says what to do about it, and stays until a new operation starts. *@
+        <div class="alert alert-warning">@cloudNotice</div>
+    }
+
     <div class="row g-3">
         <div class="col-lg-8">
             <!-- Search -->
@@ -213,7 +220,12 @@
                 {
                     <div class="card-header"><strong>Result</strong></div>
                     <div class="card-body">
-                        @if (disableResult.Success && SecondSignOutOwed)
+                        @if (disableResult.IncompleteInTheCloud)
+                        {
+                            <p class="text-warning"><strong>Disabled on-premises. The cloud account under this name was not touched.</strong></p>
+                            <p class="text-muted">@DisableNoticeSentence Review the CloudAccount step. A snapshot has been saved for potential re-enablement.</p>
+                        }
+                        else if (disableResult.Success && SecondSignOutOwed)
                         {
                             <p class="text-warning"><strong>Disabled on-premises. Not complete in the cloud.</strong></p>
                             <p class="text-muted">@SecondSignOutText.Window @DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
@@ -307,6 +319,10 @@
     // since been done on this page. Both belong to one operation and are cleared with it.
     private string? secondSignOutNotice;
     private bool secondSignOutDone;
+
+    // The disable just run did its on-premises steps and left a cloud account under the name untouched: what
+    // the page says about it. It belongs to that operation and is cleared with it.
+    private string? cloudNotice;
 
     // What confirming Sign out again will do for the account as the check just read it. Set, the confirmation
     // is shown in place of the card's other controls; nothing is sent until it is confirmed.
@@ -522,6 +538,7 @@
         // staged before it is not this run's.
         secondSignOutNotice = null;
         secondSignOutDone = false;
+        cloudNotice = null;
         signOutPlan = null;
         await Task.Yield();
 
@@ -553,17 +570,24 @@
 
             // Said whether or not the run succeeded: the account is disabled, and what is owed for it - after
             // the sync, or now when this run's own sign-out was not made.
+            // A cloud account matched by its name and not by its sync anchor is said with the result, whichever it is.
+            var matched = disableResult.Cloud == CloudLookupKind.MatchedByName ? $" {disableResult.CloudDetail}" : "";
             if (owed)
-                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)} {DisableNoticeSentence}";
+                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke)}{matched} {DisableNoticeSentence}";
 
-            if (!disableResult.Success)
+            if (disableResult.IncompleteInTheCloud)
+            {
+                // Done on-premises, a cloud account under the name left untouched: a warning, and what to do.
+                cloudNotice = $"{disableResult.Error} {DisableNoticeSentence}";
+            }
+            else if (!disableResult.Success)
             {
                 operationResult = (false, disableResult.Error ?? "Operation failed or partially completed. Review step results.");
             }
             else if (!owed)
             {
                 // Green only for a disable with nothing left to do; an owed second sign-out is the notice above.
-                operationResult = (true, $"Account {principal.DisplayName} has been disabled. {DisableNoticeSentence}");
+                operationResult = (true, $"Account {principal.DisplayName} has been disabled.{matched} {DisableNoticeSentence}");
             }
         }
         catch (Exception ex)
@@ -780,6 +804,7 @@
         operationResult = null;
         secondSignOutNotice = null;
         secondSignOutDone = false;
+        cloudNotice = null;
         signOutPlan = null;
         confirmed = false;
         ticketNumber = "";

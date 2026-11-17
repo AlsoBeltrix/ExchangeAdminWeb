@@ -59,9 +59,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool?[]? _cloudEnabledByRead;
     private int _cloudReads;
 
-    // Whether Entra ID holds the account at all, and the on-premises SID it reports for it (null: none).
+    // Whether Entra ID holds the account at all, and the on-premises SID it reports for it (null: none). Until a test
+    // says otherwise the cloud object is what a tenant holds: one synced from this account carries this account's SID,
+    // and one that is not synced - created in the cloud under the same name - carries none.
+    private const string AsATenantReportsIt = "(as a tenant reports it)";
     private bool _cloudExists = true;
-    private string? _cloudSid = AccountSid;
+    private string? _cloudSid = AsATenantReportsIt;
+    private string? CloudSid => _cloudSid == AsATenantReportsIt ? (_synced ? AccountSid : null) : _cloudSid;
 
     // What the answer carries for onPremisesSyncEnabled when it is neither true nor null: nothing ("absent"), or text.
     private string? _syncStateUnanswered;
@@ -202,24 +206,45 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public async Task ACloudOnlyAccount_BehavesAsBefore_NoWindowIsStatedAndNothingIsOwed()
+    public async Task AnAccountWhoseCloudAccountIsNotSynced_IsDisabledOnBothSidesInTheSameRun_AndIsSaidToBeMatchedByName()
     {
+        // An on-premises account outside the sync, and the tenant's account under the same name, created in the cloud:
+        // Entra ID reports no on-premises identifier for it.
         _synced = false;
 
         var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
 
         Assert.True(result.Success);
         Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.Equal(CloudLookupKind.MatchedByName, result.Cloud);
         Assert.Equal(
-            ["TicketValidation", "ProtectedPrincipalCheck", "GetADCredentials", "GetGraphCredentials", "ReadPreState",
+            ["TicketValidation", "ProtectedPrincipalCheck", "GetADCredentials", "GetGraphCredentials", "ReadPreState", "CloudAccount",
                 "PersistSnapshot", "DisableAD", "ResetPassword", "LockdownMove", "RevokeEntraSessions", "DisableEntra"],
             result.Steps.Select(step => step.Step));
         Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("directory sync", StringComparison.Ordinal));
-        Assert.Equal(["POST revokeSignInSessions", "PATCH user"], _graphCalls.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
 
-        var rows = AuditRows(_h.Root);
-        Assert.Equal("NotNeeded", Text(Assert.Single(rows), "secondSignOut"));
-        // The plain notice, as before: a success, with no stated outcome in its place and nothing left to do.
+        // Both sides, in this run: the on-premises disable and reset, and the cloud revoke and disable, by object id.
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Equal(
+            [$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"PATCH /v1.0/users/{CloudId}"],
+            _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+
+        // And the run says how the cloud account was found: a row of its own, drawn as a warning, the result, the
+        // audit row and the mail.
+        const string matchedByName =
+            "The cloud account was matched by its name (alex.doe@example.test), not by its sync anchor: Entra ID reports no on-premises identifier for it.";
+        Assert.Equal(matchedByName, CloudLookupText.MatchedByName(Account.UserPrincipalName));
+        Assert.Equal(new DisableStepResult("CloudAccount", "MATCHED BY NAME", matchedByName), Assert.Single(result.Steps, step => step.Step == "CloudAccount"));
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor("MATCHED BY NAME"));
+        Assert.Equal(matchedByName, result.CloudDetail);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("NotNeeded", Text(row, "secondSignOut"));
+        Assert.Equal("MatchedByName", Text(row, "cloudAccount"));
+
+        // The notice is the plain success, with nothing left to do - and it carries the row.
         var mails = Mails();
         Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
         foreach (var mail in mails)
@@ -227,9 +252,121 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Assert.Equal("EmergencyDisable", mail.Action);
             Assert.True(mail.Success);
             Assert.Null(mail.State);
+            Assert.Equal($"MATCHED BY NAME - {matchedByName}", mail.Details["CloudAccount"]);
             Assert.DoesNotContain("SecondSignOut", mail.Details.Keys);
             Assert.DoesNotContain("What to do", mail.Details.Keys);
         }
+    }
+
+    [Fact]
+    public async Task ASyncedAccountEntraReportsNoOnPremisesSidFor_IsDisabledOnPremisesAndSignedOut_MatchedByName()
+    {
+        // Synced, and Entra ID reports no onPremisesSecurityIdentifier for the object: nothing says it is another account's.
+        _cloudSid = null;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.True(result.Success);
+        Assert.Equal(CloudLookupKind.MatchedByName, result.Cloud);
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+
+        // Signed out by object id; the cloud disable is the sync's, and the second sign-out is owed as for any synced account.
+        Assert.Equal(
+            [$"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
+            _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal("MATCHED BY NAME", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
+        Assert.Equal("MatchedByName", Text(Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable"), "cloudAccount"));
+        Assert.All(Mails(), mail => Assert.StartsWith("MATCHED BY NAME - ", mail.Details["CloudAccount"], StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ACloudAccountUnderTheNameThatIsAnotherAccounts_IsNotTouched_TheOnPremisesStepsRun_AndTheRunIsIncomplete()
+    {
+        // The same name, and another on-premises account's SID on it. Disabled in the cloud, so a sign-out that acted
+        // on it would revoke.
+        _cloudSid = AnotherSid;
+        _cloudEnabled = false;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        // The on-premises steps did not wait on the cloud: the account is disabled and its password reset.
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "ResetPassword").Status);
+
+        // Nothing was written in the cloud, and each cloud step says it was not made.
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.Equal(CloudLookupKind.NotTouched, result.Cloud);
+        Assert.Equal(RevokeOutcome.NotAttempted, result.Revoke);
+        Assert.Equal(
+            new DisableStepResult("CloudAccount", "NOT TOUCHED", CloudLookupText.AnotherAccounts),
+            Assert.Single(result.Steps, step => step.Step == "CloudAccount"));
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor("NOT TOUCHED"));
+        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions").Status);
+        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+
+        // Not a success and not a failed step: incomplete, saying whose the cloud account is and what to do.
+        Assert.False(result.Success);
+        Assert.True(result.IncompleteInTheCloud);
+        Assert.Equal(
+            "INCOMPLETE: the account is disabled on-premises. The cloud account under this name carries another on-premises account's SID, "
+            + "so it belongs to that account and was NOT touched. If that cloud account is this person's, disable it and revoke its sessions "
+            + "in Entra ID; if it is another person's, nothing more is owed in the cloud for this account.",
+            result.Error);
+        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(result.Error, Text(row, "error"));
+        Assert.Equal("NotTouched", Text(row, "cloudAccount"));
+        Assert.Equal("NotAttempted", Text(row, "revoke"));
+
+        // Mailed, stated as incomplete, with what to do.
+        var mails = Mails();
+        Assert.Equal([Administrators, SecurityTeam], mails.Select(mail => mail.Recipients));
+        foreach (var mail in mails)
+        {
+            Assert.Equal(new ModuleNoticeState("INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED"), mail.State);
+            Assert.Equal($"NOT TOUCHED - {CloudLookupText.AnotherAccounts}", mail.Details["CloudAccount"]);
+            Assert.Equal(CloudLookupText.WhatToDoNotTouched, mail.Details["What to do"]);
+            Assert.Equal(result.Error, mail.Error);
+        }
+
+        // Sign out again does not act on it either, and says why.
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotBound, signOut.Outcome);
+        Assert.StartsWith(CloudLookupText.AnotherAccounts, signOut.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was sent.", signOut.Message, StringComparison.Ordinal);
+        Assert.Equal(["GET user", "GET user"], _graphCalls);
+        var refused = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable_SecondSignOut_Refused");
+        Assert.Equal("CloudAccountNotBound", Text(refused, "outcome"));
+    }
+
+    [Fact]
+    public async Task ACloudAccountLeftUntouched_WithAnOnPremisesStepThatFailed_IsAFailure_NotAnIncompleteRun()
+    {
+        _cloudSid = AnotherSid;
+        _directoryRefusesTheDisable = true;
+
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+
+        Assert.False(result.Success);
+        Assert.False(result.IncompleteInTheCloud);
+        Assert.Equal("One or more steps failed. Review step details and escalate for manual follow-up.", result.Error);
+        Assert.Equal(["GET user"], _graphCalls);
+        Assert.All(Mails(), mail =>
+        {
+            Assert.False(mail.Success);
+            Assert.Null(mail.State);
+            Assert.Equal($"NOT TOUCHED - {CloudLookupText.AnotherAccounts}", mail.Details["CloudAccount"]);
+            Assert.Equal(CloudLookupText.WhatToDoNotTouched, mail.Details["What to do"]);
+        });
     }
 
     [Fact]
@@ -342,33 +479,28 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
     }
 
-    [Theory]
-    [InlineData("another account's", "synced from another on-premises account")]
-    [InlineData("no on-premises identifier", "reports no on-premises identifier")]
-    public async Task ACloudAccountNotShownToBeTheAccountsOwn_IsNotActedOn_ByTheDisableOrTheSignOut(string cloud, string said)
+    [Fact]
+    public async Task SignOutAgain_ForACloudAccountMatchedByName_RevokesIt_AndSaysHowItWasMatched()
     {
-        // The same name, and not this account's copy. Disabled in the cloud, so a sign-out that acted on it would revoke.
-        _cloudSid = cloud == "another account's" ? AnotherSid : null;
+        // The account's cloud account, not synced and with no on-premises identifier, disabled by an earlier run.
+        _synced = false;
         _cloudEnabled = false;
+        var matchedByName = CloudLookupText.MatchedByName(Account.UserPrincipalName);
 
-        var disable = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
-        Assert.False(disable.Success);
-        Assert.StartsWith("Failed to read Entra pre-state: ", disable.Error, StringComparison.Ordinal);
-        Assert.Contains(said, disable.Error, StringComparison.Ordinal);
-        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
+        Assert.EndsWith(matchedByName, check.Message, StringComparison.Ordinal);
 
         var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
 
-        Assert.Equal(SecondSignOutOutcome.CloudAccountNotBound, signOut.Outcome);
-        Assert.Contains(said, signOut.Message, StringComparison.Ordinal);
-        Assert.EndsWith("Nothing was sent.", signOut.Message, StringComparison.Ordinal);
-
-        // Two reads, and no write to the object under the name.
-        Assert.Equal(["GET user", "GET user"], _graphCalls);
-        var rows = AuditRows(_h.Root);
-        Assert.Equal(["EmergencyDisable_Refused", "EmergencyDisable_SecondSignOut_Refused"], rows.Select(row => Text(row, "action")));
-        Assert.Equal("CloudAccountNotBound", Text(rows[1], "outcome"));
+        Assert.Equal(SecondSignOutOutcome.Done, signOut.Outcome);
+        Assert.EndsWith(matchedByName, signOut.Message, StringComparison.Ordinal);
+        Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("MatchedByName", Text(row, "cloudAccount"));
+        Assert.All(Mails(), mail => Assert.Equal($"MATCHED BY NAME - {matchedByName}", mail.Details["CloudAccount"]));
     }
 
     [Fact]
@@ -409,25 +541,36 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     [Theory]
     // A SID on both sides decides it, either way, whatever object id the resolver holds.
-    [InlineData(AccountSid, null, AccountSid, true)]
-    [InlineData(AccountSid, null, "s-1-5-21-1000000000-1000000000-1000000000-1107", true)]
-    [InlineData(AccountSid, null, AnotherSid, false)]
-    [InlineData(AccountSid, CloudId, AnotherSid, false)]
-    // No SID to compare: only the object the resolver bound the account to.
-    [InlineData(AccountSid, null, null, false)]
-    [InlineData(AccountSid, CloudId, null, true)]
-    [InlineData(null, CloudId, null, true)]
-    [InlineData(null, "00000000-0000-4000-8000-000000000001", null, false)]
-    [InlineData(null, null, AccountSid, false)]
-    [InlineData(null, null, null, false)]
-    public void TheCloudObject_IsTheAccountsOwn_OnlyByItsOnPremisesSidOrTheObjectIdTheResolverHolds(
-        string? accountSid, string? resolverObjectId, string? cloudSid, bool bound)
+    [InlineData(AccountSid, null, AccountSid, CloudLookupKind.Bound, null)]
+    [InlineData(AccountSid, null, "s-1-5-21-1000000000-1000000000-1000000000-1107", CloudLookupKind.Bound, null)]
+    [InlineData(AccountSid, null, AnotherSid, CloudLookupKind.NotTouched, CloudLookupText.AnotherAccounts)]
+    [InlineData(AccountSid, CloudId, AnotherSid, CloudLookupKind.NotTouched, CloudLookupText.AnotherAccounts)]
+    // No SID on both sides. The object the resolver bound the account to is its own; another object is not.
+    [InlineData(AccountSid, CloudId, null, CloudLookupKind.Bound, null)]
+    [InlineData(null, CloudId, null, CloudLookupKind.Bound, null)]
+    [InlineData(null, CloudId, AccountSid, CloudLookupKind.Bound, null)]
+    [InlineData(null, "00000000-0000-4000-8000-000000000001", null, CloudLookupKind.NotTouched, CloudLookupText.NotTheBoundObject)]
+    // Bound to nothing, and no on-premises identifier on the cloud object: the tenant's account under the name.
+    [InlineData(AccountSid, null, null, CloudLookupKind.MatchedByName, null)]
+    [InlineData(AccountSid, null, "", CloudLookupKind.MatchedByName, null)]
+    [InlineData(null, null, null, CloudLookupKind.MatchedByName, null)]
+    // An identifier that cannot be compared is not evidence either way: not written.
+    [InlineData(null, null, AccountSid, CloudLookupKind.NotTouched, CloudLookupText.NotComparable)]
+    [InlineData(AccountSid, null, "not-a-sid", CloudLookupKind.NotTouched, CloudLookupText.NotComparable)]
+    public void WhatTheCloudObjectIsToTheAccount_FollowsFromTheSidsAndTheObjectTheResolverBound(
+        string? accountSid, string? resolverObjectId, string? cloudSid, CloudLookupKind kind, string? said)
     {
         var account = Account with { ObjectSid = accountSid, EntraObjectId = resolverObjectId };
 
-        var problem = EmergencyDisableService.CloudBindingProblem(account, CloudId, cloudSid);
+        var lookup = EmergencyDisableService.ClassifyCloudObject(account, CloudId, enabled: true, synced: true, cloudSid);
 
-        Assert.Equal(bound, problem is null);
+        Assert.Equal(kind, lookup.Kind);
+        Assert.Equal(kind == CloudLookupKind.MatchedByName ? CloudLookupText.MatchedByName(Account.UserPrincipalName) : said, lookup.Detail);
+
+        // Only an account the run may write is handed on, and it is the object that was read.
+        Assert.Equal(kind is CloudLookupKind.Bound or CloudLookupKind.MatchedByName, lookup.Account is not null);
+        if (lookup.Account is { } cloud)
+            Assert.Equal(new CloudAccount(CloudId, true, true), cloud);
     }
 
     [Theory]
@@ -538,7 +681,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, result.Outcome);
         Assert.False(result.Done);
         Assert.True(result.SessionsRevoked);
-        Assert.Equal(SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced), result.Message);
+        // The cloud account that is not synced carries no on-premises identifier, and the run says it matched it by name.
+        var matched = synced ? "" : $" {CloudLookupText.MatchedByName(Account.UserPrincipalName)}";
+        Assert.Equal(SecondSignOutText.SignedOutNowStillOwed(Account.UserPrincipalName, synced) + matched, result.Message);
         Assert.Contains("Its sign-in sessions were revoked now, which ends every session issued before now.", result.Message, StringComparison.Ordinal);
         Assert.Contains("STILL OWED", result.Message, StringComparison.Ordinal);
         Assert.Equal(synced, result.Message.Contains("until the next directory sync", StringComparison.Ordinal));
@@ -973,6 +1118,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(stated is null ? null : new ModuleNoticeState(stated, asAFailure), state);
     }
 
+    [Fact]
+    public void TheNoticeOfADisableThatLeftACloudAccountUntouched_StatesThat_InPlaceOfFailed()
+    {
+        var state = EmergencyDisableService.DisableNoticeState(
+            success: false, SecondSignOutState.NotNeeded, RevokeOutcome.NotAttempted, revokeUnconfirmedOnly: false, incompleteInTheCloud: true);
+
+        Assert.Equal(new ModuleNoticeState("INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED"), state);
+    }
+
     [Theory]
     [InlineData(SecondSignOutOutcome.Done, null)]
     [InlineData(SecondSignOutOutcome.RevokeFailed, null)]
@@ -1293,7 +1447,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public void ThePage_AfterACloudOnlyAccountsDisable_ShowsTheGreenBannerAsBefore_AndNoWindow()
+    public void ThePage_AfterTheDisableOfAnAccountWhoseCloudAccountIsNotSynced_ShowsTheGreenBanner_NoWindow_AndThatItWasMatchedByName()
     {
         _synced = false;
         var page = PageFor();
@@ -1302,8 +1456,36 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var banner = Field<(bool success, string message)?>(page, "operationResult");
         Assert.True(banner!.Value.success);
-        Assert.Equal($"Account {Account.DisplayName} has been disabled. Security team notified of the disable.", banner.Value.message);
+        Assert.Equal(
+            $"Account {Account.DisplayName} has been disabled. {CloudLookupText.MatchedByName(Account.UserPrincipalName)} Security team notified of the disable.",
+            banner.Value.message);
         Assert.Null(Field<string>(page, "secondSignOutNotice"));
+        Assert.Null(Field<string>(page, "cloudNotice"));
+    }
+
+    [Fact]
+    public async Task ThePage_AfterADisableThatLeftACloudAccountUntouched_ShowsAWarning_NeitherGreenNorRed_WithWhatToDo()
+    {
+        _cloudSid = AnotherSid;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.Equal(
+            $"{CloudLookupText.Incomplete(CloudLookupText.AnotherAccounts)} Security team notified of the disable.",
+            Field<string>(page, "cloudNotice"));
+        Assert.Contains(CloudLookupText.WhatToDoNotTouched, Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+
+        var html = await Drawn(page);
+        Assert.Contains("Disabled on-premises. The cloud account under this name was not touched.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account disabled successfully.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Operation failed or partially completed.", html, StringComparison.Ordinal);
+        Assert.DoesNotMatch(SignOutAgainButton, html);
+
+        // A new operation clears it.
+        _ = Call(page, "ResetForm");
+        Assert.Null(Field<string>(page, "cloudNotice"));
     }
 
     // ---- no exit of the write is without its audit row ---------------------------------------------------
@@ -1673,8 +1855,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
         var user = new Dictionary<string, object?> { ["id"] = CloudId, ["accountEnabled"] = enabled };
-        if (_cloudSid is not null)
-            user["onPremisesSecurityIdentifier"] = _cloudSid;
+        if (CloudSid is { } reported)
+            user["onPremisesSecurityIdentifier"] = reported;
         if (_syncStateUnanswered is null)
             user["onPremisesSyncEnabled"] = _synced ? true : null;
         else if (_syncStateUnanswered != "absent")

@@ -860,12 +860,20 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 
 - Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; an account whose
   cloud copy is not synced is also disabled in Entra ID in the same run
-- **The cloud account is bound, not named.** Before anything is written the run reads the cloud account and shows
-  it to be the validated on-premises account's own: the on-premises SID Entra ID reports for it
-  (`onPremisesSecurityIdentifier`) must be the account's, or - with no SID to compare - it must be the object the
-  lookup bound the account to. Another account's object under the same name, one with nothing to compare, one Entra
-  ID does not hold, and a sync state Entra ID does not report (never read as "cloud-only") all refuse the disable
-  before any write. Every cloud write then goes to that object by its id
+- **Which cloud account is written.** Before anything is written the run reads the cloud account under the
+  account's name. What it finds decides what is written in the cloud, by object id - never whether the on-premises
+  steps run: the disable, the password reset and the lockdown move do not wait on it
+  - it carries this account's on-premises SID (`onPremisesSecurityIdentifier`), or is the object the lookup bound
+    the account to: it is the account's own;
+  - it carries no on-premises identifier (an account outside the sync whose cloud account was created in the cloud,
+    or a synced object Entra ID reports no SID for): it is the tenant's account under this exact name and is written
+    as the account's own. The result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`)
+    and the notice say it was matched by name, not by its sync anchor;
+  - it carries another on-premises account's SID: nothing is written to it. The on-premises steps are done and the
+    run is INCOMPLETE - a warning on the page, a row filed Failed with `cloudAccount: NotTouched`, a notice stating
+    `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying whose it is and what to do;
+  - it cannot be read, Entra ID holds none, or Entra ID does not report whether it is synced (never read as
+    "cloud-only"): the disable is refused before any write
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
   from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
   its existing cloud sessions and tokens remain valid, and new sign-in may remain possible (whether it does depends
@@ -885,7 +893,8 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   use Sign out again now, not after the sync. A revoke sent and not answered is an UNDETERMINED step, not a failed
   one, and a run in which only that is in doubt is filed Undetermined; one never sent says so
 - **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
-  write with a confirmation of its own. The button reads the account's state - the cloud account, bound as above,
+  write with a confirmation of its own. The button reads the account's state - the cloud account, found as above
+  (one that is another account's is not signed out; one matched by name is, and the run says so),
   and, while the cloud still shows it enabled, the on-premises account, with the module's own directory secret -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
   - the cloud shows the account disabled: its sessions are revoked and the sign-out is done;
