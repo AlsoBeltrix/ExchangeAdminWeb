@@ -56,6 +56,13 @@ public enum RoomMailTipAction
     /// whatever is there: nothing is sent, and whether a mail tip was to be set, replaced or cleared is not known.
     /// </summary>
     NotChecked,
+
+    /// <summary>
+    /// A synced room's mail tip is not managed by this deployment: no on-premises Exchange server is set, so nothing
+    /// of it is read or written. <see cref="RoomMailTipChange.New"/> is the type's mail tip when the type has one -
+    /// it cannot be set - and null when the type has none.
+    /// </summary>
+    NotManaged,
 }
 
 /// <summary>Whether the mail tip write a Room Type apply planned was made.</summary>
@@ -72,6 +79,12 @@ public enum RoomMailTipOutcome
     /// written (<see cref="RoomMailTipAction.NotChecked"/>), so whether a change was due is not known.
     /// </summary>
     NotKnown,
+
+    /// <summary>
+    /// Nothing was read or written: a synced room's mail tip is not managed where no on-premises Exchange server is
+    /// set (<see cref="RoomMailTipAction.NotManaged"/>). Not made, not cleared, and not a tip that could not be read.
+    /// </summary>
+    NotManaged,
 }
 
 /// <summary>
@@ -97,6 +110,9 @@ public sealed record RoomMailTipChange(RoomMailTipAction Action, string? Previou
         RoomMailTipAction.Leave => $"Left in place: '{Previous}' (does not match a mail tip the current room-type settings produce)",
         RoomMailTipAction.NotRead => "Not cleared: the room's mail tip was not reported",
         RoomMailTipAction.NotChecked => "Not checked: the room's mail tip could not be read where it is written",
+        RoomMailTipAction.NotManaged => New is null
+            ? "Not managed here: no on-premises Exchange server is set"
+            : $"Not managed here: no on-premises Exchange server is set, so the type's mail tip cannot be set: {New}",
         _ => "None: the type has no mail tip and the room holds none",
     };
 }
@@ -315,20 +331,22 @@ public class RoomOperationResult
     // on-premises Exchange recipient, where it is written - Exchange Online refuses it for a synced room. Null for a room
     // that is not synced, for an apply refused before any write, and for an apply that read the room's mail tip there
     // and had none to write or clear. Not read when on-premises Exchange could not be asked for the room, or answered
-    // for it without a mail tip value. The audit gives it a row of its own, beside the tag's.
+    // for it without a mail tip value; not managed where no on-premises Exchange server is set. The audit gives it a
+    // row of its own, beside the tag's.
     public RoomTypeOnPremOutcome? OnPremMailTip { get; set; }
 
     // What a Room Type apply decided to do with the room's mail tip, and the text the room held, on whichever side the
     // tip is written. Null for an apply refused, or failed, before the room's mail tip was read; not checked, with no
-    // text, when a synced room's could not be read on-premises. Whether the write it names was made is the result's
-    // to say; the audit records the text it takes away as the old value.
+    // text, when a synced room's could not be read on-premises; not managed where no on-premises Exchange server is
+    // set. Whether the write it names was made is the result's to say; the audit records the text it takes away as
+    // the old value.
     public RoomMailTipChange? MailTip { get; set; }
 
     // Whether the mail tip write MailTip names was made, for an apply that planned one: made when it is in place, not
     // made when it was refused, withheld or never sent, not known when it was sent and its outcome could not be told.
     // Not known, too, for an apply that could not read a synced room's mail tip on-premises: whether a change was due
-    // is not known. Null when the mail tip was read and the apply planned no write. The audit records it beside the
-    // planned old and new values.
+    // is not known. Not managed where no on-premises Exchange server is set. Null when the mail tip was read and the
+    // apply planned no write. The audit records it beside the planned old and new values.
     public RoomMailTipOutcome? MailTipOutcome { get; set; }
 
     // The objectGUID of the Active Directory object a synced room's mail tip was written on, when the read-back showed
@@ -374,6 +392,12 @@ public enum RoomTypeOnPremState
     /// mail tip value.
     /// </summary>
     NotRead,
+
+    /// <summary>
+    /// Not managed: the mail tip of a synced room where no on-premises Exchange server is set. Nothing was read or
+    /// sent, and nothing can be until a server is set.
+    /// </summary>
+    NotManaged,
 }
 
 /// <summary>

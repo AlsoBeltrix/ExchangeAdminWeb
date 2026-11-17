@@ -449,6 +449,46 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
                 && !e.ContainsKey("result")));
     }
 
+    [Fact]
+    public async Task ATypeRowWhoseMailTipIsNotManagedHere_ForATypeWithNone_IsASuccess_AndItsMailTipRowIsNotAFailure()
+    {
+        // No on-premises Exchange server is set: a synced room's mail tip is not managed here. For a type that has none
+        // the row is a success, and the mail tip's own row says that in a field of its own - it is not an error.
+        const string NotManaged = "The mail tip is not managed here, because no on-premises Exchange server is set (OnPremExchange:ServerUri): "
+            + "Exchange Online currently shows none, and a mail tip left from an earlier room type must be cleared by hand.";
+        const string Said = "Configured as Standard. " + NotManaged + " The room type was written on-premises.";
+        const string Written = "5a5a5a5a-0000-4000-8000-000000000001";
+        var f = CreateFixture();
+        f.Rooms.Result = email => new RoomOperationResult
+        {
+            Email = email,
+            Success = true,
+            Message = Said,
+            MailTip = new RoomMailTipChange(RoomMailTipAction.NotManaged, null, null, OnPremises: true),
+            MailTipOutcome = RoomMailTipOutcome.NotManaged,
+            OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, NotManaged, null),
+            OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.Written, Sent: true, null, Written),
+        };
+
+        var outcome = await f.Processor.ProcessRowAsync(TypeJob(Group, "room1@x"), 0, CancellationToken.None);
+
+        Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
+        Assert.Equal(Said, outcome.Message);
+        // Three rows, none of them a failure: the row's own, the mail tip's and the tag's.
+        f.Audit.Received(3).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(),
+            newValues: Arg.Any<Dictionary<string, object?>?>(), extra: Arg.Any<Dictionary<string, object?>?>());
+        f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk",
+            "room1@x", true, "INC1", errorDetail: Arg.Is<string?>(e => e == null), oldValues: Arg.Is<Dictionary<string, object?>?>(o => o == null),
+            newValues: Arg.Is<Dictionary<string, object?>?>(n => n != null && !n.ContainsKey(ConferenceRoomService.MailTipAuditKey)),
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null
+                && (string?)e[ConferenceRoomService.SideWriteAuditKey] == ConferenceRoomService.MailTipSideWrite
+                && (string?)e[ConferenceRoomService.SideStateAuditKey] == "NotManaged"
+                && (string?)e[ConferenceRoomService.MailTipChangeAuditKey] == "NotManaged"
+                && (string?)e[ConferenceRoomService.MailTipNotManagedAuditKey] == NotManaged
+                && Equals(e["mutationAttempted"], false)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

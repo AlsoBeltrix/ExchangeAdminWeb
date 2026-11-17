@@ -1183,10 +1183,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // the one recipient on-premises Exchange holds under the room's validated AD object, whose mail tip there the
         // same read reports - refuses nothing. Found wanting, the room's mail tip there was not read: the mail tip is
         // the part that is not checked, and the rest of the apply goes on. A room that is not synced asks for none of it.
+        // Where no on-premises Exchange server is set at all, the mail tip of a synced room is not something this
+        // deployment reads or writes: it is not managed here, which is not a mail tip that could not be read, and
+        // on-premises Exchange is not asked. Decided from the setting alone, as it is when the apply runs.
         using var directory = new ConferenceRoomDirectorySession();
         string? adServer = null;
         OnPremRecipient? onPremRecipient = null;
         string? onPremTipProblem = null;
+        var tipNotManaged = synced && string.IsNullOrWhiteSpace(_onPremServerUri);
         if (synced)
         {
             var (preflightError, server) = await PreflightDirectoryWriteAsync(room, roomEmail, RoomTypeWords,
@@ -1201,7 +1205,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             }
             adServer = server;
 
-            (onPremRecipient, onPremTipProblem) = await PreflightOnPremMailTipAsync(room, roomEmail, adServer, directory);
+            if (!tipNotManaged)
+                (onPremRecipient, onPremTipProblem) = await PreflightOnPremMailTipAsync(room, roomEmail, adServer, directory);
         }
 
         var arbiterGroup = arbiter ?? ArbiterGroup;
@@ -1221,21 +1226,28 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Why a synced room's mail tip on-premises is not known, when it is not: on-premises Exchange could not be used
         // for the room; or it returned the room without a mail tip value, and the type has no mail tip of its own to
         // set over whatever the room holds. Either way the room may hold the tip of a type it no longer has.
-        var tipUnread = onPremTipProblem ?? (tipPlan is { Action: RoomMailTipAction.NotRead } ? OnPremReturnedNoMailTipValue : null);
-        if (tipUnread is not null)
+        var tipUnread = tipNotManaged ? null
+            : onPremTipProblem ?? (tipPlan is { Action: RoomMailTipAction.NotRead } ? OnPremReturnedNoMailTipValue : null);
+        if (tipNotManaged)
+            tipPlan = new RoomMailTipChange(RoomMailTipAction.NotManaged, null, MailTipText(mailTip), OnPremises: true);
+        else if (tipUnread is not null)
             tipPlan = new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true);
         result.MailTip = tipPlan;
         var writesOnPremMailTip = tipPlan is { Writes: true };
         // A mail tip write that is planned is not made until it is known to be: every way out before it is settled
-        // leaves it so. One that was not checked leaves whether a change was due not known, on every way out.
+        // leaves it so. One that was not checked leaves whether a change was due not known, and one that is not managed
+        // here is that, on every way out.
         if (writesOnPremMailTip)
             result.MailTipOutcome = RoomMailTipOutcome.NotMade;
+        else if (tipNotManaged)
+            result.MailTipOutcome = RoomMailTipOutcome.NotManaged;
         else if (tipUnread is not null)
             result.MailTipOutcome = RoomMailTipOutcome.NotKnown;
 
-        // The copy of the mail tip Exchange Online shows of a synced room whose mail tip could not be read on-premises,
-        // as the result quotes it: information, which can be behind what the room holds on-premises, and decides nothing.
-        string? exchangeOnlineCopy = null;
+        // The copy of the mail tip Exchange Online shows of a synced room whose mail tip was not read on-premises -
+        // whether it was reported, and its text - as the result quotes it: information, which can be behind what the
+        // room holds on-premises, and decides nothing.
+        (bool Reported, string? Text)? exchangeOnlineShows = null;
 
         // What became of a mail tip the room held in Exchange Online, once it is known: said in the result, whatever
         // the apply's outcome.
@@ -1271,14 +1283,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (tipPlan.Writes)
                     result.MailTipOutcome = RoomMailTipOutcome.NotMade;
             }
-            else if (tipUnread is not null)
+            else if (tipUnread is not null || tipNotManaged)
             {
-                // What the room holds on-premises is not known. The copy of the mail tip this read shows is kept to be
-                // quoted, as a copy: nothing is planned from it.
+                // What the room holds on-premises is not known, or is not managed here. The copy of the mail tip this
+                // read shows is kept to be quoted, as a copy: nothing is planned from it.
                 var shown = mailbox.Properties["MailTip"];
-                exchangeOnlineCopy = shown is null
-                    ? "Exchange Online did not report the room's mail tip either."
-                    : $"Exchange Online currently shows {(MailTipText(shown.Value?.ToString()) is { } text ? SaidTip(text) : "none")}; it can be behind.";
+                exchangeOnlineShows = (shown is not null, MailTipText(shown?.Value?.ToString()));
             }
 
             // The plan, before the first write. A room that is not synced has its tag written here, with the type's
@@ -1602,9 +1612,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // re-run is not expected to write it, and nothing Exchange Online shows of it is told as what the room holds.
             var tipNotRead = tipUnread is null ? null
                 : $"The mail tip was not attempted, because {notStarted}, and was not read on-premises: {Sentence(tipUnread)}";
+            // A mail tip that is not managed here is said as that, whatever the apply came to.
+            var tipNotManagedSaid = tipNotManaged ? MailTipNotManaged(MailTipText(mailTip), exchangeOnlineShows) : null;
             var onPremises = !synced ? ""
                 : writesOnPremMailTip ? $" Neither the mail tip nor the room type was written on-premises, because {notStarted}."
-                : $" The room type was not written on-premises, because {notStarted}." + (tipNotRead is null ? "" : $" {tipNotRead}");
+                : $" The room type was not written on-premises, because {notStarted}."
+                    + (tipNotRead is null ? "" : $" {tipNotRead}") + (tipNotManagedSaid is null ? "" : $" {tipNotManagedSaid}");
             if (synced)
             {
                 result.OnPremRoomType = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, notStarted, null);
@@ -1612,6 +1625,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     result.OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, notStarted, null);
                 else if (tipNotRead is not null)
                     result.OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, tipNotRead, null);
+                else if (tipNotManagedSaid is not null)
+                    result.OnPremMailTip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, tipNotManagedSaid, null);
             }
 
             var stoppedAt = stopped?.At ?? sent.UnderWay ?? "a step that writes nothing";
@@ -1666,7 +1681,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // configuration is. It is done only when the read-back shows it.
         RoomTypeOnPremOutcome? tip = null;
         string? tipSaid = null;
-        if (tipUnread is not null)
+        if (tipNotManaged)
+        {
+            // No on-premises Exchange server is set: the mail tip is not managed here, and nothing of it was read or
+            // written. A type that has no mail tip leaves nothing undone by that - the step is done, and says that a tip
+            // left from an earlier type is to be cleared by hand; a type that has one could not have it set, and the
+            // step fails. Either way the copy Exchange Online shows is quoted, as a copy.
+            var typeTip = MailTipText(mailTip);
+            var notManaged = MailTipNotManaged(typeTip, exchangeOnlineShows);
+            tip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, notManaged, null);
+            result.OnPremMailTip = tip;
+            result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremUnusableStage, Success = typeTip is null, Error = notManaged });
+            tipSaid = notManaged;
+        }
+        else if (tipUnread is not null)
         {
             // The room's mail tip on-premises is not known, so the mail tip was not checked: nothing of it was written
             // there, and whether a mail tip was to be set, replaced or cleared is not known. Never a success and never
@@ -1675,7 +1703,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var notChecked = string.Join(" ", new[]
             {
                 $"The mail tip was not checked - it could not be read on-premises: {Sentence(tipUnread)}",
-                exchangeOnlineCopy,
+                ExchangeOnlineCopyBehind(exchangeOnlineShows),
                 "Re-apply once on-premises Exchange answers for the room.",
             }.OfType<string>());
             tip = new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notChecked, null);
@@ -1764,7 +1792,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // in place; otherwise partial - the booking policy, at the least, was written - and Undetermined when an
         // on-premises write was sent and its outcome is not known. The message names each.
         static bool InPlace(RoomTypeOnPremOutcome side) => side.State is RoomTypeOnPremState.Written or RoomTypeOnPremState.ConfirmedInPlace;
-        var onPremisesInPlace = (tip is null || InPlace(tip)) && InPlace(tag);
+        // A mail tip that is not managed here leaves nothing undone for a type that has none to set.
+        var tipHolds = tip is null || InPlace(tip) || (tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null);
+        var onPremisesInPlace = tipHolds && InPlace(tag);
         result.Success = exchangeOnline is null && onPremisesInPlace;
         result.Partial = !result.Success;
         result.Undetermined = tip?.State == RoomTypeOnPremState.Unknown || tag.State == RoomTypeOnPremState.Unknown;
@@ -1794,7 +1824,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>The step a synced room's mail tip, written through on-premises Exchange with <paramref name="cmdlet"/>, is shown as.</summary>
     internal static string MailTipOnPremStage(string cmdlet) => $"Mail tip on-premises ({cmdlet})";
 
-    /// <summary>The failed step a synced room's mail tip is shown as when it could not be read on-premises, and so was not checked.</summary>
+    /// <summary>
+    /// The step a synced room's mail tip is shown as when nothing was sent for it on-premises: failed when it could not
+    /// be read there, and so was not checked, or is not managed here and the type has a mail tip that could not be set;
+    /// done, with a note, when it is not managed here and the type has none.
+    /// </summary>
     internal const string MailTipOnPremUnusableStage = "Mail tip on-premises";
 
     // What a Room Type apply writes in Exchange Online, as its result names each: the words a result that is not a clean
@@ -2544,12 +2578,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // A room whose sync state was not read is refused by the apply: where its tag and mail tip would be written is
         // not known, so nothing is planned for it here either - it is not taken for a room that is not synced.
         var syncStateNotRead = room is { Synced: null };
+        // Where no on-premises Exchange server is set, a synced room's mail tip is not managed here: the preview says
+        // so in the apply's own sentence, from the same setting.
+        var tipNotManaged = room is { Synced: true } && string.IsNullOrWhiteSpace(_onPremServerUri);
         var mailTipAction = room is null
             ? mailTip
             : syncStateNotRead
                 ? "Not known: whether the room is synchronized from on-premises was not read"
-                : PlanMailTip(type, site, room.MailTip, room.MailTipReported, onPremises: room.Synced == true).Planned
-                    + (room.Synced == true ? " - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises" : "");
+                : tipNotManaged
+                    ? MailTipNotManaged(MailTipText(mailTip), (room.MailTipReported, MailTipText(room.MailTip)))
+                    : PlanMailTip(type, site, room.MailTip, room.MailTipReported, onPremises: room.Synced == true).Planned
+                        + (room.Synced == true ? " - as Exchange Online shows the room's mail tip; the apply decides from the one on-premises" : "");
 
         var preview = new RoomTypePreviewRow
         {
@@ -2576,6 +2615,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         if (syncStateNotRead)
             preview.Warnings.Add("Whether the room is synchronized from on-premises was not read, so where its room type and mail tip would be written is not known: the apply will refuse this row.");
+        if (tipNotManaged && MailTipText(mailTip) is not null)
+            preview.Warnings.Add("No on-premises Exchange server is set (OnPremExchange:ServerUri), so the type's mail tip cannot be set on this synced room: the apply will be Partial.");
         if (type == RoomType.CEO)
             preview.Warnings.Add("CEO type always removes all existing calendar permissions.");
         if (removeExisting && type != RoomType.CEO)
@@ -4454,12 +4495,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     /// <summary>
     /// The on-premises side's own audit rows for a Room Type apply on a synced room, under the operation's
-    /// <paramref name="action"/>: one for the mail tip, when the apply had one to write or clear there or could not read
-    /// it there, and one for the room type tag, in the order they are written. Each carries its own result, the reason
-    /// when its write is not confirmed, the Active Directory object written when the read-back showed the write, and
-    /// <c>mutationAttempted</c> false when nothing was sent. Writes nothing for an apply that has no on-premises side -
-    /// a room that is not synced, or a refusal before any write. Both Room Type audit surfaces - the page and the bulk
-    /// processor - call it, so they record the side alike.
+    /// <paramref name="action"/>: one for the mail tip, when the apply had one to write or clear there, could not read
+    /// it there or does not manage it, and one for the room type tag, in the order they are written. Each carries its
+    /// own result, the reason when its write is not confirmed, the Active Directory object written when the read-back
+    /// showed the write, and <c>mutationAttempted</c> false when nothing was sent. Writes nothing for an apply that has
+    /// no on-premises side - a room that is not synced, or a refusal before any write. Both Room Type audit surfaces -
+    /// the page and the bulk processor - call it, so they record the side alike.
     /// </summary>
     public static void LogOnPremRoomType(AuditService audit, string performedBy, string ipAddress, string action, string target,
         string ticket, ValidatedMailbox room, RoomOperationResult result, Dictionary<string, object?>? newValues = null)
@@ -4467,16 +4508,29 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // The mail tip's row carries the change the apply planned on-premises - the text the room held as its old value,
         // the type's as the new - and whether it was made.
         var (tipOld, tipNew) = WithMailTipChange(result, onPremises: true, newValues);
+        // A mail tip that is not managed here, for a type that has none to set, left nothing undone: its row is not a
+        // failure, and says in a field of its own that the mail tip is not managed here.
+        var nothingDue = result.OnPremMailTip is { State: RoomTypeOnPremState.NotManaged }
+            && result.MailTip is { Action: RoomMailTipAction.NotManaged, New: null };
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, tipNew, tipOld,
-            WithMailTipOutcome(null, result, onPremises: true));
+            WithMailTipOutcome(null, result, onPremises: true), nothingDue);
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremRoomType, RoomTypeSideWrite, newValues);
     }
+
+    /// <summary>
+    /// The <c>extra</c> key, on the on-premises mail tip row of an apply whose type has no mail tip, for the sentence
+    /// saying that a synced room's mail tip is not managed where no on-premises Exchange server is set. The row is not
+    /// a failure - nothing was due that this deployment could do - so the sentence is not its error.
+    /// </summary>
+    public const string MailTipNotManagedAuditKey = "mailTipNotManaged";
 
     /// <summary>
     /// The <c>extra</c> key saying whether the mail tip change a row's old and new mail tip values describe was made:
     /// <c>Made</c>, <c>NotMade</c> or <c>NotKnown</c> (<see cref="RoomMailTipOutcome"/>). The values are the change as
     /// planned, whatever became of it; this says what did. On the row of a mail tip that could not be read on-premises
-    /// it is <c>NotKnown</c> beside no values: none was read there, so none is recorded as what the room held.
+    /// it is <c>NotKnown</c> beside no values: none was read there, so none is recorded as what the room held. On the
+    /// row of a mail tip that is not managed here - no on-premises Exchange server is set - it is <c>NotManaged</c>,
+    /// beside no values either.
     /// </summary>
     public const string MailTipChangeAuditKey = "mailTipChange";
 
@@ -4497,7 +4551,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     {
         if (!onPremises && result.MailTipWrittenDirectoryObject is { } written)
             (extra ??= new Dictionary<string, object?>())[MailTipDirectoryAuditKey] = written;
-        if (result.MailTip is { } tip && (tip.Writes || tip.Action == RoomMailTipAction.NotChecked)
+        if (result.MailTip is { } tip && (tip.Writes || tip.Action is RoomMailTipAction.NotChecked or RoomMailTipAction.NotManaged)
             && tip.OnPremises == onPremises && result.MailTipOutcome is { } outcome)
         {
             (extra ??= new Dictionary<string, object?>())[MailTipChangeAuditKey] = outcome.ToString();
@@ -4529,12 +4583,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     private static void LogOnPremSide(AuditService audit, string performedBy, string ipAddress, string action, string target,
         string ticket, ValidatedMailbox room, RoomTypeOnPremOutcome? outcome, string write, Dictionary<string, object?>? newValues,
-        Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? more = null)
+        Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? more = null, bool nothingDue = false)
     {
         if (outcome is not { } side)
             return;
 
-        var settled = side.State is RoomTypeOnPremState.Written or RoomTypeOnPremState.ConfirmedInPlace;
+        var settled = side.State is RoomTypeOnPremState.Written or RoomTypeOnPremState.ConfirmedInPlace || nothingDue;
         var extra = ValidatedMailbox.WithWrittenIdentity(null, room, side.State == RoomTypeOnPremState.Written ? side.DirectoryObject : null)
             ?? new Dictionary<string, object?>();
         if (more is not null)
@@ -4547,6 +4601,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         extra[SideStateAuditKey] = side.State.ToString();
         if (side.State == RoomTypeOnPremState.ConfirmedInPlace)
             extra[AttributesConfirmedAuditKey] = side.Reason;
+        if (nothingDue)
+            extra[MailTipNotManagedAuditKey] = side.Reason;
         if (side.Sent && side.State != RoomTypeOnPremState.Written && side.DirectoryObject is not null)
             extra[AttemptedDirectoryObjectAuditKey] = side.DirectoryObject;
         if (!side.Sent)
@@ -4760,6 +4816,34 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // Why a synced room's mail tip on-premises is not known when on-premises Exchange answered for the room and its
     // answer carried no mail tip value: the cause a mail tip that was not checked is told with.
     private const string OnPremReturnedNoMailTipValue = "on-premises Exchange returned the room without a mail tip value.";
+
+    // The copy of a synced room's mail tip Exchange Online shows, as a mail tip that was not checked quotes it: a copy,
+    // which can be behind what the room holds on-premises. Null when the room was not read.
+    private static string? ExchangeOnlineCopyBehind((bool Reported, string? Text)? shown) => shown is not { } copy ? null
+        : copy.Reported ? $"Exchange Online currently shows {(copy.Text is { } text ? SaidTip(text) : "none")}; it can be behind."
+        : "Exchange Online did not report the room's mail tip either.";
+
+    /// <summary>How the mail tip of a synced room is told where no on-premises Exchange server is set, up to its colon.</summary>
+    internal const string MailTipNotManagedHere =
+        "The mail tip is not managed here, because no on-premises Exchange server is set (OnPremExchange:ServerUri)";
+
+    /// <summary>
+    /// The one sentence the mail tip of a synced room is told in where no on-premises Exchange server is set - by the
+    /// result, on its audit row and in the preview: that it is not managed here, and why; for a type that has a mail
+    /// tip, that it cannot be set until a server is set; what Exchange Online shows of the room's, as information; and,
+    /// for a type that has none, that a mail tip left from an earlier type is to be cleared by hand.
+    /// </summary>
+    /// <param name="typeTip">The type's mail tip, or null for a type that has none.</param>
+    /// <param name="shown">Exchange Online's copy of the room's mail tip - whether it was reported, and its text - or null when the room was not read.</param>
+    internal static string MailTipNotManaged(string? typeTip, (bool Reported, string? Text)? shown)
+    {
+        var shows = shown is not { } copy ? "what Exchange Online shows of the room's was not read"
+            : !copy.Reported ? "Exchange Online did not report the room's mail tip"
+            : $"Exchange Online currently shows {(copy.Text is { } text ? SaidTip(text) : "none")}";
+        return typeTip is null
+            ? $"{MailTipNotManagedHere}: {shows}, and a mail tip left from an earlier room type must be cleared by hand."
+            : $"{MailTipNotManagedHere}: the type's mail tip {SaidTip(typeTip)} cannot be set until a server is set, and {shows}.";
+    }
 
     private string? GetAdditionalResponseForType(RoomType type, string site)
     {
