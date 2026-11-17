@@ -32,11 +32,15 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         RiskState = "atRisk",
     };
 
-    [Fact]
-    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal()
+    // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
+    // afresh can see.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
     {
         var page = PageWithATicket();
-        _h.DuringTheProtectionCheck = () => _h.Permitted = false;
+        _h.DuringTheProtectionCheck = () => _h.Withdraw(byRevokingTheCircuit);
 
         await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
 

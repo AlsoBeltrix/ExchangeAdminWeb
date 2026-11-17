@@ -22,6 +22,11 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
     private const string Policy = "IntuneDevicesPrivileged";
     private const string DeviceId = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
     private const string Retire = $"POST /deviceManagement/managedDevices/{DeviceId}/retire";
+    private const string EntraDeviceId = "6fa60d52-1111-4222-8333-444444444444";
+    private const string RemoveTheEntraObject = $"DELETE /devices(deviceId='{EntraDeviceId}')";
+    private const string EntraGrantRefused =
+        "Authorization denied. Removing the Entra ID device object requires the Intune Devices Entra Delete permission; "
+        + "the Intune action above was unaffected.";
 
     private readonly RecheckBeforeWriteHarness _h = new();
 
@@ -33,14 +38,68 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         DeviceName = "LAPTOP-FIN-0042",
         UserPrincipalName = "jo.doe@contoso.com",
         UserId = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f60718293",
+        AzureADDeviceId = EntraDeviceId,
     };
 
+    // ---- the Entra ID half, a second write with its own permission -----------------------------------
+
     [Fact]
-    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal()
+    public async Task ACircuitRevokedWhileTheIntuneWriteWasInFlight_RemovesNoEntraObject_AndSaysSo()
+    {
+        // The Entra half's check is of the operator as the circuit holds them when it is asked, not of the one read
+        // before the Intune write: revoked while the retire was at Graph, it removes nothing.
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.OnRequest = sent =>
+        {
+            if (sent == Retire)
+                _h.RevokeTheCircuit();
+        };
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+
+        var rows = _h.AuditRows();
+        Assert.Equal("Success", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_Retire"), "result"));
+        var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Failed", Text(entra, "result"));
+        Assert.Equal(EntraGrantRefused, Text(entra, "error"));
+        Assert.Equal(EntraGrantRefused, EntraShown(page));
+    }
+
+    [Fact]
+    public async Task TheEntraGrantHeld_TheEntraObjectIsRemovedAfterTheIntuneWrite()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire, RemoveTheEntraObject], _h.Graph.Requests);
+        Assert.Contains("ask IntuneDevicesEntraDelete", _h.Sequence);
+        var entra = _h.AuditRows().Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Success", Text(entra, "result"));
+    }
+
+    /// <summary>What the page shows for the Entra half of the device's action.</summary>
+    private static string? EntraShown(Page page)
+    {
+        var outcomes = (System.Collections.IDictionary)typeof(Page).GetField("deviceOutcomes", PrivateInstance)!.GetValue(page)!;
+        var outcome = outcomes[DeviceId]!;
+        return (string?)outcome.GetType().GetProperty("EntraMessage")!.GetValue(outcome);
+    }
+
+    // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
+    // afresh can see.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GrantWithdrawnWhileTheProtectionCheckRan_SendsNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
     {
         var device = Laptop();
         var page = PageConfirmingRetire(device);
-        _h.DuringTheProtectionCheck = () => _h.Permitted = false;
+        _h.DuringTheProtectionCheck = () => _h.Withdraw(byRevokingTheCircuit);
 
         await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
 
@@ -117,15 +176,17 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
     }
 
     /// <summary>The page with its confirm bar open for a retire of the device, as BeginAction leaves it, and a ticket typed.</summary>
-    private Page PageConfirmingRetire(IntuneDevice device)
+    private Page PageConfirmingRetire(IntuneDevice device, bool alsoRemoveTheEntraObject = false)
     {
         _h.Graph[Retire] = (HttpStatusCode.NoContent, "");
+        _h.Graph[RemoveTheEntraObject] = (HttpStatusCode.NoContent, "");
 
         var page = new Page();
         _h.Inject(page);
         SetProperty(page, "IntuneDeviceService", new IntuneDeviceService(() => Task.FromResult<GraphTokenClient?>(_h.GraphClient())));
         typeof(Page).GetMethod("BeginAction", PrivateInstance)!.Invoke(page, [device, IntuneDeviceAction.Retire]);
         SetField(page, "actionTicket", Ticket);
+        SetField(page, "alsoRemoveEntra", alsoRemoveTheEntraObject);
         return page;
     }
 }

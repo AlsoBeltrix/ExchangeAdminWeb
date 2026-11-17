@@ -761,7 +761,7 @@ public class IntuneDevicesPageTests
     {
         var body = MethodBody("ExecuteActionAsync");
 
-        var entraIndex = body.IndexOf("RemoveEntraObjectAsync(writingOperator, entraDeviceId)", StringComparison.Ordinal);
+        var entraIndex = body.IndexOf("RemoveEntraObjectAsync(entraDeviceId)", StringComparison.Ordinal);
         Assert.True(entraIndex > WriteIndex(body), "the Entra removal does not run after the Intune action.");
         // Conditional on the first step succeeding: the operator's intent was conditional, and
         // removing the directory object after a failed retire leaves a device that cannot
@@ -776,12 +776,19 @@ public class IntuneDevicesPageTests
         // Intune action's check at step 1. Removing this re-check must fail here.
         var body = MethodBody("RemoveEntraObjectAsync");
 
-        var checkIndex = body.IndexOf("AuthorizeAsync(user, PolicyFor(IntuneDeviceAction.EntraDelete))", StringComparison.Ordinal);
+        var checkIndex = body.IndexOf("AuthorizationRecheck.RefusalAsync(EntraGrantRefusalAsync", StringComparison.Ordinal);
         Assert.True(checkIndex >= 0, "the Entra half no longer re-checks IntuneDevicesEntraDelete before writing.");
 
-        var writeIndex = body.IndexOf("RemoveEntraDeviceAsync(entraDeviceId)", StringComparison.Ordinal);
+        var writeIndex = body.IndexOf("RemoveEntraDeviceAsync(entraDeviceId", StringComparison.Ordinal);
         Assert.True(writeIndex > checkIndex, "the Entra grant is re-checked after the Entra write.");
-        Assert.Contains("!entraCheck.Succeeded", body);
+
+        // The check itself: the operator read afresh, and the Entra-delete policy asked of them - not of a principal
+        // captured before the Intune write. IntuneDevicesRecheckBeforeWriteTests runs the revocation; this pins the shape.
+        var check = ProgressScan.CodeView(MethodBody("EntraGrantRefusalAsync"));
+        var readAt = check.IndexOf("await AuthStateProvider.GetAuthenticationStateAsync()", StringComparison.Ordinal);
+        var askAt = check.IndexOf("AuthorizeAsync(authState.User, PolicyFor(IntuneDeviceAction.EntraDelete))", StringComparison.Ordinal);
+        Assert.True(readAt >= 0 && askAt > readAt, "the Entra grant is not asked of the operator as read afresh.");
+        Assert.Contains("entraCheck.Succeeded", check);
     }
 
     [Fact]

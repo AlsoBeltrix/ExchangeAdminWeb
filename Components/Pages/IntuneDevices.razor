@@ -1126,15 +1126,12 @@
             //    above reads Graph and the directory, and an operator whose grant went while it ran
             //    must not write. Refused in step 1's words and, like step 1, with no administrator
             //    notification.
-            var secondAsk = await AskGrantAsync();
-            if (!secondAsk.Granted)
+            if ((await AskGrantAsync()).Refusal is { } refusedBeforeTheWrite)
             {
-                Refuse(secondAsk.Refusal, GrantAuditOf(secondAsk.Refusal));
+                Refuse(refusedBeforeTheWrite, GrantAuditOf(refusedBeforeTheWrite));
                 notifyAdmins = false;
                 return;
             }
-
-            var writingOperator = secondAsk.Operator;
 
             // 5. The write. Reachable only with every gate above passed.
             var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId);
@@ -1144,9 +1141,10 @@
             //    succeeded - the operator's intent was conditional on the first step, and removing
             //    the directory object after a failed retire would leave a device that cannot
             //    authenticate and still holds company data. It cannot throw (see
-            //    RemoveEntraObjectAsync), so the audit writes below stay reachable.
+            //    RemoveEntraObjectAsync), so the audit writes below stay reachable. It reads the
+            //    operator for itself: the Intune write above took time.
             if (removeEntraObject && applied.Success)
-                entraResult = await RemoveEntraObjectAsync(writingOperator, entraDeviceId);
+                entraResult = await RemoveEntraObjectAsync(entraDeviceId);
 
             // 7. The affected-user notification (S6 / D2), attempted BEFORE the audit write so the
             //    audit event records what actually happened - "was the user told?" is an audit
@@ -1272,24 +1270,25 @@
     /// T6 applies to this write on its own terms: IntuneDevicesEntraDelete is re-checked immediately
     /// before it, never inherited from the Intune action's check at step 1. Device.ReadWrite.All is a
     /// directory scope and the widest grant in the module, so an operator who may delete an Intune
-    /// record must not reach this by ticking a box.
+    /// record must not reach this by ticking a box. The check is of the operator as the circuit holds
+    /// them at that moment (<see cref="EntraGrantRefusalAsync"/>): the Intune write before it fetched a
+    /// credential and a token and waited on Graph, and a circuit revoked meanwhile removes nothing here.
     ///
     /// Never throws. An exception escaping here would reach ExecuteActionAsync's catch, which calls
     /// Refuse and would report the WHOLE action as failed - including an Intune half that already
     /// succeeded - and would skip the Intune audit write entirely (Known Failure Class 1). It
     /// becomes this half's own failed outcome instead, which is the honest report.
     /// </remarks>
-    private async Task<IntuneDeviceActionResult> RemoveEntraObjectAsync(
-        System.Security.Claims.ClaimsPrincipal user, string? entraDeviceId)
+    private async Task<IntuneDeviceActionResult> RemoveEntraObjectAsync(string? entraDeviceId)
     {
         try
         {
-            var entraCheck = await AuthorizationService.AuthorizeAsync(user, PolicyFor(IntuneDeviceAction.EntraDelete));
-            if (!entraCheck.Succeeded)
+            if (await AuthorizationRecheck.RefusalAsync(EntraGrantRefusalAsync, Logger, "an Entra ID device removal") is { } refusal)
             {
                 return new IntuneDeviceActionResult(false,
-                    $"Authorization denied. Removing the Entra ID device object requires the "
-                    + $"{PermissionLabel(IntuneDeviceAction.EntraDelete)} permission; the Intune action above was unaffected.",
+                    refusal == AuthorizationRecheck.UnreadableNothingWritten
+                        ? $"{AuthorizationRecheck.Unreadable} The Entra ID device object was not removed; the Intune action above was unaffected."
+                        : refusal,
                     null);
             }
 
@@ -1301,6 +1300,20 @@
             return new IntuneDeviceActionResult(false,
                 $"The Entra ID device object could not be removed: {ex.Message}", null);
         }
+    }
+
+    /// <summary>
+    /// The Entra-removal grant of the operator as the circuit holds them now: null while it is held,
+    /// otherwise the refusal. Reads the operator afresh on every ask.
+    /// </summary>
+    private async Task<string?> EntraGrantRefusalAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var entraCheck = await AuthorizationService.AuthorizeAsync(authState.User, PolicyFor(IntuneDeviceAction.EntraDelete));
+        return entraCheck.Succeeded
+            ? null
+            : "Authorization denied. Removing the Entra ID device object requires the "
+              + $"{PermissionLabel(IntuneDeviceAction.EntraDelete)} permission; the Intune action above was unaffected.";
     }
 
     /// <summary>
