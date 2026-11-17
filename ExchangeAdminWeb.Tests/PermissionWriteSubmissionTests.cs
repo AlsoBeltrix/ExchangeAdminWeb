@@ -82,7 +82,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         new(_h.Config, _h.ModuleConfig, _h.Enablement, NullLogger<ExoConnectionPool>.Instance, _h.Trace, (_, _, _) => throw failure);
 
     private MailboxPermissionService MailboxService(ExoConnectionPool pool) =>
-        new(pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace);
+        new(pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace) { ReadBackPause = _ => { } }; // no test sleeps between read-backs
 
     private CalendarPermissionService CalendarService(ExoConnectionPool pool) =>
         new(pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace);
@@ -383,6 +383,74 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    // ---- no normal path depends on a refusal being recognised --------------------------------------------------------
+    // The flows Exchange refuses in ordinary use - a Set with no entry to set, a removal with no entry to remove - run
+    // with the refusal in the one shape recorded from production: nothing but its words says what was refused.
+
+    private static System.Management.Automation.ErrorRecord RecordedNoEntry(string named = Trustee) =>
+        ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {named}.");
+
+    [Theory]
+    [InlineData("SetCalendarPermission")]
+    [InlineData("SetCalendarPermissionOnPrem")]
+    public async Task ACalendarSet_AnsweredNoEntry_InTheRecordedShape_AddsOne_OnEitherSide(string write)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry();
+
+        var result = await (write.EndsWith("OnPrem", StringComparison.Ordinal) ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData("RemoveCalendarPermission")]
+    [InlineData("RemoveCalendarPermissionOnPrem")]
+    public async Task ACalendarRemoval_AnsweredNoEntry_InTheRecordedShape_IsThePlainFailureThatSaysSo_NeverUnconfirmed(string write)
+    {
+        _h.Failures["Remove-MailboxFolderPermission"] = RecordedNoEntry();
+
+        var result = await (write.EndsWith("OnPrem", StringComparison.Ordinal) ? OnPrem(write) : Cloud(write, _h.Pool));
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed, result.Message);
+        Assert.Contains($"There is no existing permission entry found for user: {Trustee}", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be confirmed", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+    }
+
+    // The sentence quotes the user, by whatever name Exchange chooses: a dead session's words inside that name are a
+    // name. Bare text and the recorded shape alike.
+    [Theory]
+    [InlineData("session.host@contoso.test", true)]
+    [InlineData("Connection Team", true)]
+    [InlineData("runspace-admins@contoso.test", false)]
+    [InlineData("Connection Team", false)]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_ForAUserWhoseNameHoldsADeadSessionsWord_StillAddsOne(string named, bool recorded)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = recorded
+            ? RecordedNoEntry(named)
+            : $"There is no existing permission entry found for user: {named}.";
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Fact]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_WithADeadSessionsWordsAfterTheSentence_IsStillNotFollowedByAnAdd()
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry("Connection Team. The session was closed by the remote host");
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
     [Theory]

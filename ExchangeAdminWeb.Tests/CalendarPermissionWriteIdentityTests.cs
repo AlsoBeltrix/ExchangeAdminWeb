@@ -328,7 +328,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public async Task AnOnPremSetRefusedForAnotherReason_IsThatFailure_NoAdd_NotUnconfirmed()
     {
-        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem("The user 'jdoe' isn't valid for this operation.");
+        // About the user the command named: a refusal that quotes a name the command never sent decides nothing.
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem($"The user '{Trustee}' isn't valid for this operation.");
 
         var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
@@ -393,8 +394,12 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Fact]
     public void ANoLanguageRefusal_IsNotADeadSession_SoTheWriteIsNotFiledUnconfirmed()
     {
-        var refusal = new RemoteException("The syntax is not supported by this runspace. This can occur if the runspace is in no-language mode.");
+        // As the endpoint's refusal comes back: the remote error, under the id PowerShell gives it. The id is what says
+        // nothing ran; the words alone are read only to keep the session.
+        const string words = "The syntax is not supported by this runspace. This can occur if the runspace is in no-language mode.";
+        var refusal = new RuntimeException(words, null, new ErrorRecord(new RemoteException(words), ExchangeServiceBase.LanguageModeRefusalId, ErrorCategory.ParserError, null));
 
+        Assert.False(ExoConnectionPool.IsConnectionError(new RemoteException(words)));
         Assert.False(ExoConnectionPool.IsConnectionError(refusal));
         Assert.False(ExchangeServiceBase.OutcomeUnknown(refusal, new ExchangeServiceBase.ConnectionErrorTracker()));
         // Still a dead session: a runspace that has closed, in words with no language-mode phrase.

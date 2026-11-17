@@ -710,3 +710,152 @@ definite not-found; the page note is within its limit. Findings, triaged by the 
 
 A fourth round goes to the agent once the lost-answer follow-ups are merged (same function). Not part of the
 like-for-like tally.
+## Migration second repair round, merge 6f3fe979 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only) of the branch's own commits in 5866115e..9c847716 dispatched 2026-11-17,
+because the round adds a name read before the batch create.
+
+Result (2026-11-17, one Opus pass with the misreported-outcome lens): no CRITICAL, no HIGH. Confirmed sound by
+reading: the name read runs in the create's own session before anything marks the create as sent, never
+throws, and cannot make the pool re-send the create; no throw before the first send reaches the
+undetermined-create path; no duplicate audit rows; every unknown-create arm puts start, complete and delete
+behind "if it is this one"; the time is taken before the send, the count is the count after protection
+exclusions; the Deny weighing matches Windows' order in every combination worked; the other callers of the
+size read are unchanged; no new write and no check removed; the page note is within its limits. Findings,
+triaged by the supervisor from the quoted code:
+
+- MEDIUM: a batch name already taken is refused before anything is sent but recorded and mailed exactly like a
+  create that was sent and refused (no `mutationAttempted: false`, no `refusedAt`, no "Applied: Nothing").
+- LOW: the undetermined-create result drops the protected-principal exclusions and what `progress` already
+  knows, and gives no time; "the name was free" rests on a loose not-found reading and no found batch is
+  compared with the name asked; the free path is tested only in a shape production has not shown and the time
+  test cannot tell before-the-send from after; the hover tip, two README lines and "It is not this one"
+  overstate; the create is still sent on a session the name read found dead; `sendAsHeldByName` says "yes"
+  for a holder carrying only the doubt mark; a row with no `IsInherited` value is read as written on the
+  mailbox; Mailbox Permissions' read-back still reads "any Deny overrides" and now contradicts the Migration
+  listing; the switch-off wording is not what README says. Unconfirmed shapes for the dev check: the Kind of
+  `CreationDateTime`, property-set-scoped Deny rows, wildcard or GUID identities, the real not-found text.
+
+Third round (N1-N8) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+## Lost-answer follow-ups, merge 3ab3a7d3 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, with the misreported-outcome lens) of the branch's own commits in
+fb5dbd8a..a88aacc9 dispatched 2026-11-17, because Send As is now read back after any error and reported "in
+place" when the mailbox shows it.
+
+Result (2026-11-17): no CRITICAL, no HIGH. Checked and found sound: every caller of the declared-read entry
+point runs Get- commands only and a retried read can neither cause nor observe a half-done state; the
+thrown-text guard loses no genuine refusal; both recorded-shape stand-ins are faithful; the Send As
+combinations otherwise say no more than is known. Findings, triaged by the supervisor from the quoted code
+(the bulk-row and the cloud-only claims were re-read in the code):
+
+- MEDIUM, four about the new Send As "found in place after an error" outcome, which is told truthfully only
+  in the banner of a synced mailbox's single change: on a cloud-only mailbox it is told as "has been granted",
+  the audit row is a plain success without Exchange's error, the administrators' mail has no error, and the
+  grantee and the owner are mailed as for a new grant (README says the opposite); a bulk row says "No change:
+  ... already had ... (Exchange reported nothing to grant)" and drops the error; the half-owed mails say "was
+  already in place ... where this change wrote nothing". And a calendar removal answered "no existing
+  permission entry" is filed Failed though the module's own re-send may have removed the entry (end state as
+  asked; the record and the notice are what is off).
+- MEDIUM (the object rule): a genuine refusal naming the object in another form than the command sent reads
+  "could not be confirmed" (noise, safe direction); values nested in an argument list or a hashtable are
+  compared as type names (a plain defect); the rule's protection against a later step's error is weak (not a
+  regression).
+- LOW: one commit does not compile alone; the pool's retry for a call that may write still reads a flag summed
+  over earlier commands while the outcome reads the failure in hand (latent, no reachable caller found); the
+  name cut from the no-entry sentence can hide dead-session words after ", " or ")" and still holds back a
+  name with a full stop and a space; the language-mode id is unverified from the remote endpoint.
+
+Second round (C1-C7) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+## Emergency Disable second repair round, branch tip 1f931ae9, BEFORE merge - same-family only (no agy run)
+
+Two Claude Opus passes (blind, read-only, same-family) over the unmerged branch against its merge-base
+58bd4680, 2026-11-17: a general pass and the narrow misreport pass. No CRITICAL. Confirmed sound by one or
+both: every green or "done" claim; every refusal that says nothing was written comes before any write, and
+"is still enabled" is read; "none" comes only from answers received in full; the SID filter cannot be
+injected and is compared canonically; no Graph write is ever re-sent; a 4xx is refused and a 5xx or 408
+undetermined; a moved account is re-checked before any write; the page note is within its limits. Findings,
+triaged by the supervisor from the quoted code:
+
+- HIGH (general pass): a cloud account found only by its name (no on-premises identifier on it) is signed
+  out and disabled and the run is green. Under a reused name that is another person's account; in a tenant
+  that does not populate the identifier it is every name collision. The safety rests on the tenant's shape.
+  (The supervisor's brief for this round asked for the automatic write, to stop the earlier whole-disable
+  refusal; wrong.) Repair: the operator is shown the cloud account before Confirm and a name-only match is
+  included only by an explicit tick; the write goes only to the object that was confirmed.
+- MEDIUM: a not-synced cloud account whose cloud disable failed is recorded as owing nothing (both passes);
+  "no cloud account, no sign-out is owed" says more than "this app found none in the tenant it reads"; the
+  mail's lockdown line says DISABLED when the on-premises disable failed (older code); several accounts
+  under the SID, and "not touched", are recorded as nothing owed; a synced account matched by name is told
+  to wait for a sync that may never come; a run stopped by the process ending mid-write leaves no audit row.
+- LOW: a JSON answer of an unexpected shape throws after the on-premises writes and leaves no audit row or
+  mail; writes sent and not answered are FAILED rather than read back; Sign out again with the on-premises
+  state unread is filed like a completed sign-out; a not-synced account is revoked before it is disabled;
+  the protection check when the on-premises read fails (unconfirmed); headline and other texts that say more
+  than is known; notices and rows that can fail silently; an ungated "New Operation" button; tests asserting
+  on source text.
+
+NOT merged. Third round sent (scratchpad `brief-h7-r3.md`); because it repairs a HIGH and changes the page,
+the branch is reviewed once more before any merge. Not part of the like-for-like tally.
+## Deploy pre-mirror backup, round 4, branch tip 0c00990f, BEFORE merge - same-family only (no agy run)
+
+Fourth pair of Claude Opus passes (blind, read-only, same-family; nothing run) over 92c52f8a..0c00990f,
+2026-11-17. General pass: no CRITICAL, no HIGH. Narrow pass (it completed its whole method for both scripts):
+no CRITICAL, ONE HIGH. Confirmed sound by one or both: the write order record, marker, mirror and the settle
+order; every single cut of that life cycle ends in a refusal, a leftover clean-up or a confirmed state; every
+proof flag defaults false and is set last; plan and dry-run modes write nothing; no non-ASCII and nothing
+Windows PowerShell 5.1 lacks; nothing decides from `autoStart` or an unread pool state; the dev deploy handles
+an interruption during its own rollback correctly; the promotion refuses a dev folder marked incomplete; the
+new tests stay inside TestDrive. Findings, triaged by the supervisor from the quoted code:
+
+- HIGH (narrow; the general pass rated the same finding MEDIUM): a PROMOTION stopped with Ctrl+C during its
+  rollback - or after the failure and before the rollback began - starts prod on a partial restore or the
+  partial mirror, and the last lines printed are "Starting prod app pool" and "confirmed running". The
+  promotion takes "no failure recorded" as its test for an interruption and records the failure before the
+  rollback runs.
+- MEDIUM (both passes): runs on one folder given different backup roots do not exclude each other (the lock
+  is under the backup root); the machine-wide marker is overwritten by the second and cleared by the first; a
+  promotion and a dev deploy with different roots can run at once and "Promotion complete" be said over a
+  mix (timing, unconfirmed).
+- MEDIUM (narrow): when NO rollback ran at all (no backup; the restore refused the backup before copying)
+  the verdict says the rollback "did not complete" and tells the operator to restore from the refused backup;
+  prod is started on the untouched partial mirror under the held switch. Latent: the rollback-failed verdict
+  that leaves prod stopped omits the note about IIS starting the pool by itself.
+- LOW: a record can match on spelling alone and skip the machine check; the marker is deleted though the
+  record's removal failed; a cut between settling the record and the marker, or a half-written file, is
+  refused as "may hold a mix"; the promotion's refusal reads the pool before IIS is loaded; a dev deploy
+  stopped during the pool stop gets no message; an unwritable state root is found only after the pool is
+  stopped; the way back offered can be several builds old; restore verifies against the backup as it is, not
+  its record; the link guard in the test suite is a source-text match; the lock stays held by a stopped run's
+  console; two inaccurate messages.
+
+NOT merged. Findings sent to the agent already working on the branch (scratchpad `brief-dep5-review.md`):
+the HIGH first. A fifth review before any merge. Not part of the like-for-like tally.
+## Re-check before write, repairs, merge 0fcaafe1 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in
+869662cf..dd0d0790 dispatched 2026-11-17, because the round moves the last authorization ask into five
+services and adds a hook to the shared Exchange run.
+
+Result (2026-11-17): no CRITICAL, no HIGH; in none of the six modules is there a path where a refused,
+missing, throwing, timed-out or unreadable re-check lets the write go out. Confirmed true by reading: every
+caller of each write method passes a check; Blocked Senders asks on every pool attempt and a refusal is never
+retried or read as a connection failure; existing callers of the shared Exchange run are unchanged; the AD
+prepared change set is a subset of what was confirmed; an undo refused at the save's re-check leaves one row;
+every MFA method lands in exactly one group and no personal data reaches rows or mails; no reader of the old
+audit fields remains. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM: Blocked Senders, MFA Reset, Risky Users and Intune Devices never re-ask the protected-principal
+  servicer grant - an administrator removing the grant while the write waits is not seen, the write goes out
+  and its row records a grant that no longer exists; the spec and the guide claim the grant is covered.
+- LOW: the 30-second bound never fires in production (every ask completes synchronously); a token can still
+  be fetched between the ask and the send, and a failed fetch is then filed as an unknown delete; MFA lists a
+  5xx answer as refused; service-level refusal rows lack their fields in three modules and the AD re-check
+  labels every refusal "Authorization"; a refused undo can carry a "serviced" note; three pages still ask
+  outside the shared piece (the AD page mails the administrators as if a write might have run); an ask can
+  pass in the short window while a circuit is being revoked; the AD level re-check uses levels read at the
+  start; the servicer tests withdraw the grant in a way production never does.
+
+Second round sent to the agent (scratchpad `brief-d1b.md`): the servicer grant becomes part of one shared
+"everything this write was allowed on" ask, which the modules of the survey will then use. It adds new shared
+behaviour, so it is reviewed once more after merge. Not part of the like-for-like tally.

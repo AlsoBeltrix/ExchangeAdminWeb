@@ -80,9 +80,19 @@ public class BlockedSenderService : ExchangeServiceBase
     /// before the pooled call claims the send wins even when the wait has not seen it yet - the claim
     /// fails and nothing is sent.
     /// </para>
+    /// <para>
+    /// The caller's authorization re-check is asked with the pooled connection held, as the last thing awaited before
+    /// the command is built and sent - the wait for a connection can take minutes - and again if the pool finds that
+    /// connection dead and runs the call on a fresh one. A refusal sends nothing and is thrown as
+    /// <see cref="BlockedSenderUnblockRefusedException"/>.
+    /// </para>
     /// </remarks>
+    /// <param name="reauthorize">
+    /// The caller's re-check: null while the operator may still unblock, otherwise the refusal. REQUIRED: none handed
+    /// over, or one that throws or does not answer, refuses.
+    /// </param>
     public async Task<PermissionResult> UnblockSenderAsync(string senderAddress, string reason,
-        CancellationToken cancellationToken = default)
+        Func<Task<string?>>? reauthorize, CancellationToken cancellationToken = default)
     {
         var address = NormalizeAddress(senderAddress);
         if (address is null)
@@ -95,6 +105,9 @@ public class BlockedSenderService : ExchangeServiceBase
             throw CancelledBeforeTheSend(address, null, cancellationToken);
 
         var submission = new UnblockSubmission(cancellationToken);
+
+        // Set by the re-check when it refuses: the run then ends as a failed result with nothing sent.
+        string? refused = null;
         var run = RunAsync((ps, tracker) =>
         {
             // Checked BEFORE the command is built, so a call its caller has given up on - or whose caller's
@@ -109,7 +122,8 @@ public class BlockedSenderService : ExchangeServiceBase
                 ps.AddParameter("Reason", reason.Trim());
 
             Invoke(ps, tracker);
-        }, () => ($"Unblocked sender {address}.", null), allowRetry: true);
+        }, () => ($"Unblocked sender {address}.", null), allowRetry: true,
+            beforeFirstCommand: async () => refused = await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an unblock"));
 
         try
         {
@@ -150,7 +164,14 @@ public class BlockedSenderService : ExchangeServiceBase
         // before the wait saw the cancel. Otherwise the run's own outcome, or its own throw.
         if (submission.IsAbandoned)
             throw CancelledBeforeTheSend(address, null, cancellationToken);
-        return await run;
+
+        var outcome = await run;
+
+        // The re-check refused with the connection held: the command was never built, so nothing was sent.
+        if (Volatile.Read(ref refused) is { } refusal)
+            throw new BlockedSenderUnblockRefusedException(address, refusal);
+
+        return outcome;
     }
 
     /// <summary>kd-57's cancel before the send, in the app's phrase for one: the page files it Cancelled.</summary>
@@ -214,6 +235,19 @@ public class BlockedSenderService : ExchangeServiceBase
         var trimmed = senderAddress?.Trim();
         return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
     }
+}
+
+/// <summary>
+/// An unblock the authorization re-check refused with the connection already held: nothing was sent and the sender is
+/// still blocked. The message is the refusal.
+/// </summary>
+public sealed class BlockedSenderUnblockRefusedException(string address, string refusal) : Exception(refusal)
+{
+    /// <summary>The sender address the refused unblock was for.</summary>
+    public string Address { get; } = address;
+
+    /// <summary>The re-check's refusal.</summary>
+    public string Refusal { get; } = refusal;
 }
 
 /// <summary>

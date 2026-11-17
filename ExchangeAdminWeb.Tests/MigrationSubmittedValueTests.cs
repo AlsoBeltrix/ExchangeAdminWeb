@@ -72,8 +72,8 @@ public sealed class MigrationSubmittedValueTests : IDisposable
         Field("singleTicketNumber").SetValue(page, Ticket);
         Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToCloud);
         Field("singleBatchName").SetValue(page, "Batch-A");
-        // The auto-complete the batch is submitted with re-reads it from the stub's batches once it is created.
-        _exchange.Batches["Batch-A"] = Batch("Batch-A");
+        // No batch goes by the name yet - the create checks. The stand-in holds the batch once it is created, so the
+        // auto-complete it is submitted with finds it.
         Field("singleAutoStart").SetValue(page, false);
         Field("singleAutoComplete").SetValue(page, true);
 
@@ -128,8 +128,8 @@ public sealed class MigrationSubmittedValueTests : IDisposable
         Field("bulkTicketNumber").SetValue(page, Ticket);
         Field("migrationDirection").SetValue(page, MigrationDirection.ToCloud);
         Field("bulkBatchName").SetValue(page, "Batch-A");
-        // The auto-complete the batch is submitted with re-reads it from the stub's batches once it is created.
-        _exchange.Batches["Batch-A"] = Batch("Batch-A");
+        // No batch goes by the name yet - the create checks. The stand-in holds the batch once it is created, so the
+        // auto-complete it is submitted with finds it.
         Field("bulkAutoStart").SetValue(page, false);
         Field("bulkAutoComplete").SetValue(page, true);
 

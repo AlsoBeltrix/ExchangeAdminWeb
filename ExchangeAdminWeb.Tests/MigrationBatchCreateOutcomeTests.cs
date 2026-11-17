@@ -53,6 +53,22 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     private Task<PermissionResult> Create(bool autoStart = true, bool autoComplete = false) =>
         _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First, Second], BatchName, autoStart, autoComplete, Operator);
 
+    // The read every create makes first: whether a batch already goes by its name.
+    private static readonly string NameCheck = $"Get-MigrationBatch {BatchName}";
+
+    // What a create whose own outcome is unknown says, the minute it was sent written as <when> (WithoutTheMinute): how
+    // to tell whether a batch found under the name is this one, and what to do only if it is.
+    private static string UnknownCreate(string because, string reason, string neverSent, string ifThisOne, int mailboxes = 2, bool nameWasFree = true) =>
+        $"Whether migration batch '{BatchName}' was created could not be confirmed: {because} ({reason}).{neverSent}"
+        + (nameWasFree ? " No batch of that name existed when it was checked just before the create was sent." : "")
+        + " Look for it in Migration Status before creating it again. "
+        + $"A batch listed under that name is this one only if it was created at about <when> UTC, the time of this attempt, and holds the {mailboxes} mailbox(es) of this attempt; "
+        + "one that was already there before this attempt is not this one, and must not be started or deleted on the strength of this message. "
+        + $"If it is this one, {ifThisOne}";
+
+    private static string WithoutTheMinute(string message) =>
+        System.Text.RegularExpressions.Regex.Replace(message, @"at about \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC,", "at about <when> UTC,");
+
     // ---- the service: what a create that stops part-way reports ----------------------------------
 
     [Fact]
@@ -72,7 +88,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Contains($"Batch Name: {BatchName}", result.Detail, StringComparison.Ordinal);
         Assert.Contains($"Users: {First}, {Second}", result.Detail, StringComparison.Ordinal);
         // The write after the one that failed is not sent.
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
     }
 
     [Fact]
@@ -149,12 +165,12 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
         Assert.Equal(Refusal, result.Message);
         Assert.Null(result.AppliedRights);
-        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
     }
 
-    // The create's own answer is lost, so nothing after it was sent: a batch that is found has none of what was ticked.
-    // The message says which of the ticked options were never sent, and tells the operator to do only those - never to
-    // start a batch nobody asked to have started.
+    // The create's own answer is lost, so nothing after it was sent: a batch that was created has none of what was
+    // ticked. The message says which of the ticked options were never sent, and - only if a batch found under the name
+    // is this one - to do only those: never to start a batch nobody asked to have started.
     [Theory]
     [InlineData(true, true,
         " Auto-start and auto-complete were never sent, so a batch that was created has not started and will not complete by itself.",
@@ -164,12 +180,12 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         "start it there with Resume, or delete it.")]
     [InlineData(false, true,
         " Auto-complete was never sent, so a batch that was created will not complete by itself.",
-        "it is the batch that was asked for but for auto-complete: complete it there once it has synced, or delete it.")]
+        "complete it there once it has synced, or delete it.")]
     [InlineData(false, false,
         "",
-        "it is the batch that was asked for: do not create it again.")]
-    public async Task ACreateWhoseAnswerNeverCameBack_IsUndetermined_SaysWhatWasNeverSent_AndWhatToDoIfTheBatchIsFound(
-        bool autoStart, bool autoComplete, string neverSent, string ifListed)
+        "it needs nothing more: do not create it again.")]
+    public async Task ACreateWhoseAnswerNeverCameBack_IsUndetermined_SaysWhatWasNeverSent_AndWhatToDoIfTheBatchFoundIsThisOne(
+        bool autoStart, bool autoComplete, string neverSent, string ifThisOne)
     {
         _exchange.Failures["New-MigrationBatch"] = Dropped;
 
@@ -177,12 +193,160 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
-        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: {ShowsNoOutcome} ({Dropped}).{neverSent} "
-            + $"Look for it in Migration Status before creating it again: if it is listed, {ifListed}", result.Message);
+        Assert.Equal(UnknownCreate(ShowsNoOutcome, Dropped, neverSent, ifThisOne), WithoutTheMinute(result.Message));
         if (!autoStart)
-            Assert.DoesNotContain("start it", result.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("start it there", result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(["Created"], result.UnconfirmedRights);
-        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // ---- the batch's name, read before anything is sent ------------------------------------------
+
+    // A batch already goes by the name: it is somebody else's - the page defaults the name to the address and takes typed
+    // ones, a wave's name reused. The create is refused before anything is sent, naming it; nothing rests on Exchange's
+    // refusal of the create being recognised, because the create is never sent.
+    [Theory]
+    [InlineData("Synced", "status Synced")]
+    [InlineData(null, "no status reported")]
+    public async Task ABatchNameAlreadyTaken_IsRefusedBeforeAnythingIsSent_NamingTheBatchThatHoldsIt(string? status, string reported)
+    {
+        _exchange.Batches[BatchName] = Batch(BatchName, status: status);
+
+        var result = await Create(autoStart: true, autoComplete: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
+        Assert.False(result.Unconfirmed);
+        Assert.Equal($"A migration batch named '{BatchName}' already exists ({reported}). It is not this one, and nothing was sent to Exchange: choose another batch name.", result.Message);
+        // The read, and nothing after it: the batch that was there is not created over, started or set to complete.
+        Assert.Equal([NameCheck], _exchange.CallList());
+        Assert.Null(((System.Management.Automation.PSObject)_exchange.Batches[BatchName]!).Properties["CompleteAfter"].Value);
+    }
+
+    // At the page: the banner is the refusal with the cross of a create that made nothing, the record is the plain
+    // failure with the refusal as its error, and the mail is the plain create's - nothing partial, nothing unconfirmed.
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ABatchNameAlreadyTaken_IsShownRecordedAndMailedAsThePlainFailureItIs_WithNothingSent(string handler)
+    {
+        _exchange.Batches[BatchName] = Batch(BatchName, status: "Completed");
+        var (page, email, progress) = Page(handler, autoStart: true, autoComplete: true);
+
+        await Call(page, handler);
+
+        const string refusal = $"A migration batch named '{BatchName}' already exists (status Completed). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+        Assert.Equal([NameCheck], _exchange.CallList());
+        Assert.Contains($"{RefusedMark} {refusal}", page.RenderText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Warned, page.RenderText(), StringComparison.Ordinal);
+
+        var row = BatchRow();
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(refusal, row.GetProperty("error").GetString());
+        Assert.False(row.TryGetProperty("outcome", out _));
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud", false, Ticket, refusal), (mail.Action, mail.Success, mail.Ticket, mail.Error));
+        Assert.Equal((false, refusal), Assert.Single(progress.Handles).Outcome);
+    }
+
+    // The name is free: Exchange answered that it holds no such batch, and the create goes on.
+    [Fact]
+    public async Task ABatchNameThatIsFree_GoesOnToTheCreate()
+    {
+        var result = await Create(autoStart: false);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Migration batch '{BatchName}' created successfully with 2 user(s). Please monitor it in the portal.", result.Message);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // The name could not be read: that is not "free". The create is not stopped by it, and whatever the create comes to
+    // says the name was not checked - a success, a create Exchange refused, and a create whose own outcome is unknown,
+    // which then does not say the name was free either.
+    [Theory]
+    [InlineData("accepted")]
+    [InlineData("refused")]
+    [InlineData("unknown")]
+    public async Task ABatchNameThatCouldNotBeRead_DoesNotStopTheCreate_AndItsResultSaysTheNameWasNotChecked(string theCreateIs)
+    {
+        const string busy = "the service is too busy to answer";
+        const string notChecked = $" Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: {busy}.";
+        _exchange.Failures[NameCheck] = ServiceError(busy);
+        if (theCreateIs == "refused")
+            _exchange.Failures["New-MigrationBatch"] = Refused(Refusal);
+        if (theCreateIs == "unknown")
+            _exchange.Failures["New-MigrationBatch"] = ServiceError("the operation could not be completed");
+
+        var result = await Create(autoStart: true);
+
+        switch (theCreateIs)
+        {
+            case "accepted":
+                Assert.True(result.Success, result.Message);
+                Assert.Equal($"Migration batch '{BatchName}' with 2 user(s) is in progress. Please monitor it in the portal.{notChecked}", result.Message);
+                Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+                break;
+            case "refused":
+                Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
+                Assert.Equal($"{Refusal}.{notChecked}", result.Message);
+                Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+                break;
+            default:
+                Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+                Assert.Equal(
+                    UnknownCreate(ShowsNoOutcome, "the operation could not be completed", " Auto-start was never sent, so a batch that was created has not started.",
+                        "start it there with Resume, or delete it.", nameWasFree: false) + notChecked,
+                    WithoutTheMinute(result.Message));
+                Assert.DoesNotContain("No batch of that name existed", result.Message, StringComparison.Ordinal);
+                Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+                break;
+        }
+    }
+
+    // A read whose answer never came back is a read not made, like any other: the create goes on, and says so.
+    [Fact]
+    public async Task ABatchNameWhoseReadGotNoAnswer_IsNotChecked_AndTheCreateGoesOn()
+    {
+        _exchange.Failures[NameCheck] = LostAnswer("a timeout");
+
+        var result = await Create(autoStart: false);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Migration batch '{BatchName}' created successfully with 2 user(s). Please monitor it in the portal. "
+            + $"Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: "
+            + "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.", result.Message);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // A create whose own outcome is unknown never says a batch found under its name "is the batch that was asked for":
+    // the name does not make it so. It says how to tell - its creation time against this attempt, which it names to the
+    // minute, and the mailboxes in it - and that one which was already there is not to be started or deleted on this
+    // message's say-so.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AnUnknownCreate_SaysHowToTellABatchFoundUnderItsNameIsThisOne_AndNeverThatItIs(bool autoStart, bool autoComplete)
+    {
+        _exchange.Failures["New-MigrationBatch"] = ServiceError("the operation could not be completed");
+        var before = DateTime.UtcNow.AddMinutes(-1);
+
+        var result = await Create(autoStart, autoComplete);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.DoesNotContain("is the batch that was asked for", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("if it is listed", result.Message, StringComparison.Ordinal);
+        Assert.Contains("No batch of that name existed when it was checked just before the create was sent.", result.Message, StringComparison.Ordinal);
+        Assert.Contains("and holds the 2 mailbox(es) of this attempt; one that was already there before this attempt is not this one, "
+            + "and must not be started or deleted on the strength of this message. If it is this one, ",
+            result.Message, StringComparison.Ordinal);
+
+        var named = System.Text.RegularExpressions.Regex.Match(result.Message, @"only if it was created at about (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC, the time of this attempt,");
+        Assert.True(named.Success, result.Message);
+        var minute = DateTime.ParseExact(named.Groups[1].Value, "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal);
+        Assert.InRange(minute, before, DateTime.UtcNow.AddMinutes(1));
     }
 
     // The plain failure carried the failed write's further error lines as its Detail. The result that replaces it keeps
@@ -226,12 +390,13 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
-        // Auto-start was ticked and auto-complete was not: the message says the one that was never sent, and what to do.
-        Assert.Equal($"Whether migration batch '{BatchName}' was created could not be confirmed: {Because(how)} ({reason}). "
-            + "Auto-start was never sent, so a batch that was created has not started. "
-            + "Look for it in Migration Status before creating it again: if it is listed, start it there with Resume, or delete it.", result.Message);
+        // Auto-start was ticked and auto-complete was not: the message says the one that was never sent, and what to do
+        // if the batch found is this one.
+        Assert.Equal(
+            UnknownCreate(Because(how), reason, " Auto-start was never sent, so a batch that was created has not started.", "start it there with Resume, or delete it."),
+            WithoutTheMinute(result.Message));
         Assert.Equal(["Created"], result.UnconfirmedRights);
-        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
     }
 
     [Theory]
@@ -250,7 +415,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(["Created"], result.AppliedRights);
         Assert.Equal(["Started"], result.UnconfirmedRights);
         // Neither sent again nor followed by the next write.
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
     }
 
     // Exchange's refusal of a request it processed, in words a dead session is read by: still a refusal.
@@ -266,7 +431,22 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.False(result.Unconfirmed);
         Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
         Assert.Equal(refusal, result.Message);
-        Assert.Equal(["New-MigrationBatch"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+    }
+
+    // The one shape a refusal has been recorded in from production names no refusal but in its words: the rule reads it
+    // as an error that shows no outcome. A start Exchange refused that way is told as not confirmed - never as started.
+    [Fact]
+    public async Task AStartRefused_InTheShapeRecordedFromProduction_IsUndetermined_ToldAsAnErrorThatShowsNoOutcome()
+    {
+        _exchange.Failures["Start-MigrationBatch"] = RecordedRefusal(Refusal);
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.StartsWith($"Migration batch '{BatchName}' was created with 2 mailbox(es), but whether it started could not be confirmed: {ShowsNoOutcome} (||{Refusal}). The batch exists.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(["Started"], result.UnconfirmedRights);
     }
 
     [Fact]
@@ -285,15 +465,13 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     [Fact]
     public async Task ACreateWhoseEveryWriteWasAccepted_IsTheSuccessItWas()
     {
-        _exchange.Batches[BatchName] = Batch(BatchName);
-
         var result = await Create(autoStart: true, autoComplete: true);
 
-        Assert.True(result.Success);
+        Assert.True(result.Success, result.Message);
         Assert.Equal(MigrationService.BatchCreateOutcome.Created, MigrationService.CreateOutcomeOf(result));
         Assert.Equal($"Migration batch '{BatchName}' with 2 user(s) is in progress. Please monitor it in the portal.", result.Message);
         Assert.Null(result.AppliedRights);
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {BatchName}", $"Set-MigrationBatch -CompleteAfter {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}", $"Set-MigrationBatch -CompleteAfter {BatchName}"], _exchange.CallList());
     }
 
     // Per mailbox: the one the protection check excluded is named as excluded, the one in the batch as in the batch that
@@ -357,11 +535,27 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal((false, result.Message), Assert.Single(progress.Handles).Outcome);
     }
 
+    // What the bulk mail says its mailboxes are in is what is known, and no more: a later write Exchange refused, a
+    // later write whose answer was lost, the create's own answer lost - and a bare count for a create that succeeded or
+    // made nothing.
+    [Fact]
+    public void TheBulkMailsCount_SaysOnlyWhatIsKnownOfTheBatch()
+    {
+        static PermissionResult Stopped(string[] done, string[]? unconfirmed) =>
+            new() { Success = false, Message = "stopped", AppliedRights = done, UnconfirmedRights = unconfirmed };
+
+        Assert.Equal("3 users, in a batch that exists and is not as requested", MigrationService.CreateMailboxesText(Stopped(["Created"], null), 3));
+        Assert.Equal("3 users, in a batch that exists; whether it is as requested is not confirmed", MigrationService.CreateMailboxesText(Stopped(["Created"], ["Started"]), 3));
+        Assert.Equal("3 users, in a batch that exists; whether it is as requested is not confirmed", MigrationService.CreateMailboxesText(Stopped(["Created", "Started"], ["AutoCompleteSet"]), 3));
+        Assert.Equal("3 users, in a batch whose creation is not confirmed", MigrationService.CreateMailboxesText(Stopped([], ["Created"]), 3));
+        Assert.Equal("3 users", MigrationService.CreateMailboxesText(PermissionResult.Ok("created"), 3));
+        Assert.Equal("3 users", MigrationService.CreateMailboxesText(PermissionResult.Fail("refused"), 3));
+    }
+
     // A create that succeeded says its options as it always did: they were applied.
     [Fact]
     public async Task ACreateThatSucceeded_SaysItsOptionsAsItAlwaysDid()
     {
-        _exchange.Batches[BatchName] = Batch(BatchName);
         var (page, email, _) = Page("CreateMigrationBatch", autoStart: true, autoComplete: true);
 
         await Call(page, "CreateMigrationBatch");
@@ -400,6 +594,9 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(result.Message, mail.Error);
         Assert.Contains("Options requested=AutoStart:True AutoComplete:False", mail.Rows);
         Assert.Contains("Applied=Batch: created; AutoStart: requested, NOT confirmed; AutoComplete: not requested", mail.Rows);
+        // Only an answer was lost: the batch may be exactly as requested, and the bulk mail's count does not say it is not.
+        if (handler == "CreateMigrationBatch")
+            Assert.Contains("Mailboxes=1 users, in a batch that exists; whether it is as requested is not confirmed", mail.Rows);
         Assert.Equal(("created", "requested, NOT confirmed", "not requested"),
             (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
         Assert.Contains("Batch: created\nAuto-Start: requested, NOT confirmed\nAuto-Complete: not requested", result.Detail!.ReplaceLineEndings("\n"), StringComparison.Ordinal);
@@ -496,18 +693,100 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal((false, cause), Assert.Single(progress.Handles).Outcome);
     }
 
-    // A throw once a write may have been sent is not "nothing was written": whether the batch was created is not known.
-    [Fact]
-    public void AThrowOnceAWriteMayHaveBeenSent_IsRecordedAsUndetermined_AndOneBeforeIt_AsNothingWritten()
-    {
-        var sent = MigrationService.CreateThrowRecord(new InvalidOperationException("the pipeline was torn down."));
-        Assert.Equal(("Whether the batch was created could not be confirmed: the pipeline was torn down.", false), sent);
-        var filed = MigrationService.CreateThrowExtra(neverSent: false);
-        Assert.Equal(("Undetermined", "Undetermined", "NOT confirmed created"), (filed["result"], filed["outcome"], filed["batchCreated"]));
+    // ---- a create that throws once a write may have been sent ------------------------------------
 
-        var notSent = MigrationService.CreateThrowRecord(new PermissionWriteNotSubmittedException(new InvalidOperationException("no connection could be had.")));
-        Assert.Equal(("Nothing was written: the create failed before anything was sent to Exchange: no connection could be had.", true), notSent);
-        Assert.Equal(false, MigrationService.CreateThrowExtra(neverSent: true)["mutationAttempted"]);
+    // A log that fails when an error is written to it. The service's own writes never throw out of it - each failure
+    // is made a result where it happens - so this is what does: the write fails, the service logs that, the log fails.
+    private sealed class FailingLog : Microsoft.Extensions.Logging.ILogger<MigrationService>
+    {
+        public const string Failure = "the log could not be written";
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Error)
+                throw new InvalidOperationException(Failure + ".");
+        }
+    }
+
+    // The create's call throws AFTER New-MigrationBatch was sent. The handler's catch used to show a plain red failure
+    // while the record was filed Undetermined. The page now says what the record says: a warning, that the outcome is
+    // not known, with what was ticked and that none of it is confirmed - in the banner, the record and the mail.
+    [Theory]
+    [InlineData("CreateSingleMigrationBatch")]
+    [InlineData("CreateMigrationBatch")]
+    public async Task ACreateThatThrowsOnceAWriteMayHaveBeenSent_IsShownRecordedAndMailedAsUndetermined(string handler)
+    {
+        _exchange.Failures["New-MigrationBatch"] = Refused(Refusal);
+        var (page, email, progress) = Page(handler, autoStart: true, logger: new FailingLog());
+
+        await Call(page, handler);
+
+        // The write was sent, and the throw is the log's: nothing was sent after it.
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
+
+        var result = Result(page, handler);
+        const string message = $"Whether migration batch '{BatchName}' was created, and how far the create got, could not be confirmed: {FailingLog.Failure}. "
+            + "Look for it in Migration Status before creating it again. "
+            + "A batch listed under that name is this one only if it was created at the time of this attempt and holds the mailboxes of this attempt; "
+            + "one that was already there before this attempt is not this one, and must not be started or deleted on the strength of this message. "
+            + "If it is this one, check it against what was asked for - started - and put right what is missing, or delete it.";
+        Assert.False(result.Success);
+        Assert.Equal(message, result.Message);
+        Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
+        Assert.Contains($"{Warned} {message}", page.RenderText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(RefusedMark, page.RenderText(), StringComparison.Ordinal);
+
+        var row = BatchRow();
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal("Undetermined", row.GetProperty("outcome").GetString());
+        Assert.Equal(message, row.GetProperty("error").GetString());
+        Assert.Empty(row.GetProperty("stepsDone").EnumerateArray());
+        Assert.Equal(["Created", "Started"], row.GetProperty("stepsUnconfirmed").EnumerateArray().Select(step => step.GetString()));
+        Assert.Equal(("NOT confirmed created", "requested, NOT confirmed", "not requested"),
+            (row.GetProperty("batchCreated").GetString(), row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal(("CreateMigrationBatch_ToCloud_UNCONFIRMED", false, Ticket, message), (mail.Action, mail.Success, mail.Ticket, mail.Error));
+        const string applied = "Applied=Batch: NOT confirmed created; AutoStart: requested, NOT confirmed; AutoComplete: not requested";
+        Assert.Equal(handler == "CreateSingleMigrationBatch"
+            ? [$"Batch={BatchName}", $"Mailbox={First}", "Options requested=AutoStart:True AutoComplete:False", applied]
+            : new[] { $"Batch={BatchName}", "Mailboxes=1 users, in a batch whose creation is not confirmed", "Options requested=AutoStart:True AutoComplete:False", applied },
+            mail.Rows);
+
+        Assert.Equal((false, message), Assert.Single(progress.Handles).Outcome);
+    }
+
+    // What is asked to be checked is what was ticked, and each ticked option is unconfirmed beside the batch itself.
+    [Theory]
+    [InlineData(true, true, " - started, and set to complete by itself -", new[] { "Created", "Started", "AutoCompleteSet" })]
+    [InlineData(false, true, " - set to complete by itself -", new[] { "Created", "AutoCompleteSet" })]
+    [InlineData(false, false, "", new[] { "Created" })]
+    public void AThrowOnceAWriteMayHaveBeenSent_LeavesTheBatchAndEachTickedOptionUnconfirmed(bool autoStart, bool autoComplete, string askedFor, string[] unconfirmed)
+    {
+        var result = MigrationService.CreateThrewOnceSent(new InvalidOperationException("the pipeline was torn down."), BatchName, autoStart, autoComplete);
+
+        Assert.Equal($"Whether migration batch '{BatchName}' was created, and how far the create got, could not be confirmed: the pipeline was torn down. "
+            + "Look for it in Migration Status before creating it again. "
+            + "A batch listed under that name is this one only if it was created at the time of this attempt and holds the mailboxes of this attempt; "
+            + "one that was already there before this attempt is not this one, and must not be started or deleted on the strength of this message. "
+            + $"If it is this one, check it against what was asked for{askedFor} and put right what is missing, or delete it.", result.Message);
+        Assert.Empty(result.AppliedRights!);
+        Assert.Equal(unconfirmed, result.UnconfirmedRights);
+    }
+
+    // A throw before anything was sent is "nothing was written", in the cause's own words.
+    [Fact]
+    public void AThrowBeforeAnythingWasSent_IsRecordedAsNothingWritten()
+    {
+        var notSent = MigrationService.CreateNeverSentRecord(new PermissionWriteNotSubmittedException(new InvalidOperationException("no connection could be had.")));
+
+        Assert.Equal("Nothing was written: the create failed before anything was sent to Exchange: no connection could be had.", notSent);
     }
 
     // The service says which it is: a throw before New-MigrationBatch is sent leaves as "not submitted".
@@ -527,11 +806,12 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.IsType<PermissionResult>(Field(handler == "CreateSingleMigrationBatch" ? "singleCreateResult" : "createResult").GetValue(page));
 
     // The page with one eligible mailbox checked, on the tab the handler belongs to, its options set.
-    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false, bool connects = true)
+    private (RenderableMigration Page, RecordingEmail Email, RecordingProgress Progress) Page(string handler, bool autoStart, bool autoComplete = false, bool connects = true,
+        Microsoft.Extensions.Logging.ILogger<MigrationService>? logger = null)
     {
         var email = _exchange.Email();
         var progress = new RecordingProgress();
-        var page = _exchange.Page(_exchange.Service(connects));
+        var page = _exchange.Page(_exchange.Service(connects, logger));
         Set(page, "Email", email);
         Set(page, "Progress", progress);
         var eligible = new MigrationEligibilityResult { EmailAddress = First, Status = MigrationStatus.Eligible };

@@ -45,7 +45,7 @@
         <div class="card">
             <div class="card-body">
                 <h5 class="card-title">Check Single User Migration Eligibility</h5>
-                <p class="text-muted small">A move does not carry Send As. For a mailbox that can be moved, the check lists everyone who can send as it where it lives today, marking a holder whose entry is inherited from above the mailbox. Grant it again after the move with Mailbox Permissions.</p>
+                <p class="text-muted small">@MigrationService.SendAsPageNote(MigrationService.ListsHoldersThroughTheAccount)</p>
 
                 <div class="row g-3 mb-3">
                     <div class="col-md-4">
@@ -158,7 +158,7 @@
 
                                 <div class="row g-3 mb-3">
                                     <div class="col-md-6">
-                                        <label class="form-label">Batch Name (optional)</label>
+                                        <label class="form-label" title="@BatchNameTip">Batch Name (optional)</label>
                                         <input type="text" class="form-control" @bind="singleBatchName" placeholder="@singleResult.EmailAddress" disabled="@isCreating" />
                                         <small class="text-muted">Leave empty to use email address as batch name</small>
                                     </div>
@@ -332,7 +332,7 @@
 
                                 <div class="row g-3 mb-3">
                                     <div class="col-md-6">
-                                        <label class="form-label">Batch Name (optional)</label>
+                                        <label class="form-label" title="@BatchNameTip">Batch Name (optional)</label>
                                         <input type="text" class="form-control" @bind="bulkBatchName" placeholder="@($"{DateTime.Now:yyyy-MM-dd}_{(migrationDirection == MigrationDirection.ToCloud ? "Move" : "MoveBack")}")" disabled="@isCreating" />
                                         <small class="text-muted">Leave empty to use date and direction (e.g., @($"{DateTime.Now:yyyy-MM-dd}_{(migrationDirection == MigrationDirection.ToCloud ? "Move" : "MoveBack")}"))</small>
                                     </div>
@@ -2025,14 +2025,15 @@
                 checkDetail = string.IsNullOrWhiteSpace(checkDetail) ? protectedNote : $"{checkDetail}; {protectedNote}";
             }
             // The Send As warning goes on the record and in the mail in its own field, never in the reasons: it is not one.
-            var sendAsWarning = singleResult.SendAs is { HasSomethingToSay: true } sendAs ? sendAs.Notice : null;
+            // That field and the mail's "Send As" row are there only for a holder by name, or a read that could not say;
+            // holders through the account alone go under a name of their own (MigrationService.SendAsAuditExtra).
             try { Audit.LogMigrationCheck(currentUser, ipAddress, email, singleResult.Status.ToString(),
-                ticket, checkDetail, sendAsWarning is null ? null : new Dictionary<string, object?> { ["sendAsWarning"] = sendAsWarning }); }
+                ticket, checkDetail, MigrationService.SendAsAuditExtra(singleResult.SendAs)); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the Migration eligibility check of {Email}", email); } // the audit is its own step
 
             var checkRows = new Dictionary<string, string> { ["Mailbox"] = email, ["Eligibility"] = singleResult.Status.ToString() };
-            if (sendAsWarning is not null)
-                checkRows["Send As"] = sendAsWarning;
+            if (MigrationService.SendAsMailRow(singleResult.SendAs) is { } sendAsRow)
+                checkRows[sendAsRow.Key] = sendAsRow.Value;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, ipAddress, $"CheckMigrationEligibility_{direction}",
                 singleResult.Status == MigrationStatus.Eligible, ticket,
@@ -2178,12 +2179,17 @@
     private const string AutoStartTip = "If the batch is created but cannot be started, the result says Partial and names the batch, which exists and has not started.";
     private const string AutoCompleteTip = "If the batch is created but auto-complete cannot be set, the result says Partial and names the batch, which will not complete by itself.";
 
+    // The hover tip of the batch name, single and bulk: the name is read before the create is sent.
+    private const string BatchNameTip = "A name a batch already goes by is refused before anything is sent to Exchange, so choose one no batch has.";
+
     // A create whose call throws is recorded and mailed too, as a batch or mailbox action's throw is recorded
-    // (AuditedIfItThrows). The pool that cannot sign in, a protection check or a database lookup that throws: the throw
-    // reached the handler's catch, which shows it, and left no record of an attempted create and no mail. Filed Failed,
-    // "Nothing was written", when the service says nothing was sent; Undetermined otherwise, since the batch may have
-    // been created (MigrationService.CreateThrowRecord). Neither the record nor the mail can fail the other, and the
-    // throw then goes on to the handler's catch, as before.
+    // (AuditedIfItThrows). Before anything was sent - the pool that cannot sign in, a protection check or a database
+    // lookup that throws: the throw reached the handler's catch, which shows it, and left no record of an attempted
+    // create and no mail. It is filed Failed, "Nothing was written" (MigrationService.CreateNeverSentRecord); neither the
+    // record nor the mail can fail the other, and the throw then goes on to the handler's catch, as before. Once a write
+    // may have been sent, the throw is not a failure anybody can vouch for: it is handed back as the undetermined result
+    // it is (MigrationService.CreateThrewOnceSent), so the handler shows, records and mails it as it does any other
+    // undetermined create - the page says what the record says.
     private async Task<PermissionResult> CreateRecordedIfItThrows(Func<Task<PermissionResult>> create, MigrationDirection direction, string batchName,
         string holdsRow, string holds, int mailboxes, bool autoStart, bool autoComplete, string ticket)
     {
@@ -2191,13 +2197,18 @@
         {
             return await create();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not PermissionWriteNotSubmittedException)
         {
-            var (error, neverSent) = MigrationService.CreateThrowRecord(ex);
+            Logger.LogError(ex, "The create of {Batch} threw once a write may have been sent; its outcome is not known", batchName);
+            return MigrationService.CreateThrewOnceSent(ex, batchName, autoStart, autoComplete);
+        }
+        catch (PermissionWriteNotSubmittedException ex)
+        {
+            var error = MigrationService.CreateNeverSentRecord(ex);
             try
             {
                 Audit.LogMigrationBatch(currentUser, clientIpAddress, batchName, direction.ToString(), mailboxes, autoStart, autoComplete, ticket,
-                    false, error, MigrationService.CreateThrowExtra(neverSent));
+                    false, error, new Dictionary<string, object?> { ["mutationAttempted"] = false });
             }
             catch (Exception auditEx)
             {
@@ -2207,13 +2218,13 @@
             try
             {
                 await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}{(neverSent ? "" : PermissionChangeNotifier.UnconfirmedSuffix)}", false, ticket,
+                    currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}", false, ticket,
                     new Dictionary<string, string>
                     {
                         ["Batch"] = batchName,
                         [holdsRow] = holds,
                         ["Options requested"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}",
-                        ["Applied"] = neverSent ? "Nothing: nothing was sent to Exchange" : "Not confirmed: whether the batch was created is not known",
+                        ["Applied"] = "Nothing: nothing was sent to Exchange",
                     },
                     error);
             }

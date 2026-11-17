@@ -16,11 +16,16 @@ public sealed class IntuneDeviceService
     private readonly GraphClientFactory? _graphClients;
     private readonly Func<Task<GraphTokenClient?>> _graphClientFactory;
 
-    public IntuneDeviceService(ModuleConfigService moduleConfig, GraphClientFactory graphClients)
+    // Where a re-check that could not be made is logged; none when the service is built by hand.
+    private readonly ILogger _logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    public IntuneDeviceService(ModuleConfigService moduleConfig, GraphClientFactory graphClients, ILogger<IntuneDeviceService>? logger = null)
     {
         _moduleConfig = moduleConfig;
         _graphClients = graphClients;
         _graphClientFactory = async () => (await graphClients.GetClientAsync("IntuneDevices")).Client;
+        if (logger is not null)
+            _logger = logger;
     }
 
     /// <summary>
@@ -212,21 +217,42 @@ public sealed class IntuneDeviceService
     private const string ReadWritePermission = "DeviceManagementManagedDevices.ReadWrite.All";
 
     /// <summary>
+    /// How every write here is sent: the Graph client first, with its access token in hand, then the caller's
+    /// authorization re-check as the last thing awaited before <paramref name="send"/> issues the request.
+    /// </summary>
+    /// <param name="reauthorize">
+    /// Null while the operator may still act, otherwise the refusal. REQUIRED: none handed over, or one that throws
+    /// or does not answer, refuses. A refusal sends nothing and comes back as
+    /// <see cref="IntuneDeviceActionResult.RecheckRefusal"/>.
+    /// </param>
+    private async Task<IntuneDeviceActionResult> WriteAsync(
+        Func<Task<string?>>? reauthorize, string write, Func<GraphTokenClient, Task<IntuneDeviceActionResult>> send)
+    {
+        var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
+        await client.EnsureTokenAsync();
+
+        if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, write) is { } refusal)
+            return new IntuneDeviceActionResult(false, refusal, null, RecheckRefusal: refusal);
+
+        return await send(client);
+    }
+
+    /// <summary>
     /// Deletes one device's Intune management record (S3), over S0's status-returning DELETE so a
     /// 403, a 404 and a 5xx are three distinct reported outcomes rather than one bare "failed"
     /// (T7 / AC15). Removes the Intune record ONLY: company data stays on the device and the Entra
-    /// ID device object survives (T3 / D3), which the success message states in words.
+    /// ID device object survives (T3 / D3), which the success message states in words. The caller's
+    /// authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </summary>
-    public async Task<IntuneDeviceActionResult> DeleteDeviceAsync(string deviceId)
-    {
-        var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
+    public Task<IntuneDeviceActionResult> DeleteDeviceAsync(string deviceId, Func<Task<string?>>? reauthorize) =>
+        WriteAsync(reauthorize, "an Intune record delete", async client =>
+        {
+            var (ok, status, safeError) = await client.DeleteWithStatusAsync($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}");
 
-        var (ok, status, safeError) = await client.DeleteWithStatusAsync($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}");
-
-        return ok
-            ? new IntuneDeviceActionResult(true, DeleteSuccessMessage, null)
-            : BuildActionFailure("delete of the Intune record", ReadWritePermission, status, safeError);
-    }
+            return ok
+                ? new IntuneDeviceActionResult(true, DeleteSuccessMessage, null)
+                : BuildActionFailure("delete of the Intune record", ReadWritePermission, status, safeError);
+        });
 
     /// <summary>
     /// T3 / AC11: delete is immediate on the Intune record, and that record is all it removes. The
@@ -259,36 +285,36 @@ public sealed class IntuneDeviceService
     /// <remarks>
     /// Sends NO BODY, ever. Learn is explicit ("Do not supply a request body for this method"), so
     /// the body argument is omitted rather than passed as an empty object - and a test asserts the
-    /// request carried no content at all, so a shared helper cannot quietly give retire one.
+    /// request carried no content at all, so a shared helper cannot quietly give retire one. The
+    /// caller's authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </remarks>
-    public async Task<IntuneDeviceActionResult> RetireDeviceAsync(string deviceId)
-    {
-        var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
+    public Task<IntuneDeviceActionResult> RetireDeviceAsync(string deviceId, Func<Task<string?>>? reauthorize) =>
+        WriteAsync(reauthorize, "an Intune device retire", async client =>
+        {
+            var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
+                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/retire");
 
-        var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
-            $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/retire");
-
-        return ok
-            ? new IntuneDeviceActionResult(true, RetireQueuedMessage, null)
-            : BuildActionFailure("retire", PrivilegedPermission, status, safeError);
-    }
+            return ok
+                ? new IntuneDeviceActionResult(true, RetireQueuedMessage, null)
+                : BuildActionFailure("retire", PrivilegedPermission, status, safeError);
+        });
 
     /// <summary>
     /// Wipes one device - factory reset, with the flag set the operator chose (S4). Behind
     /// IntuneDevicesPrivileged, over S0's status-returning POST, with the same distinct-outcome
-    /// reporting as delete. The body is ALWAYS explicit; see BuildWipeBody.
+    /// reporting as delete. The body is ALWAYS explicit; see BuildWipeBody. The caller's
+    /// authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </summary>
-    public async Task<IntuneDeviceActionResult> WipeDeviceAsync(string deviceId, IntuneWipeOptions options)
-    {
-        var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
+    public Task<IntuneDeviceActionResult> WipeDeviceAsync(string deviceId, IntuneWipeOptions options, Func<Task<string?>>? reauthorize) =>
+        WriteAsync(reauthorize, "an Intune device wipe", async client =>
+        {
+            var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
+                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/wipe", BuildWipeBody(options));
 
-        var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
-            $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/wipe", BuildWipeBody(options));
-
-        return ok
-            ? new IntuneDeviceActionResult(true, WipeQueuedMessage, null)
-            : BuildActionFailure("wipe", PrivilegedPermission, status, safeError);
-    }
+            return ok
+                ? new IntuneDeviceActionResult(true, WipeQueuedMessage, null)
+                : BuildActionFailure("wipe", PrivilegedPermission, status, safeError);
+        });
 
     /// <summary>
     /// T3 / AC11: retire and wipe are ASYNCHRONOUS. A 204 is Intune accepting the request, not the
@@ -383,23 +409,25 @@ public sealed class IntuneDeviceService
     /// <remarks>
     /// Takes the azureADDeviceId the CALLER captured from the device detail before running any
     /// Intune action: after a successful delete of the Intune record there is nothing left to read
-    /// it from. An unusable id is refused before any request is issued.
+    /// it from. An unusable id is refused before any request is issued. The caller's authorization
+    /// re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </remarks>
-    public async Task<IntuneDeviceActionResult> RemoveEntraDeviceAsync(string? azureAdDeviceId)
+    public Task<IntuneDeviceActionResult> RemoveEntraDeviceAsync(string? azureAdDeviceId, Func<Task<string?>>? reauthorize)
     {
         if (!IsUsableEntraDeviceId(azureAdDeviceId))
-            return new IntuneDeviceActionResult(false, NoEntraDeviceIdMessage, null);
+            return Task.FromResult(new IntuneDeviceActionResult(false, NoEntraDeviceIdMessage, null));
 
-        var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
+        return WriteAsync(reauthorize, "an Entra ID device removal", async client =>
+        {
+            var (ok, status, safeError) = await client.DeleteWithStatusAsync(EntraDeviceEndpoint(azureAdDeviceId!));
 
-        var (ok, status, safeError) = await client.DeleteWithStatusAsync(EntraDeviceEndpoint(azureAdDeviceId!));
-
-        return ok
-            ? new IntuneDeviceActionResult(true, EntraDeleteSuccessMessage, null)
-            : BuildActionFailure("removal of the Entra ID device object", EntraDeletePermission, status, safeError,
-                notFoundMessage:
-                "Graph reports no Entra ID device object with this device id (404 Not Found), so nothing was removed. "
-                + "Any Intune action performed alongside it is unaffected.");
+            return ok
+                ? new IntuneDeviceActionResult(true, EntraDeleteSuccessMessage, null)
+                : BuildActionFailure("removal of the Entra ID device object", EntraDeletePermission, status, safeError,
+                    notFoundMessage:
+                    "Graph reports no Entra ID device object with this device id (404 Not Found), so nothing was removed. "
+                    + "Any Intune action performed alongside it is unaffected.");
+        });
     }
 
     /// <summary>
