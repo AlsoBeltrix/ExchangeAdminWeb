@@ -218,7 +218,7 @@ public sealed class ResultBannerTests
 
     private static Task<string> Html(QuietRenderer renderer, QuietBanner banner) => Html(renderer, banner.Markup);
 
-    private sealed class QuietRenderer() : Renderer(new ServiceCollection().BuildServiceProvider(), NullLoggerFactory.Instance)
+    internal sealed class QuietRenderer() : Renderer(new ServiceCollection().BuildServiceProvider(), NullLoggerFactory.Instance)
     {
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
         public void Attach(IComponent component) => AssignRootComponentId(component);
@@ -233,7 +233,7 @@ public sealed class ResultBannerTests
     /// handler is not HTML and is left out), text encoded, markup as written, a result banner drawn in place with the
     /// parameters the tree gives it, and every other child component as an empty tag.
     /// </summary>
-    private static async Task<string> Html(QuietRenderer renderer, Action<RenderTreeBuilder> markup)
+    internal static async Task<string> Html(QuietRenderer renderer, Action<RenderTreeBuilder> markup)
     {
         using var builder = new RenderTreeBuilder();
         markup(builder);

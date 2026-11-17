@@ -85,6 +85,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The protection check does not answer at all: it throws this.
     private Exception? _protectionThrows;
 
+    // The group allowed to service protected accounts for this module; null allows nobody.
+    private string? _servicerGroup;
+
+    // The page's progress and authorization stand-ins, as the last page built was handed them.
+    private RecordingProgress _progress = new();
+    private IAuthorizationService _authorization = Substitute.For<IAuthorizationService>();
+
     // What the mail relay does with each notice: one address asked, one delivered - or, in a test, none.
     private NotificationDispatch _mailDispatch = new(1, 1, null);
 
@@ -1319,6 +1326,25 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public void ASignOutDoneBeforeADisable_DoesNotMarkTheSignOutThatDisableLeavesOwedAsDone()
+    {
+        // An account looked up and signed out again - the cloud showed it disabled - and then, enabled once more,
+        // disabled from the same page: the second run owes a sign-out of its own.
+        _cloudEnabled = false;
+        var page = PageFor();
+        SignOutAgainOn(page);
+        Assert.True(Field<bool>(page, "secondSignOutDone"));
+
+        _cloudEnabled = true;
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Equal(SecondSignOutState.Owed, Field<EmergencyDisableResult>(page, "disableResult")!.SecondSignOut);
+        Assert.False(Field<bool>(page, "secondSignOutDone"));
+        Assert.True(PageSaysASignOutIsOwed(page), "the disable's owed sign-out is shown as done, and its button is hidden");
+        Assert.NotNull(Field<string>(page, "secondSignOutNotice"));
+    }
+
+    [Fact]
     public void TheDisablesConfirmation_DoesNotPromiseAnImmediateLockOut_WhichASyncedAccountDoesNotGet()
     {
         var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
@@ -1329,15 +1355,191 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             page, StringComparison.Ordinal);
     }
 
+    // ---- what the right-hand card offers, as it is drawn -------------------------------------------------
+
     [Fact]
-    public void ThePage_OffersTheControlTheTextsName_AndItsTopNoteStaysShort()
+    public async Task TheResultCard_OffersSignOutAgain_WhileADisableLeavesASignOutOwed_AndNotOnceItIsDone()
+    {
+        // A disable that owes one: the button is drawn, under the label the owed text names, and nothing says done.
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var owed = await Drawn(page);
+        Assert.Single(SignOutAgainButton.Matches(owed));
+        Assert.Contains("Disabled on-premises. Not complete in the cloud.", owed, StringComparison.Ordinal);
+        Assert.DoesNotContain("Second sign-out done.", owed, StringComparison.Ordinal);
+        Assert.Empty(DisableButton.Matches(owed));
+        Assert.Contains(SecondSignOutText.Control, SecondSignOutText.Owed, StringComparison.Ordinal);
+
+        // Its button pressed: the card is the confirmation, saying what confirming will do, and nothing else to press but Cancel.
+        RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
+
+        var staged = await Drawn(page);
+        Assert.Single(ConfirmSignOutButton.Matches(staged));
+        Assert.Contains(
+            SecondSignOutText.WillDo(SignOutPlanKind.SignOutNowStillOwed, Account.UserPrincipalName, synced: true), staged, StringComparison.Ordinal);
+        Assert.Empty(SignOutAgainButton.Matches(staged));
+
+        // Confirmed before the sync: signed out now and still owed, so the button is back and nothing says done.
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        var stillOwed = await Drawn(page);
+        Assert.Single(SignOutAgainButton.Matches(stillOwed));
+        Assert.Empty(ConfirmSignOutButton.Matches(stillOwed));
+        Assert.DoesNotContain("Second sign-out done.", stillOwed, StringComparison.Ordinal);
+
+        // Done, once the cloud shows the account disabled: the button goes, and the card says so.
+        _cloudEnabled = false;
+        SignOutAgainOn(page);
+
+        var done = await Drawn(page);
+        Assert.Empty(SignOutAgainButton.Matches(done));
+        Assert.Contains("Second sign-out done.", done, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheResultCard_OffersNoSignOut_AfterADisableThatOwesNone()
+    {
+        _synced = false;
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var drawn = await Drawn(page);
+
+        Assert.Contains("Account disabled successfully.", drawn, StringComparison.Ordinal);
+        Assert.Empty(SignOutAgainButton.Matches(drawn));
+        Assert.DoesNotContain("Second sign-out done.", drawn, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheResultCard_OfADisableWhoseOwnSignOutWasNotMade_OffersSignOutAgain_BesideTheFailure()
+    {
+        _revokeAnswers = false;
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var drawn = await Drawn(page);
+
+        Assert.Contains("Operation failed or partially completed.", drawn, StringComparison.Ordinal);
+        Assert.Single(SignOutAgainButton.Matches(drawn));
+        Assert.Contains("existing sessions were NOT ended", drawn, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheConfirmCard_OffersTheDisableAndSignOutAgain_AndItsBoxPromisesNoImmediateLockOut()
+    {
+        // An account just looked up: nothing has run.
+        var drawn = await Drawn(PageFor());
+
+        Assert.Single(DisableButton.Matches(drawn));
+        Assert.Single(SignOutAgainButton.Matches(drawn));
+        Assert.Contains(
+            $"I understand this disables <strong>{Account.DisplayName}</strong> on-premises at once, and in the cloud at once or, for a synced account, at the next directory sync",
+            drawn, StringComparison.Ordinal);
+        Assert.DoesNotContain("lock out", drawn, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // ---- the handlers hold what was submitted, and run once -----------------------------------------------
+
+    [Theory]
+    [InlineData("CheckSignOutAgain", "Checking Alex Doe before signing out")]
+    [InlineData("SignOutAgain", "Signing out Alex Doe again")]
+    public void ALookupOrAKeystrokeLandingInTheYield_LeavesTheSignOutOnTheAccountAndTicketSubmitted(string handler, string label)
+    {
+        // The confirm finds the cloud account disabled and signs it out; the check finds an account that is not disabled
+        // and refuses. Either way the run leaves one row, and it names what was submitted.
+        _cloudEnabled = handler != "SignOutAgain";
+        var page = PageFor();
+        SetField(page, "signOutPlan", "what confirming will do");
+
+        RunWithChangeWhileSuspended(() => Call(page, handler), () =>
+        {
+            // A lookup's BeginNewOperation, which clears the account and the ticket - or a keystroke in the ticket box.
+            SetField(page, "resolvedPrincipal", null);
+            SetField(page, "ticketNumber", "INC9999");
+        });
+
+        Assert.Equal(label, Assert.Single(_progress.Handles).Label);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal(handler == "SignOutAgain" ? "EmergencyDisable_SecondSignOut" : "EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        Assert.Equal(Account.UserPrincipalName, Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+
+        // And it is so by construction: both are read above the handler's first await.
+        var body = ClickGateSource.Load("EmergencyDisable.razor").MethodBody(handler);
+        var firstAwait = body.IndexOf("await ", StringComparison.Ordinal);
+        foreach (var capture in new[] { "var principal = resolvedPrincipal;", "var ticket = ticketNumber;" })
+        {
+            var at = body.IndexOf(capture, StringComparison.Ordinal);
+            Assert.True(at >= 0 && at < firstAwait, $"{handler} does not read '{capture}' above its first await");
+        }
+    }
+
+    [Theory]
+    [InlineData("CheckSignOutAgain", "SignOutAgain")]
+    [InlineData("SignOutAgain", "CheckSignOutAgain")]
+    public void ASecondClickWhileASignOutRuns_IsIgnored_NotRunBesideIt(string handler, string theOther)
+    {
+        _cloudEnabled = false;
+        var page = PageFor();
+        SetField(page, "signOutPlan", "what confirming will do");
+
+        RunWithChangeWhileSuspended(() => Call(page, handler), () =>
+        {
+            // Clicks the browser sent before the disabled buttons rendered: the same button, and the other of the pair.
+            var second = Call(page, handler);
+            Assert.True(second.IsCompleted, $"a second {handler} during one started another");
+            SetField(page, "signOutPlan", "what confirming will do");
+            var other = Call(page, theOther);
+            Assert.True(other.IsCompleted, $"{theOther} ran beside {handler}");
+        });
+
+        Assert.Single(_progress.Handles);
+        Assert.Single(_authorization.ReceivedCalls());
+        string[] sent = handler == "SignOutAgain" ? ["GET user", "POST revokeSignInSessions"] : ["GET user"];
+        Assert.Equal(sent, _graphCalls);
+    }
+
+    // ---- a protected account, for an operator who may service it ------------------------------------------
+
+    [Fact]
+    public async Task AProtectedAccount_IsSignedOutForAnAuthorisedServicer_AndTheRowCarriesWhoAuthorisedIt()
+    {
+        const string servicerGroup = "S-1-5-21-1-2-3-4001";
+        _servicerGroup = servicerGroup;
+        _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
+        _cloudEnabled = false;
+        var servicer = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, servicerGroup)], "TestAuth"));
+        var service = Service();
+
+        // The check passes the same gate, and stages; the run signs out, and its row says who permitted it.
+        var check = await service.CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", servicer);
+        var result = await service.SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", servicer);
+
+        Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
+        Assert.True(result.Done);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        var note = Text(row, ProtectedPrincipalServicing.AuditKey);
+        Assert.NotNull(note);
+        Assert.Contains("matched rules: user:alex", note, StringComparison.Ordinal);
+        Assert.Contains(servicerGroup, note, StringComparison.Ordinal);
+
+        // The same account, for an operator in no servicer group: refused, as the disable refuses it.
+        var refused = await service.SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", new ClaimsPrincipal(new ClaimsIdentity()));
+
+        Assert.Equal(SecondSignOutOutcome.Refused, refused.Outcome);
+        Assert.Equal("Target is a protected principal: listed as a protected user", refused.Message);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+    }
+
+    [Fact]
+    public void ThePagesTopNote_StaysShort()
     {
         var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
-
-        // Both buttons carry the label the owed text tells the operator to use.
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
-            page, @">\s*" + System.Text.RegularExpressions.Regex.Escape(SecondSignOutText.Control) + @"\s*</button>").Count);
-        Assert.Equal(2, page.Split("@onclick=\"CheckSignOutAgain\"").Length - 1);
 
         // The top note with its longer ending: three sentences, under 350 characters.
         const string start = "<small><strong>High-Impact Operation:</strong> ";
@@ -1410,9 +1612,19 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     private EmergencyDisableService Service()
     {
+        // With no servicer group the store holds no ProtectedServicer row, so nobody may service a protected account.
+        var sectionRows = new Services.Storage.SectionAccessRepository(TestConfigStore.Create(_h.Root));
+        if (_servicerGroup is not null)
+        {
+            sectionRows.SaveAll(new Dictionary<string, string[]>
+            {
+                [ProtectedPrincipalServicerService.SectionKeyFor("EmergencyDisable")] = [_servicerGroup],
+                ["EmergencyDisable"] = ["S-1-5-21-1-2-3-500"],
+            });
+        }
+
         var sectionAccess = new SectionAccessService(
-            _h.Config, NullLogger<SectionAccessService>.Instance, _h.Environment, new ModuleCatalog(),
-            new Services.Storage.SectionAccessRepository(TestConfigStore.Create(_h.Root)));
+            _h.Config, NullLogger<SectionAccessService>.Instance, _h.Environment, new ModuleCatalog(), sectionRows);
 
         // The stand-in directory with the account's enabled state made real: it reads enabled as the test set it, until
         // this run's own disable has been sent - which is what Sign out again reads after a disable.
@@ -1443,6 +1655,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             _h.Trace, new AuditService(_h.Log, _h.Trace), _email, _h.Factory, _h.Config);
     }
 
+    /// <summary>Whether the page holds a sign-out as owed: what decides that the result card offers its button.</summary>
+    private static bool PageSaysASignOutIsOwed(Page page) =>
+        (bool)typeof(Page).GetProperty("SecondSignOutOwed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(page)!;
+
     /// <summary>
     /// What an operator does to sign an account out again: the button, which checks the account's state, and - when
     /// that staged a confirmation - the confirm.
@@ -1456,21 +1673,24 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     private Page PageFor(bool authorized = true, Exception? authorizationThrows = null)
     {
-        var page = new Page();
+        var page = new DrawnPage();
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"));
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(user));
-        var authorization = Substitute.For<IAuthorizationService>();
-        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+        _authorization = Substitute.For<IAuthorizationService>();
+        _authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(_ => authorizationThrows is null
                 ? Task.FromResult(authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed())
                 : throw authorizationThrows);
+        _progress = new RecordingProgress();
 
         Set(page, "DisableService", Service());
-        Set(page, "Progress", new RecordingProgress());
+        Set(page, "Progress", _progress);
         Set(page, "AuthStateProvider", auth);
-        Set(page, "AuthorizationService", authorization);
+        Set(page, "AuthorizationService", _authorization);
         Set(page, "Logger", NullLogger<Page>.Instance);
+        Set(page, "ModuleConfig", _h.ModuleConfig);
+        SetField(page, "authChecked", true);
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "resolvedPrincipal", Account);
@@ -1478,6 +1698,34 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         SetField(page, "ticketNumber", Ticket);
         return page;
     }
+
+    /// <summary>The page, drawing nothing for a renderer and its real markup on request.</summary>
+    private sealed class DrawnPage : Page
+    {
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+        }
+
+        public void Markup(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder) => base.BuildRenderTree(builder);
+    }
+
+#pragma warning disable BL0006 // the page's compiled render tree is read directly, as ResultBannerTests reads it
+    /// <summary>The page as it would be drawn in the state it is in: its HTML, child components as empty tags.</summary>
+    private static async Task<string> Drawn(Page page)
+    {
+        using var renderer = new ResultBannerTests.QuietRenderer();
+        return await ResultBannerTests.Html(renderer, ((DrawnPage)page).Markup);
+    }
+#pragma warning restore BL0006
+
+    private static readonly System.Text.RegularExpressions.Regex SignOutAgainButton =
+        new(@"<button[^>]*>\s*Sign out again\s*</button>");
+
+    private static readonly System.Text.RegularExpressions.Regex ConfirmSignOutButton =
+        new(@"<button[^>]*>\s*Confirm sign-out\s*</button>");
+
+    private static readonly System.Text.RegularExpressions.Regex DisableButton =
+        new(@"<button[^>]*>\s*Disable Account Now\s*</button>");
 
     /// <summary>The service with only its directory session replaced by a local one.</summary>
     private sealed class StandInDirectoryDisable(
