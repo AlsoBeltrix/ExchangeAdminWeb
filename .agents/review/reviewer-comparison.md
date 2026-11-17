@@ -767,6 +767,7 @@ combinations otherwise say no more than is known. Findings, triaged by the super
   name with a full stop and a space; the language-mode id is unverified from the remote endpoint.
 
 Second round (C1-C7) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+C1-C7 merged 7a87af60 (2026-11-17) on the agent's guard proofs; not re-reviewed (MEDIUM and LOW repairs).
 ## Emergency Disable second repair round, branch tip 1f931ae9, BEFORE merge - same-family only (no agy run)
 
 Two Claude Opus passes (blind, read-only, same-family) over the unmerged branch against its merge-base
