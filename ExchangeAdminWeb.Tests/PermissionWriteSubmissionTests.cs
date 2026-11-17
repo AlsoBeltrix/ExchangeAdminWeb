@@ -452,6 +452,39 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    // The user as the command sent it is left out exactly, whatever punctuation the name holds: a full stop and a space
+    // inside it do not end it.
+    [Theory]
+    [InlineData("Dr. Session Host")]
+    [InlineData("Connection Team, Building 2; Floor 3 (Annex)")]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_ForTheUserItSent_WhateverPunctuationTheNameHolds_StillAddsOne(string user)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(user);
+
+        var result = await CalendarService(_h.Pool).SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), user, CalendarAccessRight.Reviewer);
+
+        Assert.True(result.Success, result.Message);
+        var add = Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Equal(user, ExchangeWriteHarness.Bound(add, "User")?.ToString());
+    }
+
+    // A name Exchange echoes in another form is cut at the punctuation that can end it: a dead session's words after a
+    // comma, a semicolon or a closing bracket are read, and hold the Add back.
+    [Theory]
+    [InlineData("Connection Team, and the session was closed by the remote host")]
+    [InlineData("Connection Team; the session was closed by the remote host")]
+    [InlineData("Connection Team) on a session that was closed by the remote host")]
+    public async Task ACloudCalendarSet_AnsweredNoEntry_WithADeadSessionsWordsAfterTheNamesPunctuation_IsNotFollowedByAnAdd(string named)
+    {
+        _h.Failures["Set-MailboxFolderPermission"] = RecordedNoEntry(named);
+
+        var result = await Cloud("SetCalendarPermission", _h.Pool);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
     [Theory]
     [InlineData(SessionLost, true)]
     [InlineData(PreFlight, false)]

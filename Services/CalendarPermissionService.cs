@@ -300,34 +300,42 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         var reading = ReadFailure(setFailure, set);
         return reading != FailureReading.AnswerLost
-            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure));
+            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure, set.Sent));
     }
 
     // Whether the failure's own words say its session failed - a dead session's words, the pre-flight error's - in every
     // text the failure carries: its messages, its records, the errors its invoke captured. Read outside the user the
     // no-entry sentence names: "... found for user: <name>" ends with a name, and a grantee called Session Host, or one
     // at connection.example, is no dead session.
-    private static bool SaysItsSessionFailed(Exception failure)
+    private static bool SaysItsSessionFailed(Exception failure, IReadOnlyCollection<string> sent)
     {
         for (var (e, depth) = (failure, 0); e is not null && depth < 16; e = e.InnerException, depth++)
         {
             var texts = (e.Data[PsErrorsDataKey] as string[] ?? [])
                 .Append(e.Message)
                 .Append((e as IContainsErrorRecord)?.ErrorRecord?.ToString());
-            if (texts.Any(text => text is not null && IsConnectionError(new InvalidOperationException(WithoutTheUserNamed(text)))))
+            if (texts.Any(text => text is not null && IsConnectionError(new InvalidOperationException(WithoutTheUserNamed(text, sent)))))
                 return true;
         }
 
         return false;
     }
 
-    // The no-entry sentence up to its colon: the name after it is left out - to the full stop that ends the sentence, or
-    // to the end of the line or of one captured error. What follows the sentence is still read.
+    // The fallback, for a name Exchange echoes in another form than the one sent: the no-entry sentence up to its
+    // colon, and the name after it left out - to the full stop that ends the sentence, to a comma, a semicolon or a
+    // closing bracket, or to the end of the line or of one captured error. What follows is still read.
     private static readonly System.Text.RegularExpressions.Regex UserNamedByTheSentence =
-        new(@"(no (?:existing )?permission entry[^:|\r\n]*:)[^|\r\n]*?(?=\.(?:\s|$)|[|\r\n]|$)",
+        new(@"(no (?:existing )?permission entry[^:|\r\n]*:)[^|\r\n,;)]*?(?=\.(?:\s|$)|[|\r\n,;)]|$)",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-    private static string WithoutTheUserNamed(string text) => UserNamedByTheSentence.Replace(text, "$1");
+    // A failure's text without the user it names. First, exactly, every value the command itself was given - the user
+    // among them, whatever punctuation the name holds - the longest first; then the fallback's cut.
+    private static string WithoutTheUserNamed(string text, IReadOnlyCollection<string> sent)
+    {
+        foreach (var value in sent.Where(value => value.Length > 1).OrderByDescending(value => value.Length))
+            text = text.Replace(value, "", StringComparison.OrdinalIgnoreCase);
+        return UserNamedByTheSentence.Replace(text, "$1");
+    }
 
     private static readonly string[] NoPermissionEntryMarks =
         ["UserNotFoundInPermissionEntry", "no existing permission entry", "no permission entry"];
