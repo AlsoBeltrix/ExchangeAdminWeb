@@ -2224,7 +2224,7 @@
                         ["Batch"] = batchName,
                         [holdsRow] = holds,
                         ["Options requested"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}",
-                        ["Applied"] = "Nothing: nothing was sent to Exchange",
+                        ["Applied"] = MigrationService.NothingSentApplied,
                     },
                     error);
             }
@@ -2249,18 +2249,19 @@
     }
 
     // A create that left a batch behind, or whose answer never came back, is a warning, not the red of "nothing was
-    // created": the batch is there to be dealt with.
+    // created": the batch is there to be dealt with. One Exchange refused, and one stopped before anything was sent,
+    // made nothing: red.
     private static string CreateAlertClass(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
     {
         MigrationService.BatchCreateOutcome.Created => "alert-success",
-        MigrationService.BatchCreateOutcome.Failed => "alert-danger",
+        MigrationService.BatchCreateOutcome.Failed or MigrationService.BatchCreateOutcome.NotSent => "alert-danger",
         _ => "alert-warning",
     };
 
     private static string CreateMark(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
     {
         MigrationService.BatchCreateOutcome.Created => "✓",
-        MigrationService.BatchCreateOutcome.Failed => "✗",
+        MigrationService.BatchCreateOutcome.Failed or MigrationService.BatchCreateOutcome.NotSent => "✗",
         _ => "⚠",
     };
 

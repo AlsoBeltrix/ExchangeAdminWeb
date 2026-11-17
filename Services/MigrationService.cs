@@ -1223,7 +1223,9 @@ https://admin.exchange.microsoft.com/#/migration";
 
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
-        if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
+        if (!result.Success && nameCheck.TakenBy is { } holder)
+            result = CreateNotSent(BatchNameTaken(batchName, holder)); // the name check stopped it: nothing was sent, and the result says so
+        else if (!result.Success && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
             result = shortfall;
 
         // A name that could not be checked did not stop the create, and whatever the create came to says so: without the
@@ -1290,6 +1292,20 @@ https://admin.exchange.microsoft.com/#/migration";
             operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
         }
     }
+
+    /// <summary>The step a create's record names (<c>refusedAt</c>) when its name check stopped it before anything was sent.</summary>
+    internal const string BatchNameCheckStep = "BatchNameCheck";
+
+    /// <summary>What a create's mail says was applied when nothing was sent to Exchange.</summary>
+    internal const string NothingSentApplied = "Nothing: nothing was sent to Exchange";
+
+    /// <summary>
+    /// The result of a create its name check stopped before anything was sent: a failure that carries the step that
+    /// stopped it (<see cref="PermissionResult.RefusedBeforeWrite"/>), so the page records, mails and shows it as a
+    /// refusal before any write - never as a create Exchange was sent and refused.
+    /// </summary>
+    internal static PermissionResult CreateNotSent(string message) =>
+        new() { Success = false, Message = message, RefusedBeforeWrite = BatchNameCheckStep };
 
     /// <summary>The refusal of a create whose name a batch already goes by: nothing was sent, and what to do.</summary>
     internal static string BatchNameTaken(string batchName, string existing) =>
@@ -1490,13 +1506,17 @@ https://admin.exchange.microsoft.com/#/migration";
     internal static IReadOnlyList<KeyValuePair<string, string>> CreateOptionRows(PermissionResult result, bool autoStart, bool autoComplete, string exclusionNote)
     {
         var ticked = $"AutoStart:{autoStart} AutoComplete:{autoComplete}{exclusionNote}";
-        return CreateOutcomeOf(result) is BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined
-            ?
+        return CreateOutcomeOf(result) switch
+        {
+            BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined =>
             [
                 new("Options requested", ticked),
                 new("Applied", $"Batch: {BatchOutcome(result)}; AutoStart: {OptionOutcome(autoStart, BatchCreateStep.Started, result)}; AutoComplete: {OptionOutcome(autoComplete, BatchCreateStep.AutoCompleteSet, result)}"),
-            ]
-            : [new("Options", ticked)];
+            ],
+            // Stopped before anything was sent: the rows a create that threw before its first write is mailed with.
+            BatchCreateOutcome.NotSent => [new("Options requested", ticked), new("Applied", NothingSentApplied)],
+            _ => [new("Options", ticked)],
+        };
     }
 
     /// <summary>
@@ -1515,21 +1535,24 @@ https://admin.exchange.microsoft.com/#/migration";
     };
 
     /// <summary>What a create came to, for the page, the record and the mail.</summary>
-    internal enum BatchCreateOutcome { Created, Partial, Undetermined, Failed }
+    internal enum BatchCreateOutcome { Created, Partial, Undetermined, Failed, NotSent }
 
     /// <summary>
-    /// A create's result read as one of four: created; partial - a batch exists and a later write was refused;
-    /// undetermined - a write's answer never came back; failed - nothing was created.
+    /// A create's result read as one of five: created; partial - a batch exists and a later write was refused;
+    /// undetermined - a write's answer never came back; failed - Exchange was sent the create and nothing was created;
+    /// not sent - a check stopped it before any write (<see cref="PermissionResult.RefusedBeforeWrite"/>).
     /// </summary>
     internal static BatchCreateOutcome CreateOutcomeOf(PermissionResult result) =>
         result.Success ? BatchCreateOutcome.Created
+        : result.RefusedBeforeWrite is not null ? BatchCreateOutcome.NotSent
         : result.Unconfirmed ? BatchCreateOutcome.Undetermined
         : result.AppliedRights is { Count: > 0 } ? BatchCreateOutcome.Partial
         : BatchCreateOutcome.Failed;
 
     /// <summary>
     /// What the create's record carries beside its result: the serviced override, as before, and - for a create that is
-    /// partial or undetermined - which it is, the writes Exchange accepted and the one left unknown. Null when there is
+    /// partial or undetermined - which it is, the writes Exchange accepted and the one left unknown; for one a check
+    /// stopped before anything was sent, that nothing was attempted and the step that refused. Null when there is
     /// nothing to add.
     /// </summary>
     /// <remarks>
@@ -1543,10 +1566,18 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         var extra = ProtectedPrincipalServicing.Extra(result.ServicedNote);
         var outcome = CreateOutcomeOf(result);
-        if (outcome is not (BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined))
+        if (outcome is not (BatchCreateOutcome.Partial or BatchCreateOutcome.Undetermined or BatchCreateOutcome.NotSent))
             return extra;
 
         extra = extra is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(extra);
+        if (outcome == BatchCreateOutcome.NotSent)
+        {
+            // A refusal before any write, as the module records every one: nothing attempted, and the step that refused.
+            extra["mutationAttempted"] = false;
+            extra["refusedAt"] = result.RefusedBeforeWrite;
+            return extra;
+        }
+
         extra["outcome"] = outcome.ToString();
         // The row's autoStart and autoComplete are what was ticked. What became of the batch and of each is said beside
         // them, so the row is not read as a batch that started or will complete by itself when it did not.
@@ -1675,6 +1706,7 @@ https://admin.exchange.microsoft.com/#/migration";
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
             ServicedNote = servicedSummary,
+            RefusedBeforeWrite = result.RefusedBeforeWrite,
         };
 
     // aud-a23p. How many exclusions of each kind, for every site that names them - the NOTE, the Detail, the page's banners
@@ -1724,6 +1756,7 @@ https://admin.exchange.microsoft.com/#/migration";
             Changed = result.Changed,
             SendAsSides = result.SendAsSides,
             ServicedNote = result.ServicedNote,
+            RefusedBeforeWrite = result.RefusedBeforeWrite,
         };
 
     // kd-36. How many of a denied run's names its row carries. A denial can cover the page's largest selection - thousands of

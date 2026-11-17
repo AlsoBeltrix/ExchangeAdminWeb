@@ -117,14 +117,19 @@ Check migration eligibility and create move batches between Exchange Online and 
   gives to the minute in UTC, and holds the mailboxes of this attempt; one that was already there is not this one
   and must not be started or deleted on the message's say-so. The page shows both as a warning. The `MigrationBatch` record of a partial create is filed `Failed` with `outcome`
   `Partial`, an error beginning `Partial:` and `stepsDone`; an unknown one is filed `Undetermined` with
-  `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create Exchange refused
-  outright, with no batch made, is the plain failure. The hover tips on the two options say the same in one line each
+  `stepsUnconfirmed`. The administrators' mail action ends `_PARTIAL` or `_UNCONFIRMED`. Only a create that was sent
+  and that Exchange refused outright, with no batch made, is the plain failure; one stopped before anything was sent
+  is recorded as that (the name check, below). The hover tips on the two options say the same in one line each
   - **The batch's name is read before anything is sent.** A create first asks Exchange, on its own connection,
     whether a batch already goes by the name (`Get-MigrationBatch -Identity`). The single create's name defaults to
     the address and the bulk create's to the date and direction, so a name already in use is an everyday case. A
     batch that is found refuses the create with nothing sent: "A migration batch named '...' already exists (status
-    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." - a plain failure, so the
-    refusal never rests on recognising Exchange's own. Exchange's "no such batch" lets the create go on, and a
+    ...). It is not this one, and nothing was sent to Exchange: choose another batch name." The refusal never rests
+    on recognising Exchange's own, because the create is never sent. It is recorded, mailed and shown as the module
+    does every refusal before a write: the `MigrationBatch` record is filed `Failed` with `mutationAttempted` false
+    and `refusedAt` `BatchNameCheck`, the mail has an `Options requested` row and `Applied: Nothing: nothing was sent
+    to Exchange`, single and bulk, and the banner is the refusal in red - never the record and mail of a create that
+    Exchange was sent and refused. Exchange's "no such batch" lets the create go on, and a
     create whose own outcome is then unknown says no batch of that name existed when it was checked. A read that
     could not be made does not stop the create: whatever the create comes to, a success included, ends "Whether a
     batch named '...' already existed could not be checked before the create was sent: ...". The hover tip on Batch

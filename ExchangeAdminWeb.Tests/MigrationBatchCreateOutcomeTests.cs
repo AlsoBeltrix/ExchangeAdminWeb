@@ -215,27 +215,50 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var result = await Create(autoStart: true, autoComplete: true);
 
         Assert.False(result.Success);
-        Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
+        // Not the failure of a create Exchange was sent: the result itself says a check stopped it before any write.
+        Assert.Equal(MigrationService.BatchCreateOutcome.NotSent, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal(MigrationService.BatchNameCheckStep, result.RefusedBeforeWrite);
         Assert.False(result.Unconfirmed);
-        Assert.Equal($"A migration batch named '{BatchName}' already exists ({reported}). It is not this one, and nothing was sent to Exchange: choose another batch name.", result.Message);
+        Assert.Equal(Taken(reported), result.Message);
         // The read, and nothing after it: the batch that was there is not created over, started or set to complete.
         Assert.Equal([NameCheck], _exchange.CallList());
         Assert.Null(((System.Management.Automation.PSObject)_exchange.Batches[BatchName]!).Properties["CompleteAfter"].Value);
     }
 
-    // At the page: the banner is the refusal with the cross of a create that made nothing, the record is the plain
-    // failure with the refusal as its error, and the mail is the plain create's - nothing partial, nothing unconfirmed.
+    // What a create is told when a batch already goes by its name.
+    private static string Taken(string reported) =>
+        $"A migration batch named '{BatchName}' already exists ({reported}). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+
+    // The mark that nothing was sent is the result's own, and the exclusions re-wrap carries it: a taken name with a
+    // protected mailbox left out is still a create stopped before any write.
+    [Fact]
+    public async Task ABatchNameAlreadyTaken_WithAnExcludedMailbox_IsStillACreateStoppedBeforeAnyWrite()
+    {
+        _exchange.Protection = new Hashtable { ["*"] = "clear", [Second] = "protected" };
+        _exchange.Batches[BatchName] = Batch(BatchName);
+
+        var result = await Create(autoStart: true);
+
+        Assert.Equal(MigrationService.BatchCreateOutcome.NotSent, MigrationService.CreateOutcomeOf(result));
+        Assert.Equal(MigrationService.BatchNameCheckStep, result.RefusedBeforeWrite);
+        Assert.StartsWith($"{Second} - ", Assert.Single(result.ExcludedTargets!), StringComparison.Ordinal);
+        Assert.Equal([NameCheck], _exchange.CallList());
+    }
+
+    // At the page, as the module records, mails and shows every refusal before a write: the banner is the refusal with
+    // the cross of a create that made nothing; the record says nothing was attempted and names the step that refused;
+    // the mail says what was asked for and that nothing was applied - single and bulk.
     [Theory]
     [InlineData("CreateSingleMigrationBatch")]
     [InlineData("CreateMigrationBatch")]
-    public async Task ABatchNameAlreadyTaken_IsShownRecordedAndMailedAsThePlainFailureItIs_WithNothingSent(string handler)
+    public async Task ABatchNameAlreadyTaken_IsShownRecordedAndMailedAsARefusalBeforeAnyWrite(string handler)
     {
         _exchange.Batches[BatchName] = Batch(BatchName, status: "Completed");
         var (page, email, progress) = Page(handler, autoStart: true, autoComplete: true);
 
         await Call(page, handler);
 
-        const string refusal = $"A migration batch named '{BatchName}' already exists (status Completed). It is not this one, and nothing was sent to Exchange: choose another batch name.";
+        var refusal = Taken("status Completed");
         Assert.Equal([NameCheck], _exchange.CallList());
         Assert.Contains($"{RefusedMark} {refusal}", page.RenderText(), StringComparison.Ordinal);
         Assert.DoesNotContain(Warned, page.RenderText(), StringComparison.Ordinal);
@@ -243,10 +266,16 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var row = BatchRow();
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal(refusal, row.GetProperty("error").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal("BatchNameCheck", row.GetProperty("refusedAt").GetString());
         Assert.False(row.TryGetProperty("outcome", out _));
 
         var mail = Assert.Single(email.Mails);
         Assert.Equal(("CreateMigrationBatch_ToCloud", false, Ticket, refusal), (mail.Action, mail.Success, mail.Ticket, mail.Error));
+        Assert.Equal(
+            [$"Batch={BatchName}", handler == "CreateSingleMigrationBatch" ? $"Mailbox={First}" : "Mailboxes=1 users",
+                "Options requested=AutoStart:True AutoComplete:True", "Applied=Nothing: nothing was sent to Exchange"],
+            mail.Rows);
         Assert.Equal((false, refusal), Assert.Single(progress.Handles).Outcome);
     }
 
@@ -603,7 +632,13 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var row = BatchRow();
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.False(row.TryGetProperty("outcome", out _));
-        Assert.Equal("CreateMigrationBatch_ToCloud", Assert.Single(email.Mails).Action);
+        // The create was sent: its record is not a refusal before a write, and its mail has no "nothing was sent" row.
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal("CreateMigrationBatch_ToCloud", mail.Action);
+        Assert.Contains("Options=AutoStart:True AutoComplete:False", mail.Rows);
+        Assert.DoesNotContain(mail.Rows, line => line.StartsWith("Applied=", StringComparison.Ordinal));
     }
 
     // The create's own answer lost, at the page: filed Undetermined with nothing done and the create itself unconfirmed,
