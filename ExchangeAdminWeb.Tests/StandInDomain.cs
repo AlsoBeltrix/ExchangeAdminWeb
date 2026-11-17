@@ -113,6 +113,9 @@ internal sealed class StandInDomain
     /// <summary>How many more discoveries <see cref="LocatorFailure"/> fails; null: every one.</summary>
     public int? FailingDiscoveries { get; set; }
 
+    /// <summary>How many more discoveries do not return until their session is stopped: the locator itself hangs.</summary>
+    public int HangingDiscoveries { get; set; }
+
     /// <summary>Whether a discovery's answer says which domain its controller is of. The module's does.</summary>
     public bool LocatorNamesItsDomain { get; set; } = true;
 
@@ -236,14 +239,14 @@ internal sealed class StandInDomain
 
         public void Dispose() => _disposed = true;
 
-        internal void Hang(Controller controller, CancellationToken cancellationToken)
+        internal void Hang(bool neverReturns, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref domain._hanging);
             domain.Hung.Set();
 
             // Never real sleeping for its own sake: the wait ends when the session is stopped or the stand-in released,
             // and the caps only keep a broken test from hanging the run.
-            if (controller.NeverReturns)
+            if (neverReturns)
                 domain._released.Wait(TimeSpan.FromSeconds(60), CancellationToken.None);
             else
                 _stop.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
@@ -289,6 +292,12 @@ internal sealed class StandInDomain
         {
             throw new CommandNotFoundException(
                 $"The term '{command}' is not recognized as a name of a cmdlet, function, script file, or executable program.");
+        }
+
+        if (command == "Get-ADDomainController" && HangingDiscoveries > 0)
+        {
+            HangingDiscoveries--;
+            session.Hang(neverReturns: false, cancellationToken);
         }
 
         var answer = command == "Get-ADDomainController"
@@ -338,7 +347,7 @@ internal sealed class StandInDomain
     {
         var controller = ControllerFor(parameters.GetValueOrDefault("Server") as string);
         if (controller.Hangs)
-            session.Hang(controller, cancellationToken);
+            session.Hang(controller.NeverReturns, cancellationToken);
 
         if (controller.Down)
             throw new ADServerDownException(Unreachable);

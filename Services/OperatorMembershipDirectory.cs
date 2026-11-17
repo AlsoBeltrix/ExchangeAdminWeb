@@ -333,7 +333,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         if (first.Controller is null)
         {
             _logger.LogWarning(
-                "Membership read: the first attempt ran out of its time before a domain controller was asked ({Shape}); the locator is asked again",
+                "Membership read: the first attempt ran out of its time while no domain controller was being asked ({Shape}); the locator is asked again",
                 first.Shape);
         }
         else
@@ -450,7 +450,10 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         }
         catch (TimeoutException)
         {
-            return GiveUp(attempt, progress, report, bound.GetValueOrDefault());
+            // An attempt that ended just as its time ran out is taken at its own word.
+            return worker.IsCompletedSuccessfully
+                ? await worker.ConfigureAwait(false)
+                : GiveUp(attempt, progress, report, bound.GetValueOrDefault());
         }
     }
 
@@ -473,7 +476,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
 
         var seconds = $"{bound.TotalSeconds:0} seconds";
         var said = controller is null
-            ? $"The first attempt had asked no domain controller after {seconds}, the time it is given."
+            ? $"The first attempt was given up after {seconds}, the time it is given, while no domain controller was being asked."
             : $"{controller.Host} had not answered after {seconds}, the time the first domain controller is given.";
         return new Attempt(Ending.DidNotAnswer, null, controller, purpose, said, $"no answer within {seconds}", null);
     }
@@ -629,12 +632,14 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     {
         var domainSaid = askedDomain ?? "the host's own domain";
 
-        var force = false;
-        if (notAnswering is not null && !rediscovered
-            && string.Equals(notAnswering.AskedDomain, askedDomain, StringComparison.OrdinalIgnoreCase))
+        // Discovered again only for the domain of the controller that did not answer, and once in the attempt; told to
+        // discard what Windows remembers only where no read of this process did that for the domain a moment ago.
+        var again = notAnswering is not null && !rediscovered
+            && string.Equals(notAnswering.AskedDomain, askedDomain, StringComparison.OrdinalIgnoreCase);
+        var force = again && _rediscovery.TryTake(notAnswering!.DomainKey, Clock);
+        if (again)
         {
             rediscovered = true;
-            force = _rediscovery.TryTake(notAnswering.DomainKey, Clock);
             if (force)
             {
                 _logger.LogInformation(

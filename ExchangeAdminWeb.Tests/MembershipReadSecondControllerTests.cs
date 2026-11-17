@@ -357,6 +357,36 @@ public class MembershipReadSecondControllerTests
         Assert.True(calls[2].Forced);
     }
 
+    [Fact]
+    public async Task AfterAControllerDidNotAnswer_ALocatorThatNamesNone_GetsNoReadByTheDomainsOwnName()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+
+        // The remembered controller is down, and the fresh discovery that should replace it finds none.
+        StandInDomain.TakeDown(dc1);
+        domain.OnCommand = call =>
+        {
+            if (call.Forced)
+                domain.LocatorFailure = StandInDomain.NoneFound;
+        };
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        // By the domain's own name Windows would pick the controller that did not answer, so that read is not made.
+        Assert.EndsWith(
+            $"The locator, asked again, named no domain controller of {StandInDomain.Dns} ({StandInDomain.NoneFound.TrimEnd('.')}), "
+            + "so no second domain controller was asked.",
+            ex.Message, StringComparison.Ordinal);
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.Equal(["Get-ADDomainController", "Get-ADUser", "Get-ADDomainController"], calls.Select(c => c.Command));
+        Assert.DoesNotContain(calls, c => c.Server is null && c.Command != "Get-ADDomainController");
+        Assert.DoesNotContain(calls, c => c.Server == StandInDomain.Dns);
+    }
+
     // ------------------------------------------------------------------ no controller can be located
 
     [Theory]
@@ -641,6 +671,36 @@ public class MembershipReadSecondControllerTests
         // The first attempt's command returned once it was stopped: its session is closed and its slot given back.
         await WaitUntil(() => sessions.All(session => session.Disposed), "both sessions are closed");
         await WaitUntil(() => directory.FreeSlots == OperatorMembershipDirectory.MaxConcurrentLookups, "the read's slot is given back");
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task AFirstAttemptThatRunsOutOfItsTimeInTheLocator_IsGivenUp_AndNothingIsRediscoveredForIt()
+    {
+        var (domain, _, _) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var directory = Create(domain, log, clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Discoveries.Count;
+
+        // It is the locator that does not return: no controller was asked, so none has failed to answer.
+        domain.HangingDiscoveries = 1;
+        var timers = clock.TimerCount;
+
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the locator.");
+        await WaitUntil(() => clock.TimerCount > timers, "the first attempt's bound is set");
+        clock.Advance(directory.FirstAttemptBound);
+
+        var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        // The second attempt asks the locator as a first one would - nothing is forced, for there is no controller to
+        // get away from - and the controller it names answers.
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Equal([false, false], domain.Discoveries.Skip(before).Select(d => d.Forced));
+        Assert.Contains(
+            "the first attempt ran out of its time while no domain controller was being asked (no answer within 30 seconds)",
+            Assert.Single(log.At(LogLevel.Warning)), StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 30000)]

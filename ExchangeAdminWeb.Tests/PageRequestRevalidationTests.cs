@@ -718,6 +718,46 @@ public class PageRequestRevalidationTests
     }
 
     [Fact(Timeout = 30000)]
+    public async Task WhenNeitherControllersCommandEverReturns_TheCheckStillEndsAtItsBound_AndTheReadIsCountedOnce()
+    {
+        var (h, domain, dc1, dc2, readClock) = TwoControllers(TimeSpan.FromSeconds(3));
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // Neither controller's command returns, asked to stop or not.
+        dc1.Hangs = dc1.NeverReturns = true;
+        dc1.AnswersLocator = false;
+        dc2.Hangs = dc2.NeverReturns = true;
+        var timers = readClock.TimerCount;
+        h.Clock.Advance(h.Options.Interval);
+
+        var check = provider.ValidateAsync(user, "Interval", Ct);
+        while ((domain.Hanging < 1 || readClock.TimerCount == timers) && !check.IsCompleted)
+            await Task.Delay(10, Ct);
+        readClock.Advance(CircuitRevalidationSettings.LookupTimeout / 2);
+        while (domain.Hanging < 2 && !check.IsCompleted)
+            await Task.Delay(10, Ct);
+
+        // The check's own bound ends it, whatever its read is waiting on: one failed read, forgiven from the recorded
+        // answer and counted once - not once for each attempt.
+        Assert.True(await check.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+
+        // One slot is held for the read's attempts until their commands return; then it is given back and every
+        // session is closed.
+        var directory = Assert.IsType<OperatorMembershipDirectory>(h.Directory);
+        Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups - 1, directory.FreeSlots);
+        domain.Release();
+        while (directory.FreeSlots != OperatorMembershipDirectory.MaxConcurrentLookups)
+            await Task.Delay(10, Ct);
+        Assert.All(domain.Sessions, session => Assert.True(session.Disposed, "A session was left open."));
+    }
+
+    [Fact(Timeout = 30000)]
     public async Task TheChecksOneTimeBoundCoversBothAttempts_AndATimedOutCheckSaysWhichControllersItsReadHadAsked()
     {
         // The first controller cannot be contacted, and says so at once; the second neither answers nor refuses.
