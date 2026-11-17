@@ -877,10 +877,26 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.True(result.Success, result.Message);
         Assert.Equal(2, _h.CallsTo("Get-RecipientPermission").Count);
         Assert.Equal([MailboxPermissionService.ReadBackInterval], service.Pauses);
-        // A cloud-only mailbox has no sides: the error is kept in the message, and the right is not said to have changed.
-        Assert.EndsWith(". Note: " + MailboxPermissionService.InPlaceAfterError(granted: true, "The stand-in gave up waiting for its answer") + ".", result.Message, StringComparison.Ordinal);
+        // Found in place after an error is its own outcome, on a cloud-only mailbox as on a synced one. The banner: in
+        // place, the error, not known whether this change made it so - never "granted".
+        var note = MailboxPermissionService.InPlaceAfterError(granted: true, "The stand-in gave up waiting for its answer");
+        Assert.Equal($"SendAs for {Trustee} on {Typed}: {note}.", result.Message);
+        Assert.DoesNotContain("has been granted", result.Message, StringComparison.Ordinal);
         Assert.Equal(["SendAs"], result.UnchangedRights);
         Assert.Empty(result.ChangedRights);
+
+        // The record: the change's own row names the side, its state and the note that keeps the error.
+        var side = Assert.Single(result.SendAsSides!);
+        Assert.True(side.FoundAfterError);
+        var row = MailboxPermissionService.WithExchangeOnlineSendAsSide(null, result)!;
+        Assert.Equal(nameof(SendAsSideState.Unchanged), row[MailboxPermissionService.SendAsSideStateAuditKey]);
+        Assert.Equal(note, row[MailboxPermissionService.SendAsSideNoteAuditKey]);
+
+        // The mails: the people are told nothing of it, and the administrators' rights line says so, with the error.
+        Assert.Empty(MailboxPermissionService.RightsToTellPeopleOf(["SendAs"], result, grant: true));
+        var rights = MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true);
+        Assert.Contains(note, rights, StringComparison.Ordinal);
+        Assert.EndsWith($" {MailboxPermissionService.PeopleNotToldOfAFoundSide})", rights, StringComparison.Ordinal);
     }
 
     // ---- an error that names no refusal says nothing of whether the write took: the mailbox decides, read patiently ----

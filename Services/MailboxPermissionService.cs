@@ -151,7 +151,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         return bothSides && written is not null
             ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
-            : WithSendAsNote(cloud, written);
+            : WithFoundSide(cloud, written);
     }
 
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
@@ -247,7 +247,7 @@ public class MailboxPermissionService : ExchangeServiceBase
             return await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault());
 
         // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
-        cloud = WithSendAsNote(cloud, written);
+        cloud = WithFoundSide(cloud, written);
         return cloud.Success && notes.Count > 0
             ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
             : cloud;
@@ -569,10 +569,14 @@ public class MailboxPermissionService : ExchangeServiceBase
         $"Exchange Online returned an error for the {(granted ? "grant" : "removal")} ({error}); read back, Send As is "
         + $"{(granted ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known";
 
-    /// <summary>A cloud-only mailbox has no sides to say a Send As's note in: it is said in the change's message.</summary>
-    private static PermissionResult WithSendAsNote(PermissionResult result, List<RightOutcome>? outcomes) =>
-        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs")?.Note is { } note
-            ? result.WithMessage($"{result.Message.TrimEnd('.')}. Note: {note}.")
+    /// <summary>
+    /// A cloud-only mailbox whose Send As was found as asked after an error carries that one side, so its record, its
+    /// mails and its bulk row tell it by the one shape a synced mailbox's side is told by. The message already says it
+    /// (<see cref="MailboxPermissionOutcome.FoundAfterError"/>).
+    /// </summary>
+    private static PermissionResult WithFoundSide(PermissionResult result, List<RightOutcome>? outcomes) =>
+        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { Note: not null } found
+            ? result.WithSendAsSides([ExchangeOnlineSide(found, null)], result.Message)
             : result;
 
     /// <summary>What an unknown Exchange Online outcome says of the on-premises side of a synced cloud mailbox.</summary>
@@ -1055,7 +1059,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// became of each side.
     /// </summary>
     internal static string RightsWithSendAsSides(string rights, PermissionResult result, bool grant) =>
-        result.SendAsSides is { Count: > 0 } sides ? $"{rights} ({SendAsSide.Summary(sides, grant)})" : rights;
+        result.SendAsSides is { Count: > 0 } sides
+            ? $"{rights} ({SendAsSide.Summary(sides, grant)}{(sides.Any(side => side.FoundAfterError) ? $" {PeopleNotToldOfAFoundSide}" : "")})"
+            : rights;
+
+    /// <summary>
+    /// What the administrators' mail says of a side found as asked after an error: the grantee and the owner are told
+    /// nothing of it, and why.
+    /// </summary>
+    internal const string PeopleNotToldOfAFoundSide =
+        "The grantee and the mailbox owner were not told of the side found so after an error: whether this change made it so is not known.";
 
     /// <summary>
     /// The on-premises half of a Send As on a synced mailbox, once Exchange Online has answered, and the change's result

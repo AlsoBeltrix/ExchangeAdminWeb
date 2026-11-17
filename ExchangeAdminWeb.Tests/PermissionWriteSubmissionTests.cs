@@ -791,6 +791,30 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    // On a cloud-only mailbox, a right that really was granted or removed is said as that, and beside it a Send As
+    // found as asked after an error is said as found - with the error, and never as granted or removed.
+    [Theory]
+    [InlineData("AddMailboxPermissions", "Add-RecipientPermission", true)]
+    [InlineData("RemoveMailboxPermissions", "Remove-RecipientPermission", false)]
+    public async Task ACloudMailboxChange_WithOneRightMade_AndSendAsFoundInPlaceAfterAnError_SaysEachForWhatItIs(string write, string command, bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[$"EXO|{ExchangeWriteHarness.Validated(Checked).Identity}|{Trustee}"] = true;
+        _h.FailsAfterApplying[command] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+
+        var result = await Cloud(write, _h.Pool);
+
+        Assert.True(result.Success, result.Message);
+        var note = MailboxPermissionService.InPlaceAfterError(grant, "The stand-in gave up waiting for its answer");
+        Assert.Equal(grant
+            ? $"{Trustee} has been granted FullAccess rights to {Typed}. SendAs for {Trustee} on {Typed}: {note}."
+            : $"FullAccess rights removed for {Trustee} on {Typed}. SendAs for {Trustee} on {Typed}: {note}.", result.Message);
+        Assert.Equal(["FullAccess", "SendAs"], result.AppliedRights);
+        Assert.Equal(["FullAccess"], result.ChangedRights);
+        Assert.Equal(["FullAccess"], MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant));
+        Assert.Equal(note, Assert.Single(result.SendAsSides!).Note);
+    }
+
     [Theory]
     [InlineData("a server-side error")]
     [InlineData("a throttling answer")]
