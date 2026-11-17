@@ -343,6 +343,9 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         {
             Assert.Equal(new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Utc), ExchangeWriteHarness.Bound(written, "StartTime"));
             Assert.Equal(new DateTime(2026, 11, 6, 17, 0, 0, DateTimeKind.Utc), ExchangeWriteHarness.Bound(written, "EndTime"));
+            // Each as an instant, which an equal clock alone does not show: the Kind is what says so.
+            Assert.Equal(DateTimeKind.Utc, Assert.IsType<DateTime>(ExchangeWriteHarness.Bound(written, "StartTime")).Kind);
+            Assert.Equal(DateTimeKind.Utc, Assert.IsType<DateTime>(ExchangeWriteHarness.Bound(written, "EndTime")).Kind);
         }
 
         // The Exchange Online pool was not borrowed for it.
@@ -1125,6 +1128,96 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
         Assert.Equal(false, notice[3]);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    // ---- checks that come before the location read ---------------------------------------------------
+
+    // A protected mailbox is refused by the protected-principal check, which comes before the location read: nothing
+    // is asked of either side about where it lives, and no on-premises session is opened for it.
+    [Fact]
+    public async Task AProtectedMailbox_IsRefusedBeforeItsLocationIsRead_AndNoOnPremSessionIsOpened()
+    {
+        const string entraObject = "5e5e5e5e-0000-4000-8000-000000000001";
+        var account = _h.Forest.AddUser("onprem", upn: OnPremAddress, mail: OnPremAddress, proxies: ["SMTP:" + OnPremAddress]);
+        _h.GraphSids[entraObject] = account.Sid;
+        var exchange = Substitute.For<IIdentityResolver>();
+        exchange.ResolveRecipientAsync(Arg.Any<string>()).Returns((ResolvedRecipient?)null);
+        exchange.ResolveRecipientAsync(Typed).Returns(new ResolvedRecipient(OnPremAddress, entraObject, "MailUser", ExistsOnPrem: true, ExchangeGuid: OnPrem));
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        SetProperty(page, "Validator", _h.ProtectedValidator(exchange,
+            new ProtectedPrincipalConfig { Users = [OnPremAddress], UserIds = [$"{account.Sid}|{OnPremAddress}"] }));
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.Equal($"Access denied: {Typed} is protected and cannot be modified through this interface.", shown.Message);
+        Assert.Equal(0, service.Connects);
+        Assert.Equal(0, service.CredentialLookups);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.CallsTo("Get-Mailbox"));
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal(shown.Message, SingleRow("OutOfOffice_Denied").GetProperty("error").GetString());
+        Assert.Empty(email.ReceivedCalls());
+    }
+
+    // On-premises Exchange holds the address as a remote mailbox - a cloud mailbox's on-premises record - and Exchange
+    // Online does not answer to it: the location read says cloud, so its settings are asked of Exchange Online and
+    // never read on-premises, and what Exchange Online answers is what is shown.
+    [Fact]
+    public async Task AStatusCheckOfAnAddressHeldAsARemoteMailbox_AsksExchangeOnline_AndReadsNoSettingsOnPremises()
+    {
+        const string remote = "remote@contoso.test";
+        _h.RemoteMailboxes[remote] = true;
+        var service = new Service(_h);
+
+        var result = await service.GetOutOfOfficeAsync(remote);
+
+        Assert.False(result.OnPrem);
+        Assert.Contains("couldn't be found", result.Error, StringComparison.Ordinal);
+        // One on-premises session, for the location alone: its two reads, and no auto-reply read in it.
+        Assert.Equal(1, service.Connects);
+        Assert.Equal(2, _h.CallsTo("Invoke-Command").Count);
+        Assert.DoesNotContain(_h.CallsTo("Invoke-Command"), call => ((string)call["Script"]!).Contains("AutoReply", StringComparison.Ordinal));
+        Assert.Equal(remote, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-MailboxAutoReplyConfiguration")), "Identity")?.ToString());
+    }
+
+    // ---- the schedule's instants ---------------------------------------------------------------------
+
+    // The write sends each time as an instant - a DateTime of Kind Utc - and PowerShell remoting carries one with its
+    // "Z", so the far side is handed the same instant whatever its own zone.
+    [Fact]
+    public void TheScheduleTimesAnOnPremWriteSends_AreInstants_AndTravelThroughRemotingAsInstants()
+    {
+        var times = Scheduled.Parameters().Select(parameter => parameter.Value).OfType<DateTime>().ToList();
+
+        Assert.Equal(2, times.Count);
+        Assert.All(times, time => Assert.Equal(DateTimeKind.Utc, time.Kind));
+        var wire = PSSerializer.Serialize(times[0]);
+        Assert.Contains("2026-11-02T09:00:00Z", wire, StringComparison.Ordinal);
+        var arrived = ReportedTime.Read(PSSerializer.Deserialize(wire))!.Time!.Value;
+        Assert.Equal(DateTimeKind.Utc, arrived.Kind);
+        Assert.Equal(times[0], arrived);
+    }
+
+    // What a read-back's time is after remoting depends on what the server holds. A time the server holds as UTC or as
+    // its local time arrives naming its instant and is compared; one it holds with no kind arrives with no zone and
+    // cannot be - the configuration has no other property that states one.
+    [Theory]
+    [InlineData(DateTimeKind.Utc, "AsAsked")]
+    [InlineData(DateTimeKind.Local, "AsAsked")]
+    [InlineData(DateTimeKind.Unspecified, "NotComparable")]
+    public void AReadBackTimeAfterRemoting_IsComparedWhenTheServerHeldItAsAnInstant(DateTimeKind held, string verdict)
+    {
+        var onTheServer = held switch
+        {
+            DateTimeKind.Utc => StartUtc,
+            DateTimeKind.Local => StartUtc.ToLocalTime(),
+            _ => DateTime.SpecifyKind(StartUtc, DateTimeKind.Unspecified),
+        };
+        var arrived = PSSerializer.Deserialize(PSSerializer.Serialize(onTheServer));
+
+        Assert.Contains($"StartTime={verdict}", Verdicts(Scheduled, ReadBack(start: arrived)));
     }
 
     // ---- the external reply ------------------------------------------------------------------------
