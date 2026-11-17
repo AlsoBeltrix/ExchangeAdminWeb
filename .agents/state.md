@@ -501,6 +501,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `.agents/review/reviewer-comparison.md`. Repairs D1-D15 sent to the agent, resumed; re-review before any merge. The agent's edit to
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
+  `lost` `fix/lost-answer-rule` (from 3e0f11c9) - the shared rule telling a lost answer from a refusal decides by the
+  failure's structure, not words in its text (app-wide MEDIUM from the slice 6 review);
+  `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
+  domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
+  `mtp` `feat/message-trace-permission-split-finish` (from 3e0f11c9) - finish the approved
+  `docs/MessageTracePermissionSplit-Plan.md` (owner 2026-11-13: "finish the plan");
   `cr2` `fix/conference-rooms-mailtip-onprem` (from 1dcf9ac6) - a synced room's mail tip through on-premises
   Exchange, plus every finding of the Conference Rooms repair-round review.
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
