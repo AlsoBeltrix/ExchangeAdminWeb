@@ -599,7 +599,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// Who holds Send As on a mailbox, from every Send As entry one side reports for it: the trustee of each allowing
-    /// entry, each named once, in the order reported.
+    /// entry, each named once for each way they hold it, in the order reported.
     /// </summary>
     /// <remarks>
     /// An allowing entry lets its trustee send as the mailbox whether it is written on the mailbox or inherited from a
@@ -619,8 +619,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </para>
     /// <para>
     /// An entry need not name Send As to carry it (<paramref name="routeOf"/>): full control of the account, or every
-    /// extended right on it, lets its trustee send as the mailbox too. Such a trustee is a holder by that route unless
-    /// an entry of theirs names Send As, and a Deny of either kind counts against both.
+    /// extended right on it, lets its trustee send as the mailbox too. Such a trustee is a holder by that way, listed
+    /// apart from the holders by name; one who holds it both ways is listed both ways, each with its own marks. A Deny
+    /// of either kind counts against both.
     /// </para>
     /// </remarks>
     /// <param name="routeOf">How one row carries Send As - by name, or through a right over the whole account - or null when it carries none.</param>
@@ -643,6 +644,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         var deniedOnTheMailbox = DeniedBy(inheritedDeny: false);
         var deniedByInheritance = DeniedBy(inheritedDeny: true);
 
+        // The trustees with an allow written on the mailbox, by whichever route: an inherited Deny does not stop them.
+        var allowedOnTheMailbox = entries
+            .Where(entry => entry.Kind == SendAsEntryKind.OwnAllow)
+            .Select(entry => entry.Trustee.Shown)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var holders = new List<SendAsHolder>();
         foreach (var (kind, _, trustee, route) in entries)
         {
@@ -652,21 +659,24 @@ public class MailboxPermissionService : ExchangeServiceBase
             if (trustee.IsTheMailboxItself(selfName))
                 continue;
 
-            // One holder per trustee, in the order first reported. An entry of the trustee's own on the mailbox
-            // outranks an inherited one: the holder is marked inherited only while every entry of theirs is. And the
-            // most particular route they hold is the one they are listed by: Send As by name first.
+            // One listing per trustee and way of holding it - by name, or through the account - in the order first
+            // reported, each marked by its own entries: a trustee's inherited Send As entry stays "inherited" whatever
+            // they hold through the account, and the reverse. Within one way, an entry written on the mailbox outranks
+            // an inherited one, and full control outranks every extended right. An inherited Deny is a doubt only for a
+            // trustee whose every allow, by either way, is inherited too.
             var inherited = kind == SendAsEntryKind.InheritedAllow;
-            var at = holders.FindIndex(holder => string.Equals(holder.Name, trustee.Shown, StringComparison.OrdinalIgnoreCase));
+            var listing = new SendAsHolder(trustee.Shown, inherited, route)
+            {
+                InheritedDenyMayOverride = inherited && deniedByInheritance.Contains(trustee.Shown) && !allowedOnTheMailbox.Contains(trustee.Shown),
+            };
+            var at = holders.FindIndex(holder => holder.ByName == listing.ByName && string.Equals(holder.Name, listing.Name, StringComparison.OrdinalIgnoreCase));
             if (at < 0)
-                holders.Add(new SendAsHolder(trustee.Shown, inherited, route));
-            else
-                holders[at] = holders[at] with { Inherited = holders[at].Inherited && inherited, Route = (SendAsRoute)Math.Min((int)holders[at].Route, (int)route) };
+                holders.Add(listing);
+            else if (listing.Outranks(holders[at]))
+                holders[at] = listing;
         }
 
-        // An inherited Deny counts only against a holder whose every allow is inherited too, and then only as a doubt.
-        return holders
-            .Select(holder => holder.Inherited && deniedByInheritance.Contains(holder.Name) ? holder with { InheritedDenyMayOverride = true } : holder)
-            .ToList();
+        return holders;
     }
 
     /// <summary>
@@ -675,15 +685,26 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal enum SendAsRoute { ByName, FullControl, AllExtendedRights }
 
-    /// <summary>One principal who can send as a mailbox today on one side, as the entries that side reports say.</summary>
+    /// <summary>
+    /// One principal who can send as a mailbox today on one side, by one way of holding it, as the entries that side
+    /// reports say. A trustee who holds it by name and through the account is two of these, each with its own marks.
+    /// </summary>
     /// <param name="Name">The trustee as listed (<see cref="SendAsTrustee.Shown"/>).</param>
     /// <param name="Inherited">
-    /// Every entry that lets them send is one the mailbox inherits from a container above it; none is written on the
-    /// mailbox itself. The rows do not say which container.
+    /// Every entry that lets them send this way is one the mailbox inherits from a container above it; none is written
+    /// on the mailbox itself. The rows do not say which container.
     /// </param>
-    /// <param name="Route">How they hold it: by an entry that names Send As, or only through a right over the whole account.</param>
+    /// <param name="Route">How they hold it: by an entry that names Send As, or through a right over the whole account.</param>
     internal sealed record SendAsHolder(string Name, bool Inherited, SendAsRoute Route = SendAsRoute.ByName)
     {
+        /// <summary>Whether this is a holder by an entry that names Send As, and not through a right over the whole account.</summary>
+        public bool ByName => Route == SendAsRoute.ByName;
+
+        /// <summary>Whether this listing replaces <paramref name="other"/>, of the same trustee and way: written on the mailbox before inherited, then the wider right.</summary>
+        public bool Outranks(SendAsHolder other) => Rank < other.Rank;
+
+        private int Rank => (Inherited ? 2 : 0) + (Route == SendAsRoute.AllExtendedRights ? 1 : 0);
+
         /// <summary>
         /// An inherited Deny names this holder, and every allow of theirs is inherited too: which of the two wins is
         /// decided by which container is nearer the mailbox, which the rows do not say. They are listed, with the doubt.

@@ -637,17 +637,73 @@ public sealed class MigrationSendAsWarningTests : IDisposable
             holders.Select(holder => (holder.Name, holder.Route)));
     }
 
-    // One holder per trustee, listed by the most particular route they hold; and a Deny of either kind - of Send As, or
-    // of the whole account - removes them from both.
-    [Fact]
-    public void ATrusteeIsListedOnceByTheirMostParticularRoute_AndADenyOfEitherKindRemovesThem()
+    // A trustee who holds it both ways is listed both ways, each listing marked by its own entries: an inherited Send As
+    // entry stays "inherited" whatever the trustee holds through the account, and the reverse.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ATrusteeWhoHoldsItBothWays_IsListedBothWays_EachMarkedByItsOwnEntries(bool byNameIsTheInheritedOne)
     {
-        var both = MailboxPermissionService.OnPremSendAsHolders(
-            [AccountEntry("CONTOSO\\carol", new[] { "GenericAll" }, inherited: true), OnPremEntry("CONTOSO\\carol")], SelfElsewhere);
-        Assert.Equal(new MailboxPermissionService.SendAsHolder("CONTOSO\\carol", Inherited: false, MailboxPermissionService.SendAsRoute.ByName), Assert.Single(both));
+        var holders = MailboxPermissionService.OnPremSendAsHolders(
+            [OnPremEntry("CONTOSO\\carol", inherited: byNameIsTheInheritedOne), AccountEntry("CONTOSO\\carol", new[] { "GenericAll" }, inherited: !byNameIsTheInheritedOne)],
+            SelfElsewhere);
 
+        Assert.Equal(
+            [
+                new MailboxPermissionService.SendAsHolder("CONTOSO\\carol", Inherited: byNameIsTheInheritedOne, MailboxPermissionService.SendAsRoute.ByName),
+                new MailboxPermissionService.SendAsHolder("CONTOSO\\carol", Inherited: !byNameIsTheInheritedOne, MailboxPermissionService.SendAsRoute.FullControl),
+            ],
+            holders);
+        Assert.Equal(byNameIsTheInheritedOne ? ["CONTOSO\\carol (inherited)", "CONTOSO\\carol"] : new[] { "CONTOSO\\carol", "CONTOSO\\carol (inherited)" },
+            holders.Select(holder => holder.Shown));
+    }
+
+    // The check lists them so: the inherited Send As entry in the first sentence, marked, and the full control written
+    // on the mailbox in the second, unmarked.
+    [Fact]
+    public async Task AnInheritedSendAsEntry_StaysMarkedInherited_WhateverItsTrusteeHoldsThroughTheAccount()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList
+        {
+            AccountEntry("CONTOSO\\carol", new[] { "GenericAll" }),
+            OnPremEntry("CONTOSO\\carol", inherited: true),
+        };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToCloud()).SendAs);
+
+        Assert.Equal(["CONTOSO\\carol (inherited)"], sendAs.Holders);
+        Assert.Equal(["CONTOSO\\carol"], sendAs.ThroughTheAccount);
+    }
+
+    // Within one way, an entry written on the mailbox outranks an inherited one and full control outranks every extended
+    // right, in whichever order they are reported.
+    [Fact]
+    public void WithinOneWay_TheEntryOnTheMailbox_AndTheWiderRight_AreTheOnesListed()
+    {
+        Assert.Equal(["CONTOSO\\ops"], OnPremHolders(
+            [AccountEntry("CONTOSO\\ops", new[] { "ExtendedRight" }, inherited: true), AccountEntry("CONTOSO\\ops", new[] { "GenericAll" })], SelfElsewhere));
+        Assert.Equal(["CONTOSO\\ops (all extended rights)"], OnPremHolders(
+            [AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }, inherited: true), AccountEntry("CONTOSO\\ops", new[] { "ExtendedRight" })], SelfElsewhere));
+        Assert.Equal(["CONTOSO\\ops (inherited)"], OnPremHolders(
+            [AccountEntry("CONTOSO\\ops", new[] { "ExtendedRight" }, inherited: true), AccountEntry("CONTOSO\\ops", new[] { "GenericAll" }, inherited: true)], SelfElsewhere));
+    }
+
+    // A Deny written on the mailbox, of either kind - of Send As, or of the whole account - removes its trustee from
+    // both ways. An inherited Deny is a doubt only for a trustee with no allow written on the mailbox by either way.
+    [Fact]
+    public void ADenyOfEitherKind_CountsAgainstBothWays()
+    {
         Assert.Empty(OnPremHolders([OnPremEntry("CONTOSO\\frank"), AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }, deny: true)], SelfElsewhere));
         Assert.Empty(OnPremHolders([AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }), OnPremEntry("CONTOSO\\frank", deny: true)], SelfElsewhere));
+
+        // Full control written on the mailbox beats the inherited Deny, so the inherited Send As entry carries no doubt.
+        Assert.Equal(["CONTOSO\\frank (inherited)", "CONTOSO\\frank"], OnPremHolders(
+            [OnPremEntry("CONTOSO\\frank", inherited: true), AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }), OnPremEntry("CONTOSO\\frank", inherited: true, deny: true)],
+            SelfElsewhere));
+        // Every allow inherited: the doubt is on each listing.
+        Assert.Equal(["CONTOSO\\frank (inherited; an inherited Deny may override it)", "CONTOSO\\frank (inherited; an inherited Deny may override it)"], OnPremHolders(
+            [OnPremEntry("CONTOSO\\frank", inherited: true), AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }, inherited: true), AccountEntry("CONTOSO\\frank", new[] { "GenericAll" }, inherited: true, deny: true)],
+            SelfElsewhere));
     }
 
     // The name a server whose Windows is not English gives the mailbox's own entry, as a stand-in: no name is written

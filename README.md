@@ -55,13 +55,15 @@ Check migration eligibility and create move batches between Exchange Online and 
   - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
     the mailbox itself, and of each entry the mailbox inherits from a container above it - a group or service account
     granted Send As on the container that holds the mailboxes - marked `(inherited)` (the entry's own `IsInherited`;
-    the rows do not say which container). A trustee with both is listed once, unmarked. "No one holds Send As" is said
-    only when no allowing entry applies
+    the rows do not say which container). A trustee with both kinds of Send As entry is listed once, unmarked. "No one
+    holds Send As" is said only when no allowing entry applies
   - **Send As without an entry that names it (on-premises).** Full control of the mailbox's account, or every extended
     right on it, carries Send As. An entry that names no extended right and whose `AccessRights` hold the directory's
     extended-right access (`ExtendedRight`, which `GenericAll` includes) lists its trustee apart, in a second sentence:
     "Send As also comes with full control of its account, held by: ...", with `(all extended rights)` where it is not
-    full control. A trustee who also has an entry naming Send As is listed there only. When these are the only holders
+    full control. A trustee who holds it both ways is listed in both sentences, each listing marked by its own entries:
+    an inherited Send As entry stays `(inherited)` whatever its trustee holds through the account. When these are the
+    only holders
     the check says "No one is granted Send As by name" and names them, without the word Warning: on most directories
     they are the administrators' and the system's own entries, which every account carries. Unverified against a live
     server: if on-premises Exchange reports such an entry in another shape, it is not recognised and its trustee is not
