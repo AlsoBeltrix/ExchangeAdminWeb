@@ -82,7 +82,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         new(_h.Config, _h.ModuleConfig, _h.Enablement, NullLogger<ExoConnectionPool>.Instance, _h.Trace, (_, _, _) => throw failure);
 
     private MailboxPermissionService MailboxService(ExoConnectionPool pool) =>
-        new(pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace);
+        new(pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace) { ReadBackPause = _ => { } }; // no test sleeps between read-backs
 
     private CalendarPermissionService CalendarService(ExoConnectionPool pool) =>
         new(pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace);

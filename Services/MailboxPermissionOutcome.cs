@@ -23,9 +23,15 @@ public sealed record RightOutcome(string Right, string? Error, bool Unconfirmed 
     /// <summary>
     /// A failed right whose error names no refusal by Exchange and shows no lost answer, on a session that still answers.
     /// Set only for a right that is read back before it is reported - Send As in Exchange Online - and settled by that
-    /// read: the requested state showing confirms it, anything else leaves it <see cref="Unconfirmed"/>.
+    /// read: the requested state showing settles it, anything else leaves it <see cref="Unconfirmed"/>.
     /// </summary>
     public bool Undecided { get; init; }
+
+    /// <summary>
+    /// What a right that succeeded still has to say: a Send As found as asked after its write returned an error, with
+    /// that error. Said beside the result; it does not change it.
+    /// </summary>
+    public string? Note { get; init; }
 
     public static RightOutcome Ok(string right, bool unchanged = false) => new(right, null, Unchanged: unchanged);
     public static RightOutcome Failed(string right, string error) => new(right, error);
