@@ -766,7 +766,8 @@ Room mailbox metadata configuration and booking policy management.
   - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
-    sent. An apply with no mail tip to write or clear on-premises has no mail tip row.
+    sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
+    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false.
 - CSV bulk upload for multi-room setup
 - Room list management (add/remove rooms from room lists)
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
