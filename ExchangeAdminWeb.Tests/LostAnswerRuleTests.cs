@@ -753,4 +753,214 @@ public class LostAnswerRuleTests
             Assert.Equal(1, flagged.Borrows);
         }
     }
+
+    // ---- a call that writes nothing is run again on the pre-flight error, whatever else its failure shows ------------
+
+    private const string PreFlight = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+
+    // The pre-flight error's words on a failure that also shows a failed transport: one exception, or two errors on the
+    // stream - a token that could not be fetched, a local file that could not be read, before anything was sent.
+    private static string PreFlightBesideAFailedTransport(string how) => how == "thrown"
+        ? $"throw [System.Threading.Tasks.TaskCanceledException]::new('{PreFlight}')"
+        : $$"""
+            function Send-Both {
+                [CmdletBinding()] param()
+                Write-Error -Message '{{PreFlight}}'
+                $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
+                    [System.IO.IOException]::new('The process cannot access the file because it is being used by another process.'),
+                    'SharingViolation', 'OpenError', $null))
+            }
+            Send-Both
+            """;
+
+    [Theory]
+    [InlineData("thrown")]
+    [InlineData("written")]
+    public async Task ThePreFlightError_BesideAFailedTransport_IsRunAgainForARead_AndNeverForACallThatMayWrite(string how)
+    {
+        // A read's tracker is the one the base makes for RunPooledReadAsync: it carries the caller's token.
+        var read = new Tracker(TestContext.Current.CancellationToken);
+        var failure = Base.Failure(PreFlightBesideAFailedTransport(how), read);
+        Assert.True(read.IsRead);
+        Assert.True(read.HasConnectionError);
+        Assert.True(read.HasRetriablePrecheckError);
+
+        // What the base hands the pool for that read: the fault, retriable. The pool runs the read once more.
+        var pool = new CountingPool();
+        var attempts = 0;
+        var result = await ExoConnectionPool.RunWithRetryCoreAsync(
+            pool.Borrow, pool.Return, pool.Discard,
+            _ => Task.FromResult(++attempts == 1
+                ? PooledOutcome<string>.ConnectionFault(System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure), read.HasRetriablePrecheckError)
+                : new PooledOutcome<string>("read", false, RetriablePrecheck: false)),
+            ExoConnectionPool.IsConnectionError, ExoConnectionPool.IsRetriablePrecheckError, allowRetry: true, PoolFailurePolicy.Return,
+            TestContext.Current.CancellationToken);
+        Assert.Equal("read", result);
+        Assert.Equal(2, attempts);
+        Assert.Equal((2, 1, 1), (pool.Borrows, pool.Returns, pool.Discards));
+
+        // Any other tracker - a write's, a query's that may write: the same failure is unknown, and not run again.
+        var write = new Tracker();
+        var sent = Base.Failure(PreFlightBesideAFailedTransport(how), write);
+        Assert.False(write.IsRead);
+        Assert.True(write.HasConnectionError);
+        Assert.False(write.HasRetriablePrecheckError);
+        Assert.False(ExoConnectionPool.IsRetriablePrecheckError(sent));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(sent, write));
+    }
+
+    // ---- the pre-flight error is read from the failure in hand, never from what an earlier command left on the tracker ----
+
+    [Theory]
+    [InlineData("no answer, as the module reports it")]
+    [InlineData("an error that names no refusal")]
+    public void AnUndecidedFailure_OnATrackerAnEarlierCommandFlaggedForThePreFlightError_IsStillUnknown(string how)
+    {
+        var tracker = new Tracker { HasRetriablePrecheckError = true, HasConnectionError = true };
+        var failure = Base.Failure(how == "no answer, as the module reports it"
+            ? Proxy + "Set-Thing"
+            : Proxy + "Set-Thing -Record (New-Answer 'The server encountered an internal error.')", tracker);
+
+        Assert.Equal(Reading.Undecided, tracker.Reading);
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
+    [Fact]
+    public void ThePreFlightError_OfTheCommandInHand_IsKnown_WhereverItsInvokeFoundIt()
+    {
+        // The second of two errors on the stream: not the failure's message, which is the first.
+        const string second = $$"""
+            function Send-Both {
+                [CmdletBinding()] param()
+                Write-Error -Message 'The first error says something else.'
+                Write-Error -Message '{{PreFlight}}'
+            }
+            Send-Both
+            """;
+        var tracker = new Tracker();
+        var failure = Base.Failure(second, tracker);
+
+        Assert.DoesNotContain("Connect-ExchangeOnline", failure.Message, StringComparison.Ordinal);
+        Assert.True(tracker.HasRetriablePrecheckError);
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+        // And with nothing on the tracker at all: the failure itself says so.
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(failure, new Tracker()));
+    }
+
+    // ---- an id that is only thrown text names nothing, on the stream as in an exception ------------------------------
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" -ErrorAction Stop")]
+    public void ARemoteThrow_WhoseTextHoldsANotFoundTypesName_IsNoRefusal_OnTheStreamOrThrown(string errorAction)
+    {
+        // What a remote script's `throw 'text'` comes back as: a remote record whose id is the thrown text itself.
+        const string remoteThrow = """
+            function Send-Remote {
+                [CmdletBinding()] param()
+                $text = 'Stopped by the script: ManagementObjectNotFoundException was not handled.'
+                $thrown = [System.Management.Automation.ErrorRecord]::new([System.Management.Automation.RemoteException]::new($text), $text, 'NotSpecified', $null)
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $thrown, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+            }
+            Send-Remote
+            """;
+        var tracker = new Tracker();
+        var failure = Base.Failure(remoteThrow + errorAction, tracker);
+
+        Assert.Equal(Reading.Undecided, tracker.Reading);
+        Assert.False(ExchangeServiceBase.IsAnsweredError(failure));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
+    // ---- a refusal for an object counts only when the object is the command's own ------------------------------------
+
+    // A cmdlet that is given a mailbox and a user, and answers as the response named: the text, a category, a reason.
+    private const string NamedWrite = Proxy + """
+        function Add-Thing {
+            [CmdletBinding()] param($Identity, $User, $Text, $Category = 'NotSpecified', $Reason = 'Exception')
+            try { Write-ErrorMessage -Record (New-Answer $Text $Category $Reason) } catch { throw $_ }
+        }
+        """;
+
+    [Theory]
+    // About the command's own mailbox or user, or about nothing by name: the cmdlet refused the request.
+    [InlineData("The operation couldn't be performed because object 'room1@contoso.test' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", false)]
+    [InlineData("User \"jdoe@contoso.test\" isn't valid for this operation.", "InvalidArgument", "Exception", false)]
+    [InlineData("The object couldn't be found.", "NotSpecified", "ManagementObjectNotFoundException", false)]
+    [InlineData("Access to 'ROOM1@contoso.test' is denied.", "PermissionDenied", "Exception", false)]
+    // About something the command never named - a later step's object, after the command's own change: nothing is decided.
+    [InlineData("The operation couldn't be performed because object 'delegate-link' couldn't be found on 'EX01'.", "ObjectNotFound", "Exception", true)]
+    [InlineData("The operation couldn't be performed because object 'delegate-link' couldn't be found on 'EX01'.", "NotSpecified", "ManagementObjectNotFoundException", true)]
+    [InlineData("The value 'msExchDelegateListLink' isn't valid.", "InvalidArgument", "Exception", true)]
+    [InlineData("The entry for 'someone.else@contoso.test' already exists.", "ResourceExists", "Exception", true)]
+    // A parameter the far end could not bind never reached the cmdlet's work, whatever it names.
+    [InlineData("Cannot bind parameter 'AccessRights'. Cannot convert value \"Reviewerr\".", "NotSpecified", "ParameterBindingException", false)]
+    public void ARefusalForAnObject_IsARefusalOnlyWhenTheObjectIsOneTheCommandSent(string text, string category, string reason, bool unknown)
+    {
+        var tracker = new Tracker();
+        var failure = Base.FailureOf(NamedWrite, ps => ps.AddCommand("Add-Thing")
+            .AddParameter("Identity", "room1@contoso.test")
+            .AddParameter("User", "jdoe@contoso.test")
+            .AddParameter("Text", text)
+            .AddParameter("Category", category)
+            .AddParameter("Reason", reason), tracker);
+
+        Assert.Equal(unknown ? Reading.Undecided : Reading.Answered, tracker.Reading);
+        Assert.Equal(unknown, ExchangeServiceBase.OutcomeUnknown(failure, tracker));
+    }
+
+    [Fact]
+    public void AnOnPremisesRefusalForAnObject_IsHeldAgainstTheArgumentsOfItsInvokeCommand()
+    {
+        // The stand-in for Invoke-Command: it hands back a remote record naming whatever the runspace was told to name.
+        const string remote = """
+            function Invoke-Command {
+                [CmdletBinding()] param($Session, $ScriptBlock, [object[]] $ArgumentList)
+                $refused = [System.Management.Automation.ErrorRecord]::new(
+                    [System.Management.Automation.RemoteException]::new("The operation couldn't be performed because object '$global:Named' couldn't be found on 'EX01'."),
+                    'ManagementObjectNotFoundException', 'ObjectNotFound', $null)
+                $PSCmdlet.WriteError([System.Management.Automation.Runspaces.RemotingErrorRecord]::new(
+                    $refused, [System.Management.Automation.Remoting.OriginInfo]::new('stand-in', [guid]::Empty)))
+            }
+            """;
+        static Tracker Run(string named)
+        {
+            var tracker = new Tracker();
+            Base.FailureOf($"{remote}\n$global:Named = '{named}'", ps => ps.AddCommand("Invoke-Command")
+                .AddParameter("ScriptBlock", ScriptBlock.Create("param($i, $u) Add-MailboxPermission -Identity $i -User $u"))
+                .AddParameter("ArgumentList", new object[] { "room1@contoso.test", "jdoe@contoso.test" }), tracker);
+            return tracker;
+        }
+
+        Assert.Equal(Reading.Answered, Run("jdoe@contoso.test").Reading);
+        Assert.Equal(Reading.Undecided, Run("delegate-link").Reading);
+    }
+
+    // ---- the language-mode refusal is read by its id, which is PowerShell's own ---------------------------------------
+
+    [Fact]
+    public void ANoLanguageRunspace_RefusesScriptText_UnderTheIdTheRuleReads_AndItsWordsAloneAreNotRead()
+    {
+        // Probed on this SDK, in process: a runspace in no-language mode, handed script text.
+        var state = InitialSessionState.CreateDefault2();
+        state.LanguageMode = PSLanguageMode.NoLanguage;
+        using var runspace = RunspaceFactory.CreateRunspace(state);
+        runspace.Open();
+        using var ps = PowerShell.Create();
+        ps.Runspace = runspace;
+        ps.AddScript("Get-Date | Out-Null");
+
+        var refused = Assert.ThrowsAny<Exception>(() => ps.Invoke());
+
+        var record = Assert.IsAssignableFrom<IContainsErrorRecord>(refused).ErrorRecord;
+        Assert.Equal(ExchangeServiceBase.LanguageModeRefusalId, record.FullyQualifiedErrorId);
+        Assert.True(ExchangeServiceBase.IsAnsweredError(refused));
+        Assert.False(ExchangeServiceBase.OutcomeUnknown(refused, new Tracker()));
+
+        // The same words with no such id are an error like any other: nothing says the script was not run.
+        var words = new RemoteException(refused.Message);
+        Assert.False(ExchangeServiceBase.IsAnsweredError(words));
+        Assert.True(ExchangeServiceBase.OutcomeUnknown(words, new Tracker()));
+    }
 }

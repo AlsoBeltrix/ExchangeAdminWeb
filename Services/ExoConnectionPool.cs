@@ -596,10 +596,14 @@ public sealed class ExoConnectionPool : IDisposable
     /// a request that was in flight, and it is not run again.
     /// </summary>
     public static bool IsRetriablePrecheckError(Exception? ex) =>
-        ex != null && (
-            ex.Message.Contains("Connect-ExchangeOnline", StringComparison.OrdinalIgnoreCase) ||
-            ex.Message.Contains("GetCurrentConnectionContext", StringComparison.OrdinalIgnoreCase))
+        ex != null && SaysPreFlight(ex.Message)
         && !ExchangeServiceBase.IsAnswerLost(ex, CancellationToken.None);
+
+    /// <summary>The pre-flight error's own words, in whatever text carries them.</summary>
+    internal static bool SaysPreFlight(string? text) =>
+        text != null && (
+            text.Contains("Connect-ExchangeOnline", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("GetCurrentConnectionContext", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Pure orchestration core for <see cref="RunWithRetryAsync{T}"/>, expressed over injected

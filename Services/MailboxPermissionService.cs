@@ -151,7 +151,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         return bothSides && written is not null
             ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
-            : cloud;
+            : WithSendAsNote(cloud, written);
     }
 
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
@@ -247,6 +247,7 @@ public class MailboxPermissionService : ExchangeServiceBase
             return await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault());
 
         // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
+        cloud = WithSendAsNote(cloud, written);
         return cloud.Success && notes.Count > 0
             ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
             : cloud;
@@ -464,10 +465,10 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// Reads a Send As that Exchange Online accepted back, and fails the right when the read does not bear it out: a grant
-    /// must show, a removal must no longer show. A write whose error names no refusal is read back as patiently, and is
-    /// confirmed when the requested state shows and unknown when it does not - never failed. A write Exchange refused is
-    /// read once, and is a failed right unless the mailbox shows the requested state. A write whose answer was lost is
-    /// handed back as it is.
+    /// must show, a removal must no longer show. A write that returned an error is read back as patiently, whatever the
+    /// error: the requested state showing is the side in place - said as found, with the error kept, never as granted
+    /// by this change; not showing, it is unknown for an error that names no refusal and the failed right it was for a
+    /// refusal. A write whose answer was lost is handed back as it is.
     /// </summary>
     /// <remarks>
     /// A removal looks at the trustee's own entries only: an inherited one is not this change's to remove. A read that
@@ -504,34 +505,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var error = (written.Error ?? "the write failed").Trim().TrimEnd('.');
 
-        // A write Exchange refused is a failed right only if the mailbox bears it out. So it is read once. The requested
-        // state showing, or a read that cannot be made, leaves the right unknown - never failed, and never a reason to
-        // write the other side.
-        if (!written.Succeeded && !written.Undecided)
-        {
-            try
-            {
-                if (Shown() != granted)
-                    return written;
-
-                return RightOutcome.Unanswered("SendAs",
-                    $"Exchange Online reported an error for the {accepted} ({error}), but reading it back shows Send As {(granted ? "in place" : "gone")}, so the {accepted} may have taken.{otherSide}");
-            }
-            catch (Exception ex)
-            {
-                return RightOutcome.Unanswered("SendAs",
-                    $"Exchange Online reported an error for the {accepted} ({error}), and whether it took could not be read back: {Reason(ex)}.{otherSide}");
-            }
-            finally
-            {
-                operation.HasConnectionError |= own.HasConnectionError;
-                operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
-            }
-        }
-
-        // An error that names no refusal says nothing of whether the write took: a timeout, a throttled or failed request
-        // can come back after the write was committed, or before it was made. The mailbox decides, read as patiently as an
-        // accepted write is: the requested state showing confirms the side, anything else leaves it unknown.
+        // A write that returned an error - Exchange's refusal, or one that names none - is judged by the mailbox, read as
+        // patiently as an accepted write is: an error can come back after the write was committed (a request the module
+        // sent again, a cmdlet that made its change and failed at a later step), and one immediate read can miss it.
         var undecided = $"Exchange Online returned an error for the {accepted} that does not show whether it took ({error})";
         try
         {
@@ -542,7 +518,12 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // The read that settled a removal also shows what the removal cannot take away.
                 if (!granted && last.Grants)
                     notes.Add(InheritedEntryStillGrants);
-                return written.Succeeded ? written : RightOutcome.Ok("SendAs");
+
+                // After an error the side is as asked, and nothing says this change made it so: it is said as it was
+                // found - in place, not granted - with Exchange's error kept, as a side that had nothing to change is.
+                return written.Succeeded
+                    ? written
+                    : RightOutcome.Ok("SendAs", unchanged: true) with { Note = InPlaceAfterError(granted, error) };
             }
 
             if (written.Undecided)
@@ -553,6 +534,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ? $"{undecided}, and reading it back shows a Deny entry for the grantee, which overrides a grant.{otherSide}"
                         : $"{undecided}, and reading it back does not show Send As in place.{otherSide}");
             }
+
+            // Exchange's refusal, and the mailbox bears it out: the failed right it was.
+            if (!written.Succeeded)
+                return written;
 
             return RightOutcome.Failed("SendAs", !granted
                 ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online"
@@ -565,7 +550,9 @@ public class MailboxPermissionService : ExchangeServiceBase
             // Its state not read: unknown, as a write whose answer never came back is - not a failed right.
             return RightOutcome.Unanswered("SendAs", written.Undecided
                 ? $"{undecided}, and it could not be read back: {Reason(ex)}.{otherSide}"
-                : $"Exchange Online accepted the {accepted}, but it could not be read back: {Reason(ex)}.{otherSide}");
+                : written.Succeeded
+                    ? $"Exchange Online accepted the {accepted}, but it could not be read back: {Reason(ex)}.{otherSide}"
+                    : $"Exchange Online reported an error for the {accepted} ({error}), and whether it took could not be read back: {Reason(ex)}.{otherSide}");
         }
         finally
         {
@@ -573,6 +560,20 @@ public class MailboxPermissionService : ExchangeServiceBase
             operation.HasRetriablePrecheckError |= own.HasRetriablePrecheckError;
         }
     }
+
+    /// <summary>
+    /// What a Send As found as asked after its write returned an error has to say: Exchange's error, kept, and that the
+    /// read-back shows the state without showing who made it so.
+    /// </summary>
+    internal static string InPlaceAfterError(bool granted, string error) =>
+        $"Exchange Online returned an error for the {(granted ? "grant" : "removal")} ({error}); read back, Send As is "
+        + $"{(granted ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known";
+
+    /// <summary>A cloud-only mailbox has no sides to say a Send As's note in: it is said in the change's message.</summary>
+    private static PermissionResult WithSendAsNote(PermissionResult result, List<RightOutcome>? outcomes) =>
+        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs")?.Note is { } note
+            ? result.WithMessage($"{result.Message.TrimEnd('.')}. Note: {note}.")
+            : result;
 
     /// <summary>What an unknown Exchange Online outcome says of the on-premises side of a synced cloud mailbox.</summary>
     private const string NothingWrittenOnPremises = " Nothing was written on-premises.";
@@ -1113,7 +1114,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <summary>The Exchange Online side as its right came out: confirmed or unchanged with what it still has to say, else unknown or failed with why.</summary>
     /// <remarks>Exchange Online says "nothing to change" in answer to the write, so a side unchanged here was sent its command.</remarks>
     private static SendAsSide ExchangeOnlineSide(RightOutcome cloud, string? note) => cloud.Succeeded
-        ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed) { Note = note, AnsweredByTheWrite = cloud.Unchanged }
+        ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed)
+        {
+            // What the write's own outcome has to say - a side found in place after an error - before any other note.
+            Note = cloud.Note is null ? note : note is null ? cloud.Note : $"{cloud.Note}; {note}",
+            AnsweredByTheWrite = cloud.Unchanged,
+            FoundAfterError = cloud.Note is not null,
+        }
         : new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unconfirmed ? SendAsSideState.Unknown : SendAsSideState.Failed, cloud.Error);
 
     /// <summary>The on-premises side of a grantee with no on-premises account: no entry there could name them.</summary>
@@ -1187,7 +1194,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // A first side that had nothing to change was not written by this change: it is said as it was found.
         var unchanged = first.State == SendAsSideState.Unchanged;
-        var settled = unchanged ? (grant ? $"Send As was already in place {here}" : $"Send As was already absent {here}") : $"Send As was {done} {here}";
+        var settled = !unchanged ? $"Send As was {done} {here}"
+            : first.FoundAfterError ? $"Send As is {(grant ? "in place" : "absent")} {here} ({first.Note})" // found so after an error: not said to have been there before
+            : grant ? $"Send As was already in place {here}" : $"Send As was already absent {here}";
         var not = unchanged ? $"but was NOT {done}" : "but NOT";
         var head = missing.State switch
         {

@@ -713,5 +713,32 @@ like-for-like tally.
 ## Migration second repair round, merge 6f3fe979 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only) of the branch's own commits in 5866115e..9c847716 dispatched 2026-11-17,
-because the round adds a name read before the batch create; its result is added here when it returns. Until then
-the range is recorded as unreviewed.
+because the round adds a name read before the batch create.
+
+Result (2026-11-17, one Opus pass with the misreported-outcome lens): no CRITICAL, no HIGH. Confirmed sound by
+reading: the name read runs in the create's own session before anything marks the create as sent, never
+throws, and cannot make the pool re-send the create; no throw before the first send reaches the
+undetermined-create path; no duplicate audit rows; every unknown-create arm puts start, complete and delete
+behind "if it is this one"; the time is taken before the send, the count is the count after protection
+exclusions; the Deny weighing matches Windows' order in every combination worked; the other callers of the
+size read are unchanged; no new write and no check removed; the page note is within its limits. Findings,
+triaged by the supervisor from the quoted code:
+
+- MEDIUM: a batch name already taken is refused before anything is sent but recorded and mailed exactly like a
+  create that was sent and refused (no `mutationAttempted: false`, no `refusedAt`, no "Applied: Nothing").
+- LOW: the undetermined-create result drops the protected-principal exclusions and what `progress` already
+  knows, and gives no time; "the name was free" rests on a loose not-found reading and no found batch is
+  compared with the name asked; the free path is tested only in a shape production has not shown and the time
+  test cannot tell before-the-send from after; the hover tip, two README lines and "It is not this one"
+  overstate; the create is still sent on a session the name read found dead; `sendAsHeldByName` says "yes"
+  for a holder carrying only the doubt mark; a row with no `IsInherited` value is read as written on the
+  mailbox; Mailbox Permissions' read-back still reads "any Deny overrides" and now contradicts the Migration
+  listing; the switch-off wording is not what README says. Unconfirmed shapes for the dev check: the Kind of
+  `CreationDateTime`, property-set-scoped Deny rows, wildcard or GUID identities, the real not-found text.
+
+Third round (N1-N8) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+## Lost-answer follow-ups, merge 3ab3a7d3 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, with the misreported-outcome lens) of the branch's own commits in
+fb5dbd8a..a88aacc9 dispatched 2026-11-17, because Send As is now read back after any error and reported "in
+place" when the mailbox shows it. Until its result is added here the range is recorded as unreviewed.
