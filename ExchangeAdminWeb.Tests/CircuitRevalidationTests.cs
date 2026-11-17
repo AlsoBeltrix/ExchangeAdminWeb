@@ -1428,6 +1428,27 @@ public class CircuitRevalidationTests
     }
 
     [Fact]
+    public void TheContainer_BuildsTheMembershipDirectoryWithItsLog()
+    {
+        // The directory also has a constructor without a log, which Program.cs uses before there is a container. Built
+        // by the container it takes the one with a log: that is where a failed attempt names its domain controller.
+        Assert.Contains(
+            "AddSingleton<IOperatorMembershipDirectory, OperatorMembershipDirectory>()", Squash(ProgramCode()), StringComparison.Ordinal);
+
+        var factory = Substitute.For<ILoggerFactory>();
+        factory.CreateLogger(Arg.Any<string>()).Returns(NullLogger.Instance);
+        var services = new ServiceCollection();
+        services.AddSingleton(factory);
+        services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
+        services.AddSingleton<IOperatorMembershipDirectory, OperatorMembershipDirectory>();
+        using var root = services.BuildServiceProvider();
+
+        // Building it opens no directory session: one is opened per attempt of a read, and none is made here.
+        Assert.IsType<OperatorMembershipDirectory>(root.GetRequiredService<IOperatorMembershipDirectory>());
+        factory.Received(1).CreateLogger(typeof(OperatorMembershipDirectory).FullName!);
+    }
+
+    [Fact]
     public void TheLayout_RendersTheSessionEndedNoticeOnEveryPage()
     {
         var layout = File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Layout", "MainLayout.razor"));
