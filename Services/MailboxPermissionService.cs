@@ -956,6 +956,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string PeopleNotToldNotificationsOff = "user notifications are switched off";
 
     /// <summary>
+    /// Why the people are not told when the half that is in order was found so after its write returned an error: said
+    /// as that, never as a half that was already there and never as one this change made.
+    /// </summary>
+    internal const string PeopleNotToldFoundAfterError =
+        "the half that is in order was found so after Exchange returned an error, and whether this change made it so is not known";
+
+    /// <summary>
     /// Why the people are not mailed when the settled side changed nothing: it was already as the change wants it - in
     /// place for a grant, absent for a removal - on the side that is not owed.
     /// </summary>
@@ -992,8 +999,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
+        var foundAfterError = sides.Any(side => side.FoundAfterError); // the side in order: in place, not known whether this change made it so
         var peopleNotTold = owed.State == SendAsSideState.Unknown ? (exchangeOnlineOwed ? PeopleNotToldExchangeOnlineOutcomeUnknown : PeopleNotToldOutcomeUnknown)
-            : result.HalfAppliedRights.Count == 0 ? PeopleNotToldNothingChanged(grant, exchangeOnlineOwed)
+            : result.HalfAppliedRights.Count == 0 ? (foundAfterError ? PeopleNotToldFoundAfterError : PeopleNotToldNothingChanged(grant, exchangeOnlineOwed))
             : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
             : null;
 
@@ -1001,7 +1009,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             await email.SendHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
                 owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed,
-                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed));
+                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed),
+                settledSideFoundAfterError: foundAfterError);
         }
         catch (Exception ex)
         {
@@ -1048,6 +1057,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             if (right != "SendAs" || (changed is not null && already is null))
                 told.Add(right);
+            else if (changed is not null && already!.FoundAfterError)
+                told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; {(grant ? "in place" : "absent")} {SendAsSide.In(already.Side)})"); // found so: not said to have been so before
             else if (changed is not null)
                 told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; already {(grant ? "in place" : "absent")} {SendAsSide.In(already!.Side)})");
         }
