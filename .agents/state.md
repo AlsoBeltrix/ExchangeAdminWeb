@@ -539,11 +539,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its
   branch first because it changes the prod promotion script (two Opus passes, 2026-11-16): one HIGH (a re-run after a failed
   deploy restores a MIX and starts the pool over it) and one MEDIUM (fresh-install rollback), both regressions, plus LOW items -
-  `.agents/review/reviewer-comparison.md`. Repairs D1-D15 sent to the agent, resumed; re-review before any merge. The agent's edit to
+  `.agents/review/reviewer-comparison.md`. Repairs D1-D15 done at 11202f59 (817 Pester, 0 new analyzer findings,
+  agent-reported): pool restarted after a rollback only when the folder was being served at the start; an incomplete-mirror
+  record under the backup root (a deploy over a marked folder refuses and prints the restore command); per-backup records
+  (complete only after read-back; sweeps by record); every relied-on mirror verified file by file. NOT merged: second pair
+  of blind reviews dispatched on 1709262f..11202f59. Agent decisions told to the owner: refuse-and-print rather than
+  auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
+  still restarts prod after a failed rollback (older - queued as a finding). The agent's edit to
   `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list) was refused by the
   permission system; the supervisor did not make it for the agent; the owner was told 2026-11-16 and has not answered;
   `lost` `fix/lost-answer-rule` (from 3e0f11c9) - the shared rule telling a lost answer from a refusal decides by the
-  failure's structure, not words in its text (app-wide MEDIUM from the slice 6 review);
+  failure's structure, not words in its text. HANDED BACK at 2d90126f (10099 xUnit, agent-reported), NOT merged: a trial
+  merge with master built clean but failed 4 tests the third permissions round added (bare thrown strings standing for a
+  refusal); the merge was aborted, master untouched; the agent resumed to merge master into its branch and repair the
+  fixtures. Told to the owner: unknown-when-undecided makes real refusals read "could not be confirmed" if they carry
+  none of the marks the rule recognises (THE dev check for this slice: provoke a refusal, expect Failed); several WRITES
+  pass `allowRetry: true` to the pool (the retry fires only on the pre-flight error - pinned by tests); Blocked Senders
+  unblock, cloud Out of Office, Migration batch/user actions and Conference Rooms' Exchange Online steps still do not
+  ask the outcome question (queued); the agent read, read-only, a cached copy of the Exchange Online module's proxy
+  script in the service account's temp folder for error shapes;
   `dc` `fix/session-recheck-dc-retry` (from 3e0f11c9) - a failed membership read is retried at once against a different
   domain controller; route lookups cancellable (owner ruling 2026-11-13; writes its own plan record first);
   `mtp` `feat/message-trace-permission-split-finish` (from 3e0f11c9) - finish the approved
