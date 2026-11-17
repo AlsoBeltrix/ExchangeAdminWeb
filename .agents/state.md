@@ -705,8 +705,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   each a Fable agent in its own worktree under `D:\source\ExchangeAdminWeb-wt\`, cut from master a785b652 (h5, h6, h7, mt)
   or 1709262f (r3, d1a, dep); briefs in the session scratchpad (`brief-common.md` plus one per agent); heavy dotnet
   runs rationed to two at once by the scratchpad `gated.ps1` (slots in `D:\source\ExchangeAdminWeb-wt\.slots`):
-  `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs (the agent resumed on its branch, fast-forwarded to
-  6de95b05);
+  `h7` `fix/hybrid-7-emergency-disable` - slice 7's review repairs, two rounds, NOT merged (30 commits; Emergency
+  Disable 1.9.0). The second round (H1/H1b/H1c/H2/M1/L1-L10) was HANDED BACK 2026-11-17 at 1f931ae9, which contains
+  master 58bd4680: 10805 xUnit (10634 + 171), 19 warnings, format, diff-check, ASCII clean, AGENT-RUN. The cloud
+  account is found by the on-premises SID first and by name only after a full answer of none; cloud writes go by
+  object id; a same-named cloud account with no on-premises identifier is written and said MATCHED BY NAME; one
+  carrying another account's SID is not touched (INCOMPLETE, mailed); no cloud account = on-premises done, success;
+  the on-premises account is read by GUID and followed through the lockdown move, with the protection check made
+  again where it now is; Sign out again warns when the account is enabled on-premises. HELD for the owner (one
+  named piece, `CloudStateUnreadableRule`): cloud state unreadable still refuses the whole disable. Two blind
+  reviews BEFORE merge dispatched 2026-11-17 (general, and the narrow misreport pass); master has moved since
+  (two merges), so a trial merge and the supervisor's gates come before any merge. Agent disclosures: one write
+  through a relative path landed in the main checkout (byte-identical content, tree clean before and after); one
+  `git fetch --all` (remote-tracking refs only). Agent's open points: an AD credential fetch that throws ends
+  with no audit row; a non-synced account is revoked, then disabled, with no second sign-out recorded for the
+  gap; Sign out again whose audit row fails after the revoke mails nobody; the module is not on the shared
+  `AuthorizationRecheck`. Dev checks to add: the module's Graph app may list users by
+  `onPremisesSecurityIdentifier` (a 403 refuses every disable); the attribute is populated for synced users;
+  revoke and cloud disable by object id; the lockdown move then Sign out again; the new mail states;
   `r3` `fix/hybrid-review-repairs-3` - the third round's review repairs V1-V8 (the agent resumed, fast-forwarded to 481e1bf0);
   `d1a` `fix/recheck-before-write-a` - merged (above); the worktree is kept for its review repairs;
   `dep` `fix/deploy-premirror-backup` - HANDED BACK at e3d46893 (748 Pester, agent-reported), NOT merged: reviewed on its

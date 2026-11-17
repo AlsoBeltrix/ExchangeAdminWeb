@@ -560,3 +560,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 Migration second repair round (G1-G9): the same Fable agent resumed in worktree `h6`, 221,356 tokens this round, 279 tool calls; merged 6f3fe979, app 2.37.22; one blind review dispatched.
 - 2026-11-17 Migration second-round review: one Opus pass. No CRITICAL or HIGH; one MEDIUM (a taken name recorded like a sent-and-refused create), LOW items; third round N1-N8 sent.
 - 2026-11-17 lost-answer follow-ups (B1-B10): the same Fable agent resumed in worktree `lost2`, 721,601 tokens, 209 tool calls; merged 3ab3a7d3, app 2.37.23; one blind review dispatched. Conference Rooms fourth round sent (worktree `cr4`).
+- 2026-11-17 Emergency Disable second repair round: the same Fable agent, 570,815 tokens, 422 tool calls; handed back at 1f931ae9, not merged; two pre-merge blind reviews dispatched.
