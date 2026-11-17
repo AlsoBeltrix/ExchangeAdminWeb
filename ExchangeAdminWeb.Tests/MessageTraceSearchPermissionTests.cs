@@ -198,16 +198,24 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
     // ---- what opens, and what is drawn -----------------------------------------------------------------------------------
 
     [Fact]
-    public async Task TheModulesPermissionAlone_OpensThePageForHeaderAnalysis_WithoutTheTraceTab()
+    public async Task TheModulesPermissionAlone_OpensThePage_WithoutTraceSearch()
     {
         var page = await OpenTracePage(HeaderOnly);
 
         Assert.Empty(_navigation.Navigations);
+        Assert.True(Field<bool>(page, "authChecked"));
         Assert.False(Field<bool>(page, "canTrace"));
+        Assert.Equal(["MessageTrace", Search], _policies.Asked);
+    }
 
-        // Header analysis works end to end, and asks nothing of Trace Search.
+    // The half of the module the split must not take away: it works end to end and asks nothing of Trace Search.
+    [Fact]
+    public async Task TheModulesPermissionAlone_AnalysesHeaders_AndIsNotAskedForTraceSearch()
+    {
+        var page = await OpenTracePage(HeaderOnly);
         _policies.Asked.Clear();
         SetField(page, "headerText", Headers);
+
         await Call(page, "AnalyzePastedHeaders").WaitAsync(Bound, TestContext.Current.CancellationToken);
 
         Assert.NotNull(Field<HeaderAnalysisResult>(page, "headerAnalysis"));
@@ -216,15 +224,35 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("MessageHeaderAnalysis", Text(row, "action"));
         Assert.Equal("Success", Text(row, "result"));
         Assert.Empty(_policies.Asked);
+    }
 
-        // Neither way into the trace tab opens it: the tab's own handler, or the hand-off from an analysis.
+    [Fact]
+    public async Task TheModulesPermissionAlone_DoesNotOpenTheTraceTab()
+    {
+        var page = await OpenTracePage(HeaderOnly);
+
         Run(page, "ShowTraceTab");
+
         Assert.Equal("headers", Field<string>(page, "activeTab"));
-        await Call(page, "UseHeaderTraceSuggestion", true).WaitAsync(Bound, TestContext.Current.CancellationToken);
+    }
+
+    // The second way into the trace tab: the hand-off from an analysis, which also fills the form and can run a search.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheModulesPermissionAlone_DoesNotTakeAnAnalysisIntoTheTraceTab(bool runNow)
+    {
+        var page = await OpenTracePage(HeaderOnly);
+        SetField(page, "headerText", Headers);
+        await Call(page, "AnalyzePastedHeaders").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.NotNull(Field<HeaderAnalysisResult>(page, "headerAnalysis"));
+
+        await Call(page, "UseHeaderTraceSuggestion", runNow).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
         Assert.Equal("headers", Field<string>(page, "activeTab"));
         Assert.Equal("sender@contoso.test", Field<string>(page, "sender"));
         Assert.Equal(0, Volatile.Read(ref _cloudConnects));
-        Assert.Single(_credentials.AuditRows());
+        Assert.Equal("MessageHeaderAnalysis", Text(Assert.Single(_credentials.AuditRows()), "action"));
     }
 
     [Fact]
@@ -267,27 +295,45 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("MessageTrace", Assert.Single(typeof(TracePage).GetCustomAttributes<AuthorizeAttribute>()).Policy);
     }
 
+    // What is drawn is read from the page's markup: the one trace tab is the first thing inside a block that
+    // opens only with canTrace.
     [Fact]
-    public void TheTraceTab_TheHandOffButtons_AndTheTracePanel_AreDrawnOnlyWithTraceSearch()
+    public void TheTraceTab_IsDrawnOnlyWithTraceSearch()
     {
-        var markup = RazorSyntax.CommentsBlanked(
-            File.ReadAllText(Path.Combine(ProgressScan.RepoRoot(), "Components", "Pages", "MessageTrace.razor")));
-        markup = markup[..markup.IndexOf("@code {", StringComparison.Ordinal)];
+        var markup = TracePageMarkup();
 
-        // The one trace tab is the first thing inside a block that opens only with canTrace.
         Assert.Single(Regex.Matches(markup, @"@onclick=""ShowTraceTab"""));
         Assert.Matches(
             new Regex(@"@if \(canTrace\)\s*\{\s*<li class=""nav-item"">\s*<button [^\r\n]*@onclick=""ShowTraceTab"""), markup);
+    }
 
-        // So are the two hand-off buttons, which are the only two.
+    [Fact]
+    public void TheHandOffButtons_AreDrawnOnlyWithTraceSearch()
+    {
+        var markup = TracePageMarkup();
+
         Assert.Equal(2, Regex.Matches(markup, @"UseHeaderTraceSuggestion\(").Count);
         Assert.Matches(
             new Regex(@"@if \(headerAnalysis != null && canTrace\)\s*\{\s*<button [^\r\n]*UseHeaderTraceSuggestion\(false\)[^\r\n]*\s*<button [^\r\n]*UseHeaderTraceSuggestion\(true\)"),
             markup);
+    }
 
-        // The trace panel is the else of this condition, so without canTrace it is never the branch drawn.
+    // The trace panel is the else of this condition, so without canTrace it is never the branch drawn, whatever
+    // the active tab holds.
+    [Fact]
+    public void TheTracePanel_IsDrawnOnlyWithTraceSearch()
+    {
+        var markup = TracePageMarkup();
+
         Assert.Contains("@if (activeTab == \"headers\" || !canTrace)", markup, StringComparison.Ordinal);
         Assert.DoesNotContain("@if (activeTab == \"headers\")", markup, StringComparison.Ordinal);
+    }
+
+    private static string TracePageMarkup()
+    {
+        var page = RazorSyntax.CommentsBlanked(
+            File.ReadAllText(Path.Combine(ProgressScan.RepoRoot(), "Components", "Pages", "MessageTrace.razor")));
+        return page[..page.IndexOf("@code {", StringComparison.Ordinal)];
     }
 
     // ---- Downloadable Reports ----------------------------------------------------------------------------------------
