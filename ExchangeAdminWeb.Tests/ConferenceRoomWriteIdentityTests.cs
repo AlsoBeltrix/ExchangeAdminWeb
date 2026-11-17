@@ -773,7 +773,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     {
         // The room's account lives in the forest's other domain: the default domain does not answer for it, the forest's
         // own catalog finds it by its objectGUID, and the write and its read-back go to one controller of the domain its
-        // distinguished name names. It used to be refused at the first read as not found.
+        // distinguished name names. The default domain's read alone would refuse it as not found.
         AddOtherDomainObject();
         var otherController = ExchangeWriteHarness.DomainController(OtherDomain);
 

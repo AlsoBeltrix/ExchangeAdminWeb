@@ -222,7 +222,7 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     {
         // The room's account lives in the forest's other domain. The default domain does not answer for it, so the
         // preflight and the add both find it through the forest's own catalog, by its objectGUID, and the member written
-        // is its distinguished name there. It used to be refused at that first read, as not found.
+        // is its distinguished name there. The default domain's read alone would refuse it as not found.
         const string OtherDomainRoom = "5a5a5a5a-0000-4000-8000-000000000002";
         const string OtherDomainRoomDn = "CN=Room 2,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn;
         _h.DirectoryObjects[OtherDomainRoom] = new Hashtable

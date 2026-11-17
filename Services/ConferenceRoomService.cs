@@ -3540,7 +3540,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // The validated room's AD object, found in whichever domain of the forest it lives in: no domain is the room's by
     // assumption (Architectural Invariant 7). It is read by its objectGUID with no server first - the module's default
     // domain, which answers for an object of its own, and for no other: a read with no server never leaves that domain,
-    // so a room account in another domain used to be refused here as not found. When that read fails, the object is
+    // and by itself would refuse a room account in another domain as not found. When that read fails, the object is
     // read by the same objectGUID through the forest's global catalog, which holds every domain's objects and is
     // discovered from the forest itself, never named or configured; an objectGUID names one object forest-wide, so the
     // catalog can answer with that object or with none. Its distinguished name there names the domain it lives in,

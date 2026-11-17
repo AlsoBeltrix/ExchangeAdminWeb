@@ -600,7 +600,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Null(result.WrittenDirectoryObject);
     }
 
-    // ---- rule 6: a room that is not synced behaves as before, and opens nothing on-premises ----
+    // ---- rule 6: a room that is not synced is written in Exchange Online alone, and opens nothing on-premises ----
 
     [Fact]
     public async Task ARoomThatIsNotSynced_HasItsTagAndMailTipWrittenInOneExchangeOnlineWrite_AndOpensNothingOnPremises()
@@ -715,7 +715,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.Equal("Success", Field(tip!.Value, "result"));
         Assert.Equal(held, Field(tip.Value, "old_mailTip"));
         Assert.Equal(set, Field(tip.Value, "new_mailTip"));
-        // The row's other new values are the apply's, as before.
+        // The row's other new values are the apply's own.
         Assert.Equal("Video", Field(tip.Value, "new_roomType"));
         Assert.Null(Field(tag!.Value, "old_mailTip"));
         Assert.Null(Field(tag.Value, "new_mailTip"));
