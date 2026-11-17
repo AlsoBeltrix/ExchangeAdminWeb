@@ -56,6 +56,8 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             .Returns(call =>
             {
                 Asked.Add(call.ArgAt<string>(2));
+                if (PermissionUnreadable is { } unreadable)
+                    throw new InvalidOperationException(unreadable);
                 return Task.FromResult(Permitted ? AuthorizationResult.Success() : AuthorizationResult.Failed());
             });
     }
@@ -68,6 +70,9 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
 
     /// <summary>Whether the operator holds the permission when it is next asked.</summary>
     public bool Permitted { get; set; } = true;
+
+    /// <summary>When set, the permission cannot be read: every ask from then on throws with this message.</summary>
+    public string? PermissionUnreadable { get; set; }
 
     /// <summary>Run while the protected-principal check resolves the user: where a test withdraws the permission.</summary>
     public Action? DuringTheProtectionCheck { get; set; }
@@ -120,8 +125,14 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             .Invoke(page, arguments.Length == 0 ? null : arguments)!;
 
     /// <summary>How many administrator notifications the page sent.</summary>
-    public int AdminNotifications() =>
-        Email.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+    public int AdminNotifications() => AdminNotices().Count;
+
+    /// <summary>Each administrator notification the page sent: whether it reported a success, and its error text.</summary>
+    public List<(bool Success, string? Error)> AdminNotices() =>
+        Email.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync))
+            .Select(call => ((bool)call.GetArguments()[3]!, (string?)call.GetArguments()[6]))
+            .ToList();
 
     public List<JsonElement> AuditRows()
     {
@@ -173,6 +184,9 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
 
         public List<string> Requests { get; } = [];
 
+        /// <summary>Run as each request arrives, with its "METHOD path": where a test withdraws the permission mid-way.</summary>
+        public Action<string>? OnRequest { get; set; }
+
         /// <summary>The answer to a request, named "METHOD path" with the path as Graph's caller wrote it, unescaped.</summary>
         public (HttpStatusCode Status, string Body) this[string request]
         {
@@ -188,6 +202,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             var sent = $"{request.Method} {Uri.UnescapeDataString(uri.PathAndQuery).Replace("/v1.0", "", StringComparison.Ordinal)}";
             lock (Requests)
                 Requests.Add(sent);
+            OnRequest?.Invoke(sent);
             return Task.FromResult(_answers.TryGetValue(sent, out var answer)
                 ? Answer(answer.Status, answer.Body)
                 : Answer(HttpStatusCode.NotFound, "{}"));
