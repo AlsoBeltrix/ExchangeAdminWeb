@@ -877,10 +877,26 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.True(result.Success, result.Message);
         Assert.Equal(2, _h.CallsTo("Get-RecipientPermission").Count);
         Assert.Equal([MailboxPermissionService.ReadBackInterval], service.Pauses);
-        // A cloud-only mailbox has no sides: the error is kept in the message, and the right is not said to have changed.
-        Assert.EndsWith(". Note: " + MailboxPermissionService.InPlaceAfterError(granted: true, "The stand-in gave up waiting for its answer") + ".", result.Message, StringComparison.Ordinal);
+        // Found in place after an error is its own outcome, on a cloud-only mailbox as on a synced one. The banner: in
+        // place, the error, not known whether this change made it so - never "granted".
+        var note = MailboxPermissionService.InPlaceAfterError(granted: true, "The stand-in gave up waiting for its answer");
+        Assert.Equal($"SendAs for {Trustee} on {Typed}: {note}.", result.Message);
+        Assert.DoesNotContain("has been granted", result.Message, StringComparison.Ordinal);
         Assert.Equal(["SendAs"], result.UnchangedRights);
         Assert.Empty(result.ChangedRights);
+
+        // The record: the change's own row names the side, its state and the note that keeps the error.
+        var side = Assert.Single(result.SendAsSides!);
+        Assert.True(side.FoundAfterError);
+        var row = MailboxPermissionService.WithExchangeOnlineSendAsSide(null, result)!;
+        Assert.Equal(nameof(SendAsSideState.Unchanged), row[MailboxPermissionService.SendAsSideStateAuditKey]);
+        Assert.Equal(note, row[MailboxPermissionService.SendAsSideNoteAuditKey]);
+
+        // The mails: the people are told nothing of it, and the administrators' rights line says so, with the error.
+        Assert.Empty(MailboxPermissionService.RightsToTellPeopleOf(["SendAs"], result, grant: true));
+        var rights = MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true);
+        Assert.Contains(note, rights, StringComparison.Ordinal);
+        Assert.EndsWith($" {MailboxPermissionService.PeopleNotToldOfAFoundSide})", rights, StringComparison.Ordinal);
     }
 
     // ---- an error that names no refusal says nothing of whether the write took: the mailbox decides, read patiently ----
@@ -927,9 +943,43 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(MailboxPermissionService.InPlaceAfterError(grant, error), side.Note);
         Assert.Equal($"Exchange Online: {(grant ? "in place" : "not there")}, but Exchange Online returned an error for the {(grant ? "grant" : "removal")} ({error}); "
             + $"read back, Send As is {(grant ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known", side.Describe(grant));
-        // The people are told of what this change did: the on-premises half alone.
-        Assert.Equal([$"SendAs ({(grant ? "completed" : "removed")} on-premises; already {(grant ? "in place" : "absent")} in Exchange Online)"],
+        // The people are told of what this change did: the on-premises half alone. The other half is said as it is
+        // now - never as "already" so, which nothing shows.
+        Assert.Equal([$"SendAs ({(grant ? "completed" : "removed")} on-premises; {(grant ? "in place" : "absent")} in Exchange Online)"],
             MailboxPermissionService.RightsToTellPeopleOf(["SendAs"], result, grant));
+    }
+
+    // The Exchange Online half found in place after an error, and the on-premises half then refused: the follow-up
+    // says the first half as found - not as written, not as already there - and why the people were not told.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExchangeOnlineFoundInPlaceAfterAnError_AndOnPremisesNotDone_TheFollowUpSaysItAsFound_AndThePeopleAreNotTold(bool grant)
+    {
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        _h.FailsAfterApplying[grant ? "Add-RecipientPermission" : "Remove-RecipientPermission"] = ExchangeWriteHarness.Refused("The stand-in gave up waiting for its answer.");
+        _h.Failures[grant ? "Add-ADPermission" : "Remove-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in.");
+
+        var (email, result) = await Notified(new Service(_h), grant, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.True(Side(result, SendAsSide.ExchangeOnline).FoundAfterError);
+        Assert.Equal(["SendHalfOwedAdminNotificationAsync"], Sent(email));
+        Assert.Equal(MailboxPermissionService.PeopleNotToldFoundAfterError, FollowUpSaidOfThePeople(email));
+        var followUp = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+        Assert.Equal(true, followUp[10]); // found after an error: its own sentence in the mail
+
+        var (subject, body) = EmailService.HalfOwedAdminMail(ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, grant, "on-premises: FAILED",
+            "INC100", MailboxPermissionService.PeopleNotToldFoundAfterError, exchangeOnlineOwed: false, settledSideUnchanged: true, settledSideFoundAfterError: true);
+        Assert.Contains($"Send As {(grant ? "in place" : "absent")} in Exchange Online, on-premises half owed", subject, StringComparison.Ordinal);
+        Assert.Contains($"is {(grant ? "in place" : "absent")} in Exchange Online, where Exchange returned an error for the write and whether this change made it so is not known,", body, StringComparison.Ordinal);
+        Assert.Contains("have NOT been told: " + MailboxPermissionService.PeopleNotToldFoundAfterError, body, StringComparison.Ordinal);
+        foreach (var untrue in new[] { "already in place", "already absent", "wrote nothing", "removed nothing", "and confirmed" })
+            Assert.DoesNotContain(untrue, body, StringComparison.Ordinal);
     }
 
     [Theory]
