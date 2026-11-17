@@ -470,20 +470,20 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.Equal(2, _exchange.OnPremSessions);
     }
 
-    // A size that could not be read does not lose the Send As read made in the same session after it.
+    // A size that could not be read does not lose a Send As read that is wanted, made in the same session after it.
     [Theory]
     [InlineData("OnPrem Get-MailboxStatistics")]
     [InlineData("OnPrem Get-MailboxStatistics -Archive")]
-    public async Task ASizeThatCouldNotBeRead_DoesNotLoseTheSendAsRead(string sizeRead)
+    public async Task ASizeThatCouldNotBeRead_DoesNotLoseASendAsReadThatIsWanted(string sizeRead)
     {
         _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
         _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
         _exchange.Failures[sizeRead] = Refusal;
 
-        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, TestContext.Current.CancellationToken);
+        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, _ => true, TestContext.Current.CancellationToken);
 
         Assert.NotNull(sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable);
-        Assert.Equal(["CONTOSO\\carol"], sendAs.Holders);
+        Assert.Equal(["CONTOSO\\carol"], Assert.IsType<MigrationSendAsHolders>(sendAs).Holders);
         Assert.Equal(1, _exchange.OnPremSessions);
     }
 
@@ -494,12 +494,46 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         _exchange.OnPremMailboxes[Address] = Row(("Identity", Address));
         _exchange.Failures["OnPrem Connect"] = Refusal;
 
-        var (sizes, sendAs) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, TestContext.Current.CancellationToken);
+        var (sizes, read) = await _exchange.Service().ReadOnPremSizesAndSendAsAsync(Address, _ => true, TestContext.Current.CancellationToken);
 
+        var sendAs = Assert.IsType<MigrationSendAsHolders>(read);
         Assert.Equal(Refusal, sizes.MailboxUnreadable);
         Assert.Null(sendAs.Holders);
         Assert.Equal($"the on-premises session it is read in was not opened: {Refusal}", sendAs.Unreadable);
         Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("OnPrem Get-ADPermission", StringComparison.Ordinal));
+    }
+
+    // ---- the Send As read is made only for a mailbox its sizes leave eligible --------------------
+
+    // A mailbox the sizes make ineligible, or leave undetermined, shows no Send As warning: its verdict does not wait on
+    // a read it does not show. The session is asked, once the sizes are in, whether the read is wanted at all.
+    [Theory]
+    [InlineData("over the limit")]
+    [InlineData("archive over the limit")]
+    [InlineData("a size that could not be read")]
+    public async Task AMailboxItsSizesDoNotLeaveEligible_IsNotAskedForItsSendAsHolders(string how)
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList { OnPremEntry("CONTOSO\\carol") };
+        if (how == "over the limit")
+            _exchange.Behaviour["OnPremMailboxSize"] = "150 GB (161,061,273,600 bytes)";
+        else if (how == "archive over the limit")
+            _exchange.Behaviour["OnPremArchiveSize"] = "150 GB (161,061,273,600 bytes)";
+        else
+            _exchange.Failures["OnPrem Get-MailboxStatistics"] = Refusal;
+
+        var result = await ToCloud();
+
+        Assert.Equal(how == "a size that could not be read" ? MigrationStatus.Undetermined : MigrationStatus.Ineligible, result.Status);
+        Assert.Null(result.SendAs);
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("OnPrem Get-Mailbox ", StringComparison.Ordinal) || call.StartsWith("OnPrem Get-ADPermission", StringComparison.Ordinal));
+        Assert.Equal(1, _exchange.OnPremSessions);
+        // The verdict is the sizes' own, as it was.
+        Assert.Equal(how switch
+        {
+            "over the limit" => "Primary mailbox size (150.00 GB) exceeds the per-mailbox limit (99 GB)",
+            "archive over the limit" => "Archive size (150.00 GB) exceeds the per-mailbox limit (99 GB)",
+            _ => $"Could not be determined: the on-premises mailbox size could not be read: Get-MailboxStatistics failed: {Refusal}",
+        }, Assert.Single(result.IneligibilityReasons));
     }
 
     // ---- what the rows say: nothing named for an environment ------------------------------------

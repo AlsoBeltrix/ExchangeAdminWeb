@@ -45,8 +45,10 @@ Check migration eligibility and create move batches between Exchange Online and 
 - **A move does not carry Send As, so the check warns who holds it.** For a mailbox the check finds eligible it reads the
   Send As entries on the side the mailbox lives on today: on-premises for a move to Exchange Online
   (`Get-Mailbox | Get-ADPermission`, in the one on-premises session the mailbox's sizes are read in, under the module's
-  on-premises credential - one session and one of the server's two slots per mailbox; a size that could not be read
-  does not lose the Send As read, nor the reverse),
+  on-premises credential - one session and one of the server's two slots per mailbox. The sizes are applied to the
+  verdict inside that session, and the Send As read is made there only for a mailbox they leave eligible: one over the
+  limit, or whose size could not be read, shows no Send As warning and does not wait on that read. A Send As read that
+  fails does not lose the sizes),
   Exchange Online for a move back (`Get-RecipientPermission -AccessRights SendAs`). The holders are shown as a warning
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
   row). The warning never changes the verdict: a read that fails or cannot be made says the holders could not be read,

@@ -199,35 +199,19 @@ public class MigrationService : ExchangeServiceBase
                     // Undetermined, in the base's words - no batch can be created from it - and a known reason (a size that was
                     // read and is over the quota) stands. It read an unparseable size as 0, which passed any quota, and filed
                     // every other failure as Ineligible "(on-prem connection unavailable)", a cause the base never reported.
-                    // One on-premises session for the mailbox: its sizes here, and who holds Send As on it, used below.
-                    (var size, onPremSendAs) = await ReadOnPremSizesAndSendAsAsync(emailAddress);
-                    result.MailboxSizeGB = size.MailboxGB;
-                    result.ArchiveSizeGB = size.ArchiveGB;
-                    result.MailboxSizeUnreadable = size.MailboxUnreadable;
-                    result.ArchiveSizeUnreadable = size.ArchiveUnreadable;
-                    result.CloudQuotaGB = _cloudQuotaGB;
-
-                    // The primary mailbox and the archive are each capped at the per-mailbox
-                    // limit on their own. Their combined size is not a migration criterion,
-                    // so a user with a large mailbox AND a large archive stays eligible.
-                    if (size.MailboxUnreadable is null && result.MailboxExceedsQuota)
+                    // One on-premises session for the mailbox: its sizes, and who holds Send As on it. The sizes are applied
+                    // to the verdict inside that session, as soon as they are read, and the Send As read is made there only
+                    // for a mailbox they leave Eligible. One that is over the limit, or whose size could not be read, shows
+                    // no Send As warning, so its verdict does not wait on a read it does not show.
+                    var sizesApplied = false;
+                    (var size, onPremSendAs) = await ReadOnPremSizesAndSendAsAsync(emailAddress, read =>
                     {
-                        result.Status = MigrationStatus.Ineligible;
-                        result.IneligibilityReasons.Add($"Primary mailbox size ({size.MailboxGB:F2} GB) exceeds the per-mailbox limit ({_cloudQuotaGB} GB)");
-                    }
-
-                    if (size.ArchiveUnreadable is null && result.ArchiveExceedsQuota)
-                    {
-                        result.Status = MigrationStatus.Ineligible;
-                        result.IneligibilityReasons.Add($"Archive size ({size.ArchiveGB:F2} GB) exceeds the per-mailbox limit ({_cloudQuotaGB} GB)");
-                    }
-
-                    if (size.UnreadableReason("on-premises") is { } unreadable)
-                    {
-                        if (result.Status == MigrationStatus.Eligible)
-                            result.Status = MigrationStatus.Undetermined;
-                        result.IneligibilityReasons.Add($"Could not be determined: {unreadable}");
-                    }
+                        ApplyOnPremSizes(result, read);
+                        sizesApplied = true;
+                        return result.Status == MigrationStatus.Eligible;
+                    });
+                    if (!sizesApplied)
+                        ApplyOnPremSizes(result, size); // no session was opened: the sizes carry why
                 }
                 else
                 {
@@ -268,7 +252,11 @@ public class MigrationService : ExchangeServiceBase
         // mailbox that can be moved, and shown as a warning. It is never part of the verdict: a read that fails says so
         // and leaves the mailbox Eligible. On-premises it was read in the session the sizes were read in.
         if (result.Status == MigrationStatus.Eligible)
-            result.SendAs = onPremSendAs ?? await ReadSendAsHoldersAsync(emailAddress, direction);
+        {
+            result.SendAs = direction == MigrationDirection.ToCloud
+                ? onPremSendAs ?? MigrationSendAsHolders.NotRead(SendAsOnPremises, "the on-premises session it is read in was not opened")
+                : await ReadSendAsHoldersAsync(emailAddress, direction);
+        }
 
         // Flag protected principals as a separate axis from the Ex/AD verdict. A protected
         // target keeps its real Eligible/Ineligible status but must be escalated outside this
@@ -277,6 +265,38 @@ public class MigrationService : ExchangeServiceBase
         await ApplyProtectionFlagAsync(result);
 
         return result;
+    }
+
+    // What the on-premises sizes do to the verdict of a move to Exchange Online, and the sizes themselves, on the result.
+    // The primary mailbox and the archive are each capped at the per-mailbox limit on their own. Their combined size is
+    // not a migration criterion, so a user with a large mailbox AND a large archive stays eligible. A size that could not
+    // be read turns an Eligible verdict Undetermined (aud-a23o); a known reason - a size over the limit - stands.
+    private void ApplyOnPremSizes(MigrationEligibilityResult result, MailboxSizes size)
+    {
+        result.MailboxSizeGB = size.MailboxGB;
+        result.ArchiveSizeGB = size.ArchiveGB;
+        result.MailboxSizeUnreadable = size.MailboxUnreadable;
+        result.ArchiveSizeUnreadable = size.ArchiveUnreadable;
+        result.CloudQuotaGB = _cloudQuotaGB;
+
+        if (size.MailboxUnreadable is null && result.MailboxExceedsQuota)
+        {
+            result.Status = MigrationStatus.Ineligible;
+            result.IneligibilityReasons.Add($"Primary mailbox size ({size.MailboxGB:F2} GB) exceeds the per-mailbox limit ({_cloudQuotaGB} GB)");
+        }
+
+        if (size.ArchiveUnreadable is null && result.ArchiveExceedsQuota)
+        {
+            result.Status = MigrationStatus.Ineligible;
+            result.IneligibilityReasons.Add($"Archive size ({size.ArchiveGB:F2} GB) exceeds the per-mailbox limit ({_cloudQuotaGB} GB)");
+        }
+
+        if (size.UnreadableReason("on-premises") is { } unreadable)
+        {
+            if (result.Status == MigrationStatus.Eligible)
+                result.Status = MigrationStatus.Undetermined;
+            result.IneligibilityReasons.Add($"Could not be determined: {unreadable}");
+        }
     }
 
     /// <summary>Where a mailbox moving to Exchange Online lives today, as the Send As warning says it.</summary>
@@ -302,8 +322,11 @@ public class MigrationService : ExchangeServiceBase
         var where = direction == MigrationDirection.ToCloud ? SendAsOnPremises : SendAsInExchangeOnline;
         try
         {
+            // The eligibility check of a move to Exchange Online does not come through here: it reads Send As in the
+            // session its sizes are read in, and only for a mailbox they leave eligible (CheckEligibilityAsync).
             return direction == MigrationDirection.ToCloud
-                ? (await ReadOnPremSizesAndSendAsAsync(emailAddress, cancellationToken)).SendAs
+                ? (await ReadOnPremSizesAndSendAsAsync(emailAddress, _ => true, cancellationToken)).SendAs
+                    ?? MigrationSendAsHolders.NotRead(where, "it was not asked for")
                 : await ReadCloudSendAsHoldersAsync(emailAddress, cancellationToken);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -366,18 +389,32 @@ public class MigrationService : ExchangeServiceBase
     /// server's two slots once, not twice.
     /// </summary>
     /// <remarks>
-    /// Neither read can lose the other's result. The Send As read is made whatever the sizes came to, and its failure
-    /// is its own answer, "could not be read" (<see cref="ReadOnPremSendAsHoldersIn"/>), beside sizes that stand. When
-    /// no session was opened - no server configured, no credentials, a connect that failed - neither was read, and the
-    /// Send As answer says so with the reason the sizes give.
+    /// The session is kept for the Send As read by asking, inside it, whether the read is wanted: once the sizes are
+    /// settled the size read hands them to <paramref name="sendAsWanted"/>, and the Send As read is made only when it
+    /// says so - the caller decides from the sizes whether the mailbox can still be moved, and one that cannot waits
+    /// on no read whose result it would not show. The Send As answer is null when it was not wanted.
+    /// <para>
+    /// Neither read can lose the other's result. A size that could not be read does not stop a Send As read that is
+    /// wanted, and that read's failure is its own answer, "could not be read" (<see cref="ReadOnPremSendAsHoldersIn"/>),
+    /// beside sizes that stand. When no session was opened - no server configured, no credentials, a connect that
+    /// failed - neither was read, and the Send As answer says so with the reason the sizes give.
+    /// </para>
     /// </remarks>
-    internal async Task<(MailboxSizes Sizes, MigrationSendAsHolders SendAs)> ReadOnPremSizesAndSendAsAsync(string emailAddress, CancellationToken cancellationToken = default)
+    internal async Task<(MailboxSizes Sizes, MigrationSendAsHolders? SendAs)> ReadOnPremSizesAndSendAsAsync(string emailAddress, Func<MailboxSizes, bool> sendAsWanted,
+        CancellationToken cancellationToken = default)
     {
         MigrationSendAsHolders? sendAs = null;
-        var sizes = await GetOnPremMailboxSizeAsync(emailAddress, cancellationToken,
-            (ps, session) => sendAs = ReadOnPremSendAsHoldersIn(ps, session, emailAddress));
-        return (sizes, sendAs ?? MigrationSendAsHolders.NotRead(SendAsOnPremises,
-            $"the on-premises session it is read in was not opened: {sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable ?? "no reason was given"}"));
+        var sessionOpened = false;
+        var sizes = await GetOnPremMailboxSizeAsync(emailAddress, cancellationToken, (ps, session, read) =>
+        {
+            sessionOpened = true;
+            if (sendAsWanted(read))
+                sendAs = ReadOnPremSendAsHoldersIn(ps, session, emailAddress);
+        });
+        return (sizes, sessionOpened
+            ? sendAs
+            : MigrationSendAsHolders.NotRead(SendAsOnPremises,
+                $"the on-premises session it is read in was not opened: {sizes.MailboxUnreadable ?? sizes.ArchiveUnreadable ?? "no reason was given"}"));
     }
 
     // The Send As read, in a session that is already open. Every failure is its answer, a cancellation-type one included
