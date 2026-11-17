@@ -94,14 +94,21 @@ public sealed record MigrationSendAsHolders(string Where, IReadOnlyList<string>?
     public bool ByNameOnly { get; init; }
 
     /// <summary>
+    /// How many of <see cref="Holders"/> are listed with a doubt: an entry names them, and a Deny may override it
+    /// (the mark on each says which). Such a holder may not hold Send As at all.
+    /// </summary>
+    public int HoldersInDoubt { get; init; }
+
+    /// <summary>
     /// Whether anyone is granted Send As on the mailbox by an entry that names it, for a record that must say so in a
-    /// word: "yes"; "no" - a whole list with none; "not known" - the read failed, or read none in a list that may not
-    /// be whole. Holders through the account do not make it "yes".
+    /// word: "yes" - at least one holder by name listed without a doubt; "no" - a whole list with none; "not known" -
+    /// the read failed, or read none in a list that may not be whole, or every holder by name it lists is in doubt.
+    /// Holders through the account do not make it "yes".
     /// </summary>
     public string HeldByName => Holders switch
     {
         null => "not known",
-        { Count: > 0 } => "yes",
+        { Count: > 0 } => HoldersInDoubt >= Holders.Count ? "not known" : "yes",
         _ => Incomplete is null ? "no" : "not known",
     };
 

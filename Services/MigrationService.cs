@@ -363,10 +363,14 @@ public class MigrationService : ExchangeServiceBase
     /// </summary>
     internal static MigrationSendAsHolders HoldersRead(string where, IReadOnlyList<MailboxPermissionService.SendAsHolder> holders, bool listThroughTheAccount)
     {
-        var byName = holders.Where(holder => holder.ByName).Select(holder => holder.Shown).ToList();
-        return listThroughTheAccount
-            ? MigrationSendAsHolders.Read(where, byName, holders.Where(holder => !holder.ByName).Select(holder => holder.Shown).ToList())
-            : MigrationSendAsHolders.Read(where, byName) with { ByNameOnly = true };
+        var byName = holders.Where(holder => holder.ByName).ToList();
+        var listed = byName.Select(holder => holder.Shown).ToList();
+        var read = listThroughTheAccount
+            ? MigrationSendAsHolders.Read(where, listed, holders.Where(holder => !holder.ByName).Select(holder => holder.Shown).ToList())
+            : MigrationSendAsHolders.Read(where, listed) with { ByNameOnly = true };
+
+        // How many of the holders by name are listed with a doubt, from the listing itself and not from its words.
+        return read with { HoldersInDoubt = byName.Count(holder => holder.Doubt is not null) };
     }
 
     /// <summary>

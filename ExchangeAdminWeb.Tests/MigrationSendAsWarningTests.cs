@@ -613,6 +613,70 @@ public sealed class MigrationSendAsWarningTests : IDisposable
         Assert.DoesNotContain("No one", sendAs.Notice, StringComparison.Ordinal);
     }
 
+    // An entry whose row carries no IsInherited is taken for neither kind. Such a Deny may be written on the mailbox,
+    // where it beats every allow, or inherited, where an allow on the mailbox beats it: its trustee is listed with
+    // that doubt, never dropped. Such an allow is not known to be written on the mailbox, so it does not clear the
+    // doubt an inherited Deny leaves; with no Deny it is a holder like any other.
+    private static PSObject OnPremEntryOfUnreportedInheritance(string user, bool deny = false) =>
+        Row(("User", user), ("ExtendedRights", new[] { "Send-As" }), ("Deny", deny), ("InheritanceType", "All"));
+
+    private static PSObject CloudEntryOfUnreportedInheritance(string trustee, string type = "Allow") =>
+        Row(("Trustee", trustee), ("AccessControlType", type), ("AccessRights", new[] { "SendAs" }));
+
+    [Fact]
+    public void AnEntryWhoseInheritanceIsNotReported_DropsNoHolder_AndHidesNoDoubt()
+    {
+        const string notPlaced = "a Deny whose inheritance was not reported may override it";
+
+        // A Deny of unreported inheritance: beside an allow written on the mailbox, and beside an inherited one.
+        Assert.Equal([$"CONTOSO\\frank ({notPlaced})"],
+            OnPremHolders([OnPremEntry("CONTOSO\\frank"), OnPremEntryOfUnreportedInheritance("contoso\\FRANK", deny: true)]));
+        Assert.Equal([$"CONTOSO\\frank (inherited; {notPlaced})"],
+            OnPremHolders([OnPremEntryOfUnreportedInheritance("CONTOSO\\frank", deny: true), OnPremEntry("CONTOSO\\frank", inherited: true)]));
+        Assert.Equal([$"frank@contoso.test ({notPlaced})"],
+            CloudHolders([CloudEntry("frank@contoso.test"), CloudEntryOfUnreportedInheritance("frank@contoso.test", type: "Deny")]));
+
+        // An allow of unreported inheritance: beside an inherited Deny it is in doubt, and says why; alone, or beside
+        // nothing that denies, it is a holder.
+        Assert.Equal(["CONTOSO\\frank (inheritance not reported; an inherited Deny may override it)"],
+            OnPremHolders([OnPremEntryOfUnreportedInheritance("CONTOSO\\frank"), OnPremEntry("CONTOSO\\frank", inherited: true, deny: true)]));
+        Assert.Equal(["CONTOSO\\carol"], OnPremHolders([OnPremEntryOfUnreportedInheritance("CONTOSO\\carol")]));
+        Assert.Equal(["carol@contoso.test"], CloudHolders([CloudEntryOfUnreportedInheritance("carol@contoso.test")]));
+
+        // A Deny known to be written on the mailbox still removes its trustee, whatever the allow's row says.
+        Assert.Empty(OnPremHolders([OnPremEntryOfUnreportedInheritance("CONTOSO\\frank"), OnPremEntry("CONTOSO\\frank", deny: true)]));
+    }
+
+    // The record's word for whether anyone holds Send As by name is "yes" only for a holder listed without a doubt:
+    // when every holder by name may be overridden by a Deny, nobody is known to hold it, and the record says so.
+    [Fact]
+    public async Task TheRecord_SaysNotKnown_WhenEveryHolderByNameIsListedWithADoubt()
+    {
+        _exchange.OnPremPermissionEntries[Address] = new ArrayList
+        {
+            OnPremEntry("CONTOSO\\frank", inherited: true),
+            OnPremEntry("CONTOSO\\frank", inherited: true, deny: true),
+        };
+
+        var sendAs = Assert.IsType<MigrationSendAsHolders>((await ToCloud()).SendAs);
+
+        Assert.Equal(["CONTOSO\\frank (inherited; an inherited Deny may override it)"], sendAs.Holders);
+        Assert.Equal(1, sendAs.HoldersInDoubt);
+        Assert.Equal("not known", sendAs.HeldByName);
+        Assert.Equal("not known", MigrationService.SendAsAuditExtra(sendAs)!["sendAsHeldByName"]);
+        // Still a warning, recorded and mailed as one.
+        Assert.True(sendAs.NeedsAttention);
+        Assert.True(MigrationService.SendAsAuditExtra(sendAs)!.ContainsKey("sendAsWarning"));
+
+        // One holder without a doubt beside it, and it is "yes".
+        MailboxPermissionService.SendAsHolder[] mixed =
+        [
+            new("CONTOSO\\frank", Inherited: true) { Doubt = MailboxPermissionService.InheritedDenyMayOverride },
+            new("CONTOSO\\carol", Inherited: false),
+        ];
+        Assert.Equal("yes", MigrationService.HoldersRead("on-premises", mixed, listThroughTheAccount: true).HeldByName);
+    }
+
     // A Deny that names nobody cannot be matched with an allow that names nobody: they may be two principals, so the
     // allow is still listed. A Deny that does not apply to the account denies nothing on it.
     [Fact]

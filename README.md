@@ -53,7 +53,8 @@ Check migration eligibility and create move batches between Exchange Online and 
   beside the verdict, single and bulk; the single check also records them (`sendAsWarning`) and mails them (a `Send As`
   row). That field and that row are there only for a holder by name, or a read that could not say whether there is one,
   so their presence signals a real holder; `sendAsHeldByName` on the record says it in a word (`yes`, `no`,
-  `not known`). The warning never changes the verdict: a read that fails or cannot be made says the holders could not
+  `not known`). `yes` needs a holder by name listed without a doubt: when every one of them is listed as one a Deny
+  may override (below), nobody is known to hold it and the word is `not known`. The warning never changes the verdict: a read that fails or cannot be made says the holders could not
   be read, why, and to check Send As by hand. Nothing is granted again by the move or by this module: use Mailbox
   Permissions afterwards
   - **Who is listed.** Everyone an allowing entry lets send as the mailbox today: the trustee of each entry written on
@@ -95,7 +96,12 @@ Check migration eligibility and create move batches between Exchange Online and 
     reason. An inherited Deny does not remove a trustee with an allow written on the mailbox - "deny on the container,
     allow the exception on the mailbox" - who is listed like any other holder. Against a trustee whose allows are all
     inherited too, which of the two wins depends on which container is nearer the mailbox, and the rows do not say: the
-    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. A Deny on a group is not
+    trustee is listed, marked `(inherited; an inherited Deny may override it)`, never dropped. An entry whose row
+    carries no `IsInherited` value is taken for neither kind, so that no holder is dropped and no doubt is hidden: such
+    a Deny removes nobody and its trustee is listed marked `(a Deny whose inheritance was not reported may override
+    it)`; such an allow does not clear the doubt an inherited Deny leaves and is listed marked `(inheritance not
+    reported; an inherited Deny may override it)`. Unverified against a live server whether either side ever leaves
+    the value out. A Deny on a group is not
     applied to its members, whose membership the check does not read: a member with an allow of their own stays listed
   - **The mailbox's own entry is never a holder, and no name written in the code decides it.** It is told by its SID
     when the row carries one - `TrusteeSidString` in Exchange Online, the `SecurityIdentifier` of the row's `User`
