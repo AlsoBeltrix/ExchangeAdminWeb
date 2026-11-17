@@ -849,7 +849,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   states, separate from the held decision about a rollback that ran and FAILED), then a per-machine lock under
   the state root and a marker only its writer clears. TOLD TO THE OWNER: the held decision (start prod after a
   failed rollback) also covers the case where NO rollback ran at all, where prod is certainly on a partial
-  copy. No merge before a review with no HIGH; a fifth review follows.
+  copy. That third agent HANDED BACK 2026-11-17 at 90674905 (903 Pester, analyzer unchanged on tracked files,
+  diff-check and ASCII clean, agent-reported; it stopped by its own decision with its context full): the HIGH
+  repaired by proof (`$failureHandled` is the catch's last statement; a failure handling cut short is an
+  interruption: prod left stopped, the note says which of three states the folder is in), a per-machine lock
+  under the state root taken before the root's own, a marker never written over and cleared only by the run
+  that wrote it, the no-rollback verdict, the pool note on the stopped verdict, the lock released on a stop
+  (MEASURED in child processes under both editions: on a stop every `finally` runs whole, no `catch` runs, a
+  script-level `trap` is entered but its first command is cut off - so the earlier trap released nothing - and
+  under PowerShell 7 about one stop in eight landing in a piped native program runs a `catch` first), and the
+  5.1 host of the interrupt test. NOT done: seventeen LOW items (V3-V12, W3, W4, Q8, Q12 with its research
+  recorded, Q15, Q16, Q18) and the merge of master. FIFTH PAIR of blind reviews dispatched 2026-11-17 over
+  0c00990f..90674905 and a FOURTH fresh agent started on the open items (scratchpad `brief-dep6.md`).
+  Disclosed by the agent, told to the owner: a second stale test folder `%TEMP%\Pester_bczs` (three lock files,
+  no links, left by a guard-proof run; not deleted); one experiment listed `%SystemRoot%\System32` with
+  `robocopy /L` (list only, nothing copied) to have something to stop - forbidden for the next agent.
+  Supervisor's read-only check after the hand-back: `C:\ProgramData\ExchangeAdminWeb` does not exist; the two
+  temp folders hold 2 and 3 files and no links. PATTERN told to the owner: every serious finding on the
+  promotion since round 2 ended in the held rule that starts prod after a failed rollback. No merge before a
+  review with no HIGH.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
