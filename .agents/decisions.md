@@ -5,6 +5,25 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: the promotion swap is dropped; the promotion stays as it is
+
+After both Codex reviews blocked the swap branch and the scheduled-task question, the owner asked: "we don't
+need this machinery around starting the fucking app pool, do we? what's broken about the process I've been using
+since last May?" The supervisor's answer, from reading master's `tools/promote-dev-to-prod.ps1`: nothing is
+broken - it backs up, stops prod and confirms it stopped, mirrors the build in, mirrors the backup back if the
+copy fails, and starts the pool in a `finally` on every path; the journal, the repair run and the restart
+machinery existed only because renaming folders creates a moment when prod's folder is absent, a problem the
+swap itself introduced. The swap improved two rare cases only (a Ctrl+C during the copy starts prod on a
+half-copied folder with no restore; a copy that fails AND a restore that fails), at the price of a rewrite of
+the script that touches prod, which the reviewer blocked with eighteen findings. Recommendation given: drop it.
+Owner: "drop it". So: the 2026-12-01 "yes swap" approval is WITHDRAWN. Branch `feat/promotion-swap` (tip
+722a9c41) is shelved, unmerged; its worktree is removed; `docs/PromotionSwap-Plan.md` exists only on that
+branch and is not current intent. The promotion on master is unchanged and is the process of record. Offered
+and NOT answered, so not authorised: a few-line change to the existing script so that a Ctrl+C during the copy
+mirrors the backup back before prod is started. The paused branch `fix/deploy-premirror-backup` is unaffected
+by this ruling and stays paused. Lesson for the supervisor: a rewrite of a working, owner-run process was put to
+him as an improvement without first telling him plainly that nothing in his process was broken.
+
 ### 2026-12-01 - Owner ruling: no scheduled task for the promotion
 
 Asked whether the promotion should register a temporary Windows scheduled task (as SYSTEM, at boot and each
@@ -91,6 +110,11 @@ Answering three questions re-put with their context the same day.
   `Anonymous` entry is not put to the self-grant check, whatever the setting. Scope, as applied: exactly those
   two names, on Calendar Permissions only (on Mailbox Permissions they are ordinary grantee names); the
   authorization re-check, the ticket rule and the protected-principal check on the target mailbox still apply.
+  CORRECTION 2026-12-01: "on Calendar Permissions only" was the supervisor's reading, written against Mailbox
+  Permissions, where those two words are ordinary grantee names. The owner's words are unscoped. A folder's
+  built-in `Default` and `Anonymous` entries are exempt from Prevent Self-Grant wherever a folder permission is
+  written, the planned Delegate Settings module included; they are never special as a Full Access or Send As
+  grantee.
 
 ### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
 

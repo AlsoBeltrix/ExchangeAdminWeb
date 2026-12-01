@@ -1206,3 +1206,20 @@ that still shows the entry; `var isGrant = isSet`; the on-premises removal read-
 
 Repairs: P2-P12 by a fresh Opus agent after the remainder agent (`r5`) hands back - same files. First review of
 this range by any reviewer; not part of the like-for-like tally.
+## Emergency Disable, branch fix/hybrid-7-emergency-disable (NOT merged) - cross-family (Codex), two passes before merge
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base bbaeca70 .. head 6fb39731 (the supervisor's trial merge of 14e776f0 with master); 2026-12-01;
+capability proof passed in both. Verbatim: `.agents/review/emergency-disable-h7-codex-2026-12-01.md`.
+
+Result: HOLD. General pass 10 HIGH, 4 MEDIUM; narrow pass 5 HIGH, 7 MEDIUM; twenty distinct (W1 = G5, W2 = G9,
+W4 = G7, W5 = G6, W10 = G13, W12 = G10). Triage by the supervisor (2026-12-01): four read in the code at the
+quoted lines and found as quoted - `WhereItIsNow` refreshes only the DN (G1); `disabledOnPremises` is this
+run's write outcome, not the account's state (G7); a success status alone is "revoked" (G9); `preEntraEnabled =
+cloud?.Enabled ?? false` reaches the snapshot (G11). All ADMITTED, none declined; the rest to be confirmed with
+quoted lines by the repair agent. Groups: identity and authorization (G1-G4); what is owed and for which cloud
+object (G5-G7); read-backs from another controller and unconfirmed writes called OK or FAILED (G8, W3, W6, W7);
+the revoke's answer not read (G9); the audit row's failure not reaching the page (G10); the snapshot, the
+recipient lists and five sentences (G11-G14, W8, W9, W11). Earlier same-family rounds had passed most of this.
+Repairs: an Opus agent on the branch (scratchpad `brief-h7-codex.md`); then a new trial merge, the gates, and
+Codex again before any merge. Not part of the like-for-like tally.

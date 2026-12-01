@@ -1184,6 +1184,30 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   decisions from stale or other-controller readings; a revoke taken as made without reading the answer; the
   missing-audit-row warning not reached on the real failure path). Three read in the code and found as quoted.
   The narrow pass is running; then an Opus repair agent on the branch, a new trial merge and gate, Codex again.
+  (ad) THE PROMOTION SWAP IS DROPPED BY THE OWNER (2026-12-01, "drop it"; `.agents/decisions.md`, top entry):
+  the approval is withdrawn, branch `feat/promotion-swap` (722a9c41) is shelved unmerged, its worktree removed,
+  its planning agent stopped. Master's promotion is the process of record and is unchanged. Items (r) and (x)
+  above are history. Offered, not answered, NOT authorised: a few-line Ctrl+C restore in the existing script.
+  (ae) SESSION RE-CHECK FOURTH ROUND MERGED d0c85e40, app 2.37.35 at bd4ef281 (2026-12-01): the HIGH on master
+  is closed in code - a second domain controller is asked only when a call to the first fails to be answered;
+  the timer-started attempt and the held answer are gone; silence to the bound is one failed read and forces
+  nothing; a discovery is keyed by the domain it was asked for; a discovery under way longer than the window is
+  not waited for. AGENT-GATED on 72f6e2ec, whose tree is the merge's apart from records: build 19 warnings;
+  11352 xUnit (11345 + 7); format; diff-check; ASCII. Codex review of 8c799105..bd4ef281 running (one pass, the
+  fail-open lens). Until that review is in, the owner is still told: do not deploy. DEV CHECKS: a real
+  unreachable controller fails in a shape read as "did not answer"; `-ForceDiscover` names a different
+  controller; a hung controller costs one failed read and no forced discovery is logged.
+  (af) EMERGENCY DISABLE, both Codex passes in: HOLD, twenty distinct findings
+  (`.agents/review/emergency-disable-h7-codex-2026-12-01.md`; triage in `reviewer-comparison.md`). An Opus
+  repair agent is on the branch (scratchpad `brief-h7-codex.md`): merge master first, then one finding per
+  commit, identity and authorization first. (ag) DELEGATE SETTINGS PLAN REVISION 2 handed back on
+  `plan/delegate-settings-2` at 2138728e (worktree `plan-ds2`; NOT yet on master): all 18 findings confirmed
+  (17 in full, 1 in part) and answered in the design; five owner decisions in the exec summary (the look-up's
+  reach; the meeting-request choice on cloud mailboxes; the Outlook-only options on-premises, with the
+  account's reach; where Send on Behalf is written for a synced cloud mailbox; room booking approvers); the
+  planner also found the calendar folder look-up takes the first row and defaults to `\Calendar` on LIVE pages
+  (a repair candidate) and that a module administrator can change which vault record a module reads. Codex is
+  reviewing revision 2 (bbaeca70..2138728e); it goes to master and to the owner after that.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1250,7 +1274,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.34). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.35). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
