@@ -613,3 +613,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Delegate Settings plan revision 5 (removals + closure): Fable xhigh 471K tokens; Codex closure review dispatched. Permissions agent `r7` started (Opus). Codex on the `r6` merge and the Emergency Disable re-review dispatched.
 - 2026-12-01 Codex closure review of the Delegate Settings plan revision 5: 2.65M in (2.51M cached), 18.4K out; converging, ten bounded findings; revision 6 (Fable xhigh).
 - 2026-12-01 Codex on the r6 permissions merge: general 3.73M input (3.58M cached) 10.4K output; writes 3.14M input (3.01M cached) 11.5K output; a fail-open HIGH still on master, sent to `r7` as Part 0.
+- 2026-12-01 Codex re-review of Emergency Disable: general 2.74M in (2.58M cached), 13.6K out; writes 3.08M in (2.95M cached), 17.7K out; request changes; a second Opus repair round on the branch.

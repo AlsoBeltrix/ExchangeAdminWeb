@@ -1366,8 +1366,9 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   one mail per distinct address; five sentences. `Services/EmailService.cs` conflicted with master's NOT
   CONFIRMED status and was resolved inside the branch's mail builder. NOT DONE, said by the agent: a move found
   already in place by a LATER run gets no previous-OU stamp; one Graph read-back showing "enabled" is still
-  FAILED while the write may be in flight. Codex re-review of d6f0c3b6..2af53163 running BEFORE merge (general,
-  then writes). (ar) PERMISSIONS, `r6` HANDED BACK at e3e5ffd2 (merged with master d6f0c3b6; AGENT-GATED: build 19
+  FAILED while the write may be in flight. CODEX RE-REVIEW: REQUEST CHANGES - about twenty-two distinct findings,
+  narrower, most at the edges of this round's repairs (`.agents/review/emergency-disable-h7b-codex-2026-12-01.md`).
+  SECOND REPAIR ROUND: an Opus agent on the branch (scratchpad `brief-h7-codex-2.md`). Still NOT merged. (ar) PERMISSIONS, `r6` HANDED BACK at e3e5ffd2 (merged with master d6f0c3b6; AGENT-GATED: build 19
   warnings; 11473 xUnit = 11447 + 26; format; diff-check; ASCII): Part 1 - the OWNER'S RULING built (the two
   "OnPrem" permissions removed; `ExecuteOnPrem` re-checks the module's own permission; both CSV loops ask the
   permission before EACH row, the first refusal refusing the rest - Codex's P1; the stored rows left as they

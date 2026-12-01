@@ -1454,3 +1454,20 @@ is the earlier P12). Triage by the supervisor (2026-12-01), all ADMITTED:
 - G5, G6, G7 LOW.
 
 Sent to the Opus agent in `r7` as a new Part 0, G3 first and alone in its commit. Not part of the tally.
+## Emergency Disable, branch at 2af53163 (NOT merged) - cross-family (Codex), second pair of passes before merge
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base d6f0c3b6 .. head
+2af53163; 2026-12-01; capability proof passed in both. Verbatim:
+`.agents/review/emergency-disable-h7b-codex-2026-12-01.md`.
+
+Result: REQUEST CHANGES. General pass 6 HIGH, 8 MEDIUM, 3 LOW; narrow pass 5 HIGH, 6 MEDIUM, 2 LOW; about
+twenty-two distinct (W1 = G1, W2 = G3, W4 = G5, W6 = G7, W7 = G9, W9 = G17, W10 = G13). The first pair found
+twenty; this pair's are narrower and most sit at the edges of the first round's repairs: the cloud account
+matched before the directory account is re-read (Sign out again); an account held without a GUID; the last
+cloud read before the revoke not classified again; a source matched by a distinguished name, which can be
+reused; one read after a lost answer making OK or FAILED; the controller located after the first read; the
+sign-out's audit row; the stamp read-back; sentences. Triage by the supervisor (2026-12-01): ADMITTED as
+written, none declined; evidence to be confirmed finding by finding by the repair agent, disputes back to the
+supervisor. Direction given: the smallest correct change, and "NOT CONFIRMED with the sign-out owed" in
+preference to new machinery. Repairs: an Opus agent on the branch (scratchpad `brief-h7-codex-2.md`); then the
+trial merge, the gates and Codex again. Not part of the like-for-like tally.
