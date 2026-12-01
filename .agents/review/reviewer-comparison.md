@@ -1326,3 +1326,21 @@ The reviewer repeats that a failover to a stale second controller can extend a s
 controller allows: declined before as the owner's request itself; unchanged. Repairs: an Opus agent, worktree
 `dc6`, branch `fix/session-recheck-dc-retry-6` (scratchpad `brief-dc6.md`) - a deliberately small round. Not
 part of the like-for-like tally.
+## Delegate Settings plan, revision 3 (c171dc3f, branch only) - cross-family (Codex), third review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base 2138728e .. head c171dc3f;
+2026-12-01; capability proof passed. Verbatim: `.agents/review/delegate-settings-plan-r3-codex-2026-12-01.md`.
+
+Result: NOT ready - 1 CRITICAL, 15 HIGH, 2 MEDIUM. Three reviews: 18, 20 and 18 findings; each revision was a
+near-total rewrite and each review found about twenty problems in the new text. The supervisor's reading
+(2026-12-01): the document is not converging under rewrites, and several findings exist because the plan
+promises more than the application's shared pieces give and then invents machinery to keep the promise (a
+write journal, a per-write directory membership read, a lock on a room's approver list). METHOD CHANGED for
+revision 4: a delta - change only what a finding requires, prefer refusing or stating a limit to adding a
+mechanism, promise no more than the shared pieces deliver - and the next Codex pass reads the DIFF and checks
+each finding closed. Triage: the plan-side evidence accepted as quoted; findings 2 (two definitions of Send on
+Behalf's success), 5 (a room approver list replaced whole) and 16 (slice order) read against the planner's own
+hand-back, which states the same design. Finding 3 (the servicer grant read from the session's token) is the
+application's behaviour in every module: answered by saying so, not by a new read. Of the reviewer's seven
+owner questions one is the owner's alone - which command he uses on-premises today to set Send on Behalf on a
+cloud mailbox (he said he sets it on both sides, always) - and is put to him; the rest are design.
