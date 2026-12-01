@@ -1411,6 +1411,52 @@ public class MembershipReadSecondControllerTests
     }
 
     [Fact(Timeout = 30000)]
+    public async Task AReadThatWaitedForAnotherReadsDiscoveryToItsLimit_SaysTheLimitWasReached_NotThatItDidNotWait()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var directory = Create(domain, clock: clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        StandInDomain.TakeDown(dc1);
+
+        // One read's forced discovery is held.
+        using var underWay = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        domain.OnCommand = call =>
+        {
+            if (call.Forced)
+            {
+                underWay.Set();
+                goOn.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+            }
+        };
+        var first = Task.Run(() => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first read's forced discovery never began.");
+
+        try
+        {
+            // Another read finds the same controller down and waits for that discovery, for the whole 60 seconds.
+            var timers = clock.TimerCount;
+            var second = Task.Run(() => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct), Ct);
+            await WaitUntil(() => clock.TimerCount > timers, "the second read is waiting for the discovery");
+            clock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
+
+            var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(() => second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Assert.Contains(
+                $"A forced discovery of a domain controller for {StandInDomain.Dns} had reached its 60-second limit without ending, "
+                + "no other was begun, and no second domain controller was available.",
+                ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("not waited for", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            goOn.Set();
+        }
+
+        await first.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+    }
+
+    [Fact(Timeout = 30000)]
     public async Task ALocatorThatDoesNotReturn_IsWaitedFor_AndNothingElseIsAskedOrRediscovered()
     {
         var (domain, _, _) = TwoControllers();

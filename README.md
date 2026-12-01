@@ -2074,12 +2074,14 @@ rendered (aud-a29g).
   that did not answer, and ask that one in what is left of the 60 seconds; its result is the
   lookup's, and when it does not answer either, or Windows names no other controller, the lookup
   is one failed lookup. A controller that is slow is waited for, and one that hangs without
-  failing costs a failed lookup when the 60 seconds are up, as it always did: no other controller
+  failing costs a failed lookup when the 60 seconds are up: no other controller
   is asked for it and nothing is rediscovered. So within one lookup the controller asked first
   is the only one whose answer can count unless it failed to answer. A failover relies on the
   second controller being up to date: it may not yet have heard of a change made minutes ago -
   the same is true of whichever controller Windows picks - and a first controller that answered
-  the lookup's first call and then failed to answer its second is gone round like any other. A
+  the lookup's first call and then failed to answer its second is gone round like any other,
+  except that a first call that says the account is disabled is the lookup's result at once:
+  nothing more is asked, of it or of another controller. A
   failure the app does not recognise as a controller not answering is taken as that
   controller's answer, and the audit line says so and names its kind. To find another controller
   the app tells Windows to discard the one it remembers for the domain

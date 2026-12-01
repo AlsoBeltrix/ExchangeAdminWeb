@@ -457,6 +457,22 @@ the first controller's revocation bound past its outage is not built.
   answer" is now `ADServerDownException`, `TimeoutException`, `EndpointNotFoundException`, a `SocketException` of
   seven remote-host errors, and the `ConnectionError` category (see "Facts taken from Microsoft's documentation");
   the rest of the family is unrecognised: one failed read, no second controller. An answer mark still decides.
+- **G6** - what is said. Real as described: a read that waited for another read's discovery to its limit was told
+  the discovery "was not waited for". It now reads "had reached its 60-second limit without ending, no other was
+  begun, and no second domain controller was available", true for a caller that waited and one that came after.
+  README drops "as it always did" for a controller that hangs (the version before could take a held answer at the
+  bound and charge nothing), says a first call that answers "disabled" is the lookup's result, and says how a
+  domain not known by name is counted for the rediscovery limit.
+
+Guard proofs, each made by hand with the Edit tool and undone, each seen to fail the tests named for it: the
+disabled lookup's early return disabled (the read-level and re-check-level disabled tests); the window counted by
+exact name only (the two-key limit theory, the one-domain test); the publish not checking the settled state (the
+late-answer test with no prior answer); the window and age on the wall clock (both clock-correction tests); the
+whole `CommunicationException` family read as "did not answer" again (the four new unrecognised shapes); the old
+stalled text (the waited-to-the-limit test). The held-group-read theory passes under every single one of these: the
+directory discards a late answer three ways (the command's post-cancel check, the read's wait on the caller's
+token, an attempt's cancel turning its failure into a cancel). With all three removed and the publish check and the
+settle-once check removed as well, both cases fail; with the three removed and those two kept, both pass.
 
 ## Callers of the shared pieces to move later (not edited here)
 

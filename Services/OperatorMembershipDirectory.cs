@@ -841,11 +841,11 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
 
         if (how == Rediscovery.Stalled)
         {
-            // Not waited for, and no other begun: the read is one failed read, as it was before a second controller
-            // was ever asked.
+            // Waited for up to its limit, or come to after it, and no other begun: the read is one failed read. Said
+            // so that it is true either way.
             return (null, new Attempt(
                 Ending.NoOtherController, null, null, avoid.Purpose,
-                $"A forced discovery of a domain controller for {domainSaid} had been under way for more than {RediscoveryWindow.TotalSeconds:0} seconds without ending, so it was not waited for, no other was begun, and no second domain controller was asked.",
+                $"A forced discovery of a domain controller for {domainSaid} had reached its {RediscoveryWindow.TotalSeconds:0}-second limit without ending, no other was begun, and no second domain controller was available.",
                 "a forced discovery that has not ended", null));
         }
 
