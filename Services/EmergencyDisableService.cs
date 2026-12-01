@@ -447,8 +447,10 @@ public static class ReadBackText
 
     public static string MoveFoundInPlace(string lockdownOu, string error) => FoundInPlace($"the account is in {lockdownOu}", error);
 
-    public static string MoveNotInPlace(string error, string whereItIs) =>
-        NotInPlace(error, $"the account was NOT moved - it is at {whereItIs}");
+    /// <summary>A move read back where it was: the move that was sent may still finish, so it is not confirmed either way.</summary>
+    public static string MoveNotYetInPlace(string error, string whereItIs) =>
+        $"{Said(error)} Read back after the error: the account is not yet in the lockdown OU - it is at {whereItIs}. Whether it was moved is NOT confirmed: "
+        + "the move that was sent may still finish. Check where the account is: outside the lockdown OU it may still be re-enabled through routine delegation.";
 
     public static string MoveNotConfirmed(string error, string notRead) =>
         Unreadable(error, "the account was moved to the lockdown OU", notRead,
@@ -462,9 +464,15 @@ public static class ReadBackText
     public static string ResetNotConfirmed(string error, bool answered = false) =>
         $"{Said(error)} {(answered ? "The password reset ended in an error that does not show whether it was made" : "The directory did not answer the password reset")}, and a reset cannot be read back: whether the password was reset is NOT confirmed. Run the disable again to reset it.";
 
-    public static string CloudDisableFoundInPlace(string error) => FoundInPlace("the cloud account is disabled", error);
-
-    public static string CloudDisableNotInPlace(string error) => NotInPlace(error, "the cloud account is still enabled");
+    /// <summary>
+    /// A cloud disable whose answer was lost, read back once: one read may show the account as it was before the
+    /// write, or before a write still in flight, so what it observed is said and the disable is not confirmed.
+    /// </summary>
+    public static string CloudDisableObserved(string error, bool foundEnabled) =>
+        $"{Said(error)} Read back after the error: the cloud account was found {(foundEnabled ? "still enabled" : "disabled")}. "
+        + (foundEnabled
+            ? "Whether the disable failed is NOT confirmed: the write that was sent may still land. Check it in Entra ID, and disable it there if it is still enabled."
+            : "That this run disabled it is NOT confirmed: one read can show a state from before the write. Check it in Entra ID, and disable it there if it is enabled.");
 
     public static string CloudDisableNotConfirmed(string error, string notRead) =>
         Unreadable(error, "the cloud account was disabled", notRead, "Check it in Entra ID, and disable it there if it is still enabled.");
@@ -2776,7 +2784,7 @@ public class EmergencyDisableService
     /// <summary>
     /// What the lockdown move came to when it ended in an error after it was sent, by reading where the account
     /// is by its GUID under the slot the step holds: in the lockdown OU, the move is made, the error is kept
-    /// beside it and the breadcrumb is written; where it was, the move failed; not readable, it is not confirmed.
+    /// beside it and the breadcrumb is written; elsewhere, or not readable, it is not confirmed - the move may still finish.
     /// </summary>
     private async Task<(List<DisableStepResult> Steps, LockdownOutcome Outcome, LockdownStampOutcome Stamp)> ReadTheMoveBackAsync(
         ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string lockdownOuDn, string error,
@@ -2808,8 +2816,14 @@ public class EmergencyDisableService
                 LockdownOutcome.NotConfirmed, LockdownStampOutcome.NotAttempted);
         }
 
+        // Not there yet is not "not moved": the move that was sent may still finish, so it is not confirmed.
         if (!string.Equals(ParentDnOf(whereItIs), lockdownOuDn.Trim(), StringComparison.OrdinalIgnoreCase))
-            return (Only("LockdownMove", "FAILED", ReadBackText.MoveNotInPlace(error, whereItIs!)), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
+        {
+            _operationTrace.Step("LockdownMove", "NotConfirmed", backend: "ActiveDirectory",
+                details: new Dictionary<string, object?> { ["observedAt"] = whereItIs, ["error"] = error });
+            return (Only("LockdownMove", ReadBackText.NotConfirmed, ReadBackText.MoveNotYetInPlace(error, whereItIs!)),
+                LockdownOutcome.NotConfirmed, LockdownStampOutcome.NotAttempted);
+        }
 
         _operationTrace.Step("LockdownMove", "Success", backend: "ActiveDirectory", command: "Move-ADObject", target: lockdownOuDn,
             details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
@@ -3681,12 +3695,13 @@ public class EmergencyDisableService
     /// It says FAILED only where the disable is known not to have been made: the request provably never left,
     /// or Entra ID answered that it was not carried out (a 4xx). A request that was sent and not answered, or
     /// answered with a failure of the service (a 5xx, a 408), does not say whether the disable was made before
-    /// it failed, so the object is read back by its id: disabled, the write is made and the error is kept
-    /// beside it; still enabled, it failed; not readable, it is not confirmed.
+    /// it failed, so the object is read back by its id - and the step stays not confirmed whatever that one read
+    /// shows, saying what it observed: the write may still land, or the read show a state from before it.
     /// </remarks>
     /// <returns>
-    /// The step, and the cloud account's enabled state as last observed: false once it is disabled, true when a read
-    /// back found it enabled, the earlier reading for a request that did nothing, and null when nothing says which.
+    /// The step, and the cloud account's enabled state as last observed: false once the disable is answered, true when
+    /// a read back found it enabled, the earlier reading for a request that did nothing, and null when nothing shows
+    /// this run disabled it.
     /// </returns>
     private async Task<(DisableStepResult Step, bool? EnabledAfter)> ExecuteDisableEntra(CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
@@ -3730,12 +3745,13 @@ public class EmergencyDisableService
                 ReadBackText.CloudDisableNotConfirmed(error, now.Problem ?? "Entra ID gave no answer")), null);
         }
 
-        if (read.Account.Enabled)
-            return (new DisableStepResult("DisableEntra", "FAILED", ReadBackText.CloudDisableNotInPlace(error)), true);
-
-        _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: command, target: upn,
-            details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
-        return (new DisableStepResult("DisableEntra", "OK", ReadBackText.CloudDisableFoundInPlace(error)), false);
+        // One read after a lost answer is what was observed, not what the write came to: the write stays not
+        // confirmed either way, and an account found disabled is still owed as if enabled - nothing shows this run
+        // disabled it.
+        _operationTrace.Step("DisableEntra", "NotConfirmed", backend: "MicrosoftGraph",
+            details: new Dictionary<string, object?> { ["observedEnabled"] = read.Account.Enabled, ["observedAt"] = DateTimeOffset.UtcNow, ["error"] = error });
+        return (new DisableStepResult("DisableEntra", ReadBackText.NotConfirmed, ReadBackText.CloudDisableObserved(error, read.Account.Enabled)),
+            read.Account.Enabled ? true : null);
     }
 
     private void PersistSnapshot(DisableSnapshot snapshot)

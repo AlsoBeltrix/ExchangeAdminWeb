@@ -825,7 +825,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var result = await DisableAsShown(Account);
 
-        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+        // Found enabled by one read after a 503: what was observed, not that the disable failed.
+        Assert.Equal(ReadBackText.NotConfirmed, Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
         Assert.Contains("POST revokeSignInSessions", _graphCalls);
         Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
         Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
@@ -2200,10 +2201,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     [Theory]
     [InlineData(HttpStatusCode.Forbidden)]
-    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.BadRequest)]
     public async Task ACloudAccountThatIsNotSynced_WhoseCloudDisableWasNotMade_IsLeftOwed_WithWhatToDo(HttpStatusCode answered)
     {
-        // Not synced, so no sync will ever disable it; this run's own cloud disable is refused or fails.
+        // Not synced, so no sync will ever disable it; this run's own cloud disable is refused. (A 5xx is not a
+        // refusal: its read back is not confirmed either way, ACloudDisableThatWasSentAndNotAnsweredWithARefusal_...)
         _synced = false;
         _cloudDisableStatus = answered;
         const string owed =
@@ -4355,21 +4357,26 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public async Task ALockdownMoveThatEndedInAnError_AndIsNotInPlace_Failed_AndSaysWhereTheAccountIs()
+    public async Task ALockdownMoveThatEndedInAnError_AndIsNotYetInPlace_IsNotConfirmed_AndSaysWhereTheAccountIs()
     {
         ConfigureTheLockdownOu();
         _moveEndsInAnError = "not made";
 
         var result = await DisableAsShown(Account, lockdown: true);
 
+        // One read straight after a move whose answer was lost: the move may still finish, so "not there yet" is said
+        // as what was observed, and neither made nor failed.
         Assert.Equal(
-            new DisableStepResult("LockdownMove", "FAILED",
-                $"{TimedOut}. Read back after the error: the account was NOT moved - it is at {Account.DistinguishedName}."),
+            new DisableStepResult("LockdownMove", "NOT CONFIRMED",
+                $"{TimedOut}. Read back after the error: the account is not yet in the lockdown OU - it is at {Account.DistinguishedName}. "
+                + "Whether it was moved is NOT confirmed: the move that was sent may still finish. "
+                + "Check where the account is: outside the lockdown OU it may still be re-enabled through routine delegation."),
             Assert.Single(result.Steps, step => step.Step == "LockdownMove"));
         Assert.DoesNotContain(result.Steps, step => step.Step == "LockdownStamp");
         Assert.False(result.Success);
         Assert.Equal(Account, result.Target);
-        Assert.Equal("Failed", Text(ClosingRow(), "result"));
+        Assert.Equal("Undetermined", Text(ClosingRow(), "result"));
+        Assert.Equal("NotConfirmed", Text(ClosingRow(), "lockdownOutcome"));
     }
 
     [Theory]
@@ -4447,10 +4454,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [Theory]
     // Whether no answer came back (or a 503 did), whether the disable is in the tenant all the same, and whether the
     // read that looks for it is answered.
-    [InlineData(true, true, true, "OK", SecondSignOutState.NotNeeded)]
-    [InlineData(false, true, true, "OK", SecondSignOutState.NotNeeded)]
-    [InlineData(true, false, true, "FAILED", SecondSignOutState.Owed)]
-    [InlineData(false, false, true, "FAILED", SecondSignOutState.Owed)]
+    // One read after a lost answer is an observation, never the write's outcome: found disabled or still enabled, the
+    // disable stays NOT CONFIRMED and the sign-out stays owed.
+    [InlineData(true, true, true, "NOT CONFIRMED", SecondSignOutState.Owed)]
+    [InlineData(false, true, true, "NOT CONFIRMED", SecondSignOutState.Owed)]
+    [InlineData(true, false, true, "NOT CONFIRMED", SecondSignOutState.Owed)]
+    [InlineData(false, false, true, "NOT CONFIRMED", SecondSignOutState.Owed)]
     [InlineData(true, true, false, "NOT CONFIRMED", SecondSignOutState.Owed)]
     [InlineData(false, false, false, "NOT CONFIRMED", SecondSignOutState.Owed)]
     public async Task ACloudDisableThatWasSentAndNotAnsweredWithARefusal_IsReadBackByTheObjectsId(
@@ -4467,13 +4476,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await DisableAsShown(Account);
 
         var error = noAnswer ? "The connection was closed before an answer was received." : "Graph PATCH disable returned 503 ServiceUnavailable.";
-        var said = status switch
-        {
-            "OK" => $"Found in place after an error: the cloud account is disabled. The error: {error}",
-            "FAILED" => $"{error} Read back after the error: the cloud account is still enabled.",
-            _ => $"{error} Whether the cloud account was disabled is NOT confirmed: it could not be read back (Graph API returned 503 reading user state). "
-                + "Check it in Entra ID, and disable it there if it is still enabled.",
-        };
+        var said = !readBackAnswered
+            ? $"{error} Whether the cloud account was disabled is NOT confirmed: it could not be read back (Graph API returned 503 reading user state). "
+                + "Check it in Entra ID, and disable it there if it is still enabled."
+            : made
+                ? $"{error} Read back after the error: the cloud account was found disabled. That this run disabled it is NOT confirmed: "
+                    + "one read can show a state from before the write. Check it in Entra ID, and disable it there if it is enabled."
+                : $"{error} Read back after the error: the cloud account was found still enabled. Whether the disable failed is NOT confirmed: "
+                    + "the write that was sent may still land. Check it in Entra ID, and disable it there if it is still enabled.";
         Assert.Equal(new DisableStepResult("DisableEntra", status, said), Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
 
         // Read back by the object's id, straight after the disable; and the revoke is sent whatever it showed.
