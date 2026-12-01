@@ -85,6 +85,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // replaces it.
     private string _cloudObjectId = CloudId;
 
+    // The cloud account's own user principal name, when it is not the on-premises account's.
+    private string? _cloudUpn;
+
     // The on-premises account a synced cloud account is reported synced from: null, this account where it was looked
     // up; "", none reported.
     private string? _cloudSourceDn;
@@ -842,6 +845,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains("POST revokeSignInSessions", _graphCalls);
         Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
         Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+    }
+
+    [Fact]
+    public async Task ARevokeOfACloudAccountFoundByTheSid_UnderAnotherName_NamesThatAccountsOwnNameAndId()
+    {
+        _cloudEnabled = false;
+        _cloudUpn = "a.doe@cloud.example.test";
+
+        var result = await SignOutAsShown(Account);
+
+        Assert.True(result.Done);
+        Assert.Contains("a.doe@cloud.example.test", result.Message, StringComparison.Ordinal);
+        Assert.Contains($"object id {CloudId}", result.Message, StringComparison.Ordinal);
+        var row = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable_SecondSignOut");
+        Assert.Equal(CloudId, Text(row, "cloudObjectId"));
+        Assert.Equal("a.doe@cloud.example.test", Text(row, "cloudUserPrincipalName"));
+        Assert.All(Mails(), mail => Assert.Contains("a.doe@cloud.example.test", mail.Details["Cloud account signed out"], StringComparison.Ordinal));
     }
 
     [Fact]
@@ -4518,7 +4538,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["id"] = _cloudObjectId,
             ["accountEnabled"] = enabled,
             ["displayName"] = "Alex Doe (cloud)",
-            ["userPrincipalName"] = Account.UserPrincipalName,
+            ["userPrincipalName"] = _cloudUpn ?? Account.UserPrincipalName,
             ["createdDateTime"] = "2019-03-04T09:30:00Z",
         };
         if (CloudSid is { } reported)
@@ -4815,11 +4835,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         internal override void LogSecondSignOut(
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, SecondSignOutOutcome outcome, string message,
-            string? servicedNote, string? refusedAt, AuditResult? filedAs = null, bool matchedByName = false)
+            string? servicedNote, string? refusedAt, AuditResult? filedAs = null, bool matchedByName = false, CloudAccount? sentTo = null)
         {
             if (rowCannotBeWritten("signOut"))
                 throw new IOException("The audit log could not be written.");
-            base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName);
+            base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName, sentTo);
         }
 
         internal override void LogNotificationGap(

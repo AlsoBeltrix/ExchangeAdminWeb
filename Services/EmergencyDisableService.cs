@@ -289,6 +289,10 @@ public static class SecondSignOutText
     public static string StillOwed(string reason) =>
         $"{reason.Trim().TrimEnd('.')}. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
+    /// <summary>The cloud account a revoke went to, named by itself, for a run whose on-premises name is not its name.</summary>
+    public static string SentTo(CloudAccount cloud) =>
+        $"The revoke went to the cloud account {cloud.Named}, object id {cloud.ObjectId}.";
+
     /// <summary>What a page says of a disable whose cloud account could not be read, once its owed sign-out is done.</summary>
     public static string SettledAfterUnreadCloud(string displayName) =>
         $"Account {displayName} was disabled on-premises while its cloud account could not be read; the sign-out that left owed is now done (see above). The steps of the disable are as it left them.";
@@ -3249,6 +3253,12 @@ public class EmergencyDisableService
             var done = outcome == SecondSignOutOutcome.Done;
             var revoked = revoke == RevokeOutcome.Revoked;
 
+            // The cloud account the revoke went to is named by its own user principal name and object id beside the
+            // on-premises identity whenever its name is not that one - found by the SID, it can differ, and the old
+            // name may now be another person's.
+            if (!string.Equals(cloud.UserPrincipalName, upn, StringComparison.OrdinalIgnoreCase))
+                message = $"{message} {SecondSignOutText.SentTo(cloud)}";
+
             // The run's own row. One that cannot be written is logged and said, and stops nothing after it: the
             // revoke has its answer, the answer is what the run reports, and the notice does not wait on the row.
             stage = "Record";
@@ -3256,7 +3266,7 @@ public class EmergencyDisableService
             {
                 LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
                     filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null,
-                    matchedByName: plan.MatchedByName is not null);
+                    matchedByName: plan.MatchedByName is not null, sentTo: cloud);
             }
             catch (Exception rowFailure)
             {
@@ -3280,6 +3290,7 @@ public class EmergencyDisableService
                 ["Target UPN"] = upn,
                 ["Target DN"] = target.DistinguishedName ?? "(unknown)",
                 ["Cloud account"] = cloud.Enabled ? "Enabled" : "Disabled",
+                ["Cloud account signed out"] = $"{cloud.Named}; object id {cloud.ObjectId}",
                 [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
                 ["Second sign-out"] = outcome switch
                 {
@@ -3513,7 +3524,8 @@ public class EmergencyDisableService
         string? servicedNote,
         string? refusedAt,
         AuditResult? filedAs = null,
-        bool matchedByName = false)
+        bool matchedByName = false,
+        CloudAccount? sentTo = null)
     {
         var revoked = outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed
             or SecondSignOutOutcome.SignedOutEnabledOnPremises;
@@ -3529,6 +3541,12 @@ public class EmergencyDisableService
                 extra[key] = value;
         }
         extra["outcome"] = outcome.ToString();
+        // The cloud account the revoke was sent to, by its own name and id: the row's target is the on-premises name.
+        if (sentTo is not null)
+        {
+            extra["cloudObjectId"] = sentTo.ObjectId;
+            extra["cloudUserPrincipalName"] = sentTo.UserPrincipalName;
+        }
         extra["secondSignOut"] = outcome switch
         {
             SecondSignOutOutcome.Done => "Done",

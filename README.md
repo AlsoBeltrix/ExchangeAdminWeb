@@ -1355,6 +1355,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     for a synced cloud account with no on-premises account bound to it: nothing is sent. The second is fail
     closed for the protected-principal check too: that check judges the account by the distinguished name the
     page holds, and only the read of the on-premises account, by its GUID, says where the account is now.
+  A revoke names the cloud account it went to by its own user principal name and object id - in the result when
+  that name is not the on-premises one (found by the SID, it can differ), and always in the notice (`Cloud account
+  signed out`) and the row (`cloudObjectId`, `cloudUserPrincipalName`).
   Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke
   (filed Undetermined, with `secondSignOut: Undetermined`, when it was not answered), and `EmergencyDisable_SecondSignOut_Refused`, naming the step, for
   one that sent none - at the button or at the confirm - including the page's own authorization re-check and an
