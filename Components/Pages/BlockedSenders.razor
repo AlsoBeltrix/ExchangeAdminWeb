@@ -459,6 +459,13 @@
             // The operator is the one the authorization check just read; the gate is handed them rather
             // than left to reach for ambient state.
             gate = await ProtectionGate.EvaluateAsync(address, unblockingOperator);
+            // A servicer entry that could not be read is a check that could not be made, recorded as one.
+            if (gate.NotMade is { } notMade)
+            {
+                RefusePermission(notMade);
+                return;
+            }
+
             if (gate.Denied)
             {
                 var protectedError = gate.Reason;

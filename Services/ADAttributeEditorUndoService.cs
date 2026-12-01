@@ -81,7 +81,10 @@ public class ADAttributeEditorUndoService : IUndoableModule
         if (string.IsNullOrWhiteSpace(target))
             return ErrorPreview("Cannot undo: no target identity in audit event.", action, operationId);
 
-        if (!_moduleEnablement.IsModuleEnabled("ADAttributeEditor"))
+        // A store that cannot be read is a check that could not be made, not a module switched off: said as such.
+        if (!_moduleEnablement.TryGetModuleEnabled("ADAttributeEditor", out var moduleEnabled))
+            return ErrorPreview(PreviewNotChecked, action, operationId);
+        if (!moduleEnabled)
             return ErrorPreview("ADAttributeEditor module is not enabled.", action, operationId);
 
         var changedAttributes = GetStringArray(auditEvent, "changedAttributes");
@@ -112,11 +115,15 @@ public class ADAttributeEditorUndoService : IUndoableModule
             // emits no audit event, so there is no record for it to belong to. Every other caller
             // must keep it - see pps-3, where exactly this call shape on a WRITE path allowed the
             // operation and threw away the record of who permitted it.
-            if (protCheck.IsProtected
-                && ProtectedPrincipalServicing.NoteFor(
-                    _servicers, actingUser, ServicerModuleId, protCheck.MatchedRules) is null)
+            if (protCheck.IsProtected)
             {
-                return ErrorPreview("Target is a protected principal and cannot be modified.", action, operationId);
+                var (note, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
+                    _servicers, actingUser, ServicerModuleId, protCheck.MatchedRules);
+                // An entry that could not be read says nothing of this operator's grant: not the protected refusal.
+                if (servicerUnreadable)
+                    return ErrorPreview(PreviewNotChecked, action, operationId);
+                if (note is null)
+                    return ErrorPreview("Target is a protected principal and cannot be modified.", action, operationId);
             }
         }
 
@@ -395,6 +402,13 @@ public class ADAttributeEditorUndoService : IUndoableModule
     }
 
     private const string ModuleDisabled = "ADAttributeEditor module is not enabled.";
+
+    /// <summary>
+    /// What a preview says when a setting it decides by could not be read - the module's enablement, or who may service
+    /// a protected account: a check that could not be made, never a disabled module or a protected refusal.
+    /// </summary>
+    internal const string PreviewNotChecked =
+        "Whether this edit can be undone could not be checked: the access settings could not be read. Try again.";
 
     /// <summary>The undo's trace operation (aud-a28o).</summary>
     /// <remarks>

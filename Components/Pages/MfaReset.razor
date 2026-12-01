@@ -73,7 +73,7 @@
             <div class="col-md-6">
                 <div class="alert alert-warning">
                     <strong>Confirm MFA Reset for @listedUpn</strong>
-                    <p class="mb-2">This will attempt to remove @methods.Count authentication method(s). The user will be required to re-register MFA at their next sign-in.</p>
+                    <p class="mb-2">@methods.Count authentication method(s) were found when the methods were listed. The reset removes the methods it finds when it runs, so the number may differ. A user left with no method must register MFA again at their next sign-in.</p>
                     <button class="btn btn-danger btn-sm me-2" @onclick="ExecuteReset" disabled="@isLoading">
                         Reset MFA
                     </button>
@@ -490,8 +490,8 @@
                 return;
             }
 
-            // The servicer note of the last ask that let a delete go: the grant that held when it was sent.
-            servicedAuditDetail = authority.ServicedNote;
+            // The servicer note of the grant the last delete issued went under, kept with the reset's result.
+            servicedAuditDetail = reset.ServicedNote;
             result = reset;
 
             // The serviced note rides `extra`, never errorDetail: this call is the SUCCESS path,
@@ -504,7 +504,8 @@
                 errorDetail: reset.Success ? null : reset.Message,
                 removedCount: reset.RemovedCount,
                 totalMethods: reset.TotalMethods,
-                methodTypes: methodTypesBeforeReset,
+                // The kinds of the methods the reset found and processed when it ran, not of the list at the click.
+                methodTypes: reset.Methods.Select(m => m.Type).ToArray(),
                 extra: OutcomeExtra(servicedAuditDetail, reset));
 
             Logger.LogInformation("User {Admin} reset MFA for {Target} (ticket {Ticket}): {Result}", currentUser, upn, ticket, reset.Message);

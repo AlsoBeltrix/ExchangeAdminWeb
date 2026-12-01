@@ -934,11 +934,13 @@ public class ADAttributeEditorServiceTests : IDisposable
         // (same approach as PageAuthorizationRecheckTests) fails if the
         // catch-and-audit around the Set-ADUser invoke, in the save's write half,
         // is ever removed, which would recreate the unaudited-failure dead branch.
+        // The command is built by BuildTheWrite before the last check; WritePrepared issues it.
         var source = ReadServiceSource("ADAttributeEditorService.cs");
+        Assert.Contains("AddCommand(\"Set-ADUser\")", source[source.IndexOf("private static void BuildTheWrite", StringComparison.Ordinal)..], StringComparison.Ordinal);
         var start = source.IndexOf("private AttributeSaveResult WritePrepared", StringComparison.Ordinal);
         Assert.True(start >= 0, "WritePrepared not found");
-        var setAdUser = source.IndexOf("AddCommand(\"Set-ADUser\")", start, StringComparison.Ordinal);
-        Assert.True(setAdUser >= 0, "Set-ADUser command not found in WritePrepared");
+        var setAdUser = source.IndexOf("ps.Invoke();", start, StringComparison.Ordinal);
+        Assert.True(setAdUser >= 0, "the Set-ADUser invoke not found in WritePrepared");
 
         var afterSetAdUser = source[setAdUser..];
         var catchIdx = afterSetAdUser.IndexOf("catch (Exception ex)", StringComparison.Ordinal);

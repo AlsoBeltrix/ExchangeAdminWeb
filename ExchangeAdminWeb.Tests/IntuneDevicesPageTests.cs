@@ -701,16 +701,23 @@ public class IntuneDevicesPageTests
     }
 
     [Fact]
-    public void IntuneDevices_MacOsRecoveryPinIsShownBackOnceAfterASuccessfulQueue()
+    public void IntuneDevices_MacOsRecoveryPinIsShownBackOnceWhereTheWipeWasOrMayHaveBeenQueued()
     {
         // Plan S4: the operator must give it to the device owner and it is not retrievable
-        // afterwards - but it is shown only where the wipe was actually queued.
+        // afterwards - so it is shown where the wipe was queued, and where its answer was lost and
+        // the device may still wipe and ask for it; never for a wipe Intune refused.
         var text = PageSource();
         var body = MethodBody("ExecuteActionAsync");
+        var options = new IntuneWipeOptions(MacOsUnlockCode: "123456");
 
         Assert.Contains("outcome.MacOsUnlockCodeShownOnce != null", text);
-        Assert.Contains("cannot be retrieved afterwards", text);
-        Assert.Contains("applied.Success ? wipeOptions?.MacOsUnlockCode : null", body);
+        Assert.Contains("RecoveryPinShownOnce(applied, wipeOptions)", body);
+        Assert.Equal("123456", IntuneDevices.RecoveryPinShownOnce(new(true, "queued", null), options));
+        Assert.Equal("123456", IntuneDevices.RecoveryPinShownOnce(new(false, "could not be confirmed", null, OutcomeUnknown: true), options));
+        Assert.Null(IntuneDevices.RecoveryPinShownOnce(new(false, "refused", "Forbidden"), options));
+        Assert.Equal("Record this macOS recovery PIN now - it cannot be retrieved afterwards:", IntuneDevices.RecoveryPinHeading(true));
+        Assert.Equal("The wipe may have been accepted. Record this macOS recovery PIN now - it cannot be retrieved afterwards:",
+            IntuneDevices.RecoveryPinHeading(false));
     }
 
     [Fact]
@@ -903,18 +910,38 @@ public class IntuneDevicesPageTests
     {
         // AC11's conditional half: the standing claim is false once the Entra removal succeeded, and
         // a result that kept making it would tell the operator the opposite of what happened.
+        var removed = new IntuneDeviceActionResult(true, IntuneDeviceService.EntraDeleteSuccessMessage, null);
         var withEntra = IntuneDevices.IntuneMessageFor(
-            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, entraRemoved: true);
+            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, removed);
         var withoutEntra = IntuneDevices.IntuneMessageFor(
-            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, entraRemoved: false);
+            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, null);
 
         Assert.DoesNotContain("Entra ID object still exists", withEntra);
         Assert.Contains("Entra ID object was removed as well", withEntra);
         Assert.Equal(IntuneDeviceService.DeleteSuccessMessage, withoutEntra);
 
         // Retire and wipe never make that claim, so their messages pass through untouched.
-        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Retire, "queued", entraRemoved: true));
-        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Wipe, "queued", entraRemoved: true));
+        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Retire, "queued", removed));
+        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Wipe, "queued", removed));
+    }
+
+    [Fact]
+    public void IntuneMessageFor_DeleteWithTheEntraRemovalSentAndNotConfirmed_SaysOnlyWhatIsKnownOfTheIntuneRecord()
+    {
+        // The removal was sent and its answer lost: whether the object survives is the removal's own result to say,
+        // and the delete's result says nothing of it either way.
+        var unknown = new IntuneDeviceActionResult(false, "could not be confirmed", null, OutcomeUnknown: true);
+        var shown = IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, unknown);
+
+        Assert.Equal(IntuneDeviceService.DeleteSuccessMessageEntraReportedSeparately, shown);
+        Assert.DoesNotContain("still exists", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("was removed", shown, StringComparison.Ordinal);
+
+        // Refused before its request was sent, the object is still there and the delete's own claim stands.
+        var refusedBeforeSending = new IntuneDeviceActionResult(false, "refused", null,
+            RecheckRefusal: new WriteRefusal("refused", "ProtectedPrincipalCheck", AtRecheck: true));
+        Assert.Equal(IntuneDeviceService.DeleteSuccessMessage,
+            IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, refusedBeforeSending));
     }
 
     [Fact]
@@ -1085,11 +1112,16 @@ public class IntuneDevicesPageTests
     public void IntuneDevices_FailedActionWithATickedBox_StillSaysNothingWasSent()
     {
         // A ticked box whose action failed must still get an answer, or the operator is left
-        // assuming their user was told.
+        // assuming their user was told. An action whose acceptance is not known is not one that
+        // changed nothing: the mail is withheld, and the answer says why.
         var body = MethodBody("NotifyPrimaryUserAsync");
 
-        Assert.Contains("if (!actionSucceeded)", body);
-        Assert.Contains("the action did not succeed", body);
+        Assert.Contains("if (!applied.Success)", body);
+        Assert.Contains("UserNotNotified(applied)", body);
+        Assert.Equal("No email was sent to the device's primary user: the action did not succeed, so nothing changed for them.",
+            IntuneDevices.UserNotNotified(new(false, "refused", "Forbidden")));
+        Assert.Equal("No email was sent because Intune's acceptance could not be confirmed.",
+            IntuneDevices.UserNotNotified(new(false, "could not be confirmed", null, OutcomeUnknown: true)));
     }
 
     [Fact]
