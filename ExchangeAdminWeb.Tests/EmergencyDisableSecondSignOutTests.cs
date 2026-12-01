@@ -590,26 +590,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [Theory]
     [InlineData("absent")]
     [InlineData("yes")]
-    public async Task ASyncStateEntraDoesNotReport_IsNotReadAsCloudOnly_TheDisableIsRefusedBeforeAnyWrite(string answered)
+    public async Task ASyncStateEntraDoesNotReport_IsNotReadAsCloudOnly_NothingIsWrittenInTheCloud(string answered)
     {
         // Read as cloud-only, a synced account would owe no second sign-out and be sent a write Entra rejects.
         _syncStateUnanswered = answered;
 
         var result = await DisableAsShown(Account);
 
-        Assert.False(result.Success);
-        Assert.Equal(
-            $"Failed to read Entra pre-state: {EmergencyDisableService.SyncStateNotReported} "
-            + "Nothing was written: the on-premises account was NOT disabled and is still enabled.",
-            result.Error);
-        Assert.Equal(new DisableStepResult("ReadEntraPreState", "FAILED", result.Error), result.Steps[^1]);
         Assert.Equal(["GET user"], _graphCalls);
-        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
-
-        var row = Assert.Single(AuditRows(_h.Root));
-        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
-        Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
-        Assert.Empty(Mails());
+        AssertIncompleteBecauseTheCloudCouldNotBeRead(result, EmergencyDisableService.SyncStateNotReported);
     }
 
     // ---- the account is read by its object GUID, and followed where a move takes it --------------------
@@ -810,43 +799,127 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     // ---- a cloud state that cannot be read at all: the one rule -----------------------------------------
 
-    [Theory]
-    [InlineData(true, "Failed to read Entra pre-state: Graph API returned 503 reading user state. Nothing was written: the on-premises account was NOT disabled and is still enabled.")]
-    [InlineData(false, "Failed to read Entra pre-state: Graph API returned 503 reading user state. Nothing was written: the on-premises account was already disabled before this run, and this run did nothing else to it.")]
-    public async Task ACloudStateThatCannotBeReadAtAll_RefusesTheWholeDisable_AndSaysTheOnPremisesAccountWasNotDisabled(
-        bool enabledOnPremises, string said)
+    [Fact]
+    public async Task ACloudStateThatCannotBeReadAtAll_DisablesOnPremises_WritesNothingInTheCloud_AndIsIncompleteWithASignOutOwedNow()
     {
         // The search lists the account and the read of it is answered 503: nothing is known of the cloud state.
         _cloudEnabled = null;
-        _enabledOnPremises = enabledOnPremises;
 
         var result = await DisableAsShown(Account);
 
-        Assert.False(result.Success);
-        Assert.Equal(said, result.Error);
-        Assert.Equal(new DisableStepResult("ReadEntraPreState", "FAILED", said), result.Steps[^1]);
-        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
-        Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
-
-        var row = Assert.Single(AuditRows(_h.Root));
-        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
-        Assert.Equal("ReadEntraPreState", Text(row, "refusedAt"));
-        Assert.Equal(said, Text(row, "error"));
-        Assert.Empty(Mails());
+        AssertIncompleteBecauseTheCloudCouldNotBeRead(result, "Graph API returned 503 reading user state.");
     }
 
-    [Theory]
-    [InlineData(true, "the on-premises account was NOT disabled and is still enabled.")]
-    [InlineData(false, "the on-premises account was already disabled before this run, and this run did nothing else to it.")]
-    [InlineData(null, "the on-premises account was NOT disabled by this run, and if it was enabled it still is.")]
-    public void TheRefusalOfTheRule_SaysWhyThatNothingWasWritten_AndHowItLeavesTheOnPremisesAccount(bool? enabledOnPremises, string leaves)
+    /// <summary>
+    /// Everything a disable whose cloud state could not be read says and does: the on-premises steps made, nothing sent
+    /// to Graph but reads, and on every surface the same incomplete result - why, that the cloud account was not
+    /// disabled or signed out, and that a sign-out is owed now, with what to do.
+    /// </summary>
+    private void AssertIncompleteBecauseTheCloudCouldNotBeRead(EmergencyDisableResult result, string cause)
+    {
+        var notRead = CloudStateUnreadableRule.NotRead(cause);
+        var error = $"INCOMPLETE: the account is disabled on-premises. {notRead} {CloudStateUnreadableRule.WhatToDo}";
+
+        // The on-premises steps ran, as for any account; nothing but reads went to Graph.
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "ResetPassword").Status);
+        Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
+
+        // Never a success, and never green.
+        Assert.False(result.Success);
+        Assert.True(result.IncompleteInTheCloud);
+        Assert.Equal(error, result.Error);
+        Assert.Equal(CloudLookupKind.Unreadable, result.Cloud);
+        Assert.Equal(SecondSignOutState.OwedNow, result.SecondSignOut);
+        Assert.Equal(new DisableStepResult("CloudAccount", "NOT READ", notRead), Assert.Single(result.Steps, step => step.Step == "CloudAccount"));
+        Assert.Equal(new DisableStepResult("RevokeEntraSessions", "SKIPPED", $"Not made. {notRead}"), Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions"));
+        Assert.Equal(new DisableStepResult("DisableEntra", "SKIPPED", $"Not made. {notRead}"), Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", CloudStateUnreadableRule.WhatToDo), result.Steps[^1]);
+
+        // The closing row, the owed row and the notice say the same.
+        var rows = AuditRows(_h.Root);
+        var closing = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal("Failed", Text(closing, "result"));
+        Assert.Equal(error, Text(closing, "error"));
+        Assert.Equal("Unreadable", Text(closing, "cloudAccount"));
+        Assert.Equal("OwedNow", Text(closing, "secondSignOut"));
+        var owed = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal($"Sign-out owed for {Account.UserPrincipalName}. {notRead} {CloudStateUnreadableRule.WhatToDo}", Text(owed, "error"));
+        Assert.DoesNotContain(rows, row => Text(row, "action") == "EmergencyDisable_Refused");
+        var mails = Mails();
+        Assert.NotEmpty(mails);
+        Assert.All(mails, mail =>
+        {
+            Assert.Equal(new ModuleNoticeState(EmergencyDisableService.CloudNotReadNotice), mail.State);
+            Assert.Equal(error, mail.Error);
+            Assert.Equal($"NOT READ - {notRead}", mail.Details["CloudAccount"]);
+            Assert.Equal(CloudStateUnreadableRule.WhatToDo, mail.Details["What to do"]);
+        });
+    }
+
+    [Fact]
+    public void WhatTheRuleSays_OfACloudAccountItCouldNotRead_IsWhyAndThatNothingWasDoneThere()
     {
         Assert.Equal(
-            $"The cloud could not be read. Nothing was written: {leaves}",
-            CloudStateUnreadableRule.Refusal("The cloud could not be read.", enabledOnPremises));
+            "The cloud account could not be read (Graph API returned 503), so it was NOT disabled and its sign-in sessions were NOT revoked: "
+            + "nothing was written or sent in the cloud.",
+            CloudStateUnreadableRule.NotRead("Graph API returned 503."));
+        Assert.Equal(CloudStateUnreadableRule.NotRead("Graph API returned 503"), CloudStateUnreadableRule.NotRead("Graph API returned 503."));
+        Assert.Contains("(no answer)", CloudStateUnreadableRule.NotRead(null), StringComparison.Ordinal);
         Assert.Equal(
-            CloudStateUnreadableRule.Refusal("The cloud could not be read.", enabledOnPremises),
-            CloudStateUnreadableRule.Refusal("The cloud could not be read", enabledOnPremises));
+            "A sign-out is OWED NOW: use Sign out again once Entra ID answers, or disable the cloud account and revoke its sessions in Entra ID by hand.",
+            CloudStateUnreadableRule.WhatToDo);
+    }
+
+    [Fact]
+    public async Task ADisableWhoseCloudCouldNotBeRead_CanBeSignedOutAgainLater_OnceEntraIdAnswers()
+    {
+        _cloudEnabled = null;
+        var disable = await DisableAsShown(Account);
+        Assert.True(SecondSignOutText.OwedHere(disable.SecondSignOut));
+
+        // Entra ID answers again: the account is disabled on-premises and its cloud account is still enabled.
+        _cloudEnabled = true;
+        _enabledOnPremises = false;
+        var signOut = await SignOutAsShown(Account);
+
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
+        Assert.Equal("POST revokeSignInSessions", _graphCalls[^1]);
+    }
+
+    [Fact]
+    public async Task ThePage_AfterADisableWhoseCloudCouldNotBeRead_IsAWarning_NotGreen_AndOffersSignOutAgain()
+    {
+        _cloudEnabled = null;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.Null(Field<string>(page, "secondSignOutNotice"));
+        var notice = Field<string>(page, "cloudNotice")!;
+        Assert.StartsWith("INCOMPLETE: the account is disabled on-premises. The cloud account could not be read (", notice, StringComparison.Ordinal);
+        Assert.Contains(CloudStateUnreadableRule.WhatToDo, notice, StringComparison.Ordinal);
+        Assert.True(PageSaysASignOutIsOwed(page));
+
+        var html = await Drawn(page);
+        Assert.Contains("Disabled on-premises. Nothing was written in the cloud.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account disabled successfully.", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheConfirmation_ForACloudStateThatCannotBeRead_SaysTheOnPremisesStepsRunAndNothingIsDoneInTheCloud()
+    {
+        var unread = new CloudLookup(CloudLookupKind.Unreadable, null, "Graph API returned 503 reading user state.");
+
+        Assert.Equal(
+            ["Nothing in the cloud: the cloud account could not be read, so it will NOT be disabled or signed out, and the run will be INCOMPLETE with a sign-out owed at once"],
+            CloudLookupText.WillDoInTheCloud(unread, nameOnlyMatchIncluded: false, NameOnlyMatchRule.Offered));
+        var shown = CloudLookupText.Shown(unread, NameOnlyMatchRule.Offered);
+        Assert.StartsWith("Cloud account: could not be read (Graph API returned 503 reading user state). ", shown, StringComparison.Ordinal);
+        Assert.Contains("runs the on-premises steps and writes nothing in the cloud", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("refused", shown, StringComparison.Ordinal);
     }
 
     // ---- the owed decision is made on the cloud state read after the on-premises disable ---------------
@@ -1301,10 +1374,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var disable = await DisableAsShown(Account);
 
-        Assert.False(disable.Success);
-        Assert.StartsWith(
-            $"Failed to read Entra pre-state: The search of Entra ID for this account's on-premises SID was not answered: {why}.",
-            disable.Error, StringComparison.Ordinal);
+        // The on-premises steps run, and the cloud, not read, is not written.
+        AssertIncompleteBecauseTheCloudCouldNotBeRead(disable, $"The search of Entra ID for this account's on-premises SID was not answered: {why}.");
 
         // Two searches, and nothing else: no read by name, no write.
         Assert.Equal(["SEARCH by SID", "SEARCH by SID"], _graphRequests);
@@ -2011,11 +2082,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var result = await DisableAsShown(Account);
 
-        Assert.False(result.Success);
-        Assert.StartsWith(
-            "Failed to read Entra pre-state: Graph API answered the read of the account with something that is not an account. Nothing was written:",
-            result.Error, StringComparison.Ordinal);
-        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        AssertIncompleteBecauseTheCloudCouldNotBeRead(result, "Graph API answered the read of the account with something that is not an account.");
     }
 
     [Fact]
@@ -2103,27 +2170,21 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public async Task ADisableWhoseGraphClientFetchThrows_IsARecordedRefusal_AndNothingIsWritten()
+    public async Task ADisableWhoseGraphClientFetchThrows_DisablesOnPremises_SendsNothingToGraph_AndSaysWhereTheCredentialIsSet()
     {
         _graphClientFetchThrows = new InvalidOperationException("No HTTP client could be built.");
 
         var result = await DisableAsShown(Account);
 
-        // The credential could not be had: the refusal a missing one gets, by the same rule, with its row.
-        Assert.False(result.Success);
+        // The credential could not be had: the cloud cannot be read, by the same rule as any state that cannot be.
+        const string unavailable = "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId.";
         Assert.Equal(
-            "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. "
-            + "Nothing was written: the on-premises account was NOT disabled by this run, and if it was enabled it still is.",
-            result.Error);
-        Assert.Equal(new DisableStepResult("GetGraphCredentials", "FAILED", result.Error), result.Steps[^1]);
-        Assert.Empty(_directoryCalls);
+            new DisableStepResult("GetGraphCredentials", "FAILED",
+                "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. "
+                + "Without it the cloud account cannot be read: the on-premises steps run and nothing is written in the cloud."),
+            Assert.Single(result.Steps, step => step.Step == "GetGraphCredentials"));
         Assert.Empty(_graphRequests);
-
-        var row = Assert.Single(AuditRows(_h.Root));
-        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
-        Assert.Equal("GetGraphCredentials", Text(row, "refusedAt"));
-        Assert.Equal(result.Error, Text(row, "error"));
-        Assert.Empty(Mails());
+        AssertIncompleteBecauseTheCloudCouldNotBeRead(result, unavailable);
     }
 
     [Fact]
@@ -3507,7 +3568,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     [Theory]
     [InlineData(true, "The security team and the administrators are notified of every run that writes.")]
-    [InlineData(false, "NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.")]
+    [InlineData(false, "NO security-team recipient is configured: tell the security team; administrators are notified.")]
     public async Task ThePagesTopNote_AsItIsDrawn_IsThreeShortSentences_AndSaysWhenToSignOutAgain(bool recipientConfigured, string ending)
     {
         if (!recipientConfigured)
@@ -3529,6 +3590,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(whole.Length < 350, $"The page note is {whole.Length} characters.");
         Assert.Equal(3, whole.Split(". ").Length);
         Assert.Contains($"audited. {WhenToSignOutAgain}. ", whole, StringComparison.Ordinal);
+        Assert.Contains("and, if Entra ID answers, revokes its sessions", whole, StringComparison.Ordinal);
         Assert.EndsWith(ending, whole, StringComparison.Ordinal);
     }
 

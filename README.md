@@ -1229,9 +1229,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   account's on-premises SID (a search of users filtered to `onPremisesSecurityIdentifier`, with the module's own
   Graph app - it needs `User.Read.All`, which its read of the account needs already), which finds the synced object
   whatever its cloud name is; and by the account's name only when that search answers in full that nothing is under
-  the SID. What it finds decides what is written in the cloud, by object id. Whatever it finds, the on-premises
-  steps - the disable, the password reset, the lockdown move - run; the one exception is a cloud state that cannot
-  be read at all, which refuses the whole run (last item below)
+  the SID. What it finds decides what is written in the cloud, by object id. Whatever it finds - a cloud state
+  that cannot be read at all included (last item below) - the on-premises steps run: the disable, the password
+  reset, the lockdown move
   - **shown before Confirm, and held to at the write.** The lookup is made when the account is looked up, and the
     page shows what it found before anything is confirmed: which cloud account a run will act on and how it was
     found, with its display name, user principal name, creation date, sync state and object id. The confirmation
@@ -1274,10 +1274,18 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     states `DISABLED ON-PREMISES - NO CLOUD ACCOUNT FOUND` (the audit row stays Success, `cloudAccount: None`),
     and each says that nothing was done in the cloud and to check Entra ID. An account with no SID to search by
     is looked for by name only, and the run says so;
-  - the search or the read is not answered, or Entra ID does not report whether the account is synced (never read
-    as "cloud-only"), or the module has no Graph credential: the cloud state is not known, and the whole disable is
-    refused before any write - one rule (`CloudStateUnreadableRule`). The refusal says the on-premises account was
-    NOT disabled and, when the run had read it, that it is still enabled
+  - the search or the read is not answered (a 429, a 5xx, a timeout), or Entra ID does not report whether the
+    account is synced (never read as "cloud-only"), or the module has no Graph credential (the `GetGraphCredentials`
+    row says so and names the field to set): the cloud state is not known - one rule (`CloudStateUnreadableRule`,
+    owner ruling 2026-12-01). The on-premises steps run as for any account; NOTHING is written or sent in the cloud,
+    since no cloud write is made on a state that was not read. The run is INCOMPLETE, never a success: a
+    `CloudAccount` row NOT READ, the page's warning, the closing row (filed Failed, `cloudAccount: Unreadable`,
+    `secondSignOut: OwedNow`), an owed row and the notice (`INCOMPLETE - CLOUD ACCOUNT COULD NOT BE READ - NOT
+    DISABLED OR SIGNED OUT IN THE CLOUD - SIGN OUT AGAIN NOW`) each say why it could not be read, that the cloud
+    account was therefore NOT disabled and its sessions NOT revoked, and that a sign-out is owed now: use Sign out
+    again once Entra ID answers (it makes its own lookup), or disable it and revoke its sessions in Entra ID by
+    hand. The confirmation says so before the run. The authorization re-check and the protected-principal check
+    still refuse before anything is written
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
@@ -1372,8 +1380,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   shows the state before the write - the step then says FAILED and what was read, and running the disable again
   is safe
 - **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
-  check, a credential that is missing, a state that could not be read - leaves an `EmergencyDisable_Refused` row
-  naming the step. A check or a Graph credential fetch that throws is that refusal too, not an error with no row
+  check, the directory credential that is missing, an on-premises state that could not be read - leaves an
+  `EmergencyDisable_Refused` row naming the step. A check or a credential fetch that throws is that refusal too,
+  not an error with no row. A missing Graph credential or an unreadable cloud state is not a refusal: it is the
+  incomplete run above
 - Notice on every disable and on every sign-out that sent a revoke, to the security team (`NotifySecurityTeam`) and
   to the administrators (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list
   may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,

@@ -485,9 +485,8 @@ public sealed record CloudConfirmation(CloudLookupKind Kind, string? ObjectId, b
 
 /// <summary>
 /// How the cloud side of an account stands for a run. It decides what is written in the cloud and what the
-/// run says of it. Whatever it finds, the on-premises steps run - with the one exception of
-/// <see cref="Unreadable"/>: a cloud state that cannot be read at all refuses the whole run
-/// (<see cref="CloudStateUnreadableRule"/>).
+/// run says of it. Whatever it finds, the on-premises steps run - a cloud state that cannot be read at all
+/// included: then nothing is written in the cloud and the run is incomplete (<see cref="CloudStateUnreadableRule"/>).
 /// </summary>
 public enum CloudLookupKind
 {
@@ -586,6 +585,7 @@ public static class CloudLookupText
             "If that cloud account is this person's, disable it and sign it out in Entra ID - or look the account up again and include it.",
         CloudLookupKind.SeveralUnderTheSid =>
             "Find the accounts that carry this SID in Entra ID: disable those that are this person's and revoke their sessions there.",
+        CloudLookupKind.Unreadable => CloudStateUnreadableRule.WhatToDo,
         _ => WhatToDoNotTouched,
     };
 
@@ -598,13 +598,15 @@ public static class CloudLookupText
     /// <summary>
     /// What a disable owes when it wrote nothing in the cloud, by what it found there. None found: nothing.
     /// Several accounts under this account's own SID: a sign-out by hand. An account that is not shown to be
-    /// this account's: not known. And nothing for an account this run did not disable on-premises.
+    /// this account's: not known. A cloud account that could not be read was neither disabled nor signed out:
+    /// a sign-out now. And nothing for an account this run did not disable on-premises.
     /// </summary>
     public static SecondSignOutState OwedWithNothingWritten(CloudLookupKind kind, bool disabledOnPremises) => kind switch
     {
         _ when !disabledOnPremises => SecondSignOutState.NotNeeded,
         CloudLookupKind.None => SecondSignOutState.NotNeeded,
         CloudLookupKind.SeveralUnderTheSid => SecondSignOutState.OwedByHand,
+        CloudLookupKind.Unreadable => SecondSignOutState.OwedNow,
         _ => SecondSignOutState.NotKnown,
     };
 
@@ -628,7 +630,8 @@ public static class CloudLookupText
             },
         { Kind: CloudLookupKind.None } none => $"Cloud account: none found. {none.Detail}",
         { Kind: CloudLookupKind.Unreadable } unread =>
-            $"Cloud account: could not be read ({unread.Detail}). A disable is refused while the cloud state cannot be read: look the account up again.",
+            $"Cloud account: could not be read ({unread.Detail?.Trim().TrimEnd('.')}). A disable now runs the on-premises steps and writes nothing in the cloud: "
+            + "the cloud account is NOT disabled or signed out, and a sign-out is owed at once. Look the account up again to see whether Entra ID answers.",
         { } other => $"Cloud account: nothing will be written to it. {other.Detail}",
     };
 
@@ -652,7 +655,8 @@ public static class CloudLookupText
             {
                 { Kind: CloudLookupKind.MatchedByName, Account: { } leftOut } =>
                     [$"NOT touch the cloud account {leftOut.Named}, matched to this account by name only: the run will be INCOMPLETE"],
-                { Kind: CloudLookupKind.Unreadable } => ["Nothing at all while the cloud state cannot be read: the disable is refused"],
+                { Kind: CloudLookupKind.Unreadable } =>
+                    ["Nothing in the cloud: the cloud account could not be read, so it will NOT be disabled or signed out, and the run will be INCOMPLETE with a sign-out owed at once"],
                 { Kind: CloudLookupKind.None } => ["Nothing in the cloud: no cloud account was found"],
                 { Kind: CloudLookupKind.SeveralUnderTheSid } =>
                     ["Nothing in the cloud: several cloud accounts carry this account's SID and none will be touched, so the run will be INCOMPLETE"],
@@ -711,32 +715,30 @@ public static class CloudLookupText
 }
 
 /// <summary>
-/// The rule for a cloud state that cannot be read at all: the whole disable is refused, the on-premises steps
-/// with it, and nothing is written.
+/// The rule for a cloud state that cannot be read at all: the on-premises steps run as for any account, nothing
+/// is written or sent in the cloud, and the run is incomplete - never a success - with a sign-out owed now.
 /// </summary>
 /// <remarks>
 /// "Cannot be read" is not an answer about the account - it is no Graph credential for the module, or no usable
 /// answer to the first look at the cloud (a throttled or failed request, a timeout, an answer that does not say
-/// whether the account is synced). It is a different thing from every answer Entra ID does give - this
-/// account's, another account's, none - on which the on-premises steps run. The rule is stated once, here, and
-/// applied at the two places a disable can find the cloud unreadable, so that it is changed in one place.
+/// whether the account is synced, a search by SID that was not answered). No cloud write is made on a state that
+/// was not read. The authorization re-check and the protection check still refuse before anything is written.
+/// The rule's words are stated once, here, so that the page, the rows and the mail say the same.
 /// </remarks>
 public static class CloudStateUnreadableRule
 {
-    /// <summary>
-    /// What the refused run says: why, that nothing was written, and how that leaves the on-premises account -
-    /// not disabled by this run, and still enabled when the run read it so.
-    /// </summary>
-    /// <param name="enabledOnPremises">
-    /// The on-premises state the run read before it stopped, or null when it stopped before reading it.
-    /// </param>
-    public static string Refusal(string cause, bool? enabledOnPremises) =>
-        $"{cause.Trim().TrimEnd('.')}. Nothing was written: " + enabledOnPremises switch
-        {
-            true => "the on-premises account was NOT disabled and is still enabled.",
-            false => "the on-premises account was already disabled before this run, and this run did nothing else to it.",
-            _ => "the on-premises account was NOT disabled by this run, and if it was enabled it still is.",
-        };
+    /// <summary>What a run says of a cloud account it could not read: why, and that nothing was done to it.</summary>
+    public static string NotRead(string? cause) =>
+        $"The cloud account could not be read ({(string.IsNullOrWhiteSpace(cause) ? "no answer" : cause.Trim().TrimEnd('.'))}), "
+        + "so it was NOT disabled and its sign-in sessions were NOT revoked: nothing was written or sent in the cloud.";
+
+    /// <summary>What to do about it: a sign-out is owed now, by this page once Entra ID answers or by hand.</summary>
+    public const string WhatToDo =
+        "A sign-out is OWED NOW: use " + SecondSignOutText.Control + " once Entra ID answers, or disable the cloud account and revoke its sessions in Entra ID by hand.";
+
+    /// <summary>The row of the module's Graph credential when it could not be had: the cloud cannot be read without it.</summary>
+    public static string NoCredential(string unavailable) =>
+        $"{unavailable.Trim().TrimEnd('.')}. Without it the cloud account cannot be read: the on-premises steps run and nothing is written in the cloud.";
 }
 
 /// <summary>
@@ -1094,15 +1096,15 @@ public class EmergencyDisableService
 
         if (graphClient == null)
         {
-            // Without the credential the cloud cannot be read at all: CloudStateUnreadableRule.
-            var msg = CloudStateUnreadableRule.Refusal(GraphCredentialsUnavailable(), enabledOnPremises: null);
+            // Without the credential the cloud cannot be read at all: CloudStateUnreadableRule. The on-premises
+            // steps run, and nothing is written in the cloud.
             _operationTrace.Step("GetGraphCredentials", "Failed", backend: "Delinea");
-            steps.Add(new DisableStepResult("GetGraphCredentials", "FAILED", msg));
-            opScope.Complete(false, msg);
-            LogRefusal(target, performedBy, ip, ticket, "GetGraphCredentials", msg);
-            return new EmergencyDisableResult(false, msg, null, steps);
+            steps.Add(new DisableStepResult("GetGraphCredentials", "FAILED", CloudStateUnreadableRule.NoCredential(GraphCredentialsUnavailable())));
         }
-        steps.Add(new DisableStepResult("GetGraphCredentials", "OK", null));
+        else
+        {
+            steps.Add(new DisableStepResult("GetGraphCredentials", "OK", null));
+        }
 
         // 4. Build pre-action snapshot
         OnPremisesState onPremises;
@@ -1151,32 +1153,31 @@ public class EmergencyDisableService
         // id - or that there is none of this account's to write. It decides what is written in the cloud. It
         // does not decide whether the on-premises steps run: an account whose cloud side is another account's
         // object, or matched only by name, or which has no cloud account at all, is still disabled
-        // on-premises. Only a cloud state that could not be read at all stops the run here, before anything
-        // is written: CloudStateUnreadableRule.
-        var lookup = await FindCloudAccountAsync(target, graphClient);
+        // on-premises - and so is one whose cloud state could not be read at all: nothing is written in the
+        // cloud for it, and the run is incomplete with a sign-out owed now (CloudStateUnreadableRule).
+        var lookup = graphClient is null
+            ? new CloudLookup(CloudLookupKind.Unreadable, null, GraphCredentialsUnavailable())
+            : await FindCloudAccountAsync(target, graphClient);
         if (lookup.Kind == CloudLookupKind.Unreadable)
         {
-            var msg = CloudStateUnreadableRule.Refusal($"Failed to read Entra pre-state: {lookup.Detail}", preAdEnabled);
             _operationTrace.Step("ReadEntraPreState", "Failed", backend: "MicrosoftGraph",
                 details: new Dictionary<string, object?> { ["reason"] = lookup.Detail });
-            steps.Add(new DisableStepResult("ReadEntraPreState", "FAILED", msg));
-            opScope.Complete(false, msg);
-            LogRefusal(target, performedBy, ip, ticket, "ReadEntraPreState", msg);
-            return new EmergencyDisableResult(false, msg, null, steps);
         }
 
         // What is there now is held to what the operator was shown and confirmed: the cloud writes go only to
         // that object, found that way, and a match by name only is written only as its rule says. Anything
         // else leaves the cloud untouched - the on-premises steps run as they do for any untouched account -
-        // and the run says so.
+        // and the run says so. A state that could not be read is said as that, with why.
         lookup = HoldToWhatWasConfirmed(lookup, confirmedCloud, NameOnlyMatches);
+        if (lookup.Kind == CloudLookupKind.Unreadable)
+            lookup = lookup with { Detail = CloudStateUnreadableRule.NotRead(lookup.Detail) };
 
         var cloud = lookup.Account;
         var preEntraEnabled = cloud?.Enabled ?? false;
         var isSynced = cloud?.IsSynced ?? false;
 
         steps.Add(new DisableStepResult("ReadPreState", "OK", cloud is null
-            ? $"AD={preAdEnabled}, Entra=no cloud account of this one"
+            ? $"AD={preAdEnabled}, Entra={(lookup.Kind == CloudLookupKind.Unreadable ? "could not be read" : "no cloud account of this one")}"
             : $"AD={preAdEnabled}, Entra={preEntraEnabled}, Synced={isSynced}"));
 
         // How the cloud side was found is a row of its own whenever it is not the plain case, so a cloud
@@ -1305,10 +1306,10 @@ public class EmergencyDisableService
             // the one that leaves a sign-out owed for an account that turns out enabled is the safe one.
             var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed;
 
-            if (cloud is null)
+            if (cloud is null || graphClient is null)
             {
-                // No cloud write: there is no cloud account of this one to write. The two cloud steps are rows
-                // all the same, each saying it was not made and why, so no reader takes their absence for success.
+                // No cloud write: there is no cloud account of this one to write, or none could be read. The two
+                // cloud steps are rows all the same, each saying it was not made and why, so no reader takes their absence for success.
                 var noCloudWrite = CloudLookupText.NotMade(lookup);
                 revokeOutcome = RevokeOutcome.NotAttempted;
                 revokeResult = new DisableStepResult("RevokeEntraSessions", "SKIPPED", noCloudWrite);
@@ -1319,9 +1320,9 @@ public class EmergencyDisableService
                 // Nothing written is not always nothing owed: accounts under this account's own SID keep their
                 // sessions, which is owed by hand, and an account not shown to be this one's leaves it not known.
                 secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises);
-                if (secondSignOut == SecondSignOutState.OwedByHand)
+                if (secondSignOut is SecondSignOutState.OwedByHand or SecondSignOutState.OwedNow)
                     steps.Add(new DisableStepResult("SecondSignOut", "OWED",
-                        SecondSignOutText.OwedByHand + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
+                        OwedWithNothingWrittenText(secondSignOut) + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
             }
             else
             {
@@ -1417,7 +1418,9 @@ public class EmergencyDisableService
                 : DecideSecondSignOut(disabledOnPremises || disableNotConfirmed, disableEntraResult.Status != "OK", revokeOutcome == RevokeOutcome.Revoked);
             if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
                 steps.Add(new DisableStepResult("SecondSignOut", "OWED",
-                    SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced, disableEntraResult.Status == ReadBackText.NotConfirmed)
+                    (cloud is null
+                        ? OwedWithNothingWrittenText(secondSignOut)
+                        : SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced, disableEntraResult.Status == ReadBackText.NotConfirmed))
                     + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
         }
 
@@ -1438,7 +1441,7 @@ public class EmergencyDisableService
         // steps to judge, and a cloud account left untouched leaves the run incomplete whatever the rest did.
         var onPremisesDone = IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, "OK", "SKIPPED", lockdownOutcome);
         var cloudLeftUntouched = lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded
-            or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid;
+            or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid or CloudLookupKind.Unreadable;
         // A run that stopped on an error it did not expect is not a success, whatever its steps had done by then.
         var allMutationsSucceeded = stoppedOn is null && (cloud is null
             ? onPremisesDone && !cloudLeftUntouched
@@ -1501,8 +1504,10 @@ public class EmergencyDisableService
         // owed too; the disable's own row already says it in its extra.
         if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
             TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
-                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced,
-                    disableEntraResult.Status == ReadBackText.NotConfirmed)
+                (lookup.Kind == CloudLookupKind.Unreadable
+                    ? $"Sign-out owed for {target.UserPrincipalName}. {lookup.Detail} {CloudStateUnreadableRule.WhatToDo}"
+                    : SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced,
+                        disableEntraResult.Status == ReadBackText.NotConfirmed))
                 + (lookup.Kind == CloudLookupKind.MatchedByName ? $" {lookup.Detail}" : "")
                 + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")
                 + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : ""));
@@ -1533,6 +1538,13 @@ public class EmergencyDisableService
 
     /// <summary>A step's result before the step has run: a run that stops early says so of every step it did not reach.</summary>
     private static DisableStepResult NotReached(string step) => new(step, "NOT REACHED", null);
+
+    /// <summary>
+    /// What is owed for a run that wrote nothing in the cloud, in words: by hand for several accounts under the
+    /// SID, now for a cloud account that could not be read.
+    /// </summary>
+    private static string OwedWithNothingWrittenText(SecondSignOutState state) =>
+        state == SecondSignOutState.OwedByHand ? SecondSignOutText.OwedByHand : CloudStateUnreadableRule.WhatToDo;
 
     /// <summary>What a disable says when an error no step caught stopped it among its writes.</summary>
     internal static string StoppedAmongItsWrites(string error) =>
@@ -1585,6 +1597,7 @@ public class EmergencyDisableService
         CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged
             or CloudLookupKind.SeveralUnderTheSid => new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
         CloudLookupKind.None => new DisableStepResult("CloudAccount", "NONE", lookup.Detail),
+        CloudLookupKind.Unreadable => new DisableStepResult("CloudAccount", "NOT READ", lookup.Detail),
         _ => null,
     };
 
@@ -1895,7 +1908,7 @@ public class EmergencyDisableService
     /// user principal name; what the object under that address is to this account is
     /// <see cref="ClassifyCloudObject"/>'s to say. "No cloud account" is concluded only from a full answer to
     /// both: a search or a read that was not answered is a state that could not be read. The answer is about
-    /// the cloud side only. Whatever it is, short of a state that could not be read, the on-premises steps
+    /// the cloud side only. Whatever it is, a state that could not be read included, the on-premises steps
     /// of a disable run.
     /// </remarks>
     private async Task<CloudLookup> FindCloudAccountAsync(ResolvedDirectoryPrincipal target, GraphTokenClient graphClient)
@@ -3289,7 +3302,7 @@ public class EmergencyDisableService
     {
         "OK" => "table-success",
         "SKIPPED" or "NOT REQUESTED" or "NONE" => "table-secondary",
-        "OWED" or "UNDETERMINED" or ReadBackText.NotConfirmed or "MATCHED BY NAME" or "NOT TOUCHED" => "table-warning",
+        "OWED" or "UNDETERMINED" or ReadBackText.NotConfirmed or "MATCHED BY NAME" or "NOT TOUCHED" or "NOT READ" => "table-warning",
         _ => "table-danger"
     };
 
@@ -3558,6 +3571,7 @@ public class EmergencyDisableService
             {
                 CloudLookupKind.PlanChanged => CloudPlanChangedNotice,
                 CloudLookupKind.SeveralUnderTheSid => SeveralUnderTheSidNotice,
+                CloudLookupKind.Unreadable => CloudNotReadNotice,
                 _ => IncompleteInTheCloudNotice,
             })
             : stepsUnconfirmedOnly ? new ModuleNoticeState(secondSignOut switch
@@ -3599,6 +3613,9 @@ public class EmergencyDisableService
 
     /// <summary>What the notice states for a run that disabled the account on-premises and found no cloud account to act on.</summary>
     internal const string NoCloudAccountFoundNotice = "DISABLED ON-PREMISES - NO CLOUD ACCOUNT FOUND";
+
+    /// <summary>What the notice states for a run that disabled the account on-premises and could not read its cloud account, so wrote nothing there.</summary>
+    internal const string CloudNotReadNotice = "INCOMPLETE - CLOUD ACCOUNT COULD NOT BE READ - NOT DISABLED OR SIGNED OUT IN THE CLOUD - SIGN OUT AGAIN NOW";
 
     /// <summary>What the notice states for a run that disabled the account on-premises and found several cloud accounts under its SID, none of which it touched.</summary>
     internal const string SeveralUnderTheSidNotice = "INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED - SIGN-OUT OWED BY HAND";

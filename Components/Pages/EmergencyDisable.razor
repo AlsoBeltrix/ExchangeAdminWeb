@@ -29,7 +29,7 @@
 
 <div class="container-fluid">
     <div class="alert alert-danger py-2 mb-3">
-        <small><strong>High-Impact Operation:</strong> Disables the account, resets its password and revokes its sessions; audited. Use Sign out again when the result says to: at once if it says NOW, and after the next directory sync for a synced account.@(SecurityRecipientConfigured ? " The security team and the administrators are notified of every run that writes." :" NO security-team recipient is configured, so tell the security team yourself; the administrators are still notified.")</small>
+        <small><strong>High-Impact Operation:</strong> Disables the account, resets its password and, if Entra ID answers, revokes its sessions; audited. Use Sign out again when the result says to: at once if it says NOW, and after the next directory sync for a synced account.@(SecurityRecipientConfigured ? " The security team and the administrators are notified of every run that writes." :" NO security-team recipient is configured: tell the security team; administrators are notified.")</small>
     </div>
     <h1 class="mb-4">Emergency Disable<ModuleVersion /></h1>
 
@@ -642,7 +642,8 @@
             // A cloud account matched by its name and not by its sync anchor is said with the result, whichever it
             // is - and so is there being no cloud account at all, which leaves a disable that is on-premises only.
             var noCloudAccount = disableResult.Cloud == CloudLookupKind.None;
-            var ofTheCloud = disableResult.Cloud == CloudLookupKind.MatchedByName || noCloudAccount ? $" {disableResult.CloudDetail}" : "";
+            var ofTheCloud = disableResult.Cloud is CloudLookupKind.MatchedByName or CloudLookupKind.Unreadable || noCloudAccount
+                ? $" {disableResult.CloudDetail}" : "";
 
             // A synced cloud account matched by name only: "after the sync" is said with what is not known of it.
             if (disableResult.Cloud == CloudLookupKind.MatchedByName && disableResult.CloudSynced)
@@ -651,7 +652,9 @@
             // The headline says of each side only what the run knows: a write that was sent and could not be
             // read back is neither "disabled" nor "NOT disabled".
             bool StepIs(string step, string status) => disableResult.Steps.Any(row => row.Step == step && row.Status == status);
-            if (owed)
+
+            // A run left incomplete in the cloud says what is owed in its own warning below, once.
+            if (owed && !disableResult.IncompleteInTheCloud)
                 secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke, disableResult.CloudSynced, StepIs("DisableAD", "OK"), StepIs("DisableAD", ReadBackText.NotConfirmed), StepIs("DisableEntra", ReadBackText.NotConfirmed))}{ofTheCloud} {DisableNoticeSentence}";
 
             if (disableResult.IncompleteInTheCloud)
