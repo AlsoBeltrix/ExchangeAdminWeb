@@ -68,21 +68,27 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         if (requirement.ResolveDynamically)
         {
             var module = _catalog.GetByPolicyAlias(requirement.SectionName);
-            if (module != null && !_enablement.IsModuleEnabled(module.Id))
+            // One read decides both whether the store could be read and whether the module is on: a second read could
+            // answer otherwise than the first, and give a refusal a reason that is not why it was refused.
+            var enablementRead = true;
+            var enabled = true;
+            if (module != null)
+                enablementRead = _enablement.TryGetModuleEnabled(module.Id, out enabled);
+            if (!enablementRead || !enabled)
             {
-                // Denied either way. An enablement store that cannot be read answers "disabled" for every module,
-                // which is not the same thing as a module an administrator switched off: said apart.
-                if (!_enablement.TryGetModuleEnabled(module.Id, out _))
+                // Denied either way. An enablement store that cannot be read is not the same thing as a module an
+                // administrator switched off: said apart.
+                if (!enablementRead)
                 {
                     _logger.LogError("User {User} denied access to {Section} - the module enablement store could not be read",
                         userName, requirement.SectionName);
                     context.Fail(new AuthorizationStoreUnreadable(this,
-                        $"Whether module {module.DisplayName} is enabled could not be read."));
+                        $"Whether module {module!.DisplayName} is enabled could not be read."));
                     return Task.CompletedTask;
                 }
 
                 _logger.LogWarning("User {User} denied access to {Section} - module {Module} is disabled",
-                    userName, requirement.SectionName, module.Id);
+                    userName, requirement.SectionName, module!.Id);
                 context.Fail(new AuthorizationFailureReason(this, $"Module {module.DisplayName} is currently disabled."));
                 return Task.CompletedTask;
             }
@@ -95,15 +101,16 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         var groupClaims = GroupMembershipChecker.ExtractGroupClaims(user);
         _logger.LogDebug("User {User} carries {Count} group claim(s)", userName, groupClaims.Count);
 
-        var groups = requirement.ResolveDynamically
-            ? _sectionAccessService.GetGroupsForSection(requirement.SectionName)
-            : requirement.AllowedGroups;
+        // One read gives the groups and whether the store could be read, for the same reason as the enablement's.
+        var groups = requirement.AllowedGroups;
+        var sectionRead = !requirement.ResolveDynamically
+            || _sectionAccessService.TryGetGroupsForSection(requirement.SectionName, out groups);
 
         if (groups.Length == 0)
         {
             // Denied either way. A section-access store that cannot be read answers every section with no groups,
             // which is not the same thing as a section nobody was granted: said apart.
-            if (requirement.ResolveDynamically && !_sectionAccessService.TryGetSectionAccess(out _, out _))
+            if (!sectionRead)
             {
                 _logger.LogError("User {User} denied access to {Section} - the section access store could not be read",
                     userName, requirement.SectionName);
