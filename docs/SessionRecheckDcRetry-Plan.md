@@ -1,6 +1,6 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: In progress
+Status: Implemented
 Owner: Michael
 Last verified against code: the branch `fix/session-recheck-dc-retry-6`, cut from master `04a8fbd6` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
@@ -504,6 +504,16 @@ One cross-family review of the fifth round's merge (`91343c79`), four findings, 
   domain" keeps its one remaining qualification - overlapping lookups by name and by no name, before the host's
   domain is known - in the same sentence. Tests: the reviewer's case at the limit and at the read, and the empty
   name, once learned, not held back by another domain's open window.
+- **H4** (finding 4) - the text says what happened. Real as described: the stalled branch said "no second domain
+  controller was available", a claim about the directory, where what was seen is a wait that ran out. It now reads
+  "The pending discovery of a domain controller for {domain} did not return within 60 seconds, so this read
+  obtained no second domain controller." The test that pinned the old wording pins this one.
+
+Guard proofs, each made with the Edit tool and undone, each seen to fail the tests named: the walker following the
+first child only (the answer-second cases at the classifier and at the read); the publication taking any unsettled
+answer whatever the time (the answer-first order of the bound test); the window recorded under the request's key
+alone (the reviewer's case at the limit and at the read); the empty name not translated once learned (the limit
+test's last step); the old stalled text (the waited-to-the-limit test).
 
 ## Callers of the shared pieces to move later (not edited here)
 

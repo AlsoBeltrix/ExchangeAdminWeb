@@ -1549,10 +1549,11 @@ public class MembershipReadSecondControllerTests
 
             var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(() => second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
             Assert.Contains(
-                $"A forced discovery of a domain controller for {StandInDomain.Dns} had reached its 60-second limit without ending, "
-                + "no other was begun, and no second domain controller was available.",
+                $"The pending discovery of a domain controller for {StandInDomain.Dns} did not return within 60 seconds, "
+                + "so this read obtained no second domain controller.",
                 ex.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("not waited for", ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("available", ex.Message, StringComparison.Ordinal);
         }
         finally
         {
