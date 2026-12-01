@@ -288,6 +288,11 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.False(success);
         Assert.StartsWith("Whether Dismiss was applied could not be confirmed", message, StringComparison.Ordinal);
         Assert.EndsWith("Check the user's current riskState before trying again.", message, StringComparison.Ordinal);
+
+        // The administrators' mail says what the row says: not confirmed, never failed.
+        var (subject, body) = Assert.Single(_h.AdminMails());
+        Assert.Contains(" - NOT CONFIRMED - ", subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), body, StringComparison.Ordinal);
     }
 
     // What throws before the request is sent - the sign-in for it - sent nothing: a plain failure.

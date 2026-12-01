@@ -181,6 +181,33 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.False(success);
         Assert.Contains("could not be confirmed", message, StringComparison.Ordinal);
         Assert.Equal(Page.EntraRemovalNotSent, EntraShown(page));
+
+        // The administrators' mail says what the row says: not confirmed, never failed.
+        var (subject, body) = Assert.Single(_h.AdminMails());
+        Assert.Contains(" - NOT CONFIRMED - ", subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), body, StringComparison.Ordinal);
+    }
+
+    // The retire was accepted and the Entra ID removal beside it was sent and its answer lost: each mail says what its
+    // own row says - the retire a success, the removal not confirmed.
+    [Fact]
+    public async Task AnEntraRemovalWhoseAnswerWasLost_IsMailedAsNotConfirmed_BesideTheRetiresSuccess()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.Faults[RemoveTheEntraObject] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        var rows = _h.AuditRows();
+        Assert.Equal("Success", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_Retire"), "result"));
+        Assert.Equal("Undetermined", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete"), "result"));
+        var mails = _h.AdminMails();
+        Assert.Equal(2, mails.Count);
+        Assert.Contains(" - SUCCESS - ", mails[0].Subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("SUCCESS"), mails[0].Body, StringComparison.Ordinal);
+        Assert.Contains("IntuneDevices_EntraDelete - NOT CONFIRMED - ", mails[1].Subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), mails[1].Body, StringComparison.Ordinal);
     }
 
     // The same lost answer with "Email the user" ticked: Intune may have accepted the retire, so it is not an action that

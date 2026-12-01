@@ -1312,7 +1312,8 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
 - A request sent whose answer was lost, or that Graph answered with a server or gateway
   error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
   could not be confirmed. It is said so, with the advice to check the user's risk state
-  before trying again, and its audit record is filed Undetermined. A failure before the
+  before trying again, its audit record is filed Undetermined and its administrator mail
+  says NOT CONFIRMED. A failure before the
   request was sent is a failure, with nothing sent
 - Every remediation action produces a named per-user outcome and an admin
   notification
@@ -1411,7 +1412,8 @@ wipe a device via Microsoft Graph API.
 - A request sent whose answer was lost, or that Graph answered with a server or gateway
   error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
   could not be confirmed. It is said so, with the advice to check the device before trying
-  again, and its audit record is filed Undetermined; an Entra ID removal selected beside it
+  again, its audit record is filed Undetermined and its administrator mail says NOT
+  CONFIRMED - each of the two requests by its own outcome; an Entra ID removal selected beside it
   is not sent, which the screen and the record say. The user's email is withheld ("No email
   was sent because Intune's acceptance could not be confirmed"), and a macOS recovery PIN
   entered for the wipe is shown once, with the warning that the wipe may have been accepted.

@@ -1044,7 +1044,8 @@
                             ["Entra Object Id"] = userId,
                             ["Action"] = ActionLabel(action)
                         },
-                        success ? null : message);
+                        success ? null : message,
+                        outcomeUnknown: result?.OutcomeUnknown ?? false);
                 }
                 catch (Exception ex)
                 {

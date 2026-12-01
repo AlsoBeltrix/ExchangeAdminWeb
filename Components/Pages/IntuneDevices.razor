@@ -1273,7 +1273,8 @@
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, auditAction,
                         success, ticket,
                         NotificationDetails(device, action, deviceName, wipeOptions),
-                        success ? null : message);
+                        success ? null : message,
+                        outcomeUnknown: result?.OutcomeUnknown ?? false);
                 }
                 catch (Exception ex)
                 {
@@ -1291,7 +1292,8 @@
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress,
                         AuditActionFor(IntuneDeviceAction.EntraDelete), entraResult.Success, ticket,
                         EntraNotificationDetails(device, deviceName, entraDeviceId),
-                        entraResult.Success ? null : entraResult.Message);
+                        entraResult.Success ? null : entraResult.Message,
+                        outcomeUnknown: entraResult.OutcomeUnknown);
                 }
                 catch (Exception ex)
                 {
