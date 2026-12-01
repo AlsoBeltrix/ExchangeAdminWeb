@@ -445,8 +445,9 @@ is refused with nothing written.
   own built-in `Users` group for `Users`), the change is refused before anything is sent, saying what the name resolved
   to (its full name and SID) and how to type it; an account or group that only carries the name, under a domain SID,
   is bound and written as itself. They
-  are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
-  full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
+  are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by the
+  SID when one was typed (the same on every domain, whatever the principal is called there; that `-User` takes a SID
+  is an assumption, not tested live) and by their full name otherwise, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
   change; a Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), as is one on a
   mailbox whose sync state could not be read, and a Send As

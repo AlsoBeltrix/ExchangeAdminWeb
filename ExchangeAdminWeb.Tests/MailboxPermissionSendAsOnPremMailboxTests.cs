@@ -309,9 +309,10 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData("S-1-1-0", "Everyone", true, true, true)]
     [InlineData(@"nt authority\authenticated users", @"NT AUTHORITY\Authenticated Users", false, true, true)]
     [InlineData("S-1-5-32-544", @"BUILTIN\Administrators", true, true, false)]
-    public async Task ARemovalOfAWellKnownPrincipal_NamesItByItsOwnName_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(
-        string typed, string named, bool fullAccess, bool sendAs, bool synced)
+    public async Task ARemovalOfAWellKnownPrincipal_NamesItByTheSidTypedOrByItsFullName_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(
+        string typed, string fullName, bool fullAccess, bool sendAs, bool synced)
     {
+        var named = typed.StartsWith("S-1-", StringComparison.Ordinal) ? typed : fullName; // a SID is sent as it is, never turned into an English name
         _h.AddMailbox(Primary, Mailbox);
         _h.SendAsEntries[$"AD|OBJ:{Primary}|{named}"] = true; // an entry of its own to remove, so the removal is sent
         var service = new Service(_h);
@@ -337,7 +338,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData(false)]
     public async Task ASendAsRemovalOfAWellKnownPrincipal_IsReadBack_AndAnInheritedAllowItLeavesIsSaid_NeverAPlainRemoval(bool synced)
     {
-        const string named = @"NT AUTHORITY\Authenticated Users";
+        const string named = "S-1-5-11"; // typed by its SID, so sent by it
         var entry = $"AD|OBJ:{Primary}|{named}";
         _h.AddMailbox(Primary, Mailbox);
         _h.SendAsEntries[entry] = true;
@@ -374,6 +375,23 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(SentToExchangeOnline());
         var write = Assert.Single(_h.CallsTo("Add-MailboxPermission").Concat(_h.CallsTo("Add-ADPermission")));
         Assert.Equal(@"NT AUTHORITY\SELF", ExchangeWriteHarness.Bound(write, "User")?.ToString());
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public async Task AGrantToAWellKnownPrincipalTypedByItsSid_IsWrittenByThatSid_NeverByAnEnglishName(bool fullAccess, bool sendAs, bool synced)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), " S-1-5-32-544 ",
+            fullAccess, sendAs, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.WrittenGrantee);
+        var write = Assert.Single(_h.CallsTo("Add-MailboxPermission").Concat(_h.CallsTo("Add-ADPermission")));
+        Assert.Equal("S-1-5-32-544", ExchangeWriteHarness.Bound(write, "User")?.ToString());
     }
 
     [Fact]

@@ -445,6 +445,21 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOnPremisesRowForAWellKnownPrincipalTypedByItsSid_IsWrittenByThatSid_NeverByAnEnglishName(bool mailbox, bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = " S-1-5-11 ";
+        _h.FolderPermissionUsers.Add("S-1-5-11");
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.True(entry.Status == "SUCCESS", entry.Message);
+        Assert.Equal("S-1-5-11", ExchangeWriteHarness.Argument(Assert.Single(OnPremWrites()), 1));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task WhileSelfGrantsArePrevented_AGrantToAWellKnownPrincipal_IsRefusedSayingWhy(bool mailbox)

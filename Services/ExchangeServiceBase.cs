@@ -954,14 +954,17 @@ public abstract class ExchangeServiceBase
     /// <summary>
     /// What an on-premises command names a grantee by, or the refusal when there is nothing to name them by: the
     /// objectGUID of the account bound for the change (<see cref="PermissionValidator.BindGranteeInForestAsync"/>) - or,
-    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its own name
-    /// (<see cref="WellKnown"/>). Never the name typed. Asked before a credential is fetched or a session opened.
+    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its SID when it was
+    /// typed by it, its own full name otherwise (<see cref="WellKnown"/>). Never a name the text was resolved from. Asked before a credential is fetched or a session opened.
     /// </summary>
     /// <param name="rights">What is being written, as the refusal says it: "Full Access", "a calendar permission".</param>
     internal static (string? Identity, string? Refusal) OnPremGranteeIdentity(string target, string user, string rights, OnPremGrantee? bound, bool removal)
     {
+        // A principal typed by its SID is named by that SID, which is the same on every domain whatever its account is
+        // called there; one typed by its full name is named by that name. ASSUMPTION, unverified (no live call): that the
+        // on-premises -User of the MailboxPermission, ADPermission and MailboxFolderPermission commands takes a SID.
         if (WellKnown(user) is { } wellKnown)
-            return (wellKnown.Name, null);
+            return (string.Equals(user.Trim(), wellKnown.Sid, StringComparison.OrdinalIgnoreCase) ? wellKnown.Sid : wellKnown.Name, null);
         if (removal && TypedSid(user) is { } sid)
             return (sid, null);
         if (!string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid))
