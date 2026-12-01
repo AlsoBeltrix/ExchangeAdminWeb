@@ -209,7 +209,9 @@ public sealed class CircuitMembershipRevalidator
         // Off the caller's thread: the compared set reads SQLite and may translate names through
         // LSA, which can block, and the circuit-open check must not hold up a circuit's first render.
         // sweep-c item 15: what the check had established before it asked the directory, so a timeout here can fall back.
-        var state = new CheckState();
+        // The check's whole time is measured from here, on the monotonic clock: an answer published once it is up does
+        // not settle the check.
+        var state = new CheckState { CheckStarted = Clock.GetTimestamp() };
         var check = Task.Run(() => RevalidateCoreAsync(user, captured, acceptRecordedAnswer, state, lookup.Token), CancellationToken.None);
         _ = check.ContinueWith(task =>
         {
@@ -228,10 +230,12 @@ public sealed class CircuitMembershipRevalidator
         }
         catch (TimeoutException)
         {
+            BeforeSettling?.Invoke(SettlingPath.Timeout);
             return FallBackOrFail(state, TimedOut(state));
         }
         catch (OperationCanceledException)
         {
+            BeforeSettling?.Invoke(SettlingPath.Timeout);
             return FallBackOrFail(state, TimedOut(state));
         }
         catch (Exception ex)
@@ -307,6 +311,7 @@ public sealed class CircuitMembershipRevalidator
         public IReadOnlyList<string>? Held;
         public IReadOnlySet<AuthorizationGrant>? Confirmed;
         public long ReadStarted;
+        public long CheckStarted;
         public volatile bool Reading;
 
         // rev-e1. The verdict the check settled on - its published answer's, or the failure FallBackOrFail settled -
@@ -415,7 +420,9 @@ public sealed class CircuitMembershipRevalidator
         if (membership?.GroupSids is null)
             return FallBackOrFail(state, MembershipRevalidationResult.LookupFailed("The directory lookup returned no answer."));
 
-        return Compare(membership, held, confirmed);
+        // The verdict the check settled on, decided once under the lock the timeout settles under: this return and the
+        // timeout's give the same one.
+        return Publish(state, membership);
     }
 
     private static MembershipRevalidationResult Compare(
@@ -459,25 +466,45 @@ public sealed class CircuitMembershipRevalidator
                 : _directory.GetMembershipAsync(userSid, netBiosDomain, cancellationToken))
             .ConfigureAwait(false);
 
-        if (membership?.GroupSids is not null)
-            Publish(state, membership);
-
         return membership;
     }
 
     // The read's answer is recorded and the check settled on it under the one lock a timeout settles it under, so the
     // two cannot both happen: a check its bound has already settled as failed records nothing, however its read ends.
-    private void Publish(CheckState state, OperatorDirectoryMembership membership)
+    // An answer that comes once the check's whole time is up - its timeout perhaps still waiting for the lock - is not
+    // recorded either: the check is a failed read, settled and charged once, here or by the timeout, whichever is first.
+    private MembershipRevalidationResult Publish(CheckState state, OperatorDirectoryMembership membership)
     {
+        BeforeSettling?.Invoke(SettlingPath.Publication);
         lock (_answersSync)
         {
-            if (state.Outcome is not null)
-                return;
+            if (state.Outcome is { } settled)
+                return settled;
 
-            RecordLocked(state.UserSid!, membership, state.ReadStarted);
-            state.Outcome = Compare(membership, state.Held!, state.Confirmed!);
+            if (Clock.GetElapsedTime(state.CheckStarted) < _options.LookupTimeout)
+            {
+                RecordLocked(state.UserSid!, membership, state.ReadStarted);
+                var outcome = Compare(membership, state.Held!, state.Confirmed!);
+                state.Outcome = outcome;
+                return outcome;
+            }
         }
+
+        return FallBackOrFail(state, TimedOut(state));
     }
+
+    /// <summary>The two paths that can settle a check, for a test that orders them.</summary>
+    internal enum SettlingPath
+    {
+        Publication,
+        Timeout,
+    }
+
+    /// <summary>
+    /// Run as a path is about to take the lock a check is settled under. A test sets its own to hold one path while the
+    /// other settles; nothing else does.
+    /// </summary>
+    internal Action<SettlingPath>? BeforeSettling { get; init; }
 
     private void RecordLocked(string userSid, OperatorDirectoryMembership membership, long started)
     {

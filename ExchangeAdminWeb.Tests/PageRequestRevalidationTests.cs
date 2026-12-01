@@ -472,6 +472,90 @@ public class PageRequestRevalidationTests
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
+    [Theory]
+    [InlineData("the answer takes the lock first")]
+    [InlineData("the timeout takes the lock first")]
+    public async Task AnAnswerAtTheChecksBound_WithItsTimeoutPendingToo_IsOneFailedRead_ChargedOnce(string order)
+    {
+        // A check with an answer recorded by the previous one. The next check's answer comes at its bound, while its
+        // timeout is waiting to settle it as well: whichever takes the lock first, the check is one failed read - the
+        // late answer is not recorded and does not start the count again - so the check after it, failing too, is the
+        // second in a row and ends the session.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromMilliseconds(300));
+        var timeoutWaiting = new ManualResetEventSlim();
+        var releaseTimeout = new ManualResetEventSlim();
+        var publicationWaiting = new ManualResetEventSlim();
+        var releasePublication = new ManualResetEventSlim();
+        var armed = false;
+        h.BeforeSettling = path =>
+        {
+            if (!Volatile.Read(ref armed))
+                return;
+
+            if (order == "the answer takes the lock first" && path == CircuitMembershipRevalidator.SettlingPath.Timeout)
+            {
+                timeoutWaiting.Set();
+                releaseTimeout.Wait(TimeSpan.FromSeconds(15));
+            }
+            else if (order == "the timeout takes the lock first" && path == CircuitMembershipRevalidator.SettlingPath.Publication)
+            {
+                publicationWaiting.Set();
+                releasePublication.Wait(TimeSpan.FromSeconds(15));
+            }
+        };
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var late = new TaskCompletionSource<OperatorDirectoryMembership>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)),
+            _ => late.Task,
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var captured = new HashSet<AuthorizationGrant>();
+
+        Assert.True((await h.Revalidator.RevalidateAsync(user, captured, Ct)).IsValid);
+
+        Volatile.Write(ref armed, true);
+        var racing = h.Revalidator.RevalidateAsync(user, captured, Ct);
+        await WaitForReadsAsync(h, 2);
+        if (order == "the answer takes the lock first")
+        {
+            // The wait has expired and its settlement is held; the check's time is up when the answer comes.
+            Assert.True(timeoutWaiting.Wait(TimeSpan.FromSeconds(15)), "The check's timeout did not come.");
+            h.Clock.Advance(h.Options.LookupTimeout);
+            late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
+
+            // The publication settles the check as failed, from the recorded answer; then the timeout is let go.
+            var settled = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            while (h.Revalidator.FallbackCount == 0)
+            {
+                Assert.True(DateTime.UtcNow < settled, "The late answer did not settle the check.");
+                await Task.Delay(10, Ct);
+            }
+
+            releaseTimeout.Set();
+        }
+        else
+        {
+            // The answer arrives and its publication is held; the check's time runs out, and its timeout settles it.
+            late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
+            Assert.True(publicationWaiting.Wait(TimeSpan.FromSeconds(15)), "The answer's publication did not come.");
+            h.Clock.Advance(h.Options.LookupTimeout);
+        }
+
+        var verdict = await racing.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        releasePublication.Set();
+        releaseTimeout.Set();
+        Volatile.Write(ref armed, false);
+
+        Assert.True(verdict.IsValid);
+        Assert.True(verdict.FromRecordedAnswer);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+
+        var next = await h.Revalidator.RevalidateAsync(user, captured, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, next.Reason);
+        Assert.Equal(2, h.Revalidator.FallbackCount);
+    }
+
     [Fact]
     public async Task TwoFailedChecksInARow_EndTheSession()
     {
@@ -1651,7 +1735,10 @@ public class PageRequestRevalidationTests
         public CircuitMembershipRevalidator Revalidator =>
             _revalidator ??= new CircuitMembershipRevalidator(
                 Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options)
-            { Clock = Clock };
+            { Clock = Clock, BeforeSettling = BeforeSettling };
+
+        /// <summary>Set before the revalidator is first used, to hold one settling path while the other settles.</summary>
+        public Action<CircuitMembershipRevalidator.SettlingPath>? BeforeSettling { get; set; }
 
         public MembershipRevalidatingAuthenticationStateProvider Provider(CircuitRevocation revocation) =>
             new(NullLoggerFactory.Instance, Revalidator, revocation, Options, Audit, new ClientInfoService { IpAddress = "192.0.2.10" });

@@ -487,6 +487,13 @@ One cross-family review of the fifth round's merge (`91343c79`), four findings, 
   precedence is unchanged. `DirectoryCredentialRejection` keeps its own walk: it does not visit error records, and
   sharing this walker would change what it decides. Tests: the mixed failure in both child orders at the classifier
   and at the read (one session, nothing forced, the second controller never asked).
+- **H2** (finding 1) - one decision, under the lock, about a check at its bound. Real as described: the publisher
+  checked only that the check was not yet settled, so an answer that took the lock after the 60-second wait had
+  expired but before the timeout's settlement recorded the membership, and the timeout returned it uncharged. The
+  check's start is now taken on the monotonic clock; the publication decides under the lock whether the answer came
+  inside the check's time, and one that did not is not recorded: the check is a failed read, settled and charged
+  once. The normal return is the publication's decision, not a second comparison. Test: the deadline passes with
+  both the publication and the timeout's settlement pending, each order of taking the lock held by a test hook.
 
 ## Callers of the shared pieces to move later (not edited here)
 
