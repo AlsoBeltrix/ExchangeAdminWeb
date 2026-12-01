@@ -957,7 +957,8 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   (logged) - never a read-only one, whose writes would all be refused. Each value
   is compared in the syntax the schema gives the attribute: a Boolean or an integer by its value, whatever form the
   directory returns it in; a DN by DN, whatever its case and spacing; text as text. A value that differs is still a failed
-  save, with no Undo and a failure notice. If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
+  save, with no Undo and a failure notice; a failed undo's notice names the attributes the read-back did confirm put
+  back ("Reverted") and those it did not ("Not confirmed"). If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
   the save goes to the domain name
   and judges by the values' own types, as before (a warning is logged)
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and

@@ -594,7 +594,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         read.Properties.Add(new PSNoteProperty("department", ""));
         read.Properties.Add(new PSNoteProperty("company", "contoso"));
 
-        var (unconfirmed, asRead) = ADAttributeEditorService.UnconfirmedWrites(
+        var (unconfirmed, asRead, _) = ADAttributeEditorService.UnconfirmedWrites(
         [
             new AttributeChange("title", "Job Title", "Analyst", "Lead Analyst"),
             new AttributeChange("department", "Department", "Finance", null),
@@ -890,7 +890,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         read.Properties.Add(new PSNoteProperty("company", "Contoso"));
         read.Properties.Add(new PSNoteProperty("legacy", "CC-1"));
 
-        var (unconfirmed, asRead) = ADAttributeEditorService.UnconfirmedWrites(
+        var (unconfirmed, asRead, _) = ADAttributeEditorService.UnconfirmedWrites(
         [
             new AttributeChange("manager", "Manager", null, NewBossAsTyped),       // a DN in another form
             new AttributeChange("assistant", "Assistant", null, "CN=Sam Rivera"), // a prefix of the DN held
