@@ -121,6 +121,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     // The reset is sent and ends in an error that names no refusal (a bare thrown string).
     private bool _passwordResetEndsInAnUnclassifiedError;
+
+    // The previous-OU stamp ends in an error once it was sent: "made", it is in the Notes all the same; "not made", not.
+    private string? _stampEndsInAnError;
     private bool _readBackCannotBeMade;
 
     // A read of the account by its distinguished name is not answered - the re-read each write makes before it is
@@ -640,6 +643,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
+
+    [Theory]
+    [InlineData("made", "OK", LockdownStampOutcome.Stamped)]
+    [InlineData("not made", "FAILED", LockdownStampOutcome.Failed)]
+    [InlineData("made, and the Notes cannot be read back", ReadBackText.NotConfirmed, LockdownStampOutcome.NotConfirmed)]
+    public async Task AStampWhoseAnswerWasLost_IsReadBackBeforeItIsCalledMissing(string stamp, string status, LockdownStampOutcome outcome)
+    {
+        ConfigureTheLockdownOu();
+        _stampEndsInAnError = stamp.StartsWith("made", StringComparison.Ordinal) ? "made" : "not made";
+        _readBackCannotBeMade = stamp.Contains("cannot be read back", StringComparison.Ordinal);
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownMove").Status);
+        Assert.Equal(status, Assert.Single(result.Steps, step => step.Step == "LockdownStamp").Status);
+        Assert.Equal(outcome.ToString(), Text(ClosingRow(), "lockdownStampOutcome"));
+    }
 
     [Fact]
     public async Task APasswordResetThatEndsInAnErrorNamingNoRefusal_IsNotConfirmed_AndOneTheDirectoryRefused_Failed()
@@ -4443,7 +4463,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
                 $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
                 {{(_otherControllersShowEnabled is { } stale ? "if (\"$Server\" -ne '" + WriteController + "') { $enabled = $" + (stale ? "true" : "false") + " }" : "")}}
-                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $null
+                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $global:StampedInfo
                     SamAccountName = {{(_samNow is null ? "$null" : $"'{_samNow}'")}}; UserPrincipalName = '{{Account.UserPrincipalName}}'; SID = '{{AccountSid}}' }
                 """),
             // The locator names one writable controller of the account's domain - or, when a test says so, none.
@@ -4457,6 +4477,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 : $$"""
                     [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)
                     {{(_disableEndsInAnError == "not made" ? disableTimesOut : "")}}
+                    {{(_stampEndsInAnError is { } stampWrite
+                        ? "if ($PSBoundParameters.ContainsKey('Replace')) { " + (stampWrite == "made" ? "$global:StampedInfo = $Replace['info']; " : "") + timesOut + " }"
+                        : "if ($PSBoundParameters.ContainsKey('Replace')) { $global:StampedInfo = $Replace['info'] }")}}
                     $global:DirectoryCalls.Add("Set-ADUser|$Identity")
                     {{(_disableEndsInAnError == "made" ? disableTimesOut : "")}}
                     """),

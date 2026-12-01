@@ -1018,7 +1018,10 @@ public enum LockdownStampOutcome
 {
     NotAttempted,
     Stamped,
-    Failed
+    Failed,
+
+    /// <summary>The stamp was sent, ended in an error, and the Notes could not be read back: it may or may not be there.</summary>
+    NotConfirmed
 }
 
 public class EmergencyDisableService
@@ -2642,7 +2645,7 @@ public class EmergencyDisableService
                 return (
                     [
                         new DisableStepResult("LockdownMove", "OK", $"Moved to {lockdownOuDn}."),
-                        new DisableStepResult("LockdownStamp", stampOutcome == LockdownStampOutcome.Stamped ? "OK" : "FAILED", stampDetail)
+                        new DisableStepResult("LockdownStamp", StampStatus(stampOutcome), stampDetail)
                     ],
                     LockdownOutcome.Moved,
                     stampOutcome);
@@ -2729,7 +2732,7 @@ public class EmergencyDisableService
         return (
             [
                 new DisableStepResult("LockdownMove", "OK", ReadBackText.MoveFoundInPlace(lockdownOuDn, error)),
-                new DisableStepResult("LockdownStamp", stampOutcome == LockdownStampOutcome.Stamped ? "OK" : "FAILED", stampDetail)
+                new DisableStepResult("LockdownStamp", StampStatus(stampOutcome), stampDetail)
             ],
             LockdownOutcome.Moved,
             stampOutcome);
@@ -2752,6 +2755,8 @@ public class EmergencyDisableService
         if (string.IsNullOrEmpty(target.ObjectGuid))
             return (LockdownStampOutcome.Failed, "Previous OU NOT stamped: the target has no recorded ObjectGUID to bind the write to.");
 
+        // The stamp's own line, once its write is about to be sent: from then on an error does not say it is missing.
+        string? line = null;
         try
         {
             ps.AddCommand("Get-ADUser")
@@ -2783,6 +2788,7 @@ public class EmergencyDisableService
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             OnServer(ps, server);
+            line = stamp.Value!.Split("\r\n")[^1];
             ps.Invoke();
             var writeFailed = ps.HadErrors;
             var writeError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2792,7 +2798,7 @@ public class EmergencyDisableService
             if (writeFailed)
             {
                 _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", command: "Set-ADUser -Replace info");
-                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {writeError ?? "Set-ADUser -Replace info failed."}");
+                return ReadTheStampBack(ps, target, credential, server, line, writeError ?? "Set-ADUser -Replace info failed.", previousParentDn);
             }
 
             _operationTrace.Step("LockdownStamp", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Replace info");
@@ -2802,9 +2808,66 @@ public class EmergencyDisableService
         {
             _logger.LogWarning(ex, "Lockdown stamp failed for {Target}", target.UserPrincipalName);
             _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", exception: ex);
-            return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}");
+
+            // Sent, an error does not say the stamp is missing: the Notes are read back before it is called that.
+            return line is not null
+                ? ReadTheStampBack(ps, target, credential, server, line, ex.Message, previousParentDn)
+                : (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// What a stamp that ended in an error after it was sent came to, by reading the Notes back by the account's GUID:
+    /// carrying the stamp's line, it is stamped; read without it, it is missing; not readable, it is not confirmed.
+    /// </summary>
+    private (LockdownStampOutcome Outcome, string Detail) ReadTheStampBack(
+        PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server, string line, string error, string previousParentDn)
+    {
+        string? info;
+        try
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            ps.AddCommand("Get-ADUser")
+              .AddParameter("Identity", target.ObjectGuid)
+              .AddParameter("Properties", new[] { "info" })
+              .AddParameter("Credential", credential)
+              .AddParameter("ErrorAction", "Stop");
+            OnServer(ps, server);
+            var read = ps.Invoke();
+            var failed = ps.HadErrors || read.Count == 0;
+            var readError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            if (failed)
+                throw new InvalidOperationException(readError ?? "no object returned");
+            info = read[0].Properties["info"]?.Value?.ToString();
+        }
+        catch (Exception readFailure)
+        {
+            _operationTrace.Step("LockdownStamp", "NotConfirmed", backend: "ActiveDirectory", exception: readFailure);
+            return (LockdownStampOutcome.NotConfirmed,
+                $"{error.Trim().TrimEnd('.')}. Whether the previous OU was stamped is NOT confirmed: the Notes could not be read back ({readFailure.Message.Trim().TrimEnd('.')}). The previous OU is in the operation snapshot and the audit entry.");
+        }
+
+        if (info is not null && info.Contains(line, StringComparison.Ordinal))
+        {
+            _operationTrace.Step("LockdownStamp", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Replace info",
+                details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
+            return (LockdownStampOutcome.Stamped,
+                $"Found in place after an error: previous OU {previousParentDn} is in the Notes (info) attribute. The error: {error.Trim().TrimEnd('.')}.");
+        }
+
+        return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {error.Trim().TrimEnd('.')}. Read back after the error: the Notes do not carry it.");
+    }
+
+    /// <summary>The step status of a stamp's outcome.</summary>
+    private static string StampStatus(LockdownStampOutcome outcome) => outcome switch
+    {
+        LockdownStampOutcome.Stamped => "OK",
+        LockdownStampOutcome.NotConfirmed => ReadBackText.NotConfirmed,
+        _ => "FAILED",
+    };
 
     /// <param name="server">The controller the run's writes go to; null, whichever answers.</param>
     internal async Task<DisableStepResult> ExecuteResetPassword(
@@ -4190,6 +4253,9 @@ public class EmergencyDisableService
 
         // edl-2: the move can succeed while the breadcrumb does not. Said here rather than left
         // to the step rows, because this is the line the security team reads.
+        if (stamp == LockdownStampOutcome.NotConfirmed)
+            return line + " Whether the previous OU was recorded on the account is NOT confirmed; see the LockdownStamp step. The original location is in the operation snapshot and this audit entry.";
+
         return stamp == LockdownStampOutcome.Failed
             ? line + " The previous OU was NOT recorded on the account; see the LockdownStamp step. The original location is in the operation snapshot and this audit entry."
             : line;

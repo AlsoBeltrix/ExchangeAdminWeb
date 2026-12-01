@@ -1378,7 +1378,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   move then read the account back by its GUID, and the cloud disable reads the cloud object back by its id (a 4xx
   is Entra ID's answer that it was not made, and a request that never left was not made: neither is read back).
   Found as asked, the step is OK and its detail opens `Found in place after an error`, the error kept - and a move
-  found in place still gets its previous-OU stamp. Found as it was, the step is FAILED and says what the read
+  found in place still gets its previous-OU stamp. A stamp whose write ended in an error is read back the same way
+  before it is called missing (`lockdownStampOutcome`: Stamped, Failed, or NotConfirmed when the Notes cannot be
+  read). Found as it was, the step is FAILED and says what the read
   showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
   once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
   is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,
