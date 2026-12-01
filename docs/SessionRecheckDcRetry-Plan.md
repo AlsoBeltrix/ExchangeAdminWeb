@@ -494,6 +494,16 @@ One cross-family review of the fifth round's merge (`91343c79`), four findings, 
   inside the check's time, and one that did not is not recorded: the check is a failed read, settled and charged
   once. The normal return is the publication's decision, not a second comparison. Test: the deadline passes with
   both the publication and the timeout's settlement pending, each order of taking the lock held by a test hook.
+- **H3** (finding 3) - a forced discovery is counted under the domain it turned out to be for. Real as described:
+  the window was recorded under the request's key, so a discovery under the empty name whose answer said
+  `corp.test` still refused, for 60 seconds, a forced discovery of every other domain. A discovery that names a
+  controller is now recorded under the domain its answer gives, and under the name it was asked by where that is a
+  name; one under the empty name whose answer gives its domain teaches the limit the host's own domain, and later
+  callers under the empty name are counted (and share a discovery under way) as that domain's. The all-domain
+  restriction stays only while the host's domain is not known by name. README's "at most once in 60 seconds for a
+  domain" keeps its one remaining qualification - overlapping lookups by name and by no name, before the host's
+  domain is known - in the same sentence. Tests: the reviewer's case at the limit and at the read, and the empty
+  name, once learned, not held back by another domain's open window.
 
 ## Callers of the shared pieces to move later (not edited here)
 

@@ -775,6 +775,36 @@ public class MembershipReadSecondControllerTests
         Assert.Equal(Dc1, domain.AccountReadServers[^1]);
     }
 
+    [Fact]
+    public async Task AForcedDiscoveryOfTheHostsOwnDomainThatSaysWhichDomainItIs_DoesNotHoldBackOneOfAnotherDomain()
+    {
+        // Two domains. An ordinary discovery does not say which domain its controller is of; a forced one does.
+        var (domain, r1, _, a1, _) = TwoDomains();
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADDomainController")
+                domain.LocatorNamesItsDomain = call.Forced;
+        };
+        var directory = Create(domain, clock: new D7Clock());
+
+        // The route's controller, located for the host's own domain by no name, does not answer: one forced discovery,
+        // and its answer says the host's domain is corp.test.
+        StandInDomain.TakeDown(r1);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.Equal([(null, true)], domain.Discoveries.Where(d => d.Forced).Select(d => (d.DomainName, d.Forced)));
+
+        // Seconds later the account's controller, of contoso.test, does not answer. Its domain is not the one just
+        // refreshed, so it is discovered again, forced, and the other controller answers.
+        StandInDomain.TakeDown(a1);
+        var before = domain.Discoveries.Count;
+
+        var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Contains(domain.Discoveries.Skip(before), d => d.Forced && d.DomainName == StandInDomain.Dns);
+        Assert.Equal(Account2, domain.AccountReadServers[^1]);
+    }
+
     [Fact(Timeout = 30000)]
     public async Task AForcedDiscoveryUnderWayForOneDomain_IsNeverHandedToAReadOfAnother()
     {
@@ -995,6 +1025,45 @@ public class MembershipReadSecondControllerTests
         clock.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal(Rediscovery.Forced, limit.Rediscover(next, clock, Locate, Ct).How);
         Assert.Equal([true, false, true], forced);
+    }
+
+    [Fact]
+    public void TheLimit_ADiscoveryUnderTheEmptyNameThatSaysItsDomain_IsCountedAsThatDomains_AndTheHostsDomainIsKnownFromThen()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        var forced = new List<bool>();
+        LocatedController Locate(bool force)
+        {
+            forced.Add(force);
+            return new LocatedController(Route2, StandInDomain.HostDns, null, null);
+        }
+
+        // Another domain's locator: its answer says it is of that domain.
+        Func<bool, LocatedController> Of(string name) => force =>
+        {
+            forced.Add(force);
+            return new LocatedController(Account2, name, null, null);
+        };
+
+        // The host's own domain, asked by no name, is answered as corp.test.
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, Locate, Ct).How);
+
+        // Seconds later another domain's controller fails: it is not the domain refreshed, and is forced.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("child.test", clock, Of("child.test"), Ct).How);
+
+        // The host's own domain, by its name or by none, is inside its window either way.
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover(StandInDomain.HostDns, clock, Locate, Ct).How);
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("", clock, Locate, Ct).How);
+
+        // Once the host's domain's own window is over, the empty name is that domain's alone: another domain's window,
+        // still open, does not hold it back.
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("third.test", clock, Of("third.test"), Ct).How);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, Locate, Ct).How);
+        Assert.Equal([true, true, false, false, true, true], forced);
     }
 
     [Theory]
