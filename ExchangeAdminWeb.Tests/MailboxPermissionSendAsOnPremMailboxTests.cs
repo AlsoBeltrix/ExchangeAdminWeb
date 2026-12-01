@@ -2864,8 +2864,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);", onPrem, StringComparison.Ordinal);
 
         // The person mails still go only for the rights the result names as applied.
-        Assert.Contains("if (opResult.Success || applied.Count > 0)", onPrem, StringComparison.Ordinal);
-        Assert.Contains("var notifyPerm = string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType });", onPrem, StringComparison.Ordinal);
+        // (what they are told is PeopleToTellOf's one answer, held by its own test).
+        Assert.Contains("var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);", onPrem, StringComparison.Ordinal);
+        Assert.Contains("if (notifyPerm.Length > 0)", onPrem, StringComparison.Ordinal);
 
         // The re-check before the Exchange Online side asks for both permissions the change is made under.
         var recheck = page[page.IndexOf("private async Task<string?> ReauthorizeOnPremAsync()", StringComparison.Ordinal)..];
