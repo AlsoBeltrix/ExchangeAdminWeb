@@ -460,6 +460,34 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOnPremisesCalendarRowForAWellKnownPrincipalThatHoldsNoEntry_IsAddedByItsName_OrFailsInExchangesWords(bool exchangeRefuses)
+    {
+        const string invalid = "The user \"NT AUTHORITY\\Authenticated Users\" is either not valid SMTP address, or there is no matching information.";
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = @"NT AUTHORITY\Authenticated Users"; // no entry of its own on the calendar: the Set is answered so, and an Add follows
+        if (exchangeRefuses)
+            _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem(invalid);
+
+        var bulk = await Run(mailbox: false, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        var writes = OnPremWrites();
+        Assert.Equal([CalendarPermissionService.OnPremSetScript, CalendarPermissionService.OnPremAddScript], writes.Select(write => (string)write["Script"]!));
+        Assert.All(writes, write => Assert.Equal(_rowUser, ExchangeWriteHarness.Argument(write, 1)));
+        if (exchangeRefuses)
+        {
+            Assert.Equal("FAILED", entry.Status);
+            Assert.Contains(invalid.TrimEnd('.'), entry.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.True(entry.Status == "SUCCESS", entry.Message);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AnOnPremisesMailboxRowExchangeAnswersAsChangingNothing_IsNoChange_InTheRowAndTheRecord_AndNobodyIsTold(bool grant)

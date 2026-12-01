@@ -434,9 +434,14 @@ is refused with nothing written.
   typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not
   documented: Microsoft's page for `Get-MailboxFolderPermission` lists the forms `-User` takes and says nothing of
   how an orphaned entry is shown. Which form Exchange accepts is a dev check.
-- **Well-known principals** - `Everyone`, `NT AUTHORITY\SELF`, `NT AUTHORITY\Authenticated Users`, `NT AUTHORITY\SYSTEM`
-  and the other `NT AUTHORITY\` principals, the `BUILTIN\` groups, `CREATOR OWNER` - are recognised from a fixed list,
-  typed by their SID (`S-1-5-11`) or their full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
+- **Well-known principals** are recognised from a fixed list, exactly these: `Everyone` (`S-1-1-0`), `CREATOR OWNER`
+  (`S-1-3-0`), `NT AUTHORITY\NETWORK` (`S-1-5-2`), `NT AUTHORITY\INTERACTIVE` (`S-1-5-4`), `NT AUTHORITY\ANONYMOUS LOGON`
+  (`S-1-5-7`), `NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS` (`S-1-5-9`), `NT AUTHORITY\SELF` (`S-1-5-10`),
+  `NT AUTHORITY\Authenticated Users` (`S-1-5-11`), `NT AUTHORITY\SYSTEM` (`S-1-5-18`), `NT AUTHORITY\LOCAL SERVICE`
+  (`S-1-5-19`), `NT AUTHORITY\NETWORK SERVICE` (`S-1-5-20`), `BUILTIN\Administrators` (`S-1-5-32-544`), `BUILTIN\Users`
+  (`S-1-5-32-545`), `BUILTIN\Account Operators` (`S-1-5-32-548`), `BUILTIN\Server Operators` (`S-1-5-32-549`) and
+  `BUILTIN\Pre-Windows 2000 Compatible Access` (`S-1-5-32-554`); any other `BUILTIN\` group is no such principal. Each is
+  typed by its SID (`S-1-5-11`) or its full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
   and `CREATOR OWNER` (`S-1-3-0`), which have no such half, by their SID alone. A bare word such as `network`, `Users`
   or `Everyone` is bound as any grantee is, since an account or a group may carry that name; when it binds no one, the
   refusal says what holds for the change: on-premises, how to type the principal and, for a grant, that Prevent
@@ -449,7 +454,10 @@ is refused with nothing written.
   SID when one was typed (the same on every domain, whatever the principal is called there; that `-User` takes a SID
   is an assumption, not tested live) and by their full name otherwise, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
-  change; a Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), as is one on a
+  change. On a calendar what is tested is the stand-in only: a Set of an entry one already holds, and a first grant -
+  the Set answered "no entry", then an Add naming the principal - which Exchange may refuse for a principal with no
+  mailbox (an answer such as "... is either not valid SMTP address, or there is no matching information", reported
+  as failed in Exchange's words); whether Exchange accepts a first grant to one is a dev check. A Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), as is one on a
   mailbox whose sync state could not be read, and a Send As
   removal on one is written on-premises alone, as a removal typed as a SID is. A Send As removal of one is read before
   and back after, as a synced mailbox's side is (see Removal below): an entry that was not there is "nothing changed",
