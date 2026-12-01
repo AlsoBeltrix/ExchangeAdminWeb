@@ -1270,6 +1270,10 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
+  REVISION 5'S CLOSURE REVIEW BY CODEX: NOT ready, CONVERGING - the three removals stand, most earlier rows are
+  closed, ten bounded findings F1-F10 remain (`.agents/review/delegate-settings-plan-r5-codex-2026-12-01.md`).
+  REVISION 6 (Fable xhigh, scratchpad `brief-plan-delegates-6.md`): those ten and three wordings, nothing else;
+  F1 and F4 are decided by recorded rulings. Earlier:
   REVISION 5 HANDED BACK at 1fee14ad (2198 lines; exec summary 167 lines): the write journal with its file and
   recovery pass, the web-services address override and the directory-attribute route for Send on Behalf are
   REMOVED and the limit each leaves is stated; the rest of the fourth review closed (one Send on Behalf contract

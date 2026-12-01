@@ -1415,3 +1415,19 @@ Result: 3 HIGH (reviewer), 2 MEDIUM, 1 LOW. Triage by the supervisor (2026-12-01
 Three of the six follow from the previous round's repairs. SEVENTH ROUND, held to four narrow changes: an Opus
 agent, worktree `dc7`, branch `fix/session-recheck-dc-retry-7` (scratchpad `brief-dc7.md`). Not part of the
 like-for-like tally.
+## Delegate Settings plan, revision 5 (1fee14ad, branch only) - cross-family (Codex), closure review of the diff
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base 29456a0e .. head 1fee14ad, the
+plan file; 2026-12-01; capability proof passed. Verbatim:
+`.agents/review/delegate-settings-plan-r5-codex-2026-12-01.md`.
+
+Result: NOT ready, and CONVERGING. The three removals are accepted (the audit rule is met without a journal:
+"None of this calls for a new journal"; no override; no direct directory write). Of the rows left open by the
+fourth review most are closed. Ten findings remain, F1-F10 (6 HIGH, 4 MEDIUM), which the reviewer calls
+bounded changes to the draft. The supervisor's triage (2026-12-01): accepted as written; two are decided by
+recorded rulings and need no question - F1 (a side that sync already brought to the asked-for state: "both.
+always both." means the second command is still sent, so revision 5's exception goes) and F4 (the
+directory-read prerequisite binds every grant, built-in entries included; their exemption is from Prevent
+Self-Grant only). The reviewer's two owner questions: the first is already with the owner (how he sets Send on
+Behalf on-premises for a cloud mailbox today); the second is answered by the ruling. REVISION 6: ten bounded
+changes and three wordings (scratchpad `brief-plan-delegates-6.md`), then a closure review again.

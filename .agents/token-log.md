@@ -611,3 +611,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex review of the session re-check sixth round: 2.21M in (2.11M cached), 11.7K out; six findings, one declined; a seventh, narrow round on Opus (`dc7`).
 - 2026-12-01 Emergency Disable Codex repairs: Opus agent (long run), all findings repaired; Codex re-review dispatched before merge. Permissions `r6`: Opus 419K tokens; the OnPrem removal and the bare-name repair done; Pester on the branch before merge.
 - 2026-12-01 Delegate Settings plan revision 5 (removals + closure): Fable xhigh 471K tokens; Codex closure review dispatched. Permissions agent `r7` started (Opus). Codex on the `r6` merge and the Emergency Disable re-review dispatched.
+- 2026-12-01 Codex closure review of the Delegate Settings plan revision 5: 2.65M in (2.51M cached), 18.4K out; converging, ten bounded findings; revision 6 (Fable xhigh).
