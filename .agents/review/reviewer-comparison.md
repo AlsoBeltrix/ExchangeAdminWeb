@@ -1344,3 +1344,28 @@ hand-back, which states the same design. Finding 3 (the servicer grant read from
 application's behaviour in every module: answered by saying so, not by a new read. Of the reviewer's seven
 owner questions one is the owner's alone - which command he uses on-premises today to set Send on Behalf on a
 cloud mailbox (he said he sets it on both sides, always) - and is put to him; the rest are design.
+## Re-check repairs, merge 802d745e - cross-family (Codex), two passes
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 0becd00b .. head
+791654bc; 2026-12-01; capability proof passed in both. Verbatim: `.agents/review/recheck-c-codex-2026-12-01.md`.
+Code written by Opus.
+
+Result: no CRITICAL. General pass 3 HIGH, 7 MEDIUM, 2 LOW; narrow pass 2 HIGH, 4 MEDIUM, every one of them one
+of the general pass's (W1 = G3, W2 = G5, W3 = G8, W4 = G4, W5 = G7, W6 = G10): twelve distinct. Triage by the
+supervisor (2026-12-01): G1, G3 and G5 read in the code and found as quoted. All ADMITTED:
+
+- G1 HIGH: the AD save writes by distinguished name and reads back by GUID; an account renamed and another put
+  at its name between the check and the write receives the edit. Older than the range, which widened the gap.
+- G3 = W1 HIGH: an Intune wipe or retire whose reply was lost says "did not succeed, so nothing changed for
+  them" and withholds the macOS recovery PIN.
+- G5 = W2 HIGH/MEDIUM: Risky Users, the Intune action and the Entra removal mail FAILED for an outcome the row
+  files as not known (the last round added the flag and passed it for MFA Reset only).
+- G2 (reviewer HIGH; supervisor LOW - the gap left is the request's own preparation, and a revocation landing
+  in it is the same as one landing after the send; admitted because one lock closes it): the mark is read, then
+  the request is serialised and handed over.
+- G4, G6, G7, G8, G10 MEDIUM; G9 MEDIUM (three entry points of modules already on the shared ask; the other
+  callers of `NoteFor` stay with the second batch); G11, G12 LOW.
+
+Seven of the twelve are in code the first repair round wrote. Repairs: an Opus agent, worktree `d1d`, branch
+`fix/recheck-codex-repairs-2` (scratchpad `brief-d1d.md`), told to change nothing beyond the findings. Not part
+of the like-for-like tally.

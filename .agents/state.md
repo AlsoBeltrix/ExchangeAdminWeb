@@ -1310,8 +1310,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (the rule in one place, `GraphTokenClient.LeavesTheOutcomeUnknown`); README. Module patch bumps: MFA Reset
   1.6.14, Risky Users 1.6.13, Intune Devices 1.6.13, AD Attribute Editor 1.7.22, Event Log 1.5.11, Blocked
   Senders 1.5.11. SUPERVISOR-GATED on the trial merge 6376e4eb, whose tree is the merge's: build 19 warnings;
-  11435 xUnit (11401 + 34); format; diff-check; ASCII. Codex review of 0becd00b..791654bc running (general,
-  then writes). Found beside the brief, NOT changed, queued for the second re-check batch: about ten modules
+  11435 xUnit (11401 + 34); format; diff-check; ASCII. REVIEWED BY CODEX, two passes
+  (`.agents/review/recheck-c-codex-2026-12-01.md`): twelve distinct findings, seven of them in code this round
+  wrote - the AD save writes by name and reads back by GUID; an Intune wipe whose reply was lost says "nothing
+  changed" and withholds the macOS recovery PIN; Risky Users and Intune mail FAILED for an unknown outcome; nine
+  lesser. SECOND REPAIR ROUND: an Opus agent in worktree `d1d`, branch `fix/recheck-codex-repairs-2`
+  (scratchpad `brief-d1d.md`). Found beside the brief, NOT changed, queued for the second re-check batch: about ten modules
   still call `NoteFor`, which reads an unreadable servicer entry as a protected-target refusal (Emergency
   Disable, Group Management, Licensing, Migration, `PermissionValidator`, Self-Service, Account Lockout, the
   editor's lookup gate, the undo preview); Blocked Senders' gate calls `Evaluate` directly. DEV CHECKS: a 504

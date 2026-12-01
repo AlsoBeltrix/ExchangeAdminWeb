@@ -605,3 +605,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex review of the Delegate Settings plan revision 3: 3.23M input (3.08M cached), 15.7K output; not ready; revision 4 is a delta (Fable xhigh).
 - 2026-12-01 re-check repairs: Opus 555K tokens, 495 tool calls; merged 802d745e, app 2.37.38; supervisor-gated on the trial merge; Codex two passes dispatched.
 - 2026-12-01 Delegate Settings plan revision 4 (delta): Fable xhigh 445K tokens; Codex closure review dispatched.
+- 2026-12-01 Codex on the re-check repairs merge: general 4.48M in (4.32M cached), 12.9K out; writes 2.37M in (2.24M cached), 9.8K out; twelve findings; a second repair round on Opus (`d1d`).
