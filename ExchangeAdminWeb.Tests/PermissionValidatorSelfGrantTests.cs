@@ -681,6 +681,30 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         Assert.Empty(_h.Forest.Errors);
     }
 
+    [Theory]
+    [InlineData("S-1-5-32-544", true)]
+    [InlineData("S-1-5-21-1111111111-2222222222-3333333333-7777", false)]
+    public async Task AGranteeTypedAsTheDistinguishedNameOfAListedWindowsPrincipal_IsRefusedByWhatItIs_NotByItsMembership(string sid, bool listed)
+    {
+        // The operator is not a member: only what the object is can refuse it.
+        var dn = $"CN=Administrators,CN=Builtin,{SelfGrantDirectoryStandIn.DomainDn}";
+        _h.Forest.Add(new SelfGrantDirectoryStandIn.Entry { Dn = dn, Class = "group", Sam = "Administrators", Sid = sid, Members = [_other.Dn] });
+        var resolver = ExchangeKnowsTheTarget();
+        resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, "ext-jdoe"));
+
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, dn);
+
+        if (listed)
+        {
+            Assert.Equal("Access denied: 'BUILTIN\\Administrators' is a well-known principal that stands for the administrators of every domain controller, "
+                + "so a right granted to it can be granted to you through it, and Prevent Self-Grant refuses it; nothing was written.", result);
+        }
+        else
+        {
+            Assert.Null(result);
+        }
+    }
+
     [Fact]
     public async Task ADirectoryObjectThatIsNotTheOperator_IsAllowed()
     {
