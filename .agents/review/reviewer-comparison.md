@@ -1369,3 +1369,24 @@ supervisor (2026-12-01): G1, G3 and G5 read in the code and found as quoted. All
 Seven of the twelve are in code the first repair round wrote. Repairs: an Opus agent, worktree `d1d`, branch
 `fix/recheck-codex-repairs-2` (scratchpad `brief-d1d.md`), told to change nothing beyond the findings. Not part
 of the like-for-like tally.
+## Delegate Settings plan, revision 4 (29456a0e, branch only) - cross-family (Codex), closure review of the diff
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base c171dc3f .. head 29456a0e, the
+plan file; 2026-12-01; capability proof passed. Verbatim:
+`.agents/review/delegate-settings-plan-r4-codex-2026-12-01.md`.
+
+Result: NOT ready. Of revision 3's 18 findings: 4 closed, 13 closed in part, 1 not closed (a room's approver
+list replaced whole). 8 regressions in the changed text, 7 of them HIGH. Blockers in four groups: authority and
+credentials; accurate write outcomes (Send on Behalf above all); permissions and rooms; audit recovery.
+
+The supervisor's reading (2026-12-01): four reviews, and the document still does not converge. The findings
+that keep coming back sit in machinery the owner never asked for, added by earlier revisions to answer
+findings: a journal of writes in flight with a recovery pass (audit duplicates across midnight; ownership of a
+live operation), an override for the Exchange Web Services address (a dev address promoted to prod; where the
+key lives), a second route for Send on Behalf by writing the directory attribute (a different authority). The
+Constitution asks for an audit event per mutation and says an audit failure must not make a completed
+operation look failed; it asks for no crash recovery. REVISION 5: remove those three and state the limit each
+leaves, then close the rest in the smallest way (scratchpad `brief-plan-delegates-5.md`). Nothing the owner
+asked for is removed. Of the reviewer's four owner questions: the first (how he sets Send on Behalf on-premises
+for a cloud mailbox today) is already put to him; the second falls with the removed route; the third and
+fourth are answered by stating the limit and by the Send on Behalf contract.

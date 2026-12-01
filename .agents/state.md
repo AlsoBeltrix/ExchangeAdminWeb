@@ -1270,6 +1270,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
+  REVISION 4'S CLOSURE REVIEW BY CODEX: NOT ready - 4 of 18 closed, 13 in part, 1 open, 8 regressions
+  (`.agents/review/delegate-settings-plan-r4-codex-2026-12-01.md`). The findings that return sit in machinery the
+  owner never asked for (a journal of writes in flight, an override for the web-services address, a second route
+  for Send on Behalf through the directory attribute). REVISION 5 (Fable xhigh, scratchpad
+  `brief-plan-delegates-5.md`): REMOVE those three and state the limit each leaves, then close the rest. Earlier:
   REVISION 4 HANDED BACK at 29456a0e (575 lines added, 235 removed in the plan; all 18 findings confirmed and
   answered, none disputed; "nothing left to decide; one fact is being asked of you separately"). Codex is doing a
   CLOSURE review of the diff c171dc3f..29456a0e (each finding closed or not; defects the changes introduced; what
