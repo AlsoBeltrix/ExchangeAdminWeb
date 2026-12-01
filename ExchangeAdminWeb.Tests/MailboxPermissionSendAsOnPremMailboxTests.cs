@@ -2353,6 +2353,120 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         });
     }
 
+    // ---- a name the forest resolves to a listed Windows principal it does not spell selects nothing --------------------------
+
+    private static string SelectedAWindowsPrincipal(string typed, string sid, string fullName) =>
+        $"'{typed}' resolved to the Windows principal {fullName} ({sid}), not to an account, and a name that does not spell such a "
+        + $"principal never selects one: to name it deliberately, type its SID ({sid}) or its full name ({fullName})";
+
+    [Theory]
+    [InlineData("Users", 545, @"BUILTIN\Users")]
+    [InlineData("Administrators", 544, @"BUILTIN\Administrators")]
+    public async Task ANameTheForestResolvesToAListedWindowsPrincipal_BindsNothing_OnEitherBinder_AndSaysWhatItResolvedTo(string typed, int rid, string fullName)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddGroup(typed, domainSid: "S-1-5-32", rid: rid); // the built-in group itself, as the directory holds it
+
+        var inTheForest = await validator.BindGranteeInForestAsync(typed);
+        var onBothSides = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.All(new[] { inTheForest, onBothSides }, grantee =>
+        {
+            Assert.Null(grantee.DirectoryObjectGuid);
+            Assert.True(grantee.SelectedAWindowsPrincipal);
+            Assert.Equal(SelectedAWindowsPrincipal(typed, $"S-1-5-32-{rid}", fullName), grantee.Problem);
+        });
+    }
+
+    [Fact]
+    public async Task ARecipientWhoseOnPremisesSidIsAListedWindowsPrincipal_BindsNothing_ThroughExchangeOnline()
+    {
+        var (validator, resolver, _) = ValidatorWithAnAccountKeptOutOfSync();
+        var builtIn = _h.Forest.AddGroup("Users", domainSid: "S-1-5-32", rid: 545);
+        _h.GraphGroupSids["ext-users"] = builtIn.Sid;
+        resolver.ResolveRecipientAsync("Users").Returns(new ResolvedRecipient("users@contoso.test", "ext-users", "MailUniversalSecurityGroup",
+            ExistsOnPrem: true, RecipientGuid: Guid.NewGuid(), RecipientTypeDetails: "MailUniversalSecurityGroup"));
+
+        var grantee = await validator.BindGranteeOnPremAsync("Users");
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal(@"the on-premises group of 'Users' could not be identified: the SID Microsoft Graph reports for it is the Windows principal BUILTIN\Users's (S-1-5-32-545), which is no account",
+            grantee.Problem);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesChange_ForANameThatResolvesToAListedWindowsPrincipal_IsRefusedBeforeAnythingIsSent_AndAnOrdinaryGroupCarryingTheNameIsWritten(bool builtIn)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        var group = builtIn ? _h.Forest.AddGroup("Users", domainSid: "S-1-5-32", rid: 545) : _h.Forest.AddGroup("Users"); // the same word, a domain SID
+        var service = new Service(_h);
+
+        var result = await FullAccessAlone(service, grant: true, NotSynced(), await validator.BindGranteeInForestAsync("Users"), user: "Users");
+
+        if (builtIn)
+        {
+            Assert.False(result.Success);
+            Assert.Equal($"Refused: '{Typed}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+                + SelectedAWindowsPrincipal("Users", "S-1-5-32-545", @"BUILTIN\Users") + ". Nothing was written.", result.Message);
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+            Assert.Empty(_h.Calls);
+            Assert.Equal(0, service.CredentialRequests);
+        }
+        else
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(group.Guid, Guid.Parse(ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxPermission")), "User")!.ToString()!));
+        }
+    }
+
+    [Fact]
+    public async Task ACsvRow_ForANameThatResolvesToAListedWindowsPrincipal_IsRefused_WithNothingSent_AndTheNextRowStillRuns()
+    {
+        var (validator, _, onPremEntry) = await CsvWorld();
+        var granteeAccount = Guid.Parse(onPremEntry.Split('|')[2]);
+        _h.Forest.AddGroup("Administrators", domainSid: "S-1-5-32", rid: 544);
+        var service = new Service(_h);
+
+        var bulk = await RunCsv(service, validator, Mail(), isAdd: true,
+            MailboxCsv($"{OnPremBox},Administrators,True,False,False", $"{OnPremBox},{SyncedGrantee},True,False,False"), Held);
+
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal($"Refused: '{OnPremBox}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+            + SelectedAWindowsPrincipal("Administrators", "S-1-5-32-544", @"BUILTIN\Administrators") + ". Nothing was written.", bulk.Entries[0].Message);
+        var write = Assert.Single(_h.CallsTo("Add-MailboxPermission"));
+        Assert.Equal(granteeAccount, Guid.Parse(ExchangeWriteHarness.Bound(write, "User")!.ToString()!));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudChange_ForARecipientWhoseSidIsAListedWindowsPrincipal_IsRefusedBeforeTheWrite_AndAnOrdinaryRecipientIsWritten(bool builtIn)
+    {
+        var cloudBox = Guid.Parse("4e4e4e4e-1111-4222-8333-444444444444");
+        var users = Guid.Parse("3f3f3f3f-1111-4222-8333-444444444444");
+        _h.AddMailbox("cloudbox@contoso.test", cloudBox);
+        _h.AddRecipient("users@contoso.test", users, aliases: "Users");
+        ((Hashtable)_h.Mailboxes["Users"]!)["Sid"] = builtIn ? "S-1-5-32-545" : "S-1-5-21-1111111111-2222222222-3333333333-4545";
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsAsync("cloudbox@contoso.test", ExchangeWriteHarness.Validated(cloudBox), "Users",
+            fullAccess: true, sendAs: false, autoMapping: true, TestContext.Current.CancellationToken);
+
+        Assert.Equal(!builtIn, result.Success);
+        if (builtIn)
+        {
+            Assert.Equal("Refused: " + SelectedAWindowsPrincipal("Users", "S-1-5-32-545", @"BUILTIN\Users") + ". Nothing was written.", result.Message);
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+            Assert.Empty(_h.CallsTo("Add-MailboxPermission"));
+        }
+        else
+        {
+            Assert.Equal(users.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxPermission")), "User")?.ToString());
+        }
+    }
+
     [Fact]
     public async Task TheGranteeOfFullAccessAlone_IsNotBound_WhileTheDirectoryReadCredentialCannotBeHad()
     {

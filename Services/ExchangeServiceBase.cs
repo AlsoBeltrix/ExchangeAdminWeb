@@ -821,6 +821,11 @@ public abstract class ExchangeServiceBase
         }
 
         var bound = found.Count == 1 ? ExchangeIdentityResolver.ReadGuid(found[0], "Guid") : null;
+        // ASSUMPTION, unverified (no live call): a recipient's SID, where Exchange Online's answer carries one, is its Sid
+        // property. One that is a listed Windows principal the text does not spell is refused; an answer with none is not
+        // checked here.
+        if (bound is not null && WindowsPrincipalSelectedBy(identity, found[0].Properties["Sid"]?.Value?.ToString()) is { } windowsPrincipal)
+            throw new InvalidOperationException($"Refused: {windowsPrincipal}. {NothingWritten}");
         if (bound is { } recipient)
             return recipient.ToString("D");
 
@@ -887,6 +892,24 @@ public abstract class ExchangeServiceBase
             || (p.Name.Contains('\\') && string.Equals(p.Name, typed, StringComparison.OrdinalIgnoreCase)));
     }
 
+    /// <summary>The listed Windows principal whose SID <paramref name="sid"/> is, in any form, or null.</summary>
+    internal static WellKnownPrincipal? WellKnownBySid(string? sid) =>
+        ProtectedPrincipalIdEntry.CanonicalSid(sid) is { } canonical
+            ? WellKnownPrincipals.FirstOrDefault(p => string.Equals(p.Sid, canonical, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    /// <summary>
+    /// Why a binding of <paramref name="typed"/> is refused when the object it found - by <paramref name="boundSid"/>, its
+    /// SID - is a listed Windows principal the text does not name by its SID or its full name: what the text resolved to,
+    /// and how to type that principal deliberately. Null for every other binding, and for text that names one itself.
+    /// </summary>
+    internal static string? WindowsPrincipalSelectedBy(string typed, string? boundSid) =>
+        WellKnown(typed) is null && WellKnownBySid(boundSid) is { } principal
+            ? $"'{typed.Trim()}' resolved to the Windows principal {principal.Name} ({principal.Sid}), not to an account, and a "
+              + $"name that does not spell such a principal never selects one: to name it deliberately, type its SID ({principal.Sid})"
+              + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})" : "")
+            : null;
+
     /// <summary>
     /// What a refusal of a grantee that was bound to no one adds when the text typed is a well-known principal's name
     /// without its authority half (or its whole name, for one that has none): how to type the principal instead.
@@ -929,7 +952,7 @@ public abstract class ExchangeServiceBase
 
         var problem = bound is null ? GranteeNotBoundForThisChange
             : bound.Problem ?? $"'{user}' has none (Exchange Online reports it as not directory-synced)";
-        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + WellKnownSpellingHint(user));
+        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + (bound?.SelectedAWindowsPrincipal == true ? "" : WellKnownSpellingHint(user)));
     }
 
     /// <summary>The refusal of an on-premises change whose grantee was bound to no one on-premises account. Nothing is written.</summary>

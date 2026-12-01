@@ -1064,6 +1064,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         var wanted = ProtectedPrincipalIdEntry.CanonicalSid(sid.Sid);
         if (wanted is null || !string.Equals(ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid), wanted, StringComparison.Ordinal))
             return (null, "the directory answered with an object under another SID");
+        if (ExchangeServiceBase.WellKnownBySid(wanted) is { } principal)
+            return (null, $"the SID Microsoft Graph reports for it is the Windows principal {principal.Name}'s ({principal.Sid}), which is no account");
         if (string.IsNullOrWhiteSpace(only.ObjectGuid))
             return (null, "the on-premises object holding its SID was read without its objectGUID");
 

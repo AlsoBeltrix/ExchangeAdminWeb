@@ -60,6 +60,32 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudSet_ForARecipientWhoseSidIsAListedWindowsPrincipal_IsRefusedBeforeTheWrite_AndAnOrdinaryRecipientIsSet(bool builtIn)
+    {
+        var users = Guid.Parse("3f3f3f3f-1111-4222-8333-444444444444");
+        _h.AddRecipient("users@contoso.test", users, aliases: "Users");
+        ((System.Collections.Hashtable)_h.Mailboxes["Users"]!)["Sid"] = builtIn ? "S-1-5-32-545" : "S-1-5-21-1111111111-2222222222-3333333333-4545";
+        _h.HoldsACalendarEntry("Users", users.ToString("D"));
+
+        var result = await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "Users", CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
+
+        Assert.Equal(!builtIn, result.Success);
+        if (builtIn)
+        {
+            Assert.Equal(@"Refused: 'Users' resolved to the Windows principal BUILTIN\Users (S-1-5-32-545), not to an account, and a name that does not "
+                + @"spell such a principal never selects one: to name it deliberately, type its SID (S-1-5-32-545) or its full name (BUILTIN\Users). Nothing was written.", result.Message);
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+            Assert.Empty(_h.CallsTo("Set-MailboxFolderPermission"));
+        }
+        else
+        {
+            Assert.Equal(users.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxFolderPermission")), "User")?.ToString());
+        }
+    }
+
     [Fact]
     public async Task ASetThatFallsBackToAdd_AddsOnTheValidatedMailboxsCalendar()
     {

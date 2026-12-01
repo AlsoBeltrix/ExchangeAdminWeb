@@ -438,7 +438,11 @@ is refused with nothing written.
   typed by their SID (`S-1-5-11`) or their full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
   and `CREATOR OWNER` (`S-1-3-0`), which have no such half, by their SID alone. A bare word such as `network`, `Users`
   or `Everyone` is bound as any grantee is, since an account or a group may carry that name; when it binds no one, the
-  refusal says how to type the principal. They
+  refusal says how to type the principal. When the object a name binds - in the forest or in Exchange Online, by the
+  SID the directory, Microsoft Graph or Exchange reports for it - is one of these principals itself (the directory's
+  own built-in `Users` group for `Users`), the change is refused before anything is sent, saying what the name resolved
+  to (its full name and SID) and how to type it; an account or group that only carries the name, under a domain SID,
+  is bound and written as itself. They
   are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
   full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any

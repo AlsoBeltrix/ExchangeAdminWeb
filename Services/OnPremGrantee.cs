@@ -49,6 +49,16 @@ public sealed record OnPremGrantee
     public static OnPremGrantee NoOnPremAccount { get; } = new(null, true, null);
 
     public static OnPremGrantee Unbound(string problem) => new(null, false, problem);
+
+    /// <summary>
+    /// True when the binding found one of the Windows principals <see cref="ExchangeServiceBase.WellKnown"/> lists under a
+    /// name that does not spell it: nothing was bound, and <see cref="Problem"/> says what the name resolved to and how to
+    /// type that principal.
+    /// </summary>
+    public bool SelectedAWindowsPrincipal { get; private init; }
+
+    /// <summary>No binding: the name resolved to a listed Windows principal it does not spell (<see cref="SelectedAWindowsPrincipal"/>).</summary>
+    public static OnPremGrantee WindowsPrincipalSelected(string problem) => new(null, false, problem) { SelectedAWindowsPrincipal = true };
 }
 
 /// <summary>
