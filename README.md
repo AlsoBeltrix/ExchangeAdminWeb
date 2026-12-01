@@ -708,7 +708,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - Lists all registered authentication methods for a user (phone, FIDO2, authenticator app, etc.)
 - Confirmation step before deletion
 - One reset deletes the user's non-password authentication methods one at a time, each with its own request to
-  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which
+  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which. Phones
+  go first, the alternate mobile before the mobile: a user cannot have an alternate mobile number without a mobile
+  one
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
@@ -728,9 +730,15 @@ Reset user MFA authentication methods via Microsoft Graph API.
   grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
-  deletes, stops the reset part-way the same way, with the cause. The page, the audit record and the administrators'
+  deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408) is not a refusal - the answer does not say whether the delete was
+  applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
+  is not known could not be confirmed, and is not a failed one: it says so, with the advice to list the methods
+  again, its audit record is filed Undetermined, and the administrators' mail carries an Outcome row saying so (the
+  mail's subject line has only SUCCESS and FAILED). The page, the audit record and the administrators'
   mail say what became of every method, each group apart: removed, outcome unknown (no answer came back to its
-  delete, so it may or may not be gone), never attempted, refused by Graph (with Graph's status), already gone (Graph
+  delete, or the answer does not say whether it was applied, so it may or may not be gone), never attempted, refused
+  by Graph (with Graph's status), already gone (Graph
   answered 404), and not deletable here. The audit record carries one field per group (`removedMethods`,
   `outcomeUnknownMethods`, `notAttemptedMethods`, `refusedByGraphMethods`, `alreadyGoneMethods`,
   `undeletableMethods`). Each method is named by its type, for a phone

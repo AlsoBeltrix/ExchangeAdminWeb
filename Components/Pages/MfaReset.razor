@@ -87,7 +87,7 @@
     {
         <div class="row mt-3">
             <div class="col-md-6">
-                <div class="alert @(result.Success ? "alert-success" : "alert-danger") alert-dismissible">
+                <div class="alert @(result.Success ? "alert-success" : result.OutcomeUnknown ? "alert-warning" : "alert-danger") alert-dismissible">
                     @result.Message
                     <button type="button" class="btn-close" @onclick="() => result = null"></button>
                 </div>
@@ -300,6 +300,12 @@
             return extra;
 
         extra ??= new Dictionary<string, object?>();
+
+        // A reset with a method whose delete was sent and whose outcome is not known did not fail: whether it removed
+        // that method could not be confirmed. Filed as that, so the event log's Undetermined filter finds it.
+        if (outcome.OutcomeUnknown)
+            extra["result"] = nameof(AuditResult.Undetermined);
+
         extra["removedMethods"] = outcome.MethodsThat(MfaMethodFate.Removed);
         extra["outcomeUnknownMethods"] = outcome.MethodsThat(MfaMethodFate.OutcomeUnknown);
         extra["notAttemptedMethods"] = outcome.MethodsThat(MfaMethodFate.NotAttempted);
@@ -485,7 +491,8 @@
             // and LogMfaResetAction writes ["error"] = success ? null : errorDetail - so the one
             // field explaining why a protected user's MFA could be reset would be dropped exactly
             // when it matters. A reset that did not remove every method - stopped part-way, or refused
-            // a delete by Graph - is recorded as the failed reset it is, with what became of each method.
+            // a delete by Graph - is recorded as the failed reset it is, with what became of each method; one with a
+            // method whose outcome is not known is filed Undetermined instead (OutcomeExtra).
             Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, reset.Success, ticket,
                 errorDetail: reset.Success ? null : reset.Message,
                 removedCount: reset.RemovedCount,
@@ -523,9 +530,14 @@
             {
                 try
                 {
+                    var details = new Dictionary<string, string> { ["Target User"] = upn };
+                    // The mail has two states. A reset that could not be confirmed is sent as not a success, and
+                    // says in its own row what it is.
+                    if (completed?.OutcomeUnknown == true)
+                        details["Outcome"] = "Could not be confirmed - a method may or may not have been removed";
+
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "MfaReset_Execute",
-                        completedOk, ticket,
-                        new Dictionary<string, string> { ["Target User"] = upn },
+                        completedOk, ticket, details,
                         completedOk ? null : completed?.Message);
                 }
                 catch (Exception ex)
