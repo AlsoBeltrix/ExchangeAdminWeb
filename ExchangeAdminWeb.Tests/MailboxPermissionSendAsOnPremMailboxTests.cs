@@ -582,7 +582,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(SendAsSideState.NotAttempted, cloud.State);
         Assert.Equal(unknown
             ? "whether the on-premises half took is unknown, so the Exchange Online half was not attempted"
-            : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
+            : how == "not shown"
+                ? "the on-premises half was accepted and is not confirmed, so the Exchange Online half was not attempted"
+                : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
         Assert.Equal(unknown, result.Unconfirmed);
         Assert.Contains("Nothing was written in Exchange Online", result.Message, StringComparison.Ordinal);
         Assert.Empty(result.HalfAppliedRights);
@@ -624,15 +626,19 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(result.AppliedRights ?? []);
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
         Assert.Equal(grant
-            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but NOT in Exchange Online: Exchange Online accepted the grant, but reading it back "
-              + "does not show it, so Send As is NOT confirmed in Exchange Online. Senders whose mailbox is in Exchange Online will be refused until this is fixed. "
+            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the grant, but reading it back "
+              + "does not show it, so Send As is NOT confirmed in Exchange Online. The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show. "
+              + "Senders whose mailbox is in Exchange Online will be refused until this is fixed. "
               + "The on-premises grant was left in place"
-            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but NOT in Exchange Online: Exchange Online accepted the removal, but reading it back "
-              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. An Exchange Online entry that is still there lets "
+            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the removal, but reading it back "
+              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. The removal was written: check the mailbox's Send As entries in Exchange Online, "
+              + "where the entry may yet go. An Exchange Online entry that is still there lets "
               + $"{Trustee} send as this mailbox from Exchange Online until it is removed. The on-premises removal was left in place",
             result.Message);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
-        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+
+        // Exchange Online refused nothing: the write was accepted, and that side is not confirmed - never failed.
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry)); // the on-premises half stands
         Assert.Empty(_h.CallsTo(Write(!grant, cloud: false)));
 

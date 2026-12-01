@@ -763,6 +763,85 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(service.Pauses);
     }
 
+    // ---- a write Exchange Online accepted and the read-back does not confirm: not confirmed, never refused ------------
+
+    [Theory]
+    [InlineData(true, "not shown", true)]
+    [InlineData(true, "not shown", false)]
+    [InlineData(true, "a Deny", true)]
+    [InlineData(true, "in doubt", true)]
+    [InlineData(false, "not shown", true)]
+    [InlineData(false, "not shown", false)]
+    public async Task AWriteExchangeOnlineAccepted_ThatTheReadBackDoesNotConfirm_IsThatSideNotConfirmed_SaidAsWritten_AndTheOtherSideIsNotAttempted(
+        bool grant, string how, bool synced)
+    {
+        // Nothing refused the write. What the read-back leaves open is whether the entry is in effect: the side is not
+        // confirmed, the message says the entry was written and what to look at, and - as when the on-premises side
+        // comes first and is not confirmed - the other side is not written on top of it.
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        switch (how)
+        {
+            case "not shown": _h.LostWrites[grant ? "Add-RecipientPermission" : "Remove-RecipientPermission"] = true; break;
+            case "a Deny": _h.SendAsDenies[ExoEntry] = true; break;
+            default:
+                _h.LostWrites["Add-RecipientPermission"] = true;
+                _h.SendAsInherited[ExoEntry] = true;
+                _h.SendAsDenies[ExoEntry] = ExchangeWriteHarness.InheritedDeny;
+                break;
+        }
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, synced ? Synced() : CloudOnly(), synced ? Bound() : null);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Empty(result.AppliedRights ?? []);
+        var written = grant ? "The grant was written: " : "The removal was written: ";
+        Assert.Contains(grant ? "Exchange Online accepted the grant, but " : "Exchange Online accepted the removal, but ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(written + how switch
+        {
+            "a Deny" => "it is in effect only once that Deny entry is removed.",
+            "in doubt" => "check the Deny entry that puts it in doubt.",
+            _ => grant
+                ? "check the mailbox's Send As entries in Exchange Online, where it may yet show."
+                : "check the mailbox's Send As entries in Exchange Online, where the entry may yet go.",
+        }, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("refused", result.Message, StringComparison.OrdinalIgnoreCase);
+
+        var cloud = Side(result, SendAsSide.ExchangeOnline);
+        Assert.Equal(SendAsSideState.NotConfirmed, cloud.State);
+        Assert.True(cloud.Attempted);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Null(MailboxPermissionService.HalfOwed(result));
+
+        if (synced)
+        {
+            Assert.EndsWith("Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+            var onPrem = Side(result, SendAsSide.OnPremises);
+            Assert.Equal(SendAsSideState.NotAttempted, onPrem.State);
+            Assert.Equal("the Exchange Online half was accepted and is not confirmed, so the on-premises half was not attempted", onPrem.Reason);
+            Assert.Empty(_h.CallsTo("Invoke-Command"));
+            Assert.Equal(0, service.Connects);
+        }
+        else
+        {
+            Assert.Single(result.SendAsSides!); // a cloud-only mailbox has the one side, and its row says what became of it
+            Assert.DoesNotContain("on-premises", result.Message, StringComparison.Ordinal);
+        }
+
+        // The change's own row is the Exchange Online side's: Failed, as a side that is not confirmed is filed, and
+        // marked as accepted and not confirmed - not as a write that side refused.
+        var row = Assert.Single(Record(result, synced ? Synced() : CloudOnly()), r => r.GetProperty("action").GetString() == "AddSendAs");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("NotConfirmed", row.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.StartsWith("SendAs (Send As - Exchange Online: NOT confirmed (Exchange Online accepted the ", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant),
+            StringComparison.Ordinal);
+    }
+
     // A Deny need not name Send As to deny it: one that denies full control of the account, or every extended right on
     // it, is weighed by Windows before any allow. The read-back counts it, and so does the read before the write.
     [Theory]

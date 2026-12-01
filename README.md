@@ -555,7 +555,11 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
   in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
-  attempted. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
+  attempted. A half a side accepted and whose read-back does not confirm - not shown, or left in doubt by a Deny -
+  is "NOT confirmed" on either side, never "FAILED": nothing refused it, the entry was written, and the message
+  says so and what to check. Its row is filed Failed with `sendAsSideState` `NotConfirmed`, as the on-premises
+  side's always was, and the other half is then not attempted, whichever side came first. On a cloud-only mailbox
+  the change's own row carries that one side. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
   is said as that, in the message and in the administrators' follow-up email, never as granted, removed or confirmed
   by this change.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a

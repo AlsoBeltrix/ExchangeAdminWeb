@@ -551,13 +551,20 @@ public class MailboxPermissionService : ExchangeServiceBase
             if (!written.Succeeded)
                 return written;
 
-            return RightOutcome.Failed("SendAs", !granted
-                ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online"
+            // Accepted, and the read-back does not bear it out. Exchange refused nothing: the entry was written, and what
+            // is not confirmed is that it is in effect. Said as that, with what to look at - never as a refusal.
+            return RightOutcome.Failed("SendAs", (!granted
+                ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online. "
+                  + "The removal was written: check the mailbox's Send As entries in Exchange Online, where the entry may yet go."
                 : last.Doubt is { } doubt
-                    ? $"Exchange Online accepted the grant, but reading it back leaves it in doubt ({doubt}), so Send As is NOT confirmed in Exchange Online"
+                    ? $"Exchange Online accepted the grant, but reading it back leaves it in doubt ({doubt}), so Send As is NOT confirmed in Exchange Online. "
+                      + "The grant was written: check the Deny entry that puts it in doubt."
                 : last.Denies
-                    ? "Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online"
-                    : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online");
+                    ? "Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online. "
+                      + "The grant was written: it is in effect only once that Deny entry is removed."
+                    : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online. "
+                      + "The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show.")
+                + otherSide) with { AcceptedNotConfirmed = true };
         }
         catch (Exception ex)
         {
@@ -584,13 +591,14 @@ public class MailboxPermissionService : ExchangeServiceBase
         + $"{(granted ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known";
 
     /// <summary>
-    /// A cloud-only mailbox whose Send As was found as asked after an error carries that one side, so its record, its
-    /// mails and its bulk row tell it by the one shape a synced mailbox's side is told by. The message already says it
-    /// (<see cref="MailboxPermissionOutcome.FoundAfterError"/>).
+    /// A cloud-only mailbox whose Send As was found as asked after an error, or was accepted and is not confirmed,
+    /// carries that one side, so its record, its mails and its bulk row tell it by the one shape a synced mailbox's
+    /// side is told by. The message already says it (<see cref="MailboxPermissionOutcome.FoundAfterError"/>, or the
+    /// right's own words).
     /// </summary>
     private static PermissionResult WithFoundSide(PermissionResult result, List<RightOutcome>? outcomes) =>
-        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { Note: not null } found
-            ? result.WithSendAsSides([ExchangeOnlineSide(found, null)], result.Message)
+        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { } sendAs && (sendAs.Note is not null || sendAs.AcceptedNotConfirmed)
+            ? result.WithSendAsSides([ExchangeOnlineSide(sendAs, null)], result.Message)
             : result;
 
     /// <summary>What an unknown Exchange Online outcome says of the on-premises side of a synced cloud mailbox.</summary>
@@ -1226,7 +1234,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         return OverBothSides(grant, targetMailbox, user, outcomes, [cloudSide, onPremSide], onPrem: false);
     }
 
-    /// <summary>The Exchange Online side as its right came out: confirmed or unchanged with what it still has to say, else unknown or failed with why.</summary>
+    /// <summary>
+    /// The Exchange Online side as its right came out: confirmed or unchanged with what it still has to say; else
+    /// unknown, accepted and not confirmed, or refused, with why.
+    /// </summary>
     /// <remarks>Exchange Online says "nothing to change" in answer to the write, so a side unchanged here was sent its command.</remarks>
     private static SendAsSide ExchangeOnlineSide(RightOutcome cloud, string? note) => cloud.Succeeded
         ? new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unchanged ? SendAsSideState.Unchanged : SendAsSideState.Confirmed)
@@ -1236,17 +1247,24 @@ public class MailboxPermissionService : ExchangeServiceBase
             AnsweredByTheWrite = cloud.Unchanged,
             FoundAfterError = cloud.Note is not null,
         }
-        : new SendAsSide(SendAsSide.ExchangeOnline, cloud.Unconfirmed ? SendAsSideState.Unknown : SendAsSideState.Failed, cloud.Error);
+        : new SendAsSide(SendAsSide.ExchangeOnline,
+            cloud.Unconfirmed ? SendAsSideState.Unknown : cloud.AcceptedNotConfirmed ? SendAsSideState.NotConfirmed : SendAsSideState.Failed, cloud.Error);
 
     /// <summary>The on-premises side of a grantee with no on-premises account: no entry there could name them.</summary>
     private static SendAsSide OnPremNotNeeded(string user) => new(SendAsSide.OnPremises, SendAsSideState.NotNeeded,
         $"{user} has no on-premises account, so no on-premises entry can name them");
 
-    /// <summary>The second side when the first is not settled: never attempted, and why.</summary>
+    /// <summary>
+    /// The second side when the first is not settled: never attempted, and why. One rule for both directions: a first
+    /// side whose write was accepted and is not confirmed is not settled, whichever side it is, and the second is not
+    /// written on top of it.
+    /// </summary>
     private static SendAsSide NotAttemptedAfter(SendAsSide first, string second) => new(second, SendAsSideState.NotAttempted,
         first.State == SendAsSideState.Unknown
             ? $"whether the {first.Side} half took is unknown, so the {second} half was not attempted"
-            : $"the {first.Side} half did not succeed, so the {second} half was not attempted");
+            : first.State == SendAsSideState.NotConfirmed
+                ? $"the {first.Side} half was accepted and is not confirmed, so the {second} half was not attempted"
+                : $"the {first.Side} half did not succeed, so the {second} half was not attempted");
 
     /// <summary>
     /// The right over both sides once the first is settled: applied only when the second is confirmed, had nothing to
