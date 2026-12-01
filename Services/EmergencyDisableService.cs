@@ -3471,7 +3471,8 @@ public class EmergencyDisableService
                 ["Target UPN"] = upn,
                 ["Target DN"] = target.DistinguishedName ?? "(unknown)",
                 ["Cloud account"] = cloud.Enabled ? "Enabled" : "Disabled",
-                ["Cloud account signed out"] = $"{cloud.Named}; object id {cloud.ObjectId}",
+                // The object the revoke was sent to, whatever its answer: "signed out" is said only of an affirmative one.
+                ["Revoke target"] = $"{cloud.Named}; object id {cloud.ObjectId}",
                 [revokeResult.Step] = revokeResult.Status + (revokeResult.Detail != null ? $" - {revokeResult.Detail}" : ""),
                 ["Second sign-out"] = outcome switch
                 {
@@ -3480,6 +3481,8 @@ public class EmergencyDisableService
                     _ => "STILL OWED",
                 },
             };
+            if (revoked)
+                details["Cloud account signed out"] = $"{cloud.Named}; object id {cloud.ObjectId}";
             if (plan.OnPremises is { } onPremisesState)
                 details["On-premises account"] = onPremisesState;
             if (owedFor is { } owedObject)

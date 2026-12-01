@@ -922,6 +922,24 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(CloudId, Text(row, "cloudObjectId"));
         Assert.Equal("a.doe@cloud.example.test", Text(row, "cloudUserPrincipalName"));
         Assert.All(Mails(), mail => Assert.Contains("a.doe@cloud.example.test", mail.Details["Cloud account signed out"], StringComparison.Ordinal));
+        Assert.All(Mails(), mail => Assert.Contains($"object id {CloudId}", mail.Details["Revoke target"], StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ASignOutEntraIdRefused_NamesItsRevokeTarget_AndNeverCallsItSignedOut()
+    {
+        _cloudEnabled = false;
+        _revokeAnswers = false;
+
+        var result = await SignOutAsShown(Account);
+
+        Assert.False(result.SessionsRevoked);
+        Assert.NotEmpty(Mails());
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Contains($"object id {CloudId}", mail.Details["Revoke target"], StringComparison.Ordinal);
+            Assert.False(mail.Details.ContainsKey("Cloud account signed out"));
+        });
     }
 
     [Fact]
