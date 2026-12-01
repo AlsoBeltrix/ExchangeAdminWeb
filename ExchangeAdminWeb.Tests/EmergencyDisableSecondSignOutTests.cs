@@ -138,6 +138,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private readonly HashSet<string> _protectedAt = new(StringComparer.OrdinalIgnoreCase);
     private ProtectedPrincipalResult _protection = ProtectedPrincipalResult.NotProtected();
 
+    // The sAMAccountName the directory reads for the account now (null: the read does not report one), the names
+    // the protection check was asked about in order, and the names it answers "protected" for.
+    private string? _samNow = "adoe";
+    private readonly List<string?> _protectionAskedSam = [];
+    private readonly HashSet<string> _protectedSam = new(StringComparer.OrdinalIgnoreCase);
+
     // The protection check does not answer at all: it throws this.
     private Exception? _protectionThrows;
 
@@ -788,13 +794,62 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public void TheAccountWhereItIsNow_IsTheSameAccount_UnderTheNameTheDirectoryGave_OrItselfWhenThatIsItsName()
+    public void TheAccountAsItIsNow_IsTheSameAccount_UnderWhatTheDirectoryRead_OrItselfWhenNothingDiffers_OrNoneWhenTheReadLacksWhatTheCheckNeeds()
     {
-        Assert.Same(Account, EmergencyDisableService.WhereItIsNow(Account, Account.DistinguishedName!.ToUpperInvariant()));
-        Assert.Same(Account, EmergencyDisableService.WhereItIsNow(Account, null));
+        EmergencyDisableService.OnPremisesState Read(string? dn, string? sam = "adoe", string? upn = "alex.doe@example.test", string? sid = AccountSid) =>
+            new(true, dn) { SamAccountName = sam, UserPrincipalName = upn, ObjectSid = sid };
+
+        Assert.Same(Account, EmergencyDisableService.AsItIsNow(Account, Read(Account.DistinguishedName!.ToUpperInvariant(), "ADOE")).Now);
         Assert.Equal(
-            Account with { DistinguishedName = InTheLockdownOu },
-            EmergencyDisableService.WhereItIsNow(Account, InTheLockdownOu));
+            (Account with { DistinguishedName = InTheLockdownOu }, (string?)null),
+            EmergencyDisableService.AsItIsNow(Account, Read(InTheLockdownOu)));
+        Assert.Equal(
+            (Account with { SamAccountName = "adoe-renamed", UserPrincipalName = "renamed@example.test" }, (string?)null),
+            EmergencyDisableService.AsItIsNow(Account, Read(Account.DistinguishedName, "adoe-renamed", "renamed@example.test")));
+        Assert.Equal(((ResolvedDirectoryPrincipal?)null, "distinguished name"), EmergencyDisableService.AsItIsNow(Account, Read(null)));
+        Assert.Equal(((ResolvedDirectoryPrincipal?)null, "sAMAccountName, SID, user principal name"),
+            EmergencyDisableService.AsItIsNow(Account, Read(Account.DistinguishedName, sam: null, upn: null, sid: null)));
+    }
+
+    [Fact]
+    public async Task AnAccountRenamedSinceItWasLookedUp_ToANameThatIsProtected_IsRefused_BeforeAnythingIsWritten()
+    {
+        // Moved and renamed between the lookup and the click: the name it has now matches a protection rule by name,
+        // and the name the page holds does not.
+        const string elsewhere = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
+        _movedElsewhereTo = elsewhere;
+        _samNow = "adm-adoe";
+        _protectedSam.Add("adm-adoe");
+
+        var disable = await DisableAsShown(Account);
+
+        Assert.False(disable.Success);
+        Assert.Equal(["adoe", "adm-adoe"], _protectionAskedSam);
+        Assert.Equal(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", disable.Error), disable.Steps[^1]);
+        Assert.StartsWith("Target is a protected principal: its name is protected", disable.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        Assert.Empty(_graphRequests);
+    }
+
+    [Fact]
+    public async Task AnAccountWhoseReadDoesNotReportItsSamAccountName_IsRefused_BeforeAnythingIsWritten_AndSignOutAgainSendsNothing()
+    {
+        _samNow = null;
+
+        var disable = await DisableAsShown(Account);
+
+        Assert.False(disable.Success);
+        Assert.Equal(
+            "The directory's read of the account did not report its sAMAccountName, so the protection check cannot be made on the account as it is now. Nothing was written.",
+            disable.Error);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        Assert.Empty(_graphRequests);
+
+        _enabledOnPremises = false;
+        var signOut = await SignOutAsShown(Account);
+        Assert.Equal(SecondSignOutOutcome.Refused, signOut.Outcome);
+        Assert.StartsWith("The directory's read of the account did not report its sAMAccountName", signOut.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
     }
 
     // ---- a cloud state that cannot be read at all: the one rule -----------------------------------------
@@ -1471,16 +1526,18 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         _cloudExists = false;
         var withoutASid = Account with { ObjectSid = null };
 
-        var result = await DisableAsShown(withoutASid);
+        // The lookup the page shows: a disable reads the SID from the directory before it looks the cloud up, so a run
+        // has one to search by - or, read without one, is refused before its lookup.
+        var result = await Service().LookUpCloudAccountAsync(withoutASid);
 
-        Assert.True(result.Success);
+        Assert.Equal(CloudLookupKind.None, result.Kind);
         Assert.Empty(_sidSearches);
         Assert.Equal(
             "No cloud account was found under the name alex.doe@example.test in the tenant the module's Graph credential is for "
             + "(Graph Delinea Secret ID 42); it was looked for by that name only. Nothing was done in the cloud. A cloud account this "
             + "person has under another name, or a deleted one, is not covered: check Entra ID.",
-            result.CloudDetail);
-        Assert.DoesNotContain("no sign-out is owed", result.CloudDetail, StringComparison.Ordinal);
+            result.Detail);
+        Assert.DoesNotContain("no sign-out is owed", result.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -4130,7 +4187,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
                 $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
                 $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
-                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $null }
+                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $null
+                    SamAccountName = {{(_samNow is null ? "$null" : $"'{_samNow}'")}}; UserPrincipalName = '{{Account.UserPrincipalName}}'; SID = '{{AccountSid}}' }
                 """),
             ("Set-ADUser", _directoryRefusesTheDisable
                 ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'"
@@ -4159,10 +4217,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             new FixedProtection(_h, target =>
             {
                 _protectionAskedAt.Add(target.DistinguishedName);
+                _protectionAskedSam.Add(target.SamAccountName);
                 if (_protectionThrows is { } failure)
                     throw failure;
                 return _protectedAt.Contains(target.DistinguishedName ?? "")
                     ? ProtectedPrincipalResult.Protected("it is in a protected OU", "ou:protected")
+                    : _protectedSam.Contains(target.SamAccountName ?? "")
+                    ? ProtectedPrincipalResult.Protected("its name is protected", "sam:protected")
                     : _protection;
             }),
             new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance),

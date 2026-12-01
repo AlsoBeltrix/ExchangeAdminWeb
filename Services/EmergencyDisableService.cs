@@ -852,10 +852,10 @@ public sealed record SignOutPlan(
     public CloudLookup? Shown { get; init; }
 
     /// <summary>
-    /// The distinguished name the on-premises account has now, when the assessment read it: the read is by
-    /// object GUID, so this is where the account is, whatever name it was looked up under.
+    /// The on-premises account as the assessment read it, when it did: the read is by object GUID, so this is the
+    /// account as it is now - where it is and its names - whatever it was looked up under.
     /// </summary>
-    public string? CurrentDn { get; init; }
+    internal EmergencyDisableService.OnPremisesState? OnPremisesRead { get; init; }
 
     public static SignOutPlan Refuse(SecondSignOutOutcome outcome, string step, string message) =>
         new(SignOutPlanKind.Refuse, null, outcome, step, message);
@@ -1129,14 +1129,27 @@ public class EmergencyDisableService
         // looked up, it is this run's account under its present name from here on - every write names it by
         // that - and the protection check, which reads group and OU rules from where an account is, is made
         // again for where it is. One that now refuses stops the run before anything is written.
-        var whereItIsNow = WhereItIsNow(target, onPremises.DistinguishedName);
-        if (!ReferenceEquals(whereItIsNow, target))
+        // Not only where it is: everything the check reads of it comes from this read, and a read that does not
+        // report what the check needs refuses the run.
+        var (asItIsNow, notReported) = AsItIsNow(target, onPremises);
+        if (asItIsNow is null)
         {
-            target = whereItIsNow;
+            var msg = $"{NotCheckable(notReported!)} Nothing was written.";
+            _operationTrace.Step("ProtectedPrincipalCheck", "Failed", details: new Dictionary<string, object?> { ["reason"] = msg });
+            steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", msg));
+            opScope.Complete(false, msg);
+            LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", msg);
+            return new EmergencyDisableResult(false, msg, null, steps);
+        }
+
+        if (!ReferenceEquals(asItIsNow, target))
+        {
+            var changed = ChangedSinceLookup(target, asItIsNow);
+            target = asItIsNow;
             var again = await JudgeProtectionForDisableAsync(target, actingUser);
             if (again.Refusal is { } refusedWhereItIs)
             {
-                var msg = $"{refusedWhereItIs} {MovedSinceLookup(target.DistinguishedName)}";
+                var msg = $"{refusedWhereItIs} {changed}";
                 _operationTrace.Step("ProtectedPrincipalCheck", again.Trace, details: again.TraceDetails);
                 steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", msg));
                 opScope.Complete(false, msg);
@@ -1146,7 +1159,7 @@ public class EmergencyDisableService
 
             servicedNote = again.ServicedNote;
             steps.Add(new DisableStepResult("ProtectedPrincipalCheck", servicedNote is null ? "OK" : "SERVICED",
-                servicedNote is null ? MovedSinceLookup(target.DistinguishedName) : $"{servicedNote} {MovedSinceLookup(target.DistinguishedName)}"));
+                servicedNote is null ? changed : $"{servicedNote} {changed}"));
         }
 
         // The cloud side of this account: the object every cloud step of this run writes to, by its object
@@ -1678,7 +1691,17 @@ public class EmergencyDisableService
     }
 
     /// <summary>The on-premises account as the directory holds it at the time of a read: its state, and where it is.</summary>
-    internal sealed record OnPremisesState(bool Enabled, string? DistinguishedName);
+    /// <remarks>
+    /// It carries what the protection check reads of an account - its names and its SID - as the read found them, so
+    /// that the check is made on the account as it is, not as it was looked up.
+    /// </remarks>
+    internal sealed record OnPremisesState(bool Enabled, string? DistinguishedName)
+    {
+        public string? SamAccountName { get; init; }
+        public string? UserPrincipalName { get; init; }
+        public string? ObjectSid { get; init; }
+        public string? Mail { get; init; }
+    }
 
     /// <summary>What a read is told for an account that has no on-premises object to read.</summary>
     internal const string NoOnPremisesObject =
@@ -1723,7 +1746,7 @@ public class EmergencyDisableService
 
                 ps.AddCommand("Get-ADUser")
                   .AddParameter("Identity", identity)
-                  .AddParameter("Properties", new[] { "Enabled", "ObjectGUID" })
+                  .AddParameter("Properties", new[] { "Enabled", "ObjectGUID", "SamAccountName", "UserPrincipalName", "SID", "mail" })
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
                 var result = ps.Invoke();
@@ -1748,7 +1771,14 @@ public class EmergencyDisableService
                 // And an answer without the state is not "disabled".
                 var enabled = result[0].Properties["Enabled"]?.Value as bool?
                     ?? throw new InvalidOperationException("Active Directory did not report whether the account is enabled.");
-                return new OnPremisesState(enabled, result[0].Properties["DistinguishedName"]?.Value?.ToString());
+                string? Read(string name) => result[0].Properties[name]?.Value?.ToString() is { Length: > 0 } value ? value : null;
+                return new OnPremisesState(enabled, Read("DistinguishedName"))
+                {
+                    SamAccountName = Read("SamAccountName"),
+                    UserPrincipalName = Read("UserPrincipalName"),
+                    ObjectSid = Read("SID"),
+                    Mail = Read("mail"),
+                };
             });
         }
         finally
@@ -1762,10 +1792,52 @@ public class EmergencyDisableService
     /// The account as it stands once a read has said where it is now: the same account, under the distinguished
     /// name the directory gave, when that is not the one it was looked up under. Pure.
     /// </summary>
-    internal static ResolvedDirectoryPrincipal WhereItIsNow(ResolvedDirectoryPrincipal target, string? currentDn) =>
-        string.IsNullOrWhiteSpace(currentDn) || string.Equals(currentDn, target.DistinguishedName, StringComparison.OrdinalIgnoreCase)
-            ? target
-            : target with { DistinguishedName = currentDn };
+    /// <remarks>
+    /// Everything the protection check reads of the account comes from the read: its distinguished name, its
+    /// sAMAccountName, its user principal name, its SID and its mail address. A read that does not report one the
+    /// check needs - the distinguished name, the sAMAccountName or the SID, which every directory account has, or a
+    /// user principal name the account was looked up with - gives no account to check, and <c>Missing</c> names it.
+    /// A mail address the read does not report leaves the one the lookup had. The account is handed back as the same
+    /// instance when nothing differs.
+    /// </remarks>
+    internal static (ResolvedDirectoryPrincipal? Now, string? Missing) AsItIsNow(ResolvedDirectoryPrincipal target, OnPremisesState read)
+    {
+        var missing = new List<string>();
+        if (string.IsNullOrWhiteSpace(read.DistinguishedName)) missing.Add("distinguished name");
+        if (string.IsNullOrWhiteSpace(read.SamAccountName)) missing.Add("sAMAccountName");
+        if (string.IsNullOrWhiteSpace(read.ObjectSid)) missing.Add("SID");
+        if (!string.IsNullOrWhiteSpace(target.UserPrincipalName) && string.IsNullOrWhiteSpace(read.UserPrincipalName))
+            missing.Add("user principal name");
+        if (missing.Count > 0)
+            return (null, string.Join(", ", missing));
+
+        static bool Same(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.OrdinalIgnoreCase);
+        var mail = read.Mail ?? target.PrimarySmtpAddress;
+        var sid = ProtectedPrincipalIdEntry.CanonicalSid(read.ObjectSid) ?? read.ObjectSid;
+        if (Same(target.DistinguishedName, read.DistinguishedName) && Same(target.SamAccountName, read.SamAccountName)
+            && Same(target.UserPrincipalName, read.UserPrincipalName ?? target.UserPrincipalName)
+            && Same(ProtectedPrincipalIdEntry.CanonicalSid(target.ObjectSid) ?? target.ObjectSid, sid) && Same(target.PrimarySmtpAddress, mail))
+            return (target, null);
+
+        return (target with
+        {
+            DistinguishedName = read.DistinguishedName,
+            SamAccountName = read.SamAccountName,
+            UserPrincipalName = read.UserPrincipalName ?? target.UserPrincipalName,
+            ObjectSid = sid,
+            PrimarySmtpAddress = mail,
+        }, null);
+    }
+
+    /// <summary>What a run says of an account whose read did not report what the protection check needs: nothing is written.</summary>
+    internal static string NotCheckable(string missing) =>
+        $"The directory's read of the account did not report its {missing}, so the protection check cannot be made on the account as it is now.";
+
+    /// <summary>What a run says of a protection check it made again because the account is not as it was looked up.</summary>
+    internal static string ChangedSinceLookup(ResolvedDirectoryPrincipal before, ResolvedDirectoryPrincipal now) =>
+        string.Equals(before.DistinguishedName, now.DistinguishedName, StringComparison.OrdinalIgnoreCase)
+            ? $"The account is not as it was looked up (its names or SID differ in the directory now), so it was checked again as it is now: {now.SamAccountName}, {now.DistinguishedName}."
+            : MovedSinceLookup(now.DistinguishedName);
 
     /// <summary>
     /// The distinguished name an object has after a move into <paramref name="newParentDn"/>: its own relative
@@ -2835,15 +2907,21 @@ public class EmergencyDisableService
             // account that has moved since it was looked up - into the lockdown OU by a disable, for one - is
             // this run's account under its present name, and the protection check, which reads group and OU
             // rules from where an account is, is made again for where it is before anything is sent.
-            var whereItIsNow = WhereItIsNow(target, plan.CurrentDn);
-            if (!ReferenceEquals(whereItIsNow, target))
+            // Everything the check reads of it comes from that read, and one that does not report what the check
+            // needs sends nothing.
+            var (asItIsNow, notReported) = plan.OnPremisesRead is { } read ? AsItIsNow(target, read) : (target, null);
+            if (asItIsNow is null)
+                return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
+                    SecondSignOutText.StillOwed(NotCheckable(notReported!)));
+            if (!ReferenceEquals(asItIsNow, target))
             {
                 stage = "ProtectedPrincipalCheck";
-                target = whereItIsNow;
+                var changed = ChangedSinceLookup(target, asItIsNow);
+                target = asItIsNow;
                 var again = await JudgeProtectionAsync(target, actingUser);
                 if (again.Refusal is { } refusedWhereItIs)
                     return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
-                        $"{refusedWhereItIs} {MovedSinceLookup(target.DistinguishedName)} Nothing was sent.");
+                        $"{refusedWhereItIs} {changed} Nothing was sent.");
 
                 servicedNote = again.ServicedNote;
                 stage = "ReadState";
@@ -3092,7 +3170,7 @@ public class EmergencyDisableService
         return plan with
         {
             Shown = found,
-            CurrentDn = onPremises?.DistinguishedName,
+            OnPremisesRead = onPremises,
             OnPremises = !hasOnPremises ? null : onPremises is null ? $"Not read: {notRead}" : onPremises.Enabled ? "ENABLED" : "Disabled",
         };
     }

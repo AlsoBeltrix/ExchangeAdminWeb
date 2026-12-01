@@ -1396,8 +1396,11 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **A moved account is followed.** The on-premises account is read by its object GUID, never by a distinguished
   name a move can change. A disable that moved the account to the lockdown OU hands it back under its new name, the
   page holds it as that, and Sign out again reads it where it is. The protected-principal check reads group and OU
-  rules from where an account is, so it is made for where the account is now - and made again, before anything is
-  written or sent, when the read shows the account has moved since it was looked up. One consequence: if the
+  rules from where an account is, so it is made on the account as that read found it - its distinguished name,
+  sAMAccountName, user principal name, SID and mail address - and made again, before anything is written or sent,
+  when any of them differs from the lookup (moved, or renamed). A read that does not report the distinguished name,
+  the sAMAccountName, the SID or a user principal name the account was looked up with refuses the run: the check
+  cannot be made on what it did not read. One consequence: if the
   lockdown OU is itself covered by a protected OU rule, Sign out again after the move needs an operator who may
   service protected accounts
 - **Lockdown OU** (`LockdownOuDn`, optional): the OU a disabled account is moved into, where delegation does not allow routine re-enablement; blank makes the step unavailable.
