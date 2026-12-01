@@ -1248,8 +1248,12 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`,
     `nameOnlyMatchIncludedByOperator`) and the notice say it was matched by name and that the operator included
     it. One switch, `EmergencyDisableService.NameOnlyMatches`, decides whether such a match is offered to the
-    operator (as shipped), never touched, or written without asking. For a SYNCED cloud account matched by name
-    only, nothing shows that this on-premises account is what it is synced from: its cloud disable is still left
+    operator (as shipped), never touched, or written without asking. A SYNCED cloud account matched by name only
+    is synced from some on-premises account, and the protection check was made on this one: it is offered only when
+    Entra ID reports this account's distinguished name as its source (`onPremisesDistinguishedName`). Another
+    source, or none reported, is never written, ticked or not (`cloudAccount: SourceNotEstablished`, `INCOMPLETE -
+    CLOUD ACCOUNT UNDER THIS NAME IS SYNCED FROM AN ACCOUNT NOT SHOWN TO BE THIS ONE - NOT TOUCHED - SIGN-OUT OWED BY
+    HAND`, `secondSignOut: OwedByHand`; Sign out again does not act on it). Offered, its cloud disable is still left
     to the sync (Entra ID refuses a direct one), and every text that would say to wait for the sync - the skipped
     step, the owed row, the notice, the page, each later Sign out again - says instead that whether the sync will
     disable it is not known, and to disable it and sign it out in Entra ID if it is still enabled after the next

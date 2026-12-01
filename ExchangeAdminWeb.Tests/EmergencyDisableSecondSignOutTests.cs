@@ -80,6 +80,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // and one that is not synced - created in the cloud under the same name - carries none.
     private const string AsATenantReportsIt = "(as a tenant reports it)";
     private bool _cloudExists = true;
+
+    // The on-premises account a synced cloud account is reported synced from: null, this account where it was looked
+    // up; "", none reported.
+    private string? _cloudSourceDn;
     private string? _cloudSid = AsATenantReportsIt;
     private string? CloudSid => _cloudSid == AsATenantReportsIt ? (_synced ? AccountSid : null) : _cloudSid;
 
@@ -1076,6 +1080,34 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     // ---- a cloud account matched by its name only is written only when the operator, shown it, includes it ----
 
+    [Theory]
+    [InlineData("CN=Someone Else,OU=Admins,DC=example,DC=test")]
+    [InlineData("")]
+    public async Task ASyncedNameOnlyMatch_WhoseSourceIsNotShownToBeThisAccount_IsNotWritten_EvenTicked_AndASignOutIsOwedByHand(string source)
+    {
+        // A synced cloud account under the name, with no SID reported, synced from another on-premises account - or
+        // from one Entra ID does not name. The protection check was made on this account, not on that one.
+        _cloudSid = null;
+        _cloudSourceDn = source;
+        _nameOnlyMatchIncluded = true;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.False(result.Success);
+        Assert.True(result.IncompleteInTheCloud);
+        Assert.Equal(CloudLookupKind.SourceNotEstablished, result.Cloud);
+        Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Empty(_graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.Equal("NOT TOUCHED", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
+        Assert.Contains("could not be put to the protection check", result.Error, StringComparison.Ordinal);
+        Assert.Equal(EmergencyDisableService.SourceNotEstablishedNotice, Mails()[0].State!.Label);
+
+        var signOut = await SignOutAsShown(Account);
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotBound, signOut.Outcome);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+    }
+
     [Fact]
     public async Task ACloudAccountMatchedByNameOnly_ThatTheOperatorDidNotInclude_IsNotWritten_AndTheRunIsIncomplete()
     {
@@ -1678,7 +1710,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     {
         var account = Account with { ObjectSid = accountSid, EntraObjectId = resolverObjectId };
 
-        var lookup = EmergencyDisableService.ClassifyCloudObject(account, new CloudAccount(CloudId, true, true), cloudSid);
+        // A synced object, reported synced from this account where the directory holds it.
+        var read = new CloudAccount(CloudId, true, true, OnPremisesDistinguishedName: Account.DistinguishedName);
+        var lookup = EmergencyDisableService.ClassifyCloudObject(account, read, cloudSid);
 
         Assert.Equal(kind, lookup.Kind);
         Assert.Equal(kind == CloudLookupKind.MatchedByName ? CloudLookupText.MatchedByName(Account.UserPrincipalName) : said, lookup.Detail);
@@ -1686,7 +1720,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // Only an account the run may write is handed on, and it is the object that was read.
         Assert.Equal(kind is CloudLookupKind.Bound or CloudLookupKind.MatchedByName, lookup.Account is not null);
         if (lookup.Account is { } cloud)
-            Assert.Equal(new CloudAccount(CloudId, true, true), cloud);
+            Assert.Equal(read, cloud);
     }
 
     [Theory]
@@ -4119,6 +4153,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         };
         if (CloudSid is { } reported)
             user["onPremisesSecurityIdentifier"] = reported;
+        if (_synced && _cloudSourceDn != "")
+            user["onPremisesDistinguishedName"] = _cloudSourceDn ?? Account.DistinguishedName;
         if (_syncStateUnanswered is null)
             user["onPremisesSyncEnabled"] = _synced ? true : null;
         else if (_syncStateUnanswered != "absent")

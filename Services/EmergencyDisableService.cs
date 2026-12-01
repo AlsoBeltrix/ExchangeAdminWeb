@@ -444,7 +444,9 @@ public static class ReadBackText
 /// </summary>
 public sealed record CloudAccount(
     string ObjectId, bool Enabled, bool IsSynced,
-    string? DisplayName = null, string? UserPrincipalName = null, DateTimeOffset? Created = null)
+    string? DisplayName = null, string? UserPrincipalName = null, DateTimeOffset? Created = null,
+    // For a synced account, the distinguished name Entra ID reports for the on-premises account it is synced from.
+    string? OnPremisesDistinguishedName = null)
 {
     /// <summary>The account as an operator is shown it: its display name, its user principal name and the day it was created.</summary>
     public string Named =>
@@ -525,6 +527,13 @@ public enum CloudLookupKind
     /// </summary>
     NotTouched,
 
+    /// <summary>
+    /// A cloud account matched by its name only that is synced from on-premises, and the on-premises account it is
+    /// synced from is not shown to be this one: it could not be put to the protection check, so nothing is written
+    /// to it, and the run is incomplete with a sign-out owed now.
+    /// </summary>
+    SourceNotEstablished,
+
     /// <summary>Entra ID holds no account for this one: there is nothing to do in the cloud.</summary>
     None,
 
@@ -549,6 +558,14 @@ public static class CloudLookupText
 
     public const string NotComparable =
         "The cloud account under this name carries an on-premises identifier that could not be compared with this account's, so it is NOT touched.";
+
+    /// <summary>A synced cloud account under the name whose on-premises source is not shown to be this account.</summary>
+    public static string SourceNotEstablished(CloudAccount found) =>
+        $"A cloud account under this name was found ({found.Named}; object id {found.ObjectId}). It is synced from on-premises, Entra ID reports no SID for it, "
+        + (found.OnPremisesDistinguishedName is { Length: > 0 } source
+            ? $"and it is synced from {source}, which is not this account as the directory holds it now"
+            : "and Entra ID does not report which on-premises account it is synced from")
+        + ": it could not be put to the protection check, so it is NOT touched.";
 
     public const string NotTheBoundObject =
         "The cloud account found for this account is not the one its lookup bound it to, so it is NOT touched.";
@@ -585,6 +602,8 @@ public static class CloudLookupText
             "If that cloud account is this person's, disable it and sign it out in Entra ID - or look the account up again and include it.",
         CloudLookupKind.SeveralUnderTheSid =>
             "Find the accounts that carry this SID in Entra ID: disable those that are this person's and revoke their sessions there.",
+        CloudLookupKind.SourceNotEstablished =>
+            "A sign-out is OWED BY HAND: find which on-premises account that cloud account is synced from; if it is this person's, revoke its sessions in Entra ID - " + SecondSignOutText.Control + " will not act on it.",
         CloudLookupKind.Unreadable => CloudStateUnreadableRule.WhatToDo,
         _ => WhatToDoNotTouched,
     };
@@ -606,6 +625,7 @@ public static class CloudLookupText
         _ when !disabledOnPremises => SecondSignOutState.NotNeeded,
         CloudLookupKind.None => SecondSignOutState.NotNeeded,
         CloudLookupKind.SeveralUnderTheSid => SecondSignOutState.OwedByHand,
+        CloudLookupKind.SourceNotEstablished => SecondSignOutState.OwedByHand,
         CloudLookupKind.Unreadable => SecondSignOutState.OwedNow,
         _ => SecondSignOutState.NotKnown,
     };
@@ -660,6 +680,8 @@ public static class CloudLookupText
                 { Kind: CloudLookupKind.None } => ["Nothing in the cloud: no cloud account was found"],
                 { Kind: CloudLookupKind.SeveralUnderTheSid } =>
                     ["Nothing in the cloud: several cloud accounts carry this account's SID and none will be touched, so the run will be INCOMPLETE"],
+                { Kind: CloudLookupKind.SourceNotEstablished } =>
+                    ["Nothing in the cloud: the cloud account under this name is synced from an on-premises account that is not shown to be this one, so it will NOT be disabled or signed out, and the run will be INCOMPLETE with a sign-out owed by hand"],
                 null => ["Nothing in the cloud: the cloud account was not looked up"],
                 _ => ["Nothing in the cloud: the cloud account found is not shown to be this account's, and the run will be INCOMPLETE"],
             };
@@ -1335,7 +1357,7 @@ public class EmergencyDisableService
                 secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises);
                 if (secondSignOut is SecondSignOutState.OwedByHand or SecondSignOutState.OwedNow)
                     steps.Add(new DisableStepResult("SecondSignOut", "OWED",
-                        OwedWithNothingWrittenText(secondSignOut) + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
+                        OwedWithNothingWrittenText(secondSignOut, lookup.Kind) + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
             }
             else
             {
@@ -1432,7 +1454,7 @@ public class EmergencyDisableService
             if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
                 steps.Add(new DisableStepResult("SecondSignOut", "OWED",
                     (cloud is null
-                        ? OwedWithNothingWrittenText(secondSignOut)
+                        ? OwedWithNothingWrittenText(secondSignOut, lookup.Kind)
                         : SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced, disableEntraResult.Status == ReadBackText.NotConfirmed))
                     + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
         }
@@ -1454,7 +1476,8 @@ public class EmergencyDisableService
         // steps to judge, and a cloud account left untouched leaves the run incomplete whatever the rest did.
         var onPremisesDone = IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, "OK", "SKIPPED", lockdownOutcome);
         var cloudLeftUntouched = lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded
-            or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid or CloudLookupKind.Unreadable;
+            or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid or CloudLookupKind.Unreadable
+            or CloudLookupKind.SourceNotEstablished;
         // A run that stopped on an error it did not expect is not a success, whatever its steps had done by then.
         var allMutationsSucceeded = stoppedOn is null && (cloud is null
             ? onPremisesDone && !cloudLeftUntouched
@@ -1517,8 +1540,8 @@ public class EmergencyDisableService
         // owed too; the disable's own row already says it in its extra.
         if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
             TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
-                (lookup.Kind == CloudLookupKind.Unreadable
-                    ? $"Sign-out owed for {target.UserPrincipalName}. {lookup.Detail} {CloudStateUnreadableRule.WhatToDo}"
+                (lookup.Kind is CloudLookupKind.Unreadable or CloudLookupKind.SourceNotEstablished
+                    ? $"Sign-out owed for {target.UserPrincipalName}. {lookup.Detail} {OwedWithNothingWrittenText(secondSignOut, lookup.Kind)}"
                     : SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced,
                         disableEntraResult.Status == ReadBackText.NotConfirmed))
                 + (lookup.Kind == CloudLookupKind.MatchedByName ? $" {lookup.Detail}" : "")
@@ -1556,8 +1579,9 @@ public class EmergencyDisableService
     /// What is owed for a run that wrote nothing in the cloud, in words: by hand for several accounts under the
     /// SID, now for a cloud account that could not be read.
     /// </summary>
-    private static string OwedWithNothingWrittenText(SecondSignOutState state) =>
-        state == SecondSignOutState.OwedByHand ? SecondSignOutText.OwedByHand : CloudStateUnreadableRule.WhatToDo;
+    private static string OwedWithNothingWrittenText(SecondSignOutState state, CloudLookupKind kind) =>
+        kind == CloudLookupKind.SourceNotEstablished ? CloudLookupText.WhatToDo(kind)
+        : state == SecondSignOutState.OwedByHand ? SecondSignOutText.OwedByHand : CloudStateUnreadableRule.WhatToDo;
 
     /// <summary>What a disable says when an error no step caught stopped it among its writes.</summary>
     internal static string StoppedAmongItsWrites(string error) =>
@@ -1608,7 +1632,7 @@ public class EmergencyDisableService
     {
         CloudLookupKind.MatchedByName => new DisableStepResult("CloudAccount", "MATCHED BY NAME", lookup.Detail),
         CloudLookupKind.NotTouched or CloudLookupKind.NameOnlyNotIncluded or CloudLookupKind.PlanChanged
-            or CloudLookupKind.SeveralUnderTheSid => new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
+            or CloudLookupKind.SeveralUnderTheSid or CloudLookupKind.SourceNotEstablished => new DisableStepResult("CloudAccount", "NOT TOUCHED", lookup.Detail),
         CloudLookupKind.None => new DisableStepResult("CloudAccount", "NONE", lookup.Detail),
         CloudLookupKind.Unreadable => new DisableStepResult("CloudAccount", "NOT READ", lookup.Detail),
         _ => null,
@@ -1902,7 +1926,7 @@ public class EmergencyDisableService
         try
         {
             (doc, status) = await graphClient.GetWithStatusAsync(
-                $"/users/{Uri.EscapeDataString(address)}?$select=id,accountEnabled,onPremisesSyncEnabled,onPremisesSecurityIdentifier,displayName,userPrincipalName,createdDateTime");
+                $"/users/{Uri.EscapeDataString(address)}?$select=id,accountEnabled,onPremisesSyncEnabled,onPremisesSecurityIdentifier,onPremisesDistinguishedName,displayName,userPrincipalName,createdDateTime");
         }
         catch (Exception ex)
         {
@@ -1962,7 +1986,7 @@ public class EmergencyDisableService
                 CloudReadStatus.Read,
                 new CloudObject(
                     new CloudAccount(id, enabledProp.GetBoolean(), syncState == CloudPasswordResetService.SyncState.Synced,
-                        Text("displayName"), Text("userPrincipalName"), created),
+                        Text("displayName"), Text("userPrincipalName"), created, Text("onPremisesDistinguishedName")),
                     cloudSid),
                 null);
         }
@@ -2162,9 +2186,18 @@ public class EmergencyDisableService
                 : new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.NotTheBoundObject);
         }
 
-        return string.IsNullOrWhiteSpace(cloudOnPremisesSid)
-            ? new CloudLookup(CloudLookupKind.MatchedByName, account, CloudLookupText.MatchedByName(target.UserPrincipalName))
-            : new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.NotComparable);
+        if (!string.IsNullOrWhiteSpace(cloudOnPremisesSid))
+            return new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.NotComparable);
+
+        // A synced object matched by its name only is synced from SOME on-premises account. The protection check was
+        // made on this one; it covers the cloud object only when the object is shown to be synced from it - Entra ID
+        // reports this account's distinguished name as its source. Any other source, or none reported, could not be
+        // put to the check, and nothing is written to it.
+        if (account.IsSynced && !(account.OnPremisesDistinguishedName is { Length: > 0 } source
+                && string.Equals(source, target.DistinguishedName, StringComparison.OrdinalIgnoreCase)))
+            return new CloudLookup(CloudLookupKind.SourceNotEstablished, null, CloudLookupText.SourceNotEstablished(account));
+
+        return new CloudLookup(CloudLookupKind.MatchedByName, account, CloudLookupText.MatchedByName(target.UserPrincipalName));
     }
 
     /// <summary>
@@ -3088,7 +3121,7 @@ public class EmergencyDisableService
                 $"{lookup.Detail} Nothing was sent. {CloudLookupText.WhatToDo(CloudLookupKind.NameOnlyNotIncluded)}");
         if (lookup.Kind == CloudLookupKind.None)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotFound, "ReadEntraState", $"{lookup.Detail} Nothing was sent.");
-        if (lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.SeveralUnderTheSid)
+        if (lookup.Kind is CloudLookupKind.NotTouched or CloudLookupKind.SeveralUnderTheSid or CloudLookupKind.SourceNotEstablished)
             return SignOutPlan.Refuse(SecondSignOutOutcome.CloudAccountNotBound, "ReadEntraState",
                 $"{lookup.Detail} {CloudLookupText.WhatToDo(lookup.Kind)} Nothing was sent.");
         if (lookup.Account is not { } cloud)
@@ -3649,6 +3682,7 @@ public class EmergencyDisableService
             {
                 CloudLookupKind.PlanChanged => CloudPlanChangedNotice,
                 CloudLookupKind.SeveralUnderTheSid => SeveralUnderTheSidNotice,
+                CloudLookupKind.SourceNotEstablished => SourceNotEstablishedNotice,
                 CloudLookupKind.Unreadable => CloudNotReadNotice,
                 _ => IncompleteInTheCloudNotice,
             })
@@ -3694,6 +3728,9 @@ public class EmergencyDisableService
 
     /// <summary>What the notice states for a run that disabled the account on-premises and could not read its cloud account, so wrote nothing there.</summary>
     internal const string CloudNotReadNotice = "INCOMPLETE - CLOUD ACCOUNT COULD NOT BE READ - NOT DISABLED OR SIGNED OUT IN THE CLOUD - SIGN OUT AGAIN NOW";
+
+    /// <summary>What the notice states for a run that disabled the account on-premises and left a synced cloud account under its name untouched, its source not shown to be this account.</summary>
+    internal const string SourceNotEstablishedNotice = "INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME IS SYNCED FROM AN ACCOUNT NOT SHOWN TO BE THIS ONE - NOT TOUCHED - SIGN-OUT OWED BY HAND";
 
     /// <summary>What the notice states for a run that disabled the account on-premises and found several cloud accounts under its SID, none of which it touched.</summary>
     internal const string SeveralUnderTheSidNotice = "INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED - SIGN-OUT OWED BY HAND";
