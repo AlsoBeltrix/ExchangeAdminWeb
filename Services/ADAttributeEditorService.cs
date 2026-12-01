@@ -1320,7 +1320,9 @@ public class ADAttributeEditorService
                         new WriteRefusal(ProtectedTargetRefusal, WriteRefusal.ProtectedPrincipalStep))
                     : TargetProtection.NotProtected);
 
-                // The write is issued on the pool, by the same thread that reads the circuit's revocation mark last.
+                // The command is built before the ask; the write is issued on the pool, by the same thread that claims it
+                // is being issued, with nothing built between the claim and the command.
+                BuildTheWrite(prepared);
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "an attribute write",
                     () => WritePrepared(prepared, target, rowsForTheWrite, performedBy, ip, ticket, authority?.ServicedNote));
                 if (sent.Refusal is { } refusal)
@@ -1705,9 +1707,9 @@ public class ADAttributeEditorService
     }
 
     /// <summary>
-    /// The write half of a save: sends the one write <see cref="PrepareSave"/> worked out, reads it back and records
-    /// the outcome. Run only once the caller's authorization re-check has passed; nothing is read between that
-    /// check and the write this sends.
+    /// The write half of a save: sends the one write <see cref="BuildTheWrite"/> built from what <see cref="PrepareSave"/>
+    /// worked out, reads it back and records the outcome. Run only once the caller's authorization re-check has passed;
+    /// nothing is read or built between that check and the write this sends.
     /// </summary>
     private AttributeSaveResult WritePrepared(
         PreparedSave prepared,
@@ -1719,32 +1721,7 @@ public class ADAttributeEditorService
         string? servicedNote)
     {
         var ps = prepared.Shell;
-        var credential = prepared.Credential;
-        var server = prepared.Server;
         var changes = prepared.Changes;
-
-        var replace = new Dictionary<string, object?>();
-        var clear = new List<string>();
-
-        foreach (var change in changes)
-        {
-            if (string.IsNullOrEmpty(change.NewValue))
-                clear.Add(change.Name);
-            else
-                replace[change.Name] = change.NewValue;
-        }
-
-        // Single Set-ADUser call with both -Replace and -Clear to avoid partial-write risk. It names the account by the
-        // objectGUID the re-read verified, as the read-back does: the DN the re-read was sent can name another account by
-        // the time this is sent (the account renamed and another given its old name), the objectGUID cannot. The search
-        // base was checked on the re-read; an account moved out of it after that is still written - what remains.
-        ps.AddCommand("Set-ADUser")
-          .AddParameter("Identity", prepared.ObjectGuid)
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop");
-        if (server is not null) ps.AddParameter("Server", server);
-        if (replace.Count > 0) ps.AddParameter("Replace", replace);
-        if (clear.Count > 0) ps.AddParameter("Clear", clear.ToArray());
 
         // -ErrorAction Stop makes real Set-ADUser failures (access denied,
         // constraint violation, unreachable DC) THROW from Invoke(). Catch, audit,
@@ -1776,6 +1753,59 @@ public class ADAttributeEditorService
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
         }
+
+        return ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote);
+    }
+
+    /// <summary>
+    /// Builds the one write <see cref="PrepareSave"/> worked out, on the save's shell, without sending it: done before
+    /// the caller's last check, so all that follows that check is handing the command over (<see cref="WritePrepared"/>).
+    /// </summary>
+    private static void BuildTheWrite(PreparedSave prepared)
+    {
+        var ps = prepared.Shell;
+        var credential = prepared.Credential;
+        var server = prepared.Server;
+        var changes = prepared.Changes;
+
+        var replace = new Dictionary<string, object?>();
+        var clear = new List<string>();
+
+        foreach (var change in changes)
+        {
+            if (string.IsNullOrEmpty(change.NewValue))
+                clear.Add(change.Name);
+            else
+                replace[change.Name] = change.NewValue;
+        }
+
+        // Single Set-ADUser call with both -Replace and -Clear to avoid partial-write risk. It names the account by the
+        // objectGUID the re-read verified, as the read-back does: the DN the re-read was sent can name another account by
+        // the time this is sent (the account renamed and another given its old name), the objectGUID cannot. The search
+        // base was checked on the re-read; an account moved out of it after that is still written - what remains.
+        ps.AddCommand("Set-ADUser")
+          .AddParameter("Identity", prepared.ObjectGuid)
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop");
+        if (server is not null) ps.AddParameter("Server", server);
+        if (replace.Count > 0) ps.AddParameter("Replace", replace);
+        if (clear.Count > 0) ps.AddParameter("Clear", clear.ToArray());
+    }
+
+    /// <summary>The read-back half of <see cref="WritePrepared"/>, once the write has been sent and raised nothing.</summary>
+    private AttributeSaveResult ConfirmedOrNot(
+        PreparedSave prepared,
+        ResolvedDirectoryPrincipal target,
+        List<EditableAttribute> allowlist,
+        string performedBy,
+        string ip,
+        string ticket,
+        string? servicedNote)
+    {
+        var ps = prepared.Shell;
+        var credential = prepared.Credential;
+        var server = prepared.Server;
+        var changes = prepared.Changes;
 
         // aud-a26j. Done is the attributes reading back as written, not the write raising no error: a
         // directory that takes a modify and applies nothing, or stores another value, raises none (Known

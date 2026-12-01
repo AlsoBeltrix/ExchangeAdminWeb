@@ -179,18 +179,64 @@ public sealed class GraphTokenClient
     /// <see cref="DeleteWithStatusAsync(string, CancellationToken)"/> sent with a token already in hand
     /// (<see cref="TakeTokenAsync"/>): nothing is fetched first, so what throws here is the request itself.
     /// </summary>
-    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> DeleteWithStatusAsync(
-        string endpoint, TokenInHand token, CancellationToken cancellationToken = default)
+    public Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> DeleteWithStatusAsync(
+        string endpoint, TokenInHand token, CancellationToken cancellationToken = default) =>
+        PrepareDelete(endpoint, token).SendAsync(cancellationToken);
+
+    /// <summary>
+    /// A DELETE built in full - its URI and the token's header - and not yet sent: what is left is to hand it to the
+    /// transport (<see cref="PreparedWrite.SendAsync"/>), so a caller can do its last check between the two.
+    /// </summary>
+    public PreparedWrite PrepareDelete(string endpoint, TokenInHand token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Delete, $"{GraphBaseUrl}{endpoint}");
+        var request = new HttpRequestMessage(HttpMethod.Delete, $"{GraphBaseUrl}{endpoint}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Bearer(token));
+        return new PreparedWrite(_httpClient, request);
+    }
+
+    /// <summary>
+    /// A POST built in full - its URI, the token's header and its body serialized - and not yet sent: what is left is to
+    /// hand it to the transport (<see cref="PreparedWrite.SendAsync"/>), so a caller can do its last check between the two.
+    /// </summary>
+    public PreparedWrite PreparePostNoContent(string endpoint, object? body, TokenInHand token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphBaseUrl}{endpoint}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Bearer(token));
 
-        var response = await _httpClient.SendAsync(request, cancellationToken);
-        if (response.IsSuccessStatusCode)
-            return (true, response.StatusCode, null);
+        if (body != null)
+        {
+            var json = JsonSerializer.Serialize(body);
+            request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        }
 
-        var content = await response.Content.ReadAsStringAsync(cancellationToken);
-        return (false, response.StatusCode, ExtractGraphError(content));
+        return new PreparedWrite(_httpClient, request);
+    }
+
+    /// <summary>
+    /// A write request built and not yet sent. <see cref="SendAsync"/> hands it to the transport in its synchronous part,
+    /// with nothing to build first, and reads the answer as the status-returning writes do. Sent at most once.
+    /// </summary>
+    public sealed class PreparedWrite
+    {
+        private readonly HttpClient _httpClient;
+        private readonly HttpRequestMessage _request;
+
+        internal PreparedWrite(HttpClient httpClient, HttpRequestMessage request)
+        {
+            _httpClient = httpClient;
+            _request = request;
+        }
+
+        public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> SendAsync(CancellationToken cancellationToken = default)
+        {
+            using var request = _request;
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode)
+                return (true, response.StatusCode, null);
+
+            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            return (false, response.StatusCode, ExtractGraphError(content));
+        }
     }
 
     public async Task<bool> PostNoContentAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
@@ -211,25 +257,9 @@ public sealed class GraphTokenClient
     /// <see cref="PostNoContentWithStatusAsync(string, object?, CancellationToken)"/> sent with a token already in
     /// hand (<see cref="TakeTokenAsync"/>): nothing is fetched first, so what throws here is the request itself.
     /// </summary>
-    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> PostNoContentWithStatusAsync(
-        string endpoint, object? body, TokenInHand token, CancellationToken cancellationToken = default)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphBaseUrl}{endpoint}");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Bearer(token));
-
-        if (body != null)
-        {
-            var json = JsonSerializer.Serialize(body);
-            request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-        }
-
-        var response = await _httpClient.SendAsync(request, cancellationToken);
-        if (response.IsSuccessStatusCode)
-            return (true, response.StatusCode, null);
-
-        var content = await response.Content.ReadAsStringAsync(cancellationToken);
-        return (false, response.StatusCode, ExtractGraphError(content));
-    }
+    public Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> PostNoContentWithStatusAsync(
+        string endpoint, object? body, TokenInHand token, CancellationToken cancellationToken = default) =>
+        PreparePostNoContent(endpoint, body, token).SendAsync(cancellationToken);
 
     public async Task<JsonDocument?> PostAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
     {

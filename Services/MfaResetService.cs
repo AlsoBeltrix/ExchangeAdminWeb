@@ -138,6 +138,8 @@ public class MfaResetService
 
             // Asked with the client and its token in hand, as the last thing awaited before this delete is sent: the
             // deletes before it took time, and an operator whose permission went meanwhile removes nothing more.
+            // Built in full before the ask, so all that follows the last check is handing it over.
+            var request = client.PrepareDelete(endpoint, token);
             SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
             try
             {
@@ -145,7 +147,7 @@ public class MfaResetService
                 {
                     deletesSent++;
                     issuedUnder.Value = authority?.ServicedNote;
-                    return client.DeleteWithStatusAsync(endpoint, token);
+                    return request.SendAsync();
                 });
             }
             catch (Exception ex)

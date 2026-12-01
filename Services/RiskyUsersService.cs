@@ -288,12 +288,13 @@ public sealed class RiskyUsersService
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Risky Users Graph credentials not available.");
         var token = await client.TakeTokenAsync();
 
-        // Sent with the token taken before the ask: nothing is fetched between the ask and the request.
+        // Sent with the token taken before the ask: nothing is fetched between the ask and the request. The request is
+        // built in full - its body serialized - before the ask, so all that follows the last check is handing it over.
+        var request = client.PreparePostNoContent(ActionEndpoint(action), new { userIds = new[] { userId } }, token);
         SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
         try
         {
-            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a risk remediation",
-                () => client.PostNoContentWithStatusAsync(ActionEndpoint(action), new { userIds = new[] { userId } }, token));
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a risk remediation", () => request.SendAsync());
         }
         catch (Exception ex) when (GraphTokenClient.ProvablyNotSent(ex))
         {

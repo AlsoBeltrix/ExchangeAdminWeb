@@ -53,6 +53,17 @@ public sealed class CircuitRevocation
         }
     }
 
+    /// <summary>
+    /// Claims, under the lock a revocation takes, that a write is being issued now: false when the circuit is already
+    /// revoked, and the write must not go. A claim and a revocation are ordered by that lock - one is first - and a
+    /// revocation recorded after the claim does not stop the write the claim let go: its request follows at once.
+    /// </summary>
+    public bool TryClaimWrite()
+    {
+        lock (_sync)
+            return _reason is null;
+    }
+
     /// <summary>Records the revocation; false when the circuit was already revoked.</summary>
     public bool TryRevoke(CircuitRevocationReason reason)
     {
