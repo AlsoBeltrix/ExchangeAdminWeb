@@ -1102,6 +1102,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   permission, against the owner's 'never permissioned apart' (the 2026-11-12 ruling kept the first) - put to
   the owner; the module spec and guide headers are stale (2.37.4); the servicer breakout is a section-access
   key kept by hand in `ModuleConfig.razor`, not a descriptor permission.
+  (t) REVIEWER CHANGED BY THE OWNER (2026-12-01): every plan and every code range is reviewed with the Codex
+  harness `codex-commercial.cmd`, model `gpt-6.2-astra`, xhigh, read-only (`.agents/decisions.md`, top entry;
+  repo guidance "Review is blind"). Launch scripts in the new scratchpad's `codex\` folder
+  (`start-code-review.ps1 -Name <n> -Base <sha> -Head <sha> [-WritePass]`); machine-local cache entry
+  `codex-commercial` in `harnesses.local.json`. (u) DELEGATE SETTINGS PLAN REVIEWED BY CODEX: return for
+  revision - 15 HIGH, 3 MEDIUM, 8 owner questions (verbatim in
+  `.agents/review/delegate-settings-plan-codex-2026-12-01.md`; triage in `reviewer-comparison.md`). The plan
+  is NOT ready for approval. A Fable xhigh planning agent revises it (worktree `plan-ds2`, branch
+  `plan/delegate-settings-2`, scratchpad `brief-plan-delegates-2.md`); six questions put to the owner the same
+  day (how far the person look-up goes; the meeting-request choice on cloud mailboxes; Outlook-only options on
+  on-premises mailboxes; where Send on Behalf is set today for a synced mailbox; room booking approvers; folding
+  the separate on-premises group lists of Mailbox and Calendar Permissions). (v) RE-CHECK BEFORE WRITE, SECOND
+  HALF OF THE FIRST BATCH, MERGED 3cdb1f88, app 2.37.33 at f2b2103c (2026-12-01): branch
+  `fix/recheck-before-write-b` at 905ed524 (one shared ask for everything a write was allowed on, the servicer
+  grant decided afresh at the last ask, an unreadable store told apart from a denial, refusals recorded by what
+  refused, MFA Reset's could-not-be-confirmed outcome, AD Attribute Editor and the Event Log's undo on the shared
+  ask; module patch bumps). SUPERVISOR-GATED on the trial merge 3072996b, whose tree differs from the merge only
+  by master's record files: build 19 warnings 0 errors; 11282 xUnit (master 11193 + 89); format; diff-check;
+  ASCII. Codex review of 76bc5df4..f2b2103c running (general pass, then the narrow pass on writes). NEXT on this
+  line: the second re-check batch from `.agents/review/recheck-survey-2026-11-17.md`.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1168,7 +1188,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.32). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.33). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

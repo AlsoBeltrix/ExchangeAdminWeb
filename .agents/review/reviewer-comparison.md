@@ -1063,3 +1063,40 @@ asked beside it - and each time the result let a removed operator keep a session
 `brief-dc4.md`): the timer-started second attempt and the held answer are REMOVED; a second controller is asked
 only when a call to the first fails to be answered; slowness and silence are a failed read as before the work.
 Reviewed again after merge. Not part of the like-for-like tally.
+## Delegate Settings plan, 1e7648d2 - cross-family (Codex), the first review under the owner's ruling of 2026-12-01
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` (the envelope carries no resolved
+id) / xhigh / standard. Read-only; base 7e84a0ab .. head 1e7648d2; finished 2026-12-01T17:05:10Z; capability
+proof passed. Verbatim: `.agents/review/delegate-settings-plan-codex-2026-12-01.md`.
+
+Result: RETURN FOR REVISION - 15 HIGH, 3 MEDIUM. Triage by the supervisor (2026-12-01): every finding's
+plan-side evidence read in the plan and found as quoted; code-side evidence spot-checked and found as quoted
+for four (the folder path falling back to `\Calendar` on a blank answer, `CalendarFolderIdentity.Build`; the
+Send As engine refusing before either write when the on-premises credential is missing,
+`PrepareOnPremHalfAsync`; the spec's credential-isolation rule against a shared secret; `beforeFirstCommand`
+running before the whole operation, not before each write command). None declined. The rest of the code-side
+evidence is to be confirmed, finding by finding and with quoted lines, by the planning agent that revises the
+plan; a finding it disputes comes back to the supervisor and is not dropped silently. Grouped:
+
+- What the page would claim and cannot deliver: "Remove this person" with inherited or uncertain rights left in
+  place (7); a reverse look-up that can miss Send As and on-premises-only entries (11); cloud unaffected by a
+  missing on-premises credential, and "any mailbox" for one with no cloud counterpart (12); Send on Behalf
+  written only where the mailbox lives (10); on-premises private-items access reaching the whole mailbox and a
+  fourth meeting-delivery state (8).
+- Authorization and credentials: the Exchange Web Services address as an ordinary module setting (1); the same
+  vault record as Mailbox Permissions allowed, against credential isolation (2); the summary's group lists not
+  matching the descriptor (3); a multi-part change resting on the first target and self-grant decision (4); the
+  Default / Anonymous exemption claimed as already ruled and already built for this module (5 - the owner's
+  words are unscoped, the record's "Calendar Permissions only" was the supervisor's reading against Mailbox
+  Permissions; the code part is real and is with the permissions agent); the re-check hook asked before the
+  whole operation rather than before each write (6).
+- Outcomes: "Add a delegate" presets `None` over existing access (13); audit rows written once at the end of
+  a multi-part change (14); the Exchange Web Services failure table calling a lost answer "nothing written"
+  (15); the wrong folder on an incomplete folder answer (9).
+- MEDIUM: notification status the helpers cannot report (16); the Delegation Report gaining reads and
+  credentials (17); acceptance checks placed in the wrong slices (18).
+
+Reviewer's eight owner questions: two are answered by standing rulings and are not re-asked (Default and
+Anonymous; test mailboxes are a dev-check matter); one is stated in the summary rather than asked (the Full
+Access and Send As list stands on its own, as on Mailbox Permissions); the rest are put to the owner with the
+plan's own three decisions. Not part of the like-for-like tally (no Claude reviewer ran on this range).
