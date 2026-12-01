@@ -692,7 +692,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     followUp: false,
                     (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar{PermissionChangeFailure.LaterStepRecordSuffix}",
                         row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs),
-                    _logger, row.Target);
+                    _logger, row.Target, grantee: NoGranteeNotified(row.User) is null); // a built-in entry's grantee is owed nothing
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,

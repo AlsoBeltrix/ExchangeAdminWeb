@@ -1011,6 +1011,21 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
+    /// What a single on-premises change's grantee and the mailbox owner are told of, as their mail's permission line: the
+    /// rights it applied (or <paramref name="permType"/> for a change that succeeded applying none it names), through
+    /// <see cref="RightsToTellPeopleOf"/>; empty when they are owed no notice. The one answer the notices sent and the
+    /// list of notices not sent both read.
+    /// </summary>
+    internal static string PeopleToTellOf(PermissionResult result, string permType, bool grant)
+    {
+        var applied = result.AppliedRights ?? [];
+        if (!result.Success && applied.Count == 0)
+            return "";
+        var rights = string.Join("+", applied.Count > 0 ? applied : new[] { permType }).Split('+');
+        return string.Join("+", RightsToTellPeopleOf(rights, result, grant));
+    }
+
+    /// <summary>
     /// The rights of a change its grantee and the mailbox owner are told of, as their mail names them:
     /// <paramref name="rights"/>, with a Send As on a synced mailbox told by what this run changed. A side that was
     /// already as asked is not news to them, so a Send As this run changed on no side is left out, and one it completed
@@ -1973,7 +1988,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     followUp: PermissionChangeFailure.Owed(() => HalfOwed(written) is not null),
                     (said, filedAs) => audit.LogMailboxPermission(currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}{PermissionChangeFailure.LaterStepRecordSuffix}",
                         row.Target, row.User, "Mailbox", false, ticketNumber, errorDetail: said, filedAs: filedAs),
-                    _logger, row.Target);
+                    _logger, row.Target, grantee: WellKnown(row.User) is null); // a well-known principal is owed no notice of its own
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,

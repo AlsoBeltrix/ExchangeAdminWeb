@@ -606,7 +606,7 @@
                         filedAs: filedAs),
                     said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                         laterAction, target, user, isSet ? access.ToString() : "Remove", ticket, said, Logger),
-                    Logger, target);
+                    Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user) is null); // a built-in entry's grantee is owed nothing
                 result = shown;
                 try
                 {
@@ -910,7 +910,7 @@
                     target, user, level, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
                 said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                     action, target, user, level ?? "Remove", ticket, said, Logger),
-                Logger, target);
+                Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user) is null); // as SubmitSingle's
         }
         catch (Exception ex)
         {

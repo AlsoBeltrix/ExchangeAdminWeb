@@ -945,6 +945,9 @@
             var applied = opResult.AppliedRights ?? [];
 
             var isPartial = !opResult.Success && applied.Count > 0;
+            // What the grantee and the owner are told of, worked out once, before any notice: the same answer the list of
+            // notices not sent reads below.
+            var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);
             step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action, target, user,
@@ -956,12 +959,9 @@
                 Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target);
             }
 
-            if (opResult.Success || applied.Count > 0)
+            if (notifyPerm.Length > 0)
             {
                 var isGrant = isAdd;
-                var notifyPerm = string.Join("+", applied.Count > 0 ? applied : new[] { permType });
-                // A Send As side that was already as asked is not news to them: only what this run changed is told.
-                notifyPerm = string.Join("+", MailboxPermissionService.RightsToTellPeopleOf(notifyPerm.Split('+'), opResult, isAdd));
                 step = PermissionChangeFailure.TellingTheGrantee;
                 try
                 {
@@ -1007,13 +1007,13 @@
             // As SubmitSingle's: the write returned, so the change is what its result says, shown and recorded so, with the
             // step that failed after it and the notices that were not sent.
             result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
-                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && (written.Success || written.AppliedRights is { Count: > 0 })),
+                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && MailboxPermissionService.PeopleToTellOf(written, permType, isAdd).Length > 0),
                 followUp: PermissionChangeFailure.Owed(() => MailboxPermissionService.HalfOwed(written) is not null),
                 (said, filedAs) => Audit.LogMailboxPermission(currentUser, clientIpAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,
                     target, user, permType, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
                 said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                     action, target, user, permType, ticket, said, Logger),
-                Logger, target);
+                Logger, target, grantee: ExchangeServiceBase.WellKnown(user) is null); // a well-known principal is owed no notice of its own
         }
         catch (Exception ex)
         {
