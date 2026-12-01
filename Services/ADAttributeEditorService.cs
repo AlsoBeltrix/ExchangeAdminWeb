@@ -1258,7 +1258,10 @@ public class ADAttributeEditorService
             {
                 var notMade = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
                 if (!isReversal)
+                {
                     LogRefusal(target, performedBy, ip, ticket, notMade);
+                }
+
                 return new(false, notMade.Message, null, RecheckRefusal: notMade);
             }
 
