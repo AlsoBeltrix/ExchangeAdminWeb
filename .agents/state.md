@@ -1270,7 +1270,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
-  REVISION 5'S CLOSURE REVIEW BY CODEX: NOT ready, CONVERGING - the three removals stand, most earlier rows are
+  REVISION 6 HANDED BACK at 88de24c8 on `plan/delegate-settings-2` (486 lines added, 206 removed against revision
+  5): the ten findings F1-F10 and the three wordings made; "No decision is waiting on you; one fact is" still
+  true. PARKED BY THE SUPERVISOR 2026-12-01: NOT sent for a sixth Codex review. The owner objected to the spend
+  of the review-and-repair loops ("what specifically are you wasting all these tokens trying to decide?") and
+  was asked for a stop rule (fix only findings that can give or keep access wrongly or tell an admin something
+  false about a write; review each change once; verify repairs with the gates) - NOT ANSWERED. Until he
+  answers, nothing more is spent on this plan: no review, no revision, no build. Stale in the plan, noted by
+  the planner: it still describes the "OnPrem" removal as pending (it is on master since 2.37.40). OWNER ALSO
+  ASKED (2026-12-01) why sessions are re-checked on a five-minute timer instead of when the operator does
+  something; answered that he is right, with what a check-on-action design would be; offered as a plan to write
+  on his "go" - NOT ANSWERED; no code and no plan started. Earlier:  REVISION 5'S CLOSURE REVIEW BY CODEX: NOT ready, CONVERGING - the three removals stand, most earlier rows are
   closed, ten bounded findings F1-F10 remain (`.agents/review/delegate-settings-plan-r5-codex-2026-12-01.md`).
   REVISION 6 (Fable xhigh, scratchpad `brief-plan-delegates-6.md`): those ten and three wordings, nothing else;
   F1 and F4 are decided by recorded rulings. Earlier:

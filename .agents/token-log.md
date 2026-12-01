@@ -616,3 +616,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex re-review of Emergency Disable: general 2.74M in (2.58M cached), 13.6K out; writes 3.08M in (2.95M cached), 17.7K out; request changes; a second Opus repair round on the branch.
 - 2026-12-01 session re-check seventh round: Opus 197K tokens; merged ae05a111, app 2.37.41; one Codex pass dispatched.
 - 2026-12-01 Codex review of the session re-check seventh round: 1.64M in (1.54M cached), 12.8K out; seven findings, all in the round's own repairs; rounds stopped by the supervisor (two declined, five queued).
+- 2026-12-01 Delegate Settings plan revision 6: Fable xhigh (ten bounded changes); parked, no sixth review dispatched pending the owner's answer on a stop rule.
