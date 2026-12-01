@@ -1265,6 +1265,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   The planner also reports that findings 5 and 6 describe Mailbox and Calendar Permissions as they run today
   (Full Access and a calendar Set not read back; a Send As removal confirmed through the trustee filter).
   Codex is reviewing revision 3 (2138728e..c171dc3f); then the summary goes to the owner for approval.
+  (an) SESSION RE-CHECK FIFTH ROUND MERGED 91343c79, app 2.37.37 at b4de05e1 (2026-12-01): branch
+  `fix/session-recheck-dc-retry-5` at b4dbe856 - all five findings of the fourth round's review repaired, one
+  commit each with a guard proof: a first lookup that says "disabled" is the read's result at once (the lookup
+  now asks for `Enabled` by name); one forced discovery per physical domain in a window; a check settled as
+  timed out publishes no late answer (publish and settle under one lock); the window and a discovery's age are
+  measured as elapsed time; "did not answer" only for `ADServerDownException`, `TimeoutException`,
+  `EndpointNotFoundException`, seven remote-host socket errors and the ConnectionError category - every other
+  communication failure is unrecognised (one failed read, no second controller); the stalled-discovery text.
+  AGENT-GATED on b4dbe856, whose tree is the merge's apart from records: build 19 warnings; 11401 xUnit (11386 +
+  15); format; diff-check; ASCII. Codex review of 086f4fd7..b4de05e1 running (one pass, the fail-open lens).
+  Left as they are, said by the agent: a second controller's answer after a real failure of the first stands
+  (the owner's request); two discoveries begun at the same instant under the empty name and a domain's name are
+  both made; a forced discovery whose caller gave up starts no window. DEV CHECKS: `-Properties Enabled` with
+  `-Identity <SID>` is accepted and returns a bool; which exception shapes the ActiveDirectory module raises
+  for an unreachable server (a shape outside the set means the second controller is not asked and the log says
+  "not recognised").
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1331,7 +1347,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.36). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.37). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
