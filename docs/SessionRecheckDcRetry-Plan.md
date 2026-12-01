@@ -413,6 +413,13 @@ the first controller's revocation bound past its outage is not built.
   one), and a lookup that says disabled is the read's answer at once: no group read, no second controller. The
   route lookups say nothing about the operator, and an account read that refuses is already an answer, so this is
   the only partial refusal a first controller can give before failing.
+- **G2** - one physical domain, one forced discovery per window. Real as described: the key was
+  `Domain ?? Request ?? ""`, so where the locator gave no `Domain` the host's own domain (empty key) and the
+  account's domain by name were counted apart, and the one-domain test required two forces. Sharing a discovery
+  under way is still decided by the exact key, so the two-domain isolation stands; the window is counted more
+  widely: a refresh under the empty key refuses a force of every domain inside its window, and one under any name
+  refuses a force under the empty key. Not covered: two such discoveries begun at the same moment, before either
+  has ended, are each made (the isolation test requires it); README says so.
 
 ## Callers of the shared pieces to move later (not edited here)
 

@@ -2087,7 +2087,10 @@ rendered (aud-a29g).
   on the server is handed for that domain, so the session re-check does it only after a call
   that failed to be answered, and at most once in 60 seconds for a domain: lookups that need it
   at the same moment share the one discovery, later ones inside the 60 seconds ask without
-  discarding, and a discovery that has been under way for 60 seconds without ending is waited
+  discarding, and where Windows does not say which domain a controller is of, a discovery for the
+  server's own domain counts against every domain for those 60 seconds, since it could be any of
+  them (two lookups that each need one at the same moment, one by the domain's name and one for
+  the server's own domain, are each made, since neither can be handed the other's controller); a discovery that has been under way for 60 seconds without ending is waited
   for by no one and leaves those lookups with no second controller until it returns. (Conference Rooms
   discovers again on its own, outside this limit.) When Windows can name no controller, the read
   is made by the domain's name, where Windows picks the controller, and the log says so; a

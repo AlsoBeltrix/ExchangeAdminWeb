@@ -438,7 +438,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         // What a forced rediscovery of this controller's domain is counted under, and so which reads share one: the
         // domain's name as the locator gave it, or - where it gave none - the domain it was asked for, the host's own
         // being the empty name. Never one key for two domains, so no read is handed a controller discovered for
-        // another. The host's own domain asked by its name and asked as the host's own may then be counted twice.
+        // another. The limit counts the empty name's window against every domain, since it could be any of them.
         public string Key => Domain ?? Request ?? string.Empty;
 
         // Whether a domain asked by name is known to be another than this controller's. A controller located for a
@@ -824,7 +824,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
                     else
                     {
                         log.LogInformation(
-                            "Membership read: Windows was told to discover another domain controller for {Domain} less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
+                            "Membership read: Windows was told to discover another domain controller for {Domain}, or for a domain that may be the same, less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
                             domainSaid, RediscoveryWindow.TotalSeconds);
                     }
                 });

@@ -694,11 +694,11 @@ public class MembershipReadSecondControllerTests
     }
 
     [Fact]
-    public async Task WhereTheLocatorDoesNotNameItsDomain_ADiscoveryIsCountedUnderTheDomainItWasAskedFor()
+    public async Task WhereTheLocatorDoesNotNameItsDomain_OneForcedDiscoveryOfTheHostsOwnDomain_IsCountedAgainstTheAccountsDomainToo()
     {
-        // One domain, and a locator that does not say which domain its controller is of: nothing shows that the
+        // One domain, and a locator that does not say which domain its controller is of: nothing shows whether the
         // controller located for the host's own domain and the one located for the account's domain by name are of
-        // the same domain, so each is counted under what it was asked for.
+        // the same domain - here they are - so the host's own domain's window counts against the account's as well.
         var (domain, dc1, dc2) = TwoControllers();
         domain.LocatorNamesItsDomain = false;
         var clock = new D7Clock();
@@ -710,15 +710,31 @@ public class MembershipReadSecondControllerTests
         Assert.Equal([(null, true)], domain.Discoveries.Where(d => d.Forced).Select(d => (d.DomainName, d.Forced)));
 
         // Moments later the controller asked for the account, located by the domain's name, does not answer. That
-        // name has a window of its own, so its forced discovery is made, and names the other controller.
+        // could be the domain just refreshed, so nothing more is forced: the locator, asked without forcing, names the
+        // same controller, and the read is one failed read.
         StandInDomain.BringUp(dc1);
         StandInDomain.TakeDown(dc2);
         var before = domain.Discoveries.Count;
 
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.EndsWith(
+            $"The locator, asked again for {StandInDomain.Dns} without discarding what it remembers, named {Dc2} once more, "
+            + "so no second domain controller was asked.",
+            ex.Message, StringComparison.Ordinal);
+        Assert.Equal([(StandInDomain.Dns, false), (StandInDomain.Dns, false)], domain.Discoveries.Skip(before).Select(d => (d.DomainName, d.Forced)));
+        Assert.Single(domain.Discoveries, d => d.Forced);
+
+        // Once the window has passed, a controller that does not answer is discovered away from again - one forced
+        // discovery - and the other controller answers.
+        clock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
+        before = domain.Discoveries.Count;
+
         var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
 
         Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
-        Assert.Equal([(StandInDomain.Dns, false), (StandInDomain.Dns, true)], domain.Discoveries.Skip(before).Select(d => (d.DomainName, d.Forced)));
+        Assert.Single(domain.Discoveries.Skip(before), d => d.Forced);
         Assert.Equal(Dc1, domain.AccountReadServers[^1]);
     }
 
@@ -860,6 +876,30 @@ public class MembershipReadSecondControllerTests
 
         // The caller's discovery was told to force exactly where the limit says it was forced.
         Assert.Equal([true, false, false, true, false, true, false], forced);
+    }
+
+    [Theory]
+    [InlineData("", "contoso.test")]
+    [InlineData("contoso.test", "")]
+    public void TheLimit_ADomainNotKnownByName_SharesItsWindowWithEveryDomain(string refreshed, string next)
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        var forced = new List<bool>();
+        LocatedController Locate(bool force)
+        {
+            forced.Add(force);
+            return new LocatedController(Dc2, null, null, null);
+        }
+
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover(refreshed, clock, Locate, Ct).How);
+
+        // The other could be the same domain: inside the window it is not forced again.
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover(next, clock, Locate, Ct).How);
+
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover(next, clock, Locate, Ct).How);
+        Assert.Equal([true, false, true], forced);
     }
 
     [Theory]

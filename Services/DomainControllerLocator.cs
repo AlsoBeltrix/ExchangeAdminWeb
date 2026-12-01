@@ -142,6 +142,13 @@ internal static class DomainControllerLocator
 /// its second controller, never more. A forced discovery of a domain is never begun while another is under way, nor
 /// within the window of one that named a controller.
 /// </para>
+/// <para>
+/// A domain is counted under its name, or under the empty name where its caller does not know it. A discovery under
+/// way is handed only to a caller of the same name, so no caller is given a controller of another domain. The window
+/// is counted more widely: a domain not known by name could be any, so one that named a controller under the empty
+/// name refuses a forced discovery of every domain inside its window, and one under any name refuses one under the
+/// empty name.
+/// </para>
 /// </remarks>
 internal sealed class ForcedRediscoveryLimit(TimeSpan window)
 {
@@ -179,7 +186,7 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
                     theirs = running.Discovery.Task;
                     waitFor = running.Began + Window - now;
                 }
-                else if (!_lastForced.TryGetValue(domain, out var last) || now - last >= Window)
+                else if (!RefreshedInsideTheWindow(domain, now))
                 {
                     mine = new TaskCompletionSource<LocatedController?>(TaskCreationOptions.RunContinuationsAsynchronously);
                     _underWay[domain] = (mine, now);
@@ -221,6 +228,24 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
                 End(domain, discovery, named, clock);
             }
         }
+    }
+
+    // Whether a forced discovery that named a controller less than the window ago may have been of this domain: one
+    // counted under its name, or one counted under the empty name - a domain not known by name, which could be any -
+    // or, for this caller's domain not known by name, any at all. Sharing a discovery's controller is decided apart
+    // from this, by the name alone.
+    private bool RefreshedInsideTheWindow(string domain, DateTimeOffset now)
+    {
+        foreach (var (key, last) in _lastForced)
+        {
+            if (now - last < Window
+                && (key.Length == 0 || domain.Length == 0 || string.Equals(key, domain, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Whether another caller's discovery ended within waitFor on the clock; throws for the caller's cancel.
