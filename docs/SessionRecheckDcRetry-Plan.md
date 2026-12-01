@@ -1,6 +1,6 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: In progress
+Status: Implemented
 Owner: Michael
 Last verified against code: the branch `fix/session-recheck-dc-retry-5`, cut from master `20d56d03` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
@@ -10,7 +10,8 @@ Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.
 Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: owner ruling 2026-11-13,
 "go" (`.agents/decisions.md`, "session re-check retries another domain controller"). The first slice merged at
 `b312c95e` and the first review's repairs at `3d1b5c02`; this record now also covers the repairs the second
-review asked for ("The second review's repairs", below).
+review asked for ("The second review's repairs", below), the third's ("The third review's repair") and the
+fourth's ("The fourth review's repairs (fifth round)").
 
 ## Exec summary
 
