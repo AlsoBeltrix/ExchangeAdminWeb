@@ -18,7 +18,15 @@ public sealed record DisableSnapshot
     public string TargetDn { get; init; } = "";
     public string? TargetObjectGuid { get; init; }
     public bool PreState_AdEnabled { get; init; }
-    public bool PreState_EntraEnabled { get; init; }
+
+    /// <summary>
+    /// The cloud account's enabled state as the lookup read it, written or not; null when no cloud account was read -
+    /// none found, or a state that could not be read. <see cref="PreState_EntraLookup"/> says which.
+    /// </summary>
+    public bool? PreState_EntraEnabled { get; init; }
+
+    /// <summary>How the cloud lookup came out, before the run held it to what was confirmed (a <see cref="CloudLookupKind"/>).</summary>
+    public string PreState_EntraLookup { get; init; } = "";
     public List<DisableStepResult> Steps { get; init; } = new();
 }
 
@@ -1258,6 +1266,8 @@ public class EmergencyDisableService
         // that object, found that way, and a match by name only is written only as its rule says. Anything
         // else leaves the cloud untouched - the on-premises steps run as they do for any untouched account -
         // and the run says so. A state that could not be read is said as that, with why.
+        // What was observed of the cloud, kept apart from what the run may write: the recovery snapshot records it.
+        var observedCloud = lookup;
         lookup = HoldToWhatWasConfirmed(lookup, confirmedCloud, NameOnlyMatches, disables: true);
         if (lookup.Kind == CloudLookupKind.Unreadable)
             lookup = lookup with { Detail = CloudStateUnreadableRule.NotRead(lookup.Detail) };
@@ -1288,7 +1298,8 @@ public class EmergencyDisableService
             TargetDn = target.DistinguishedName ?? "",
             TargetObjectGuid = target.ObjectGuid,
             PreState_AdEnabled = preAdEnabled,
-            PreState_EntraEnabled = preEntraEnabled,
+            PreState_EntraEnabled = observedCloud.Account?.Enabled,
+            PreState_EntraLookup = observedCloud.Kind.ToString(),
             Steps = steps
         };
 

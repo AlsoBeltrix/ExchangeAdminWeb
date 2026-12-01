@@ -1369,7 +1369,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   with a closing row the audit log could not take - the writer says when it drops a row, and the run then shows an
   `AuditRow` FAILED step, the page and the notice say "The closing audit row of this run could NOT be written:
   record it by hand". The account may be disabled, moved or neither, so check it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
-  holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. Nothing
+  holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. The cloud
+  state is what the lookup read, written or not (`preState_EntraEnabled`), and null when none was read, beside how
+  the lookup came out (`preState_EntraLookup`: Unreadable, None, MatchedByName and so on) - never "disabled" for an
+  account that was not read. Nothing
   recovers such a run; running the disable again is safe
 - **A disable that has written always closes.** Every step reports its own failure, and an error that no step
   caught among the writes is itself a step (`UnexpectedError`): the run still writes its closing row, decides what

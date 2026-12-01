@@ -657,6 +657,28 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["LockdownOuDn"] = LockdownOu,
         });
 
+    [Fact]
+    public async Task TheRecoverySnapshot_RecordsAnUnreadCloudAccountAsNotKnown_AndAnExcludedOneAsItWasRead()
+    {
+        // Graph does not answer the search: the snapshot says the state was not read, never "disabled".
+        _sidSearchStatus = HttpStatusCode.ServiceUnavailable;
+        var unread = await DisableAsShown(Account);
+        Assert.Null(unread.Snapshot!.PreState_EntraEnabled);
+        Assert.Equal("Unreadable", unread.Snapshot.PreState_EntraLookup);
+        var onDisk = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(_h.Root, "ExchangeAdminWeb", "snapshots", $"{unread.Snapshot.OperationId}.json"))).RootElement;
+        Assert.Equal(JsonValueKind.Null, onDisk.GetProperty("preState_EntraEnabled").ValueKind);
+
+        // A match by name only the operator left out: read enabled, and recorded as that.
+        _sidSearchStatus = null;
+        _synced = false;
+        _nameOnlyMatchIncluded = false;
+        var excluded = await DisableAsShown(Account);
+        Assert.Equal(CloudLookupKind.NameOnlyNotIncluded, excluded.Cloud);
+        Assert.True(excluded.Snapshot!.PreState_EntraEnabled);
+        Assert.Equal("MatchedByName", excluded.Snapshot.PreState_EntraLookup);
+    }
+
     [Theory]
     [InlineData("made", "OK", LockdownStampOutcome.Stamped)]
     [InlineData("not made", "FAILED", LockdownStampOutcome.Failed)]
