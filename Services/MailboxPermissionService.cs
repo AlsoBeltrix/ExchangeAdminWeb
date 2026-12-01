@@ -1466,8 +1466,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         var read = new ConnectionErrorTracker();
         try
         {
+            // "Already in place" is the confirmation's own question, asked of an entry of the grantee's own: the grant
+            // is in effect. An entry that is there and in doubt - beside a Deny that may override it - is not: the
+            // write is sent, and its read-back says what came of it.
             var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid, read);
-            if (before.Allows && !before.Denies)
+            if (before.Allows && before.Grants)
                 return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged);
         }
         catch (Exception ex) when (SessionFailed(ex, read))

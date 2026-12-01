@@ -763,6 +763,27 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(service.Pauses);
     }
 
+    // "Already in place" on-premises is the confirmation's own question: an entry of the grantee's own that is in effect.
+    // One that is there and in doubt is not - the grant is written, and read back.
+    [Theory]
+    [InlineData("an allow of unreported inheritance beside an inherited Deny", true)]
+    [InlineData("an allow written on the account beside an inherited Deny", false)]
+    public async Task AnOnPremisesEntryThatIsInDoubt_IsNotAlreadyInPlace_SoTheGrantIsWritten_WhileOneInEffectIsLeftAsItIs(string entries, bool written)
+    {
+        _h.SendAsDenies[OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+        if (written)
+            _h.OnPremSendAsOfUnreportedInheritance[OnPremEntry] = true;
+        else
+            _h.SendAsEntries[OnPremEntry] = true;
+        Assert.NotEmpty(entries);
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(written ? 1 : 0, _h.CallsTo("Add-ADPermission").Count);
+        Assert.Equal(written ? SendAsSideState.Confirmed : SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+    }
+
     // ---- a write Exchange Online accepted and the read-back does not confirm: not confirmed, never refused ------------
 
     [Theory]

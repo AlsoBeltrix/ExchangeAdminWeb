@@ -325,6 +325,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable OnPremSendAsBelowOnly { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// Keys of <see cref="SendAsEntries"/>' form, on-premises: the account's read also answers an allowing entry for the
+    /// grantee whose row does not say whether it is inherited (no <c>IsInherited</c>). No write changes it.
+    /// </summary>
+    public Hashtable OnPremSendAsOfUnreportedInheritance { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Command name to anything: that permission write records its call and answers without error, and changes nothing a
     /// read-back can see - a write Exchange accepted that did not take.
     /// </summary>
@@ -1442,6 +1448,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
         rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
         rs.SessionStateProxy.SetVariable("SendAsBelowOnly", OnPremSendAsBelowOnly);
+        rs.SessionStateProxy.SetVariable("SendAsOfUnreportedInheritance", OnPremSendAsOfUnreportedInheritance);
         rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
         rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
@@ -2031,6 +2038,9 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 }
                 if ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }
+                }
+                if ($global:SendAsOfUnreportedInheritance["AD|$Identity|$User"]) {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsBelowOnly["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As'); InheritanceType = 'Descendents' }

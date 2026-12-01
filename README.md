@@ -545,7 +545,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   override it", "a Deny whose inheritance was not reported may override it"). A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
-  the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
+  the grantee's own that is already in place is "nothing changed" for that side and is not written again. "In
+  place" is the read-back's own test - the grant is in effect - so an entry that a Deny leaves in doubt is not
+  in place: the grant is written and read back. If that
   read fails, the grant is written and read back as usual - unless it failed because the on-premises session
   itself is gone: then the grant is not sent, and that side is "NOT attempted", nothing written, rather than a write
   whose outcome is unknown. On-premises, both reads count only entries that apply
