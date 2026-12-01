@@ -1121,18 +1121,39 @@ public class ADAttributeEditorService
     /// <summary>The step of an attribute above the operator's level, wherever it is found.</summary>
     private const string LevelStep = "LevelCheck";
 
+    /// <summary>The step of an allowlist that cannot be read, wherever it is found.</summary>
+    private const string AllowlistStep = "AllowlistConfig";
+
+    /// <summary>The step of a change the allowlist does not permit, wherever it is found.</summary>
+    private const string ValidationStep = "Validation";
+
+    private const string AllowlistCorrupt = "Attribute allowlist configuration is corrupt.";
+
+    private static string NotInTheAllowlist(string attribute) => $"Attribute '{attribute}' is not in the allowlist.";
+
     // The level question, asked at the re-check of the operator as read for that ask: the level they hold then,
-    // against the attributes the write is about to change.
-    private static async Task<WriteRefusal?> LevelRefusalAsync(WriteAsk ask, IReadOnlyCollection<string> changing, List<EditableAttribute> levels)
+    // against the attributes the write is about to change, by the levels the store gives those attributes then -
+    // read afresh, past the cache, and not the ones this save read when it began. An allowlist that can no longer be
+    // read, or that no longer holds an attribute, refuses as it would have when the save began.
+    private async Task<WriteRefusal?> LevelRefusalAsync(WriteAsk ask, IReadOnlyCollection<string> changing)
     {
-        var aboveLevelNow = AboveLevel(changing, levels, await MaxLevelAsync(ask.Holds));
+        var levelsNow = LoadAllowlistFromDisk();
+        if (levelsNow is null)
+            return new WriteRefusal(AllowlistCorrupt, AllowlistStep);
+
+        var gone = changing.FirstOrDefault(name => !levelsNow.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)));
+        if (gone is not null)
+            return new WriteRefusal(NotInTheAllowlist(gone), ValidationStep);
+
+        var aboveLevelNow = AboveLevel(changing, levelsNow, await MaxLevelAsync(ask.Holds));
         return aboveLevelNow.Count > 0 ? new WriteRefusal(LevelRefusal(aboveLevelNow), LevelStep) : null;
     }
 
-    // What this save refuses itself - an attribute above the operator's level, a protected account - as against what
-    // its caller's permission refuses. It is recorded and announced by the save, the same way whether the save's
-    // first check found it or its re-check did.
-    private static bool IsTheSavesOwn(WriteRefusal refusal) => refusal.RefusedAt == LevelStep || refusal.OfTheTarget;
+    // What this save refuses itself - an attribute above the operator's level or no longer editable, a protected
+    // account - as against what its caller's permission refuses. It is recorded and announced by the save, the same
+    // way whether the save's first check found it or its re-check did.
+    private static bool IsTheSavesOwn(WriteRefusal refusal) =>
+        refusal.RefusedAt is LevelStep or AllowlistStep or ValidationStep || refusal.OfTheTarget;
 
     private async Task<AttributeSaveResult> SaveAndAuditAsync(
         ResolvedDirectoryPrincipal target,
@@ -1148,13 +1169,9 @@ public class ADAttributeEditorService
         var allowlist = GetAllowlist();
         if (allowlist == null)
         {
-            const string msg = "Attribute allowlist configuration is corrupt.";
-            LogRefusal(target, performedBy, ip, ticket, "AllowlistConfig", msg);
-            return new(false, msg, null);
+            LogRefusal(target, performedBy, ip, ticket, AllowlistStep, AllowlistCorrupt);
+            return new(false, AllowlistCorrupt, null);
         }
-
-        // The whole allowlist, kept for the re-check before the write, which asks the level question again.
-        var everyLevel = allowlist;
 
         // If a maxLevel is provided, filter the allowlist to enforce server-side level restrictions
         if (maxLevel.HasValue)
@@ -1178,7 +1195,7 @@ public class ADAttributeEditorService
         var validationError = ValidateProposedValues(proposedValues, allowlist);
         if (validationError != null)
         {
-            LogRefusal(target, performedBy, ip, ticket, "Validation", validationError);
+            LogRefusal(target, performedBy, ip, ticket, ValidationStep, validationError);
             return new(false, validationError, null);
         }
 
@@ -1244,11 +1261,12 @@ public class ADAttributeEditorService
             using (prepared)
             {
                 // Everything this write was allowed on, asked again of the operator as they are now, as one call:
-                // what the caller needs of them, the level of the attributes actually being changed, and - for a
-                // protected account - the servicer grant, from the servicer entry as it stands now.
+                // what the caller needs of them, the level of the attributes actually being changed - by the levels
+                // the allowlist gives them now - and, for a protected account, the servicer grant, from the servicer
+                // entry as it stands now.
                 var changing = prepared.Changes.Select(change => change.Name).ToList();
                 var needed = permission is not null && maxLevel.HasValue
-                    ? permission.Also(ask => LevelRefusalAsync(ask, changing, everyLevel))
+                    ? permission.Also(ask => LevelRefusalAsync(ask, changing))
                     : permission;
                 var authority = needed?.ForTarget(protectionResult.IsProtected
                     ? TargetProtection.Protected(_servicers, ServicerModuleId, protectionResult.MatchedRules, qualifier: null,
@@ -2314,7 +2332,7 @@ public class ADAttributeEditorService
 
             var attr = allowlist.FirstOrDefault(a => string.Equals(a.Name, kv.Key, StringComparison.OrdinalIgnoreCase));
             if (attr == null)
-                return $"Attribute '{kv.Key}' is not in the allowlist.";
+                return NotInTheAllowlist(kv.Key);
 
             var value = kv.Value;
 

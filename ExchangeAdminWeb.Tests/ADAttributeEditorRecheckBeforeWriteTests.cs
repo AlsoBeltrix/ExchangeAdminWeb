@@ -269,6 +269,99 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         AssertAnnouncedAsRefused(refused);
     }
 
+    // ---- the levels themselves, as the allowlist holds them when the write is due ----------------
+
+    /// <summary>The allowlist as the harness seeds it, with Job Title at <paramref name="titleLevel"/> - or taken off it.</summary>
+    private void EditTheAllowlist(int? titleLevel)
+    {
+        var rows = new List<ExchangeAdminWeb.Services.Storage.AttributeRow>
+        {
+            new("department", "Department", "String", null, false, true, null, null, 1),
+            new("extensionAttribute5", "Cost Centre", "String", null, false, true, null, null, 2),
+        };
+        if (titleLevel is { } level)
+            rows.Add(new("title", "Job Title", "String", null, false, true, null, null, level));
+        _h.Allowlist.SaveAllowlist(rows);
+    }
+
+    // The operator's level has not changed; the attribute's has. An administrator raises Job Title to level 2 while the
+    // save prepares: the level this write is held to is the one the allowlist gives the attribute when it is due,
+    // not the one the save read when it began.
+    [Fact]
+    public async Task AnAttributesLevelRaisedWhileTheSavePrepared_SendsNoWrite_AndIsTheLevelRefusal()
+    {
+        var alex = _h.Ad.AddAlex();
+        _levelNow = 1;
+        DuringTheReRead(() => EditTheAllowlist(titleLevel: 2));
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 1);
+
+        const string refused = "Access denied: you do not have permission to edit title.";
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal(refused, result.Error);
+        Assert.True(result.ReauthorizationRefused);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "LevelCheck");
+        AssertAnnouncedAsRefused(refused);
+    }
+
+    // Raised to a level the operator still holds: nothing refuses, and the write goes.
+    [Fact]
+    public async Task AnAttributesLevelStillWithinTheOperatorsWhenTheWriteIsDue_IsWritten()
+    {
+        var alex = _h.Ad.AddAlex();
+        _levelNow = 2;
+        DuringTheReRead(() => EditTheAllowlist(titleLevel: 2));
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 2);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("Lead Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
+    }
+
+    // Taken off the allowlist while the save prepared: the attribute is no longer editable at any level, and the write
+    // is refused in the words the save uses for it when it begins.
+    [Fact]
+    public async Task AnAttributeTakenOffTheAllowlistWhileTheSavePrepared_SendsNoWrite_AndIsRefusedAsNotEditable()
+    {
+        var alex = _h.Ad.AddAlex();
+        _levelNow = 1;
+        DuringTheReRead(() => EditTheAllowlist(titleLevel: null));
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 1);
+
+        const string refused = "Attribute 'title' is not in the allowlist.";
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal(refused, result.Error);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "Validation");
+        AssertAnnouncedAsRefused(refused);
+    }
+
+    // An allowlist that can no longer be read says nothing of any level: refused, as a save that begins with one is.
+    [Fact]
+    public async Task AnAllowlistThatCannotBeReadWhenTheWriteIsDue_SendsNoWrite()
+    {
+        var alex = _h.Ad.AddAlex();
+        _levelNow = 1;
+        // Once: the re-read asks for the object more than once, and the row that corrupts the store goes in once.
+        var corrupted = false;
+        DuringTheReRead(() =>
+        {
+            if (corrupted)
+                return;
+
+            corrupted = true;
+            _h.CorruptAllowlist();
+        });
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 1);
+
+        const string refused = "Attribute allowlist configuration is corrupt.";
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal(refused, result.Error);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "AllowlistConfig");
+        AssertAnnouncedAsRefused(refused);
+    }
+
     // The level asked again is the level of the attributes actually being changed. Cost Centre needs level 2 and Job
     // Title level 1; an operator down to level 1 by the time of the write may still change the title alone.
     [Theory]
@@ -302,13 +395,13 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     public async Task ServicerGrantNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_AndIsRecordedAndAnnouncedAsTheProtectedRefusalItIs()
     {
         var alex = _h.Ad.AddAlex();
-        _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
-        _h.GrantServicer();
-        // The operator the circuit holds by then is no longer in the servicer group.
-        DuringTheReRead(() => _operatorNow = AttributeEditorHarness.Operator());
+        var servicer = AProtectedAccountServicedBy(AttributeEditorHarness.ServicerSid);
+        // The grant is withdrawn the way it is in production: an administrator empties the module's servicer entry
+        // while the save prepares. The operator is who they were, in the groups they were in, holding every policy
+        // they held - only an ask that decides the grant again refuses.
+        DuringTheReRead(() => _h.SetServicers());
 
-        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(),
-            actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), actingUser: servicer);
 
         const string refused = "Target is a protected principal and cannot be modified.";
         Assert.Empty(_h.Ad.Sets);
@@ -467,11 +560,12 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     public async Task AnUndoWhoseServicerGrantIsNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_AndIsRecordedAndAnnouncedAsTheProtectedRefusalItIs()
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
-        _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
-        _h.GrantServicer();
-        WhileTheUndosSavePrepares(() => _operatorNow = AttributeEditorHarness.Operator());
+        var servicer = AProtectedAccountServicedBy(AttributeEditorHarness.ServicerSid);
+        // Withdrawn as it is in production: the module's servicer entry is emptied while the undo prepares, and the
+        // operator is unchanged.
+        WhileTheUndosSavePrepares(() => _h.SetServicers());
 
-        var result = await UndoTheTitle(alex, Permission(), actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
+        var result = await UndoTheTitle(alex, Permission(), actingUser: servicer);
 
         AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Target is a protected principal and cannot be modified.",
             refusedAt: "ProtectedPrincipalCheck", byTheSaveItself: true);
