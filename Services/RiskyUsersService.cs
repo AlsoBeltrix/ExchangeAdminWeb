@@ -286,12 +286,13 @@ public sealed class RiskyUsersService
     public async Task<RiskyUserActionResult> ApplyActionAsync(string userId, RiskyUserAction action, WriteAuthority? authority)
     {
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Risky Users Graph credentials not available.");
-        await client.EnsureTokenAsync();
+        var token = await client.TakeTokenAsync();
 
         if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "a risk remediation") is { } refusal)
             return new RiskyUserActionResult(userId, false, refusal.Message, RecheckRefusal: refusal);
 
-        var ok = await client.PostNoContentAsync(ActionEndpoint(action), new { userIds = new[] { userId } });
+        // Sent with the token taken before the ask: nothing is fetched between the ask and the request.
+        var (ok, _, _) = await client.PostNoContentWithStatusAsync(ActionEndpoint(action), new { userIds = new[] { userId } }, token);
 
         return ok
             ? new RiskyUserActionResult(userId, true, $"{ActionDisplayName(action)} succeeded.")

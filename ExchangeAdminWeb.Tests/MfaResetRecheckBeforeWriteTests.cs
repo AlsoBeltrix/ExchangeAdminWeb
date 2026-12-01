@@ -366,6 +366,79 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
     }
 
+    // A sign-in with five minutes or less to run is renewed by the Graph client before every request it makes of its
+    // own accord. The reset takes the token each delete is sent with before that delete's ask, so even then nothing is
+    // fetched between an ask and its delete.
+    [Fact]
+    public async Task WithASignInRenewedEveryTime_NothingIsFetchedBetweenAnAskAndItsDelete()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.TokenLifetimeSeconds = 60;
+
+        await Call(page, "ExecuteReset");
+
+        const string ask = $"ask {Policy}";
+        Assert.Equal(
+            [
+                ask, ProtectionCheck, ask, StandInGraph.TokenRequest, ListMethods,
+                StandInGraph.TokenRequest, ask, DeleteThePhone,
+                StandInGraph.TokenRequest, ask, DeleteTheAuthenticator,
+                StandInGraph.TokenRequest, ask, DeleteTheEmail,
+            ],
+            _h.Sequence);
+        Assert.True(Shown(page).Success, Shown(page).Message);
+    }
+
+    // A sign-in that fails is never an outcome unknown. The token a delete is sent with is taken before that delete's
+    // ask, so a sign-in that cannot be had means its delete was not sent: whichever sign-in it is that fails, every
+    // method is either removed - its delete was sent and answered - or never attempted.
+    [Theory]
+    [InlineData(3, new[] { Phone }, new[] { Authenticator, Email }, Authenticator)]
+    [InlineData(4, new[] { Phone, Authenticator }, new[] { Email }, Email)]
+    public async Task ASignInThatFailsOnceDeletesHaveBeenSent_IsNeverAnOutcomeUnknown_WhicheverSignInItIs(
+        int failingSignIn, string[] removed, string[] notAttempted, string renewedFor)
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.TokenLifetimeSeconds = 60;
+        _h.Graph.OnTokenRequest = () =>
+        {
+            if (_h.Graph.TokenRequests == failingSignIn)
+                throw new HttpRequestException("login.microsoftonline.com could not be reached.");
+        };
+
+        await Call(page, "ExecuteReset");
+
+        // One sign-in to read the methods, then one before each delete's ask, and none after an ask.
+        Assert.Equal(failingSignIn, _h.Graph.TokenRequests);
+        var stopped =
+            $"MFA reset stopped part-way: the Graph sign-in could not be renewed before the delete of {renewedFor} "
+            + "(login.microsoftonline.com could not be reached). "
+            + $"Removed {removed.Length} of 3 method(s): {string.Join(", ", removed)}. Never attempted: {string.Join(", ", notAttempted)}.";
+        AssertNotEveryMethodRemoved(page, stopped, removed, notAttempted);
+    }
+
+    // The sign-in before the first delete failing: nothing was sent, so nothing is unknown and nothing was removed.
+    [Fact]
+    public async Task ASignInThatFailsBeforeTheFirstDelete_SendsNoDelete_AndIsAFailedResetWithNothingUnknown()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph.TokenLifetimeSeconds = 60;
+        _h.Graph.OnTokenRequest = () =>
+        {
+            if (_h.Graph.TokenRequests == 2)
+                throw new HttpRequestException("login.microsoftonline.com could not be reached.");
+        };
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("login.microsoftonline.com could not be reached.", Text(row, "error"));
+        Assert.False(row.TryGetProperty("outcomeUnknownMethods", out _));
+        Assert.False(Shown(page).Success);
+    }
+
     [Theory]
     [InlineData("Phone", "mobile", "3179e48a", "Phone (mobile, id 3179e48a)")]
     [InlineData("Phone", "", "3179e48a", "Phone (id 3179e48a)")]

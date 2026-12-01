@@ -135,6 +135,23 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(1, _h.AdminNotifications());
     }
 
+    // A sign-in with five minutes or less to run is renewed by the Graph client before every request it makes of its
+    // own accord. The service takes its token before the ask and sends the request with that one, so even then nothing
+    // is fetched between the ask and the request.
+    [Fact]
+    public async Task WithASignInRenewedEveryTime_NothingIsFetchedBetweenTheLastAskAndTheRequest()
+    {
+        var page = PageWithATicket();
+        _h.Graph.TokenLifetimeSeconds = 60;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Equal(
+            [$"ask {Policy}", ProtectionCheck, $"ask {Policy}", StandInGraph.TokenRequest, $"ask {Policy}", Dismiss],
+            _h.Sequence);
+        Assert.True(Shown(page).Success, Shown(page).Message);
+    }
+
     // A grant that cannot be read is a refusal like any other - nothing was sent - and not a failed action: one row
     // in the shared piece's words, and no mail. Whichever ask it is: the page's two, or the service's.
     [Theory]

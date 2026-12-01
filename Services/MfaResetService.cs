@@ -61,8 +61,8 @@ public class MfaResetService
     /// <summary>
     /// Removes the user's registered methods one by one. Each delete is a write of its own, so the caller's
     /// authorization re-check is asked as the last thing awaited before each one is sent: the whole reset uses one
-    /// Graph client, obtained with its access token before the first delete, so nothing is fetched between a
-    /// delete's re-check and the delete. A failure once a delete has been sent - no answer to a delete, or a sign-in
+    /// Graph client, and each delete is sent with an access token taken from it before that delete's re-check, so
+    /// nothing is fetched between a delete's re-check and the delete. A failure once a delete has been sent - no answer to a delete, or a sign-in
     /// that cannot be renewed between deletes - does not escape: it ends the reset as the same part-way result, with
     /// the cause, and a delete nothing answered is listed as outcome unknown.
     /// </summary>
@@ -108,11 +108,13 @@ public class MfaResetService
             if (endpoint == null)
                 continue;
 
-            // The token is renewed here if it has run out, so that only the delete follows the ask. A renewal that
-            // fails once deletes have been sent ends the reset where it stands: nothing was sent for this method.
+            // The token this delete is sent with is taken here, before the ask - renewed if it has run out - so that
+            // only the delete follows the ask and nothing is fetched in between. A renewal that fails once deletes
+            // have been sent ends the reset where it stands: nothing was sent for this method.
+            GraphTokenClient.TokenInHand token;
             try
             {
-                await client.EnsureTokenAsync();
+                token = await client.TakeTokenAsync();
             }
             catch (Exception ex) when (deletesSent > 0)
             {
@@ -131,12 +133,13 @@ public class MfaResetService
             string? graphError;
             try
             {
-                (deleted, status, graphError) = await client.DeleteWithStatusAsync(endpoint);
+                (deleted, status, graphError) = await client.DeleteWithStatusAsync(endpoint, token);
             }
             catch (Exception ex)
             {
-                // No answer came back to a delete that may have reached Graph: whether the method is gone is not
-                // known, and it must not be said to be still registered. The reset ends here; the rest were not tried.
+                // Sent with the token in hand, so what throws here is the delete itself and never a sign-in. No answer
+                // came back to a delete that may have reached Graph: whether the method is gone is not known, and it
+                // must not be said to be still registered. The reset ends here; the rest were not tried.
                 outcomes[i] = outcomes[i] with { Fate = MfaMethodFate.OutcomeUnknown };
                 return StoppedByAFailure(userPrincipalName,
                     $"no answer came back to the delete of {outcomes[i].Method}", ex, outcomes, deletesSent);

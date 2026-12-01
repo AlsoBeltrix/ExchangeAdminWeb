@@ -712,8 +712,10 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
-  last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
-  is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
+  last step before each method's delete is sent: each delete goes out under a Graph sign-in the reset took before that
+  delete's check, renewing it then if it had run out, so nothing is fetched between a check and its delete - and a
+  sign-in that cannot be had leaves its method never attempted, not outcome unknown. An operator who lost it before
+  the first delete is refused, nothing is
   removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
   made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
   recorded as "Authorization could not be re-checked", never as a denial. The audit record of such a refusal says what
@@ -1127,7 +1129,8 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   override applies
 - The remediate permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
-  the final step before the request is sent; an operator who lost it meanwhile is
+  the final step before the request is sent under that sign-in - nothing is fetched in
+  between; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded. A check that could not be made -
   the access settings could not be read, or it did not answer in time - refuses the same
   way and is told and recorded as "Authorization could not be re-checked", never as a
@@ -1214,7 +1217,8 @@ wipe a device via Microsoft Graph API.
   user, with the `ProtectedServicer:IntuneDevices` override
 - The action's permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
-  the final step before the request is sent; an operator who lost it meanwhile is
+  the final step before the request is sent under that sign-in - nothing is fetched in
+  between; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
   own permission the same way, as the final step before its own request. A check that
   could not be made - the access settings could not be read, or it did not answer in

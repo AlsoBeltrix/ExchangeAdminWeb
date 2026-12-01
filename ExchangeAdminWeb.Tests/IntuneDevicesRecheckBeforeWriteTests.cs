@@ -252,6 +252,28 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // A sign-in with five minutes or less to run is renewed by the Graph client before every request it makes of its
+    // own accord. Each write takes its token before its ask and is sent with that one, so even then nothing is fetched
+    // between an ask and its request - the retire's, or the Entra ID removal's.
+    [Fact]
+    public async Task WithASignInRenewedEveryTime_NothingIsFetchedBetweenAnAskAndItsRequest()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.TokenLifetimeSeconds = 60;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        const string ask = $"ask {Policy}";
+        const string entraAsk = "ask IntuneDevicesEntraDelete";
+        Assert.Equal(
+            [
+                ask, ProtectionCheck, ask, StandInGraph.TokenRequest, ask, Retire,
+                entraAsk, StandInGraph.TokenRequest, entraAsk, RemoveTheEntraObject,
+            ],
+            _h.Sequence);
+    }
+
     // The order is the rule: the token is in hand before the last ask, and only the request follows it.
     [Fact]
     public async Task GrantHeldThroughout_IsAskedLastWithTheTokenInHand_AndTheRetireIsSent()
