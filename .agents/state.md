@@ -1378,17 +1378,21 @@ lines not marked otherwise were carried as they stood.
 
 ## Next
 
-- **DO NOT REMIND THE OWNER ABOUT APP PERMISSIONS (2026-12-01).** He asked to be reminded before deployment to
-  verify the app's permissions, then corrected it: "no, I don't want to be nagged every fucking time. just tell
-  me once what needs to be added." He was told ONCE, that day, and it is not to be raised again at any
-  hand-over: (1) the Microsoft Graph APPLICATION permission `MailboxSettings.ReadWrite`, admin consent, on an app
-  registration whose client secret is in the vault (fields Tenant ID, Application ID, Client Secret; its id in
-  Delegate Settings' "Graph App Delinea Secret ID" field); (2) the `ApplicationImpersonation` role for the
-  on-premises Exchange account Mailbox Permissions uses (he reuses it for Delegate Settings). Nothing to add in
-  Exchange Online: its app already runs `Set-Mailbox` and `Set-CalendarProcessing` for Conference Rooms. Not
-  knowable from code, told to him the same once: whether that on-premises account can run `Set-Mailbox` and
-  `Set-CalendarProcessing` on-premises (Recipient Management covers them). Only if the list CHANGES is he told,
-  once, what changed. General rule from this: a thing he must set up is told once, completely, not repeated.
+- **ONE REMINDER OWED TO THE OWNER, ONCE, BEFORE DEPLOYMENT (2026-12-01).** His words: "remind me before
+  deployment to verify the app permissions on the app." and, when the supervisor recorded that as several
+  reminders, "no, I don't want to be nagged every fucking time. just tell me once what needs to be added." - and,
+  when the supervisor then recorded "never mention it again", that was wrong too. What he asked for is exactly
+  ONE reminder: in the hand-over message before the deployment that includes the Delegate Settings module (the
+  supervisor's reading of "before deployment", told to him; he may move it), say once what needs to be added,
+  then DELETE this line. Not at other hand-overs, not twice, not never. The list as it stands (update it if the
+  build changes it): (1) the Microsoft Graph APPLICATION permission `MailboxSettings.ReadWrite`, admin consent,
+  on an app registration whose client secret is in the vault (fields Tenant ID, Application ID, Client Secret;
+  its id in Delegate Settings' "Graph App Delinea Secret ID" field); (2) the `ApplicationImpersonation` role for
+  the on-premises Exchange account Mailbox Permissions uses (he reuses it for Delegate Settings). Nothing to add
+  in Exchange Online: its app already runs `Set-Mailbox` and `Set-CalendarProcessing` for Conference Rooms. Not
+  knowable from code: whether that on-premises account can run `Set-Mailbox` and `Set-CalendarProcessing`
+  on-premises (Recipient Management covers them). LESSON: take an instruction at its plain size - "remind me
+  before deployment" is one reminder at one moment; do not inflate it and do not invert it when corrected.
 - **Behind the work in `## Now`** (the order between these groups is the owner's): the new module
   the owner has waiting (`.agents/decisions.md` 2026-10-23); and three plans approved 2026-10-12
   and not started, in his stated order (`.agents/decisions.md` 2026-10-12 - scope is not a gate,
