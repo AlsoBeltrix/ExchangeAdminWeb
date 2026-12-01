@@ -1101,6 +1101,57 @@ public class MembershipReadSecondControllerTests
         Assert.Equal([true, true, false, false, true, true], forced);
     }
 
+    [Fact(Timeout = 20000)]
+    public async Task TheLimit_ADiscoveryUnderTheLearnedHostNameThatTurnsOutToBeOfAnotherDomain_HandsANamedWaiterNothing()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+
+        // The host's own domain, asked by no name, is answered as corp.test: the limit learns that name.
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, _ => new LocatedController(Route2, StandInDomain.HostDns, null, null), Ct).How);
+        clock.Advance(TimeSpan.FromSeconds(60));
+
+        // A later discovery by no name is under way - counted under the learned name - and its answer will be of
+        // another domain.
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var implicitOne = Task.Run(() => limit.Rediscover(
+            "", clock,
+            _ =>
+            {
+                underWay.Set();
+                Assert.True(letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None), "The discovery was never let go.");
+                return new LocatedController(Account2, "other.test", null, null);
+            },
+            CancellationToken.None), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The discovery by no name never began.");
+
+        // A caller that asks for the host's domain by name waits for it.
+        var ownLocate = 0;
+        (LocatedController Answer, Rediscovery How)? waited = null;
+        var waiter = new Thread(() => waited = limit.Rediscover(
+            StandInDomain.HostDns, clock,
+            _ =>
+            {
+                Interlocked.Increment(ref ownLocate);
+                return new LocatedController(Dc2, StandInDomain.HostDns, null, null);
+            },
+            CancellationToken.None))
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        Assert.False(waiter.Join(TimeSpan.FromMilliseconds(300)), "The named caller did not wait for the discovery under way.");
+
+        // The discovery names a controller of other.test: the named caller is handed no controller from it.
+        letGo.Set();
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The named caller never came back.");
+        Assert.Equal(Rediscovery.Forced, (await implicitOne).How);
+        Assert.Equal(Rediscovery.Shared, waited!.Value.How);
+        Assert.Null(waited.Value.Answer.Host);
+        Assert.Equal(0, ownLocate);
+    }
+
     [Theory]
     [InlineData("named no controller")]
     [InlineData("was given up by its caller")]
