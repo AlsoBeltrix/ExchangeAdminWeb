@@ -205,3 +205,11 @@ Calendar Permissions' CSV: the page asks the permission once, before the file is
 on-premises check (`HoldsOnPremPermissionAsync`); a cloud row is written with no ask of its own. A module disabled or a
 permission withdrawn between rows does not stop the rows that follow. When this module's writes come to the shared ask, the
 row loop asks before EACH row's write and records a refusal for the rows it stops. Check Mailbox Permissions' CSV for the same.
+
+## Added 2026-12-01 (found by the agent that repaired merge 3cdb1f88)
+
+An unreadable servicer entry is now told apart from a denial in the shared piece (`ServicerDecision.CouldNotBeRead`,
+`ProtectedPrincipalServicing.Servicing`), but about ten callers still use `NoteFor`, which reads it as a protected-target
+refusal: Emergency Disable, Group Management, Licensing, Migration, `PermissionValidator`, Self-Service Groups, Account
+Lockout, the AD Attribute Editor page's lookup gate, the undo preview. Blocked Senders' gate calls `Evaluate` directly.
+Each is moved to the tri-state answer when its module comes to the shared ask.

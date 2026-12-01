@@ -688,16 +688,47 @@ public class IntuneDeviceServiceTests
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
-    public async Task DeleteDeviceAsync_ServerError_SaysNothingWasDoneAndCanBeRetried(HttpStatusCode status)
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task DeleteDeviceAsync_AServerErrorThatDoesNotSay_IsAnOutcomeNotKnown_NeverNothingWasDone(HttpStatusCode status)
     {
+        // A server or gateway error can come back once Graph has acted: the delete may have happened.
         var (service, handler) = CreateService();
         handler.GraphResponse = () => new HttpResponseMessage(status);
 
         var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
 
         Assert.False(result.Success);
+        Assert.True(result.OutcomeUnknown);
         Assert.Contains(((int)status).ToString(), result.Message);
-        Assert.Contains("retry", result.Message);
+        Assert.Contains("could not be confirmed", result.Message);
+        Assert.DoesNotContain("nothing was performed", result.Message);
+    }
+
+    // A server error that does say - not implemented - is still Graph refusing, and nothing was done.
+    [Fact]
+    public async Task DeleteDeviceAsync_NotImplemented_SaysNothingWasDone()
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.NotImplemented);
+
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
+
+        Assert.False(result.OutcomeUnknown);
+        Assert.Contains("nothing was performed", result.Message);
+    }
+
+    // A request that throws once it was sent: no answer, so whether it was applied is not known.
+    [Fact]
+    public async Task DeleteDeviceAsync_ARequestThatThrows_IsAnOutcomeNotKnown()
+    {
+        var (service, handler) = CreateService();
+        handler.GraphResponse = () => throw new HttpRequestException("The connection was reset.");
+
+        var result = await service.DeleteDeviceAsync("dev-1", StillAuthorized);
+
+        Assert.False(result.Success);
+        Assert.True(result.OutcomeUnknown);
+        Assert.Contains("could not be confirmed", result.Message);
     }
 
     [Fact]

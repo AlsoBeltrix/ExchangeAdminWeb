@@ -295,10 +295,11 @@ public class IntuneDevicesPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
-        // Seven: authorization, the ticket, the typed device name of a wipe, a protected primary user, a protection
-        // check refused otherwise, the fail-closed catch for a throwing check, and everything again before the write.
+        // Eight: authorization, the ticket, the typed device name of a wipe, a protected primary user, a servicer entry
+        // that could not be read, a protection check refused otherwise, the fail-closed catch for a throwing check, and
+        // everything again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(7, returns.Count);
+        Assert.Equal(8, returns.Count);
 
         // The local function that records a refusal is declared among them and is not a call of itself.
         var previousExit = 0;
@@ -354,7 +355,7 @@ public class IntuneDevicesPageTests
         var body = MethodBody("ExecuteActionAsync");
         var successAudit = body[WriteIndex(body)..];
 
-        Assert.Contains("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note)", successAudit);
+        Assert.Contains("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)", successAudit);
         Assert.DoesNotContain("errorDetail: ActionAuditExtra", successAudit);
         Assert.DoesNotContain("errorDetail: servicedAuditDetail", successAudit);
         // ActionAuditExtra is the one place the serviced note is wrapped, so the note still travels.
@@ -832,7 +833,8 @@ public class IntuneDevicesPageTests
             "private WritePermission EntraRemovalPermission() => new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "
             + "\"an Entra ID device removal\") .Requiring(PolicyFor(IntuneDeviceAction.EntraDelete),",
             page);
-        Assert.Contains("var entraAuthority = EntraRemovalPermission().ForTarget(primaryUser);", page);
+        // The same primary user, stated for the removal with the removal's own refusal.
+        Assert.Contains("var entraAuthority = EntraRemovalPermission().ForTarget(entraPrimaryUser);", page);
     }
 
     [Fact]
@@ -862,7 +864,7 @@ public class IntuneDevicesPageTests
 
         // Two distinct outcome fields on the record, not one message with text appended.
         Assert.Contains("string? EntraMessage = null, bool? EntraSuccess = null", text);
-        Assert.Contains("entraResult?.Message, entraResult?.Success", body);
+        Assert.Contains("entraResult?.Message ?? entraNotSent, entraResult?.Success", body);
 
         // Two audit events after the write: the Intune action's own name, and the Entra one's.
         var afterWrite = body[WriteIndex(body)..];
@@ -1047,7 +1049,7 @@ public class IntuneDevicesPageTests
         // And it reaches that audit event: the notification is attempted BEFORE the audit write.
         var body = MethodBody("ExecuteActionAsync");
         var notifyIndex = body.IndexOf("await NotifyPrimaryUserAsync(", StringComparison.Ordinal);
-        var auditIndex = body.IndexOf("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note)",
+        var auditIndex = body.IndexOf("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)",
             StringComparison.Ordinal);
         Assert.True(notifyIndex >= 0 && auditIndex > notifyIndex,
             "the audit event is written before the notification outcome exists, so it cannot record it.");

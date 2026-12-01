@@ -142,12 +142,27 @@ internal static class DomainControllerLocator
 /// its second controller, never more. A forced discovery of a domain is never begun while another is under way, nor
 /// within the window of one that named a controller.
 /// </para>
+/// <para>
+/// A domain is counted under its name, or under the empty name where its caller does not know it. A forced discovery
+/// that names a controller is counted under the domain its answer says the controller is of, as well as under the name
+/// it was asked by; one asked under the empty name whose answer names its domain teaches the limit the host's own
+/// domain's name, and from then on a caller under the empty name is counted as that domain's. A discovery under way is
+/// handed only to a caller of the same name, so no caller is given a controller of another domain. Only while the
+/// host's own domain is not known by name is the window counted more widely: a domain not known by name could be any,
+/// so one that named a controller under the empty name, its domain unsaid, refuses a forced discovery of every domain
+/// inside its window, and one under any name refuses one under the empty name.
+/// </para>
 /// </remarks>
 internal sealed class ForcedRediscoveryLimit(TimeSpan window)
 {
     private readonly object _sync = new();
-    private readonly Dictionary<string, DateTimeOffset> _lastForced = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (TaskCompletionSource<LocatedController?> Discovery, DateTimeOffset Began)> _underWay = new(StringComparer.OrdinalIgnoreCase);
+    // When, as timestamps of the caller's clock: elapsed time, never the wall clock, so a step of the system clock
+    // neither ages a discovery under way nor ends or reopens a window.
+    private readonly Dictionary<string, long> _lastForced = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (TaskCompletionSource<LocatedController?> Discovery, long Began)> _underWay = new(StringComparer.OrdinalIgnoreCase);
+
+    // The host's own domain's name, once a forced discovery asked for it under the empty name has said it; null until.
+    private string? _hostDomain;
 
     /// <summary>How long after a forced rediscovery of a domain has named a controller the next is refused.</summary>
     internal TimeSpan Window { get; } = window;
@@ -171,18 +186,21 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
             TaskCompletionSource<LocatedController?>? mine = null;
             Task<LocatedController?>? theirs = null;
             var waitFor = TimeSpan.Zero;
+            string key;
             lock (_sync)
             {
-                var now = clock.GetUtcNow();
-                if (_underWay.TryGetValue(domain, out var running))
+                // The host's own domain is counted under its name once a discovery has named it.
+                key = domain.Length == 0 && _hostDomain is { } learned ? learned : domain;
+                var now = clock.GetTimestamp();
+                if (_underWay.TryGetValue(key, out var running))
                 {
                     theirs = running.Discovery.Task;
-                    waitFor = running.Began + Window - now;
+                    waitFor = Window - clock.GetElapsedTime(running.Began, now);
                 }
-                else if (!_lastForced.TryGetValue(domain, out var last) || now - last >= Window)
+                else if (!RefreshedInsideTheWindow(key, now, clock))
                 {
                     mine = new TaskCompletionSource<LocatedController?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    _underWay[domain] = (mine, now);
+                    _underWay[key] = (mine, now);
                 }
             }
 
@@ -218,9 +236,27 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
             }
             finally
             {
-                End(domain, discovery, named, clock);
+                End(key, discovery, named, clock);
             }
         }
+    }
+
+    // Whether a forced discovery that named a controller less than the window ago may have been of this domain: one
+    // counted under its name, or one counted under the empty name - a domain not known by name, which could be any -
+    // or, for this caller's domain not known by name, any at all. Sharing a discovery's controller is decided apart
+    // from this, by the name alone.
+    private bool RefreshedInsideTheWindow(string domain, long now, TimeProvider clock)
+    {
+        foreach (var (key, last) in _lastForced)
+        {
+            if (clock.GetElapsedTime(last, now) < Window
+                && (key.Length == 0 || domain.Length == 0 || string.Equals(key, domain, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Whether another caller's discovery ended within waitFor on the clock; throws for the caller's cancel.
@@ -241,7 +277,8 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
     }
 
     // The forced discovery of one caller is over: its command has returned. Only one that named a controller starts
-    // the window.
+    // the window - under the domain its answer says it was for, where it says, and under the name it was asked by.
+    // One asked for the host's own domain that says which domain that is teaches the limit the host's domain's name.
     private void End(string domain, TaskCompletionSource<LocatedController?> discovery, LocatedController? named, TimeProvider clock)
     {
         lock (_sync)
@@ -250,7 +287,17 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
                 _underWay.Remove(domain);
 
             if (named is not null)
-                _lastForced[domain] = clock.GetUtcNow();
+            {
+                var now = clock.GetTimestamp();
+                var answered = string.IsNullOrWhiteSpace(named.Domain) ? null : named.Domain;
+                if (answered is not null)
+                    _lastForced[answered] = now;
+
+                if (domain.Length > 0 || answered is null)
+                    _lastForced[domain] = now;
+                else
+                    _hostDomain = answered;
+            }
         }
 
         discovery.TrySetResult(named);

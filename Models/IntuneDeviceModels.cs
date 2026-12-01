@@ -67,8 +67,13 @@ public sealed record IntuneDeviceSearchResult(
 /// Set when the authorization re-check asked immediately before the write refused: nothing was sent, and this is the
 /// refusal. Null for every outcome of a request that was sent.
 /// </param>
+/// <param name="OutcomeUnknown">
+/// The request was sent and nothing came back that says whether it was applied: no answer, or one that does not say.
+/// Not a success, and not a failure either.
+/// </param>
 public sealed record IntuneDeviceActionResult(
-    bool Success, string Message, string? SafeError, ExchangeAdminWeb.Services.WriteRefusal? RecheckRefusal = null);
+    bool Success, string Message, string? SafeError, ExchangeAdminWeb.Services.WriteRefusal? RecheckRefusal = null,
+    bool OutcomeUnknown = false);
 
 /// <summary>
 /// One destructive action against one device. Each member carries its own audit action name and its

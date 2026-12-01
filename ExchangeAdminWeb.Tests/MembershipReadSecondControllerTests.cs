@@ -243,6 +243,71 @@ public class MembershipReadSecondControllerTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailureThatCarriesNoSuchAccountBesideALostConnection_IsTheControllersAnswer_InEitherOrder(bool answerFirst)
+    {
+        var (domain, dc1, dc2) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+        var sessionsBefore = domain.Sessions.Count;
+
+        // The account has been deleted: the first controller's failure says so in one child of an aggregate and carries
+        // a reset connection in another. The second has not heard and would answer for it.
+        dc1.Accounts.Remove(OperatorSid);
+        domain.Discovers = call => call.Forced ? Dc2 : null;
+        domain.OnCommand = call =>
+        {
+            if (call.Command != "Get-ADUser" || call.Server != Dc1)
+                return;
+
+            Exception refusal = new Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException("Cannot find an object with identity.");
+            Exception reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+            throw new System.Management.Automation.CmdletInvocationException(
+                "The command failed.", new AggregateException(answerFirst ? [refusal, reset] : [reset, refusal]));
+        };
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.StartsWith($"Asked: {Dc1} for the account, which answered with a failure. {Dc1} answered: ", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("did not answer", ex.Message, StringComparison.Ordinal);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Forced);
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Server == Dc2);
+        Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
+    }
+
+    [Fact]
+    public async Task AControllerThatSaysTheAccountIsDisabled_HasGivenTheReadsAnswer_AndItsLaterFailureSendsTheReadNowhere()
+    {
+        var (domain, dc1, dc2) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+
+        // The account has been disabled. The first controller knows, and says so to the lookup by SID; it then cannot
+        // be contacted for the group read. The second has not heard, and would answer enabled and a member.
+        dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: false, [GroupA, DomainUsers]);
+        Assert.True(dc2.Accounts[OperatorSid].Enabled);
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADUser" && call.Server == Dc1 && call.Parameters.ContainsKey("SearchBase"))
+                StandInDomain.TakeDown(dc1);
+        };
+
+        var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        // The disabled account is the read's result; no second controller is asked and nothing is told to discover again.
+        Assert.False(membership.AccountEnabled);
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.DoesNotContain(calls, c => c.Server == Dc2);
+        Assert.DoesNotContain(calls, c => c.Forced);
+        Assert.Single(domain.Sessions.Skip(1));
+    }
+
+    [Theory]
     [InlineData("groups it would not give")]
     [InlineData("no such domain in the forest")]
     public async Task AnAnswerThatIsAFailure_IsTheReadsFailure_AndIsNotAskedOfAnotherController(string answer)
@@ -666,11 +731,11 @@ public class MembershipReadSecondControllerTests
     }
 
     [Fact]
-    public async Task WhereTheLocatorDoesNotNameItsDomain_ADiscoveryIsCountedUnderTheDomainItWasAskedFor()
+    public async Task WhereTheLocatorDoesNotNameItsDomain_OneForcedDiscoveryOfTheHostsOwnDomain_IsCountedAgainstTheAccountsDomainToo()
     {
-        // One domain, and a locator that does not say which domain its controller is of: nothing shows that the
+        // One domain, and a locator that does not say which domain its controller is of: nothing shows whether the
         // controller located for the host's own domain and the one located for the account's domain by name are of
-        // the same domain, so each is counted under what it was asked for.
+        // the same domain - here they are - so the host's own domain's window counts against the account's as well.
         var (domain, dc1, dc2) = TwoControllers();
         domain.LocatorNamesItsDomain = false;
         var clock = new D7Clock();
@@ -682,16 +747,62 @@ public class MembershipReadSecondControllerTests
         Assert.Equal([(null, true)], domain.Discoveries.Where(d => d.Forced).Select(d => (d.DomainName, d.Forced)));
 
         // Moments later the controller asked for the account, located by the domain's name, does not answer. That
-        // name has a window of its own, so its forced discovery is made, and names the other controller.
+        // could be the domain just refreshed, so nothing more is forced: the locator, asked without forcing, names the
+        // same controller, and the read is one failed read.
         StandInDomain.BringUp(dc1);
         StandInDomain.TakeDown(dc2);
+        var before = domain.Discoveries.Count;
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.EndsWith(
+            $"The locator, asked again for {StandInDomain.Dns} without discarding what it remembers, named {Dc2} once more, "
+            + "so no second domain controller was asked.",
+            ex.Message, StringComparison.Ordinal);
+        Assert.Equal([(StandInDomain.Dns, false), (StandInDomain.Dns, false)], domain.Discoveries.Skip(before).Select(d => (d.DomainName, d.Forced)));
+        Assert.Single(domain.Discoveries, d => d.Forced);
+
+        // Once the window has passed, a controller that does not answer is discovered away from again - one forced
+        // discovery - and the other controller answers.
+        clock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
+        before = domain.Discoveries.Count;
+
+        var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Single(domain.Discoveries.Skip(before), d => d.Forced);
+        Assert.Equal(Dc1, domain.AccountReadServers[^1]);
+    }
+
+    [Fact]
+    public async Task AForcedDiscoveryOfTheHostsOwnDomainThatSaysWhichDomainItIs_DoesNotHoldBackOneOfAnotherDomain()
+    {
+        // Two domains. An ordinary discovery does not say which domain its controller is of; a forced one does.
+        var (domain, r1, _, a1, _) = TwoDomains();
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADDomainController")
+                domain.LocatorNamesItsDomain = call.Forced;
+        };
+        var directory = Create(domain, clock: new D7Clock());
+
+        // The route's controller, located for the host's own domain by no name, does not answer: one forced discovery,
+        // and its answer says the host's domain is corp.test.
+        StandInDomain.TakeDown(r1);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.Equal([(null, true)], domain.Discoveries.Where(d => d.Forced).Select(d => (d.DomainName, d.Forced)));
+
+        // Seconds later the account's controller, of contoso.test, does not answer. Its domain is not the one just
+        // refreshed, so it is discovered again, forced, and the other controller answers.
+        StandInDomain.TakeDown(a1);
         var before = domain.Discoveries.Count;
 
         var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
 
         Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
-        Assert.Equal([(StandInDomain.Dns, false), (StandInDomain.Dns, true)], domain.Discoveries.Skip(before).Select(d => (d.DomainName, d.Forced)));
-        Assert.Equal(Dc1, domain.AccountReadServers[^1]);
+        Assert.Contains(domain.Discoveries.Skip(before), d => d.Forced && d.DomainName == StandInDomain.Dns);
+        Assert.Equal(Account2, domain.AccountReadServers[^1]);
     }
 
     [Fact(Timeout = 30000)]
@@ -832,6 +943,127 @@ public class MembershipReadSecondControllerTests
 
         // The caller's discovery was told to force exactly where the limit says it was forced.
         Assert.Equal([true, false, false, true, false, true, false], forced);
+    }
+
+    [Fact]
+    public void TheLimit_ACorrectionOfTheSystemClock_NeitherEndsTheWindowNorStretchesIt()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        LocatedController Locate(bool force) => new(Dc2, StandInDomain.Dns, null, null);
+
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+
+        // The wall clock jumps two minutes ahead five seconds later: the window is not over.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        clock.StepWallClock(TimeSpan.FromMinutes(2));
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+
+        // It is corrected five minutes back: the window still ends sixty seconds after the discovery.
+        clock.StepWallClock(TimeSpan.FromMinutes(-5));
+        clock.Advance(TimeSpan.FromSeconds(55));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheLimit_ACorrectionOfTheSystemClock_DoesNotMakeAYoungDiscoveryUnderWayLookStalled()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var first = Task.Run(() => limit.Rediscover(
+            "contoso.test", clock,
+            _ =>
+            {
+                underWay.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                return new LocatedController(Dc2, StandInDomain.Dns, null, null);
+            },
+            CancellationToken.None), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first discovery never began.");
+
+        // Five seconds in, the wall clock jumps a minute ahead. A caller that comes now waits for the discovery.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        clock.StepWallClock(TimeSpan.FromMinutes(1));
+        (LocatedController Answer, Rediscovery How)? waited = null;
+        var waiter = new Thread(() => waited = limit.Rediscover(
+            "contoso.test", clock, _ => new LocatedController(Account2, StandInDomain.Dns, null, null), CancellationToken.None))
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        Assert.False(waiter.Join(TimeSpan.FromMilliseconds(300)), "A discovery five seconds old was taken as stalled.");
+
+        // It returns, and the waiting caller is handed what it named.
+        letGo.Set();
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The caller never came back.");
+        Assert.Equal(Rediscovery.Shared, waited!.Value.How);
+        Assert.Equal(Dc2, waited.Value.Answer.Host);
+        Assert.Equal(Rediscovery.Forced, (await first).How);
+    }
+
+    [Theory]
+    [InlineData("", "contoso.test")]
+    [InlineData("contoso.test", "")]
+    public void TheLimit_ADomainNotKnownByName_SharesItsWindowWithEveryDomain(string refreshed, string next)
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        var forced = new List<bool>();
+        LocatedController Locate(bool force)
+        {
+            forced.Add(force);
+            return new LocatedController(Dc2, null, null, null);
+        }
+
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover(refreshed, clock, Locate, Ct).How);
+
+        // The other could be the same domain: inside the window it is not forced again.
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover(next, clock, Locate, Ct).How);
+
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover(next, clock, Locate, Ct).How);
+        Assert.Equal([true, false, true], forced);
+    }
+
+    [Fact]
+    public void TheLimit_ADiscoveryUnderTheEmptyNameThatSaysItsDomain_IsCountedAsThatDomains_AndTheHostsDomainIsKnownFromThen()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        var forced = new List<bool>();
+        LocatedController Locate(bool force)
+        {
+            forced.Add(force);
+            return new LocatedController(Route2, StandInDomain.HostDns, null, null);
+        }
+
+        // Another domain's locator: its answer says it is of that domain.
+        Func<bool, LocatedController> Of(string name) => force =>
+        {
+            forced.Add(force);
+            return new LocatedController(Account2, name, null, null);
+        };
+
+        // The host's own domain, asked by no name, is answered as corp.test.
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, Locate, Ct).How);
+
+        // Seconds later another domain's controller fails: it is not the domain refreshed, and is forced.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("child.test", clock, Of("child.test"), Ct).How);
+
+        // The host's own domain, by its name or by none, is inside its window either way.
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover(StandInDomain.HostDns, clock, Locate, Ct).How);
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("", clock, Locate, Ct).How);
+
+        // Once the host's domain's own window is over, the empty name is that domain's alone: another domain's window,
+        // still open, does not hold it back.
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("third.test", clock, Of("third.test"), Ct).How);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, Locate, Ct).How);
+        Assert.Equal([true, true, false, false, true, true], forced);
     }
 
     [Theory]
@@ -1198,7 +1430,8 @@ public class MembershipReadSecondControllerTests
         {
             var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             Assert.Equal(firstAnswers != "the account disabled", membership.AccountEnabled);
-            var groups = firstAnswers == "the account disabled" ? new[] { DomainUsers, GroupA } : new[] { DomainUsers };
+            // A disabled account is the read's answer from the lookup by SID: its groups are not read.
+            var groups = firstAnswers == "the account disabled" ? Array.Empty<string>() : new[] { DomainUsers };
             Assert.Equal(groups.Order(), membership.GroupSids.Order());
         }
 
@@ -1281,6 +1514,53 @@ public class MembershipReadSecondControllerTests
         Assert.Contains(
             log.At(LogLevel.Information),
             line => line.Contains($"{Dc1} did not answer and domain controller {Dc2} answered", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task AReadThatWaitedForAnotherReadsDiscoveryToItsLimit_SaysTheLimitWasReached_NotThatItDidNotWait()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var directory = Create(domain, clock: clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        StandInDomain.TakeDown(dc1);
+
+        // One read's forced discovery is held.
+        using var underWay = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        domain.OnCommand = call =>
+        {
+            if (call.Forced)
+            {
+                underWay.Set();
+                goOn.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+            }
+        };
+        var first = Task.Run(() => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first read's forced discovery never began.");
+
+        try
+        {
+            // Another read finds the same controller down and waits for that discovery, for the whole 60 seconds.
+            var timers = clock.TimerCount;
+            var second = Task.Run(() => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct), Ct);
+            await WaitUntil(() => clock.TimerCount > timers, "the second read is waiting for the discovery");
+            clock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
+
+            var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(() => second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Assert.Contains(
+                $"The pending discovery of a domain controller for {StandInDomain.Dns} did not return within 60 seconds, "
+                + "so this read obtained no second domain controller.",
+                ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("not waited for", ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("available", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            goOn.Set();
+        }
+
+        await first.WaitAsync(TimeSpan.FromSeconds(10), Ct);
     }
 
     [Fact(Timeout = 30000)]

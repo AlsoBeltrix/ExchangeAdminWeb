@@ -87,13 +87,15 @@ internal static class PermissionChangeFailure
     /// <param name="administrators">Whether the change has a notification of its own for the administrators - a CSV row has none: its run has one.</param>
     /// <param name="people">Whether the grantee and the owner are told of this result.</param>
     /// <param name="followUp">Whether a Send As of this result is owed on one side.</param>
-    internal static IReadOnlyList<string> NotSent(string step, bool administrators, bool people, bool followUp)
+    /// <param name="grantee">Whether the grantee's own notice is owed, when it is not as <paramref name="people"/> says - a grantee that is no person to tell; null: as <paramref name="people"/>.</param>
+    internal static IReadOnlyList<string> NotSent(string step, bool administrators, bool people, bool followUp, bool? grantee = null)
     {
         var reached = step == Finishing ? NoticesInOrder.Length : Math.Max(0, Array.IndexOf(NoticesInOrder, step));
         return NoticesInOrder.Skip(reached).Where(notice => notice switch
         {
             TellingTheAdministrators => administrators,
             TheFollowUp => followUp,
+            TellingTheGrantee => people && (grantee ?? true),
             _ => people,
         }).ToList();
     }
@@ -136,9 +138,9 @@ internal static class PermissionChangeFailure
     /// </summary>
     internal static async Task<PermissionResult> LaterStepFailedAsync(string step, Exception ex, PermissionResult written, bool ownRecordWritten,
         bool people, bool followUp, Func<string, AuditResult, JsonlWriteOutcome> record, Func<string, Task> tellAdministratorsUnconfirmed,
-        ILogger logger, string target)
+        ILogger logger, string target, bool? grantee = null)
     {
-        var notSent = NotSent(step, administrators: true, people, followUp);
+        var notSent = NotSent(step, administrators: true, people, followUp, grantee);
 
         // An unconfirmed change's administrators are told here, as unconfirmed, so their notice is not left unsent.
         var unconfirmedOwed = written.Unconfirmed && notSent.Contains(TellingTheAdministrators);
@@ -279,9 +281,9 @@ internal static class PermissionChangeFailure
     /// </summary>
     internal static (string Said, string Status, bool Unconfirmed, bool AuditRowNotWritten) BulkRowLaterStep(string step, Exception ex,
         PermissionResult written, bool ownRecordWritten, bool people, bool followUp, Func<string, AuditResult, JsonlWriteOutcome> record,
-        ILogger logger, string target)
+        ILogger logger, string target, bool? grantee = null)
     {
-        var later = LaterStep(step, ex, written, NotSent(step, administrators: false, people, followUp));
+        var later = LaterStep(step, ex, written, NotSent(step, administrators: false, people, followUp, grantee));
         var laterRecorded = SelfGrantRefusalRecord.Recorded(() => record(later.Said, later.FiledAs), logger, target, LaterStepRecord);
         return (later.Said + RecordNotes(ownRecordWritten, laterRecorded), written.Success ? "SUCCESS" : "FAILED", written.Unconfirmed,
             written.Success && !ownRecordWritten);

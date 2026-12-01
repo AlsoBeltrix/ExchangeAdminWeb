@@ -5,6 +5,95 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner rulings: Delegate Settings is built whole; Send on Behalf on both sides always; room booking approvers on the page
+
+After Codex's second review of the plan the supervisor recommended a smaller first version (no Graph app, no
+mailbox-impersonation account) and put five decisions. Owner's answers, verbatim: "1. what / 2. the existing
+exchangeonline connection doesn't support this? why? / 3. again, what is wrong with the existing account? this
+all needs to work. no "well it was slightly hard so we scrapped one part of the plan so the whole fucking thing
+is a mess and no one trusts it because no one knows what to expect" hacks. at all. ever. / 4. both. always
+both. / 5. here too."
+
+- **STANDING RULE, binding on every plan and build: a module is built whole.** Difficulty, review findings or
+  cost are never a reason to cut a part of what was asked or to recommend a "smaller first version". If a part
+  cannot be built correctly, that is reported as a blocker with its reason; it is not dropped, deferred or
+  shipped as "set it in Outlook". The supervisor's recommendation is withdrawn.
+- Decision 2 (who gets the meeting requests, cloud mailboxes): BUILT. Checked the same day against Microsoft's
+  documentation (fetched): `Set-MailboxFolderPermission -SharingPermissionFlags Delegate` - "If there are
+  existing delegates, the user is added to the meeting message rule without changing how delegate messages are
+  sent", and no parameter of the cmdlet sets how they are sent; Graph `mailboxSettings` carries
+  `delegateMeetingMessageDeliveryOptions` (`sendToDelegateAndInformationToPrincipal`,
+  `sendToDelegateAndPrincipal`, `sendToDelegateOnly`). So that one setting goes through Graph, as other modules'
+  Graph calls do. Told to the owner: it need not be a new app registration - the permission can be added to one
+  he has, its secret entered in this module's vault record.
+- Decision 3 (the Outlook-only options on mailboxes that live on-premises): BUILT. The account needs the right
+  to act as a mailbox on-premises. WHICH account - the existing on-premises Exchange account Mailbox Permissions
+  uses, or a new one for this module - is asked of the owner ("existing" or "new") and NOT yet answered; his
+  question "what is wrong with the existing account?" was answered "nothing; the plan asked for a new one only
+  because of the app's rule that each module has its own vault account". Not to be read as a ruling until he
+  says the word.
+- Decision 4: Send on Behalf is written on BOTH sides, always ("both. always both."); a change is done only
+  when both sides show it; a side that does not take it is a failed change with the follow-up, as for Send As.
+- Decision 5: who approves a room's bookings is shown and changed on this page TOO (Conference Rooms keeps its
+  own handling).
+- Decision 1 (how far "what this person can act on" goes) was not understood as asked ("what") and was put
+  again in plain terms the same day. ANSWERED: "why did you offer this as an additional, unasked-for, out of band
+  improvement if you cannot make it actually useful 100% of the time without massive resource hogging? neither
+  option is acceptable." So the view "what this person can act on" (the second direction, which came from the
+  supervisor's clarifying question and his "yes both ways") is REMOVED from the plan entirely: the module is one
+  view - pick a mailbox, see and change everyone who can act for it. Told to him in the same reply, with "say so
+  if I've read you wrong". This is not a cut for difficulty under the rule above: Exchange cannot answer the
+  question completely without asking every mailbox, which he ruled out (2026-09-22), and he rejected both forms.
+  Lesson for the supervisor: a clarifying question must not carry a new feature in it.
+- The on-premises account, ANSWERED: "this gets its own delinea secret field. if I want to reuse the account,
+  which I will, I will give it the same delinea secret ID." and "so I can reuse the existing account rather than
+  make another attack vector?" (yes). So: every module keeps its OWN vault secret-id field; entering the same
+  secret id in two modules is the owner's choice and is ALLOWED - it is not a breach of the credential-isolation
+  rule, which is about each module reading only its own field and never falling back to another's. A reviewer's
+  finding that a shared secret id "breaks credential isolation" is answered by this ruling. For Delegate
+  Settings the existing on-premises Exchange account is reused and gets the rights the module needs (the right
+  to act as a mailbox, ApplicationImpersonation, among them); the plan lists them.
+- What he provides for the meeting-request setting, told to him (Microsoft's documentation fetched the same
+  day: application permission `MailboxSettings.ReadWrite`, `PATCH /users/{id}/mailboxSettings`): an app
+  registration, which may be an existing one, with that permission and admin consent; a vault secret with
+  Tenant ID, Application ID and Client Secret; its id in the module's Graph secret field.
+
+### 2026-12-01 - Owner ruling: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions is removed
+
+Put to him as: on the Access tab of each of the two modules there is a main group box (who may use the page) and
+an "OnPrem" box (who may ALSO change a mailbox that lives on the on-premises Exchange servers); today someone in
+the main box only is refused on an on-premises mailbox and told to escalate; that is the two sides permissioned
+apart, built before his ruling "on-prem and cloud? those are never split permissioned."; remove the "OnPrem" box
+from both, so the main box covers mailboxes on either side? Owner: "yes". So: `MailboxPermissionsOnPrem` and
+`CalendarPermissionsOnPrem` (both in the deployed version 337aaccd) are removed; the module's main permission
+authorises the write wherever the mailbox lives. This supersedes the clause of the 2026-11-12 hybrid ruling that
+kept the `MailboxPermissionsOnPrem` gate "for mailboxes that live on-premises". Everything else stands: the
+on-premises credential, the protected-principal check on the target, the servicer breakout, Prevent Self-Grant,
+the ticket, the re-check before the write. CONSTRAINT for the build: dev and prod share one configuration
+database and prod runs the old version until it is promoted, so the stored group rows of the two removed
+permissions are LEFT in place (the old version still reads them); the new version simply stops reading them. No
+other module has a separate on-premises permission (Out of Office was built with one permission); if one is
+found, it falls under the same rule and is reported, not silently changed.
+
+### 2026-12-01 - Owner ruling: the promotion swap is dropped; the promotion stays as it is
+
+After both Codex reviews blocked the swap branch and the scheduled-task question, the owner asked: "we don't
+need this machinery around starting the fucking app pool, do we? what's broken about the process I've been using
+since last May?" The supervisor's answer, from reading master's `tools/promote-dev-to-prod.ps1`: nothing is
+broken - it backs up, stops prod and confirms it stopped, mirrors the build in, mirrors the backup back if the
+copy fails, and starts the pool in a `finally` on every path; the journal, the repair run and the restart
+machinery existed only because renaming folders creates a moment when prod's folder is absent, a problem the
+swap itself introduced. The swap improved two rare cases only (a Ctrl+C during the copy starts prod on a
+half-copied folder with no restore; a copy that fails AND a restore that fails), at the price of a rewrite of
+the script that touches prod, which the reviewer blocked with eighteen findings. Recommendation given: drop it.
+Owner: "drop it". So: the 2026-12-01 "yes swap" approval is WITHDRAWN. Branch `feat/promotion-swap` (tip
+722a9c41) is shelved, unmerged; its worktree is removed; `docs/PromotionSwap-Plan.md` exists only on that
+branch and is not current intent. The promotion on master is unchanged and is the process of record. Offered
+and NOT answered, so not authorised: a few-line change to the existing script so that a Ctrl+C during the copy
+mirrors the backup back before prod is started. The paused branch `fix/deploy-premirror-backup` is unaffected
+by this ruling and stays paused. Lesson for the supervisor: a rewrite of a working, owner-run process was put to
+him as an improvement without first telling him plainly that nothing in his process was broken.
+
 ### 2026-12-01 - Owner ruling: no scheduled task for the promotion
 
 Asked whether the promotion should register a temporary Windows scheduled task (as SYSTEM, at boot and each
@@ -91,6 +180,11 @@ Answering three questions re-put with their context the same day.
   `Anonymous` entry is not put to the self-grant check, whatever the setting. Scope, as applied: exactly those
   two names, on Calendar Permissions only (on Mailbox Permissions they are ordinary grantee names); the
   authorization re-check, the ticket rule and the protected-principal check on the target mailbox still apply.
+  CORRECTION 2026-12-01: "on Calendar Permissions only" was the supervisor's reading, written against Mailbox
+  Permissions, where those two words are ordinary grantee names. The owner's words are unscoped. A folder's
+  built-in `Default` and `Anonymous` entries are exempt from Prevent Self-Grant wherever a folder permission is
+  written, the planned Delegate Settings module included; they are never special as a Full Access or Send As
+  grantee.
 
 ### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
 

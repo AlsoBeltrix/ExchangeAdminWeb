@@ -22,6 +22,7 @@ public class DirectoryFailureTests
     [InlineData("a request that timed out")]
     [InlineData("an endpoint that could not be reached")]
     [InlineData("a connection that failed")]
+    [InlineData("a connection that was refused")]
     [InlineData("an error record of the connection category")]
     public void PositiveEvidenceThatTheServerWasNotReached_IsDidNotAnswer(string shape)
     {
@@ -36,7 +37,10 @@ public class DirectoryFailureTests
                 new DirectoryUnavailableException("The account lookup failed.", new CmdletInvocationException("x", new ADServerDownException())),
             "a request that timed out" => new InvalidOperationException("outer", new TimeoutException("The request timed out.")),
             "an endpoint that could not be reached" => new System.ServiceModel.EndpointNotFoundException("No endpoint was listening."),
-            "a connection that failed" => new InvalidOperationException("outer", new System.ServiceModel.CommunicationException("The socket was aborted.")),
+            "a connection that failed" => new InvalidOperationException("outer", new System.ServiceModel.CommunicationException(
+                "The socket connection was aborted.", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset))),
+            "a connection that was refused" => new System.ServiceModel.CommunicationException(
+                "Could not connect.", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)),
             _ => Stopped(new InvalidOperationException("The connection was closed."), ErrorCategory.ConnectionError),
         };
 
@@ -81,6 +85,26 @@ public class DirectoryFailureTests
         Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(answerOutside));
     }
 
+    [Theory]
+    [InlineData("no such object, by the module's own type", true)]
+    [InlineData("no such object, by the module's own type", false)]
+    [InlineData("no such object, by its category", true)]
+    [InlineData("no such object, by its category", false)]
+    [InlineData("access denied", true)]
+    [InlineData("access denied", false)]
+    public void AnAnswerInAnyChildOfAnAggregate_IsAnAnswer_WhateverItsSiblingSays_AndInEitherOrder(string answer, bool answerFirst)
+    {
+        var reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+        Exception[] children = answerFirst ? [Answer(answer), reset] : [reset, Answer(answer)];
+
+        var error = new CmdletInvocationException("The command failed.", new AggregateException(children));
+
+        // The reset alone is evidence that the server did not answer; beside an answer it is not.
+        Assert.Equal(DirectoryFailureKind.DidNotAnswer,
+            DirectoryFailure.Read(new CmdletInvocationException("The command failed.", new AggregateException(reset))));
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(error));
+    }
+
     // ------------------------------------------------------------------ nothing this reading recognises
 
     [Theory]
@@ -89,10 +113,22 @@ public class DirectoryFailureTests
     [InlineData("a resource said to be unavailable, and nothing else")]
     [InlineData("an error that reached the read as words alone")]
     [InlineData("the words of an outage, in an error that is not one by its type")]
+    [InlineData("a protocol error raised over a reply that was received")]
+    [InlineData("a communication failure of no named kind")]
+    [InlineData("a server too busy to take the request")]
+    [InlineData("a socket error of this host's own")]
     public void AFailureThatShowsNothingEitherWay_IsUnrecognised_AndIsNotEvidenceThatTheServerIsDown(string shape)
     {
         Exception error = shape switch
         {
+            "a protocol error raised over a reply that was received" => Stopped(
+                new System.ServiceModel.ProtocolException("The content type of the response message does not match the binding."),
+                ErrorCategory.NotSpecified),
+            "a communication failure of no named kind" => new InvalidOperationException(
+                "outer", new System.ServiceModel.CommunicationException("The maximum message size quota for incoming messages has been exceeded.")),
+            "a server too busy to take the request" => new System.ServiceModel.ServerTooBusyException("The server is too busy."),
+            "a socket error of this host's own" => new System.ServiceModel.CommunicationException(
+                "outer", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.NoBufferSpaceAvailable)),
             "the module's general exception" => new ADException("A referral was returned from the server."),
             "a plain error" => new InvalidOperationException("A local error has occurred."),
             "a resource said to be unavailable, and nothing else" =>
@@ -213,7 +249,10 @@ public class DirectoryFailureTests
     {
         "a request that timed out" => new TimeoutException("The request timed out.", inner),
         "the module's server-down exception" => Stopped(new ADServerDownException(), ErrorCategory.ResourceUnavailable, inner),
-        "a connection that failed" => new System.ServiceModel.CommunicationException("The socket was aborted.", inner),
+        "a connection that failed" => Stopped(
+            new System.ServiceModel.CommunicationException(
+                "The socket connection was aborted.", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset)),
+            ErrorCategory.NotSpecified, inner),
         _ => Stopped(new InvalidOperationException("The connection was closed."), ErrorCategory.ConnectionError, inner),
     };
 

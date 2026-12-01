@@ -1184,6 +1184,156 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   decisions from stale or other-controller readings; a revoke taken as made without reading the answer; the
   missing-audit-row warning not reached on the real failure path). Three read in the code and found as quoted.
   The narrow pass is running; then an Opus repair agent on the branch, a new trial merge and gate, Codex again.
+  (ad) THE PROMOTION SWAP IS DROPPED BY THE OWNER (2026-12-01, "drop it"; `.agents/decisions.md`, top entry):
+  the approval is withdrawn, branch `feat/promotion-swap` (722a9c41) is shelved unmerged, its worktree removed,
+  its planning agent stopped. Master's promotion is the process of record and is unchanged. Items (r) and (x)
+  above are history. Offered, not answered, NOT authorised: a few-line Ctrl+C restore in the existing script.
+  (ae) SESSION RE-CHECK FOURTH ROUND MERGED d0c85e40, app 2.37.35 at bd4ef281 (2026-12-01): the HIGH on master
+  is closed in code - a second domain controller is asked only when a call to the first fails to be answered;
+  the timer-started attempt and the held answer are gone; silence to the bound is one failed read and forces
+  nothing; a discovery is keyed by the domain it was asked for; a discovery under way longer than the window is
+  not waited for. AGENT-GATED on 72f6e2ec, whose tree is the merge's apart from records: build 19 warnings;
+  11352 xUnit (11345 + 7); format; diff-check; ASCII. REVIEWED BY CODEX
+  (`.agents/review/session-recheck-dc4-codex-2026-12-01.md`): the rule holds and the third round's HIGH is closed;
+  five findings remain (a first answer of 'disabled' discarded when the group read that follows fails; two forced
+  discoveries for one domain; a timed-out check publishing a late answer; the wall clock for a discovery's age;
+  wording) and one classifier point. FIFTH ROUND: an Opus agent in worktree `dc5`, branch
+  `fix/session-recheck-dc-retry-5` (scratchpad `brief-dc5.md`). Declined with its reason: not resetting the
+  failure count after a successful failover (it is the owner's request itself). DEV CHECKS: a real
+  unreachable controller fails in a shape read as "did not answer"; `-ForceDiscover` names a different
+  controller; a hung controller costs one failed read and no forced discovery is logged.
+  (af) EMERGENCY DISABLE, both Codex passes in: HOLD, twenty distinct findings
+  (`.agents/review/emergency-disable-h7-codex-2026-12-01.md`; triage in `reviewer-comparison.md`). An Opus
+  repair agent is on the branch (scratchpad `brief-h7-codex.md`): merge master first, then one finding per
+  commit, identity and authorization first. (ag) DELEGATE SETTINGS PLAN REVISION 2 handed back on
+  `plan/delegate-settings-2` at 2138728e (worktree `plan-ds2`; NOT yet on master): all 18 findings confirmed
+  (17 in full, 1 in part) and answered in the design; five owner decisions in the exec summary (the look-up's
+  reach; the meeting-request choice on cloud mailboxes; the Outlook-only options on-premises, with the
+  account's reach; where Send on Behalf is written for a synced cloud mailbox; room booking approvers); the
+  planner also found the calendar folder look-up takes the first row and defaults to `\Calendar` on LIVE pages
+  (a repair candidate) and that a module administrator can change which vault record a module reads. Codex is
+  reviewing revision 2 (bbaeca70..2138728e); it goes to master and to the owner after that.
+  (ah) OWNER RULING 2026-12-01: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions
+  is REMOVED - the main permission covers a mailbox on either side (`.agents/decisions.md`, top entry; the
+  stored group rows are left in the shared database because prod still runs the old version). NOT built yet:
+  it goes into the brief of the permissions repair agent that follows `r5` (same files), with Codex's P2-P12.
+  (ai) DELEGATE SETTINGS PLAN REVISION 2 REVIEWED BY CODEX: NOT ready - 2 CRITICAL, 13 HIGH, 5 MEDIUM
+  (`.agents/review/delegate-settings-plan-r2-codex-2026-12-01.md`). Revision 2 stays on its branch
+  (`plan/delegate-settings-2`, 2138728e; master still holds revision 1). No third revision is started: the
+  owner's five decisions come first, three of which decide whether the parts most findings sit in are built.
+  The supervisor now recommends a smaller first version (no Graph app, no web-services account).
+  (aj) DELEGATE SETTINGS, OWNER'S ANSWERS 2026-12-01 (`.agents/decisions.md`, top entry): the module is built
+  WHOLE (standing rule: nothing is cut or deferred for difficulty); the meeting-request setting on cloud
+  mailboxes is built through Graph; the Outlook-only options on on-premises mailboxes are built; Send on Behalf
+  is written on both sides always; room booking approvers are on the page too; the per-person view across
+  mailboxes is REMOVED (he rejected both forms); the module has its own vault secret field and he will enter the
+  existing on-premises account's secret id. NO owner decision is open on the plan. REVISION 3 under way: a Fable
+  xhigh planning agent in worktree `plan-ds2` (scratchpad `brief-plan-delegates-3.md`, plus a relayed message
+  with the last two answers); then Codex again; then the exec summary to the owner for approval.
+  (ak) PERMISSIONS ROUND, SECOND PART MERGED 019a0854, app 2.37.36 at 30364225 (2026-12-01; Mailbox Permissions
+  1.8.13, Calendar Permissions 1.4.26): branch `fix/hybrid-review-repairs-5` at 34fc16b2 - B3 (well-known
+  principals granted and removed on-premises again, named by their full name, nothing bound, no grantee notice;
+  refused for a Send As grant on a synced mailbox and by Prevent Self-Grant), A6 (binding refusals recorded as
+  refused before a write), A7 (the written identity only for a side where a command was sent), A8 (the not-sent
+  list names exactly the notices owed). AGENT-GATED on 34fc16b2, whose tree is the merge's apart from records:
+  build 19 warnings; 11386 xUnit (11352 + 34); format; diff-check; ASCII. The agent edited two test files while
+  a run was going (self-reported; the build and the green run were made afterwards from clean). Codex review of
+  10be8937..30364225 running (general, then writes). DEV CHECK: on-premises Exchange accepts the full names
+  (`NT AUTHORITY\SELF`, `Everyone`, `BUILTIN\...`) for `-User` - an unverified assumption, labelled. NEXT, an
+  Opus agent in worktree `r6`, branch `fix/hybrid-review-repairs-6` (scratchpad `brief-r6.md`), in this order:
+  (1) the owner's ruling - the "OnPrem" permission removed from both modules, the CSV row loop asking the main
+  permission before each row (Codex's P1), the stored rows left in the shared database; (2) Codex's P2-P12;
+  (3) what is left of the earlier list: A9, A10, the first half of A11, B4-B10, Part C. `GroupManagementOnPrem`
+  was checked: it is that module's write permission, not an on-premises/cloud split - untouched.
+  (al) CODEX ON THE SECOND PERMISSIONS MERGE 019a0854 (`.agents/review/permissions-r5-codex-2026-12-01.md`;
+  triage in `reviewer-comparison.md`): ONE FAIL-OPEN HIGH ON MASTER (2.37.36, not deployed) - a bare word such
+  as `network`, `system`, `users`, `Everyone` typed as the grantee of an on-premises change is taken for the
+  Windows principal of that name instead of the mailbox, account or group that carries it; with Prevent
+  Self-Grant off that grants Full Access to a very wide principal. Plus a Send As removal for a well-known
+  trustee reported "removed" with an inherited allow left, and eight lesser findings. All admitted and SENT to
+  the agent in `r6` as a new Part 0 (the bare-name rule first, alone in its commit), ahead of the OnPrem
+  removal. DO NOT DEPLOY master until Part 0 is merged. (am) DELEGATE SETTINGS PLAN REVISION 3 handed back on
+  `plan/delegate-settings-2` at c171dc3f (1,550 lines; exec summary 104 lines; "nothing left to decide"): all 20
+  findings of the second review confirmed and answered in the design (two in part); fourteen slices, five of
+  them shared-code (what the re-check gains, a journal of writes in flight in a new per-instance file
+  `config\exchangeadmin-writes.db`, mails that report whether they went, settings only a global administrator
+  can save, the two permission engines); two blockers stated, not built round (B1: on-premises Exchange may not
+  offer the Send on Behalf parameter on a cloud mailbox's on-premises record - documented for 2010 and 2013
+  only; B2: Exchange Online may refuse the change on synced objects). Three design choices made without asking,
+  each said in the summary: Default and Anonymous changeable on all five folders; removing a folder entry put
+  to Prevent Self-Grant; only a global administrator saves the module's vault fields and web-services address.
+  The planner also reports that findings 5 and 6 describe Mailbox and Calendar Permissions as they run today
+  (Full Access and a calendar Set not read back; a Send As removal confirmed through the trustee filter).
+  REVISION 3 REVIEWED BY CODEX: NOT ready - 1 CRITICAL, 15 HIGH, 2 MEDIUM
+  (`.agents/review/delegate-settings-plan-r3-codex-2026-12-01.md`). Three reviews, 18 / 20 / 18 findings: the
+  document does not converge under rewrites. METHOD CHANGED: REVISION 4 is a DELTA by a Fable xhigh planning agent
+  (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
+  stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
+  fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
+  REVISION 4'S CLOSURE REVIEW BY CODEX: NOT ready - 4 of 18 closed, 13 in part, 1 open, 8 regressions
+  (`.agents/review/delegate-settings-plan-r4-codex-2026-12-01.md`). The findings that return sit in machinery the
+  owner never asked for (a journal of writes in flight, an override for the web-services address, a second route
+  for Send on Behalf through the directory attribute). REVISION 5 (Fable xhigh, scratchpad
+  `brief-plan-delegates-5.md`): REMOVE those three and state the limit each leaves, then close the rest. Earlier:
+  REVISION 4 HANDED BACK at 29456a0e (575 lines added, 235 removed in the plan; all 18 findings confirmed and
+  answered, none disputed; "nothing left to decide; one fact is being asked of you separately"). Codex is doing a
+  CLOSURE review of the diff c171dc3f..29456a0e (each finding closed or not; defects the changes introduced; what
+  blocks approval and what can wait for the slice). Slice 8 (Send on Behalf) waits for the owner's fact. Noted by
+  the planner, outside the plan: `BulkJobService.InitializeAsync` marks every unfinished job Interrupted at
+  start-up without checking that its worker is gone (an overlapped recycle) - a repair candidate; and with
+  `Authentication:RevalidationEnabled` false nothing ends a removed servicer's session.
+  (an) SESSION RE-CHECK FIFTH ROUND MERGED 91343c79, app 2.37.37 at b4de05e1 (2026-12-01): branch
+  `fix/session-recheck-dc-retry-5` at b4dbe856 - all five findings of the fourth round's review repaired, one
+  commit each with a guard proof: a first lookup that says "disabled" is the read's result at once (the lookup
+  now asks for `Enabled` by name); one forced discovery per physical domain in a window; a check settled as
+  timed out publishes no late answer (publish and settle under one lock); the window and a discovery's age are
+  measured as elapsed time; "did not answer" only for `ADServerDownException`, `TimeoutException`,
+  `EndpointNotFoundException`, seven remote-host socket errors and the ConnectionError category - every other
+  communication failure is unrecognised (one failed read, no second controller); the stalled-discovery text.
+  AGENT-GATED on b4dbe856, whose tree is the merge's apart from records: build 19 warnings; 11401 xUnit (11386 +
+  15); format; diff-check; ASCII. REVIEWED BY CODEX (`.agents/review/session-recheck-dc5-codex-2026-12-01.md`):
+  the sequencing is sound; four findings (a refusal in a later child of an aggregate failure missed; a publication
+  at the very end of the bound returned uncharged; a forced discovery counted under the request's key; one
+  sentence). SIXTH ROUND, small: an Opus agent in worktree `dc6`, branch `fix/session-recheck-dc-retry-6`
+  (scratchpad `brief-dc6.md`).
+  Left as they are, said by the agent: a second controller's answer after a real failure of the first stands
+  (the owner's request); two discoveries begun at the same instant under the empty name and a domain's name are
+  both made; a forced discovery whose caller gave up starts no window. DEV CHECKS: `-Properties Enabled` with
+  `-Identity <SID>` is accepted and returns a bool; which exception shapes the ActiveDirectory module raises
+  for an unreachable server (a shape outside the set means the second controller is not asked and the log says
+  "not recognised").
+  (ao) RE-CHECK REPAIRS MERGED 802d745e, app 2.37.38 at 791654bc (2026-12-01): branch
+  `fix/recheck-codex-repairs` at 9384ae8d - all eleven findings of Codex's two passes on merge 3cdb1f88, one
+  commit each with a guard proof: the revocation mark read synchronously at the moment a write is issued, in the
+  shared piece (`AuthorizationRecheck.SendAsync`, `SendOnPoolAsync`, `CommandRecheck` - `RunAsync`'s
+  `beforeFirstCommand` is now a `CommandRecheck`, so a branch still passing a lambda will not compile at merge);
+  the AD save's last check validates names and values against the fresh rows; a servicer entry that cannot be
+  read is "could not be re-checked", not a protected-target refusal; one read per store in the group handler;
+  the first level checks are readability-aware; `ForTarget(null)` throws; the Entra removal's own refusal; MFA
+  Reset's three-state outcome with a NOT CONFIRMED mail (`EmailService` gained an optional `outcomeUnknown`);
+  "Reverted" lists only what was put back; a Graph reply lost after the send is Undetermined with the grant
+  (the rule in one place, `GraphTokenClient.LeavesTheOutcomeUnknown`); README. Module patch bumps: MFA Reset
+  1.6.14, Risky Users 1.6.13, Intune Devices 1.6.13, AD Attribute Editor 1.7.22, Event Log 1.5.11, Blocked
+  Senders 1.5.11. SUPERVISOR-GATED on the trial merge 6376e4eb, whose tree is the merge's: build 19 warnings;
+  11435 xUnit (11401 + 34); format; diff-check; ASCII. REVIEWED BY CODEX, two passes
+  (`.agents/review/recheck-c-codex-2026-12-01.md`): twelve distinct findings, seven of them in code this round
+  wrote - the AD save writes by name and reads back by GUID; an Intune wipe whose reply was lost says "nothing
+  changed" and withholds the macOS recovery PIN; Risky Users and Intune mail FAILED for an unknown outcome; nine
+  lesser. SECOND REPAIR ROUND: an Opus agent in worktree `d1d`, branch `fix/recheck-codex-repairs-2`
+  (scratchpad `brief-d1d.md`). Found beside the brief, NOT changed, queued for the second re-check batch: about ten modules
+  still call `NoteFor`, which reads an unreadable servicer entry as a protected-target refusal (Emergency
+  Disable, Group Management, Licensing, Migration, `PermissionValidator`, Self-Service, Account Lockout, the
+  editor's lookup gate, the undo preview); Blocked Senders' gate calls `Evaluate` directly. DEV CHECKS: a 504
+  from Graph after an applied action; how the NOT CONFIRMED mail looks.
+  (ap) SESSION RE-CHECK SIXTH ROUND MERGED 94cdeca4, app 2.37.39 at 27b72eac (2026-12-01): branch
+  `fix/session-recheck-dc-retry-6` at a4f7b99b - the four findings of the fifth round's review, one commit each
+  with a guard proof: every child of an aggregate failure is walked, so an answer beside a transport error is
+  the controller's answer; a check at its bound is decided once, under the lock, against a monotonic deadline
+  (an answer after it is one failed read, charged once); a forced discovery is counted under the domain its
+  answer names, and the host's own domain is remembered once learned; the stalled-discovery text.
+  SUPERVISOR-GATED on the trial merge 78af73d5, whose tree is the merge's: build 19 warnings; 11447 xUnit (11435
+  + 12); format; diff-check; ASCII. Codex review of 19392aa0..27b72eac running (one pass, the fail-open lens).
+  If it returns nothing above LOW, this line of work is closed apart from the dev checks.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1250,7 +1400,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.34). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.39). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
@@ -1332,6 +1482,21 @@ lines not marked otherwise were carried as they stood.
 
 ## Next
 
+- **ONE REMINDER OWED TO THE OWNER, ONCE, BEFORE DEPLOYMENT (2026-12-01).** His words: "remind me before
+  deployment to verify the app permissions on the app." and, when the supervisor recorded that as several
+  reminders, "no, I don't want to be nagged every fucking time. just tell me once what needs to be added." - and,
+  when the supervisor then recorded "never mention it again", that was wrong too. What he asked for is exactly
+  ONE reminder: in the hand-over message before the deployment that includes the Delegate Settings module (the
+  supervisor's reading of "before deployment", told to him; he may move it), say once what needs to be added,
+  then DELETE this line. Not at other hand-overs, not twice, not never. The list as it stands (update it if the
+  build changes it): (1) the Microsoft Graph APPLICATION permission `MailboxSettings.ReadWrite`, admin consent,
+  on an app registration whose client secret is in the vault (fields Tenant ID, Application ID, Client Secret;
+  its id in Delegate Settings' "Graph App Delinea Secret ID" field); (2) the `ApplicationImpersonation` role for
+  the on-premises Exchange account Mailbox Permissions uses (he reuses it for Delegate Settings). Nothing to add
+  in Exchange Online: its app already runs `Set-Mailbox` and `Set-CalendarProcessing` for Conference Rooms. Not
+  knowable from code: whether that on-premises account can run `Set-Mailbox` and `Set-CalendarProcessing`
+  on-premises (Recipient Management covers them). LESSON: take an instruction at its plain size - "remind me
+  before deployment" is one reminder at one moment; do not inflate it and do not invert it when corrected.
 - **Behind the work in `## Now`** (the order between these groups is the owner's): the new module
   the owner has waiting (`.agents/decisions.md` 2026-10-23); and three plans approved 2026-10-12
   and not started, in his stated order (`.agents/decisions.md` 2026-10-12 - scope is not a gate,

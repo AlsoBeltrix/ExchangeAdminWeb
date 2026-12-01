@@ -175,6 +175,19 @@ public sealed class GraphTokenClient
         await DeleteWithStatusAsync(endpoint, await TakeTokenAsync(cancellationToken), cancellationToken);
 
     /// <summary>
+    /// The answers to a write that do not say whether it was applied: a server or gateway error, or a request timeout,
+    /// can come back once Graph has acted on the request as well as before it has. Every other failure is Graph
+    /// refusing the write. A write sent with a token in hand that throws instead of answering is unknown the same way:
+    /// what throws there is the request itself. The one rule every module that writes to Graph reads its answers by.
+    /// </summary>
+    public static bool LeavesTheOutcomeUnknown(System.Net.HttpStatusCode status) => status is
+        System.Net.HttpStatusCode.InternalServerError
+        or System.Net.HttpStatusCode.BadGateway
+        or System.Net.HttpStatusCode.ServiceUnavailable
+        or System.Net.HttpStatusCode.GatewayTimeout
+        or System.Net.HttpStatusCode.RequestTimeout;
+
+    /// <summary>
     /// <see cref="DeleteWithStatusAsync(string, CancellationToken)"/> sent with a token already in hand
     /// (<see cref="TakeTokenAsync"/>): nothing is fetched first, so what throws here is the request itself.
     /// </summary>

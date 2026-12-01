@@ -176,7 +176,8 @@ public class EmailService
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
-        string? errorDetail = null)
+        string? errorDetail = null,
+        bool outcomeUnknown = false)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
@@ -185,7 +186,7 @@ public class EmailService
         }
 
         await SendModuleNotificationAsync(
-            _adminEmail, performedBy, ipAddress, action, success, ticketNumber, details, errorDetail);
+            _adminEmail, performedBy, ipAddress, action, success, ticketNumber, details, errorDetail, outcomeUnknown);
     }
 
     /// <summary>
@@ -211,9 +212,10 @@ public class EmailService
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
-        string? errorDetail = null) =>
+        string? errorDetail = null,
+        bool outcomeUnknown = false) =>
         SendModuleNoticeAsync(recipients, action,
-            () => ModuleNotificationMail(performedBy, ipAddress, action, success, ticketNumber, details, errorDetail));
+            () => ModuleNotificationMail(performedBy, ipAddress, action, success, ticketNumber, details, errorDetail, outcomeUnknown));
 
     /// <summary>
     /// The same notification for an outcome that is neither SUCCESS nor FAILED: <paramref name="state"/>'s words
@@ -236,7 +238,10 @@ public class EmailService
         SendModuleNoticeAsync(recipients, action,
             () => ModuleNotificationMail(performedBy, ipAddress, action, state, ticketNumber, details, errorDetail));
 
-    /// <summary>The module notification of a success or a failure as it is sent: its subject and its body.</summary>
+    /// <summary>
+    /// The module notification as it is sent: its subject and its body. Its status is one of three: SUCCESS, FAILED, or -
+    /// for an action not a success whose outcome is not known (<paramref name="outcomeUnknown"/>) - NOT CONFIRMED.
+    /// </summary>
     internal static (string Subject, string Body) ModuleNotificationMail(
         string performedBy,
         string ipAddress,
@@ -244,12 +249,16 @@ public class EmailService
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
-        string? errorDetail) =>
-        BuildModuleNotificationMail(performedBy, ipAddress, action,
-            success ? "SUCCESS" : "FAILED",
-            success ? "#28a745" : "#dc3545",
-            $"{(success ? "✓" : "✗")} {WebUtility.HtmlEncode(action ?? "")}",
+        string? errorDetail = null,
+        bool outcomeUnknown = false)
+    {
+        var unconfirmed = !success && outcomeUnknown;
+        return BuildModuleNotificationMail(performedBy, ipAddress, action,
+            success ? "SUCCESS" : unconfirmed ? "NOT CONFIRMED" : "FAILED",
+            success ? "#28a745" : unconfirmed ? "#fd7e14" : "#dc3545",
+            $"{(success ? "✓" : unconfirmed ? "?" : "✗")} {WebUtility.HtmlEncode(action ?? "")}",
             ticketNumber, details, errorDetail);
+    }
 
     /// <summary>The module notification of a stated outcome as it is sent: its subject and its body.</summary>
     internal static (string Subject, string Body) ModuleNotificationMail(
@@ -321,6 +330,7 @@ public class EmailService
         return (subject, body);
     }
 
+    // Sends one notification to each address, every failure counted rather than the first one ending the run.
     private async Task<NotificationDispatch> SendModuleNoticeAsync(
         string recipients, string action, Func<(string Subject, string Body)> mail)
     {

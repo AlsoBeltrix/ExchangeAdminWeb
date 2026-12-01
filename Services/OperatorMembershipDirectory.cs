@@ -13,8 +13,8 @@ namespace ExchangeAdminWeb.Services;
 /// <para>
 /// Two reads of the account, through the same <see cref="ISectionAccessDirectoryCommands"/> seam and
 /// PowerShell runspace the section-access lookup uses - no second directory client. First
-/// <c>Get-ADUser -Identity &lt;SID&gt;</c>, asking for nothing beyond the cmdlet's defaults, for the
-/// account's distinguished name. Then <c>Get-ADUser -SearchBase &lt;that name&gt; -SearchScope Base
+/// <c>Get-ADUser -Identity &lt;SID&gt; -Properties Enabled</c>, for the account's distinguished name and enabled
+/// state; where that says disabled, it is the read's answer, and nothing more is asked. Then <c>Get-ADUser -SearchBase &lt;that name&gt; -SearchScope Base
 /// -LDAPFilter (objectSid=&lt;SID&gt;) -Properties tokenGroups,Enabled</c>, from the same server.
 /// </para>
 /// <para>
@@ -49,7 +49,8 @@ namespace ExchangeAdminWeb.Services;
 /// cannot be used is said as that - with one exception: a call to its controller that failed to be answered (the
 /// server could not be contacted, the connection failed, the command itself timed out; read from the failure's
 /// structure). Then, and only then, a second attempt asks another controller in what is left of the read's time,
-/// and its result is the read's. A controller that is slow, or silent until the caller's time runs out, is not
+/// and its result is the read's. What a controller has answered stands against its later failure: one that has
+/// said the account is disabled has given the read's result, and no second controller is asked. A controller that is slow, or silent until the caller's time runs out, is not
 /// evidence that it is down: it is waited for, and nothing else is asked or rediscovered.
 /// </para>
 /// <para>
@@ -437,7 +438,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         // What a forced rediscovery of this controller's domain is counted under, and so which reads share one: the
         // domain's name as the locator gave it, or - where it gave none - the domain it was asked for, the host's own
         // being the empty name. Never one key for two domains, so no read is handed a controller discovered for
-        // another. The host's own domain asked by its name and asked as the host's own may then be counted twice.
+        // another. The limit counts the empty name's window against every domain, since it could be any of them.
         public string Key => Domain ?? Request ?? string.Empty;
 
         // Whether a domain asked by name is known to be another than this controller's. A controller located for a
@@ -823,7 +824,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
                     else
                     {
                         log.LogInformation(
-                            "Membership read: Windows was told to discover another domain controller for {Domain} less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
+                            "Membership read: Windows was told to discover another domain controller for {Domain}, or for a domain that may be the same, less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
                             domainSaid, RediscoveryWindow.TotalSeconds);
                     }
                 });
@@ -840,11 +841,12 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
 
         if (how == Rediscovery.Stalled)
         {
-            // Not waited for, and no other begun: the read is one failed read, as it was before a second controller
-            // was ever asked.
+            // Waited for up to its limit, or come to after it, and no other begun: the read is one failed read. Said
+            // so that it is true either way, and as what happened here - a wait that ran out, not a directory without
+            // another controller.
             return (null, new Attempt(
                 Ending.NoOtherController, null, null, avoid.Purpose,
-                $"A forced discovery of a domain controller for {domainSaid} had been under way for more than {RediscoveryWindow.TotalSeconds:0} seconds without ending, so it was not waited for, no other was begun, and no second domain controller was asked.",
+                $"The pending discovery of a domain controller for {domainSaid} did not return within {RediscoveryWindow.TotalSeconds:0} seconds, so this read obtained no second domain controller.",
                 "a forced discovery that has not ended", null));
         }
 
@@ -950,15 +952,23 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     private static OperatorDirectoryMembership ReadAccount(
         ISectionAccessDirectoryCommands commands, string userSid, string? server, CancellationToken cancellationToken)
     {
-        // The account, found by its SID, for its distinguished name only. Nothing constructed is
-        // asked for here: an identity given as a SID is found by a subtree search, and Active
-        // Directory refuses tokenGroups in any search that is not base-scope (kd-87).
+        // The account, found by its SID, for its distinguished name and its enabled state. Nothing
+        // constructed is asked for here: an identity given as a SID is found by a subtree search, and
+        // Active Directory refuses tokenGroups in any search that is not base-scope (kd-87). Enabled
+        // is asked for by name rather than taken from the cmdlet's default set.
         var lookup = new Dictionary<string, object?>
         {
             ["Identity"] = userSid,
+            ["Properties"] = new[] { "Enabled" },
             ["ErrorAction"] = "Stop",
         };
         var located = ReadExactlyOne(commands, WithServer(lookup, server), "The account lookup", cancellationToken);
+
+        // A controller that has said the account is disabled has refused it: that is the read's answer
+        // at once. Nothing more is asked of it, so no later failure of it can send the read to another
+        // controller whose answer would be more favourable.
+        if (located.Value("Enabled") is false)
+            return new OperatorDirectoryMembership(new HashSet<string>(StringComparer.OrdinalIgnoreCase), AccountEnabled: false);
 
         var distinguishedName = located.Text("DistinguishedName");
         if (string.IsNullOrWhiteSpace(distinguishedName))

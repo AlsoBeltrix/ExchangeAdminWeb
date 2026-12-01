@@ -66,7 +66,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted; to remove an entry whose holder cannot be found, type the entry's SID.</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal such as NT AUTHORITY\SELF or Everyone on an on-premises mailbox, and the entry's SID to remove an entry whose holder cannot be found.</div>
                         </div>
 
                         <div class="mb-3">
@@ -110,7 +110,7 @@
                         <p class="text-muted">Upload a CSV file with the following columns:</p>
                         <ul class="small text-muted">
                             <li><code>Target</code> - Mailbox (SMTP, UPN, or SamAccountName)</li>
-                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName; for a removal, also the entry's SID)</li>
+                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName, or a well-known principal such as NT AUTHORITY\SELF on an on-premises mailbox; for a removal, also the entry's SID)</li>
                             <li><code>FullAccess</code> - True/False</li>
                             <li><code>SendAs</code> - True/False</li>
                             <li><code>AutoMapping</code> - (optional) True/False (defaults to True)</li>
@@ -564,8 +564,8 @@
                     opResult.Success, ticket,
                     autoMapping: isAdd && fullAccess ? autoMap : null,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: MailboxPermissionService.WithWrittenGrantee(MailboxPermissionService.WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
-                        validation.Mailbox), opResult), opResult, onPrem: false)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
+                    extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(MailboxPermissionService.WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox), opResult), opResult, onPrem: false), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a right whose outcome is unknown files it Undetermined
 
                 // The on-premises side of a Send As on a synced mailbox has a row of its own, in the same guard.
                 rowWritten &= SelfGrantRefusalRecord.Recorded(() => MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,
@@ -918,12 +918,14 @@
             // Send As on a directory-synced mailbox is written in Exchange Online as well: the grantee and the recipient that
             // stands for the mailbox there are bound here, before anything is written, and the service re-checks
             // authorization before the Exchange Online side.
-            var sendAsExchangeOnline = sendAs && onPremValidation.Mailbox?.Synced == true
+            // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
+            var namesNoAccount = MailboxPermissionService.NamesNoAccount(user, removal: !isAdd);
+            var sendAsExchangeOnline = sendAs && onPremValidation.Mailbox?.Synced == true && !namesNoAccount
                 ? new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
                 : null;
             // A change that is not bound on both sides is written on-premises alone, and still for the grantee's on-premises
             // account, bound here from the forest: the name typed is never handed to on-premises Exchange to resolve.
-            var onPremGrantee = MailboxPermissionService.GranteeIsBoundInTheForest(onPremValidation.Mailbox, sendAs)
+            var onPremGrantee = MailboxPermissionService.GranteeIsBoundInTheForest(onPremValidation.Mailbox, sendAs) && !namesNoAccount
                 ? await Validator.BindGranteeInForestAsync(user)
                 : null;
             step = PermissionChangeFailure.TheWrite;
@@ -943,6 +945,9 @@
             var applied = opResult.AppliedRights ?? [];
 
             var isPartial = !opResult.Success && applied.Count > 0;
+            // What the grantee and the owner are told of, worked out once, before any notice: the same answer the list of
+            // notices not sent reads below.
+            var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);
             step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action, target, user,
@@ -954,16 +959,13 @@
                 Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target);
             }
 
-            if (opResult.Success || applied.Count > 0)
+            if (notifyPerm.Length > 0)
             {
                 var isGrant = isAdd;
-                var notifyPerm = string.Join("+", applied.Count > 0 ? applied : new[] { permType });
-                // A Send As side that was already as asked is not news to them: only what this run changed is told.
-                notifyPerm = string.Join("+", MailboxPermissionService.RightsToTellPeopleOf(notifyPerm.Split('+'), opResult, isAdd));
                 step = PermissionChangeFailure.TellingTheGrantee;
                 try
                 {
-                    if (notifyPerm.Length > 0)
+                    if (notifyPerm.Length > 0 && ExchangeServiceBase.WellKnown(user) is null) // a well-known principal is no person to tell
                         await Email.SendUserNotificationAsync(user, target, currentUser, notifyPerm, isGrant);
                 }
                 catch (Exception notifyEx)
@@ -1005,13 +1007,13 @@
             // As SubmitSingle's: the write returned, so the change is what its result says, shown and recorded so, with the
             // step that failed after it and the notices that were not sent.
             result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
-                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && (written.Success || written.AppliedRights is { Count: > 0 })),
+                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && MailboxPermissionService.PeopleToTellOf(written, permType, isAdd).Length > 0),
                 followUp: PermissionChangeFailure.Owed(() => MailboxPermissionService.HalfOwed(written) is not null),
                 (said, filedAs) => Audit.LogMailboxPermission(currentUser, clientIpAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,
                     target, user, permType, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
                 said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                     action, target, user, permType, ticket, said, Logger),
-                Logger, target);
+                Logger, target, grantee: ExchangeServiceBase.WellKnown(user) is null); // a well-known principal is owed no notice of its own
         }
         catch (Exception ex)
         {
