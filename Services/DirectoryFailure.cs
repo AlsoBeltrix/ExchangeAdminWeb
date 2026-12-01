@@ -136,8 +136,10 @@ internal static class DirectoryFailure
 
     /// <summary>
     /// Every exception an error carries, each once and outermost first: itself, the exception of each error record
-    /// PowerShell attached, and its inner exceptions. Under <c>-ErrorAction Stop</c> the cmdlet's own exception sits
-    /// in the thrown exception's error record, not in its inner exception; a terminating error carries it in both.
+    /// PowerShell attached, and its inner exceptions - every child of an <see cref="AggregateException"/>, not the
+    /// first alone, so that an answer in any of them is seen before anything is decided. Under <c>-ErrorAction Stop</c>
+    /// the cmdlet's own exception sits in the thrown exception's error record, not in its inner exception; a
+    /// terminating error carries it in both.
     /// </summary>
     internal static IEnumerable<Exception> ExceptionsCarriedBy(Exception error)
     {
@@ -154,8 +156,15 @@ internal static class DirectoryFailure
 
             if (e is IContainsErrorRecord { ErrorRecord.Exception: { } recorded })
                 pending.Enqueue(recorded);
-            if (e.InnerException is { } inner)
+            if (e is AggregateException aggregate)
+            {
+                foreach (var child in aggregate.InnerExceptions)
+                    pending.Enqueue(child);
+            }
+            else if (e.InnerException is { } inner)
+            {
                 pending.Enqueue(inner);
+            }
         }
     }
 

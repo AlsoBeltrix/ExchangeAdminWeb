@@ -242,6 +242,43 @@ public class MembershipReadSecondControllerTests
         Assert.Empty(log.At(LogLevel.Information));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailureThatCarriesNoSuchAccountBesideALostConnection_IsTheControllersAnswer_InEitherOrder(bool answerFirst)
+    {
+        var (domain, dc1, dc2) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+        var sessionsBefore = domain.Sessions.Count;
+
+        // The account has been deleted: the first controller's failure says so in one child of an aggregate and carries
+        // a reset connection in another. The second has not heard and would answer for it.
+        dc1.Accounts.Remove(OperatorSid);
+        domain.Discovers = call => call.Forced ? Dc2 : null;
+        domain.OnCommand = call =>
+        {
+            if (call.Command != "Get-ADUser" || call.Server != Dc1)
+                return;
+
+            Exception refusal = new Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException("Cannot find an object with identity.");
+            Exception reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+            throw new System.Management.Automation.CmdletInvocationException(
+                "The command failed.", new AggregateException(answerFirst ? [refusal, reset] : [reset, refusal]));
+        };
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.StartsWith($"Asked: {Dc1} for the account, which answered with a failure. {Dc1} answered: ", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("did not answer", ex.Message, StringComparison.Ordinal);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Forced);
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Server == Dc2);
+        Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
+    }
+
     [Fact]
     public async Task AControllerThatSaysTheAccountIsDisabled_HasGivenTheReadsAnswer_AndItsLaterFailureSendsTheReadNowhere()
     {

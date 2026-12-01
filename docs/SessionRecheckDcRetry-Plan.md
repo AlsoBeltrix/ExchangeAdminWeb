@@ -1,8 +1,8 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: Implemented
+Status: In progress
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-5`, cut from master `20d56d03` / 2026-12-01
+Last verified against code: the branch `fix/session-recheck-dc-retry-6`, cut from master `04a8fbd6` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
 `Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
@@ -11,7 +11,8 @@ Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approva
 "go" (`.agents/decisions.md`, "session re-check retries another domain controller"). The first slice merged at
 `b312c95e` and the first review's repairs at `3d1b5c02`; this record now also covers the repairs the second
 review asked for ("The second review's repairs", below), the third's ("The third review's repair") and the
-fourth's ("The fourth review's repairs (fifth round)").
+fourth's ("The fourth review's repairs (fifth round)") and the fifth's ("The fifth review's repairs (sixth
+round)").
 
 ## Exec summary
 
@@ -474,6 +475,18 @@ stalled text (the waited-to-the-limit test). The held-group-read theory passes u
 directory discards a late answer three ways (the command's post-cancel check, the read's wait on the caller's
 token, an attempt's cancel turning its failure into a cancel). With all three removed and the publish check and the
 settle-once check removed as well, both cases fail; with the three removed and those two kept, both pass.
+
+## The fifth review's repairs (sixth round)
+
+One cross-family review of the fifth round's merge (`91343c79`), four findings, none declined.
+
+- **H1** (the review's finding 2) - an answer anywhere in a failure wins. Real as described: the walker of what a
+  failure carries followed `InnerException` only, which of an `AggregateException` is its first child, so a refusal
+  in a later child was missed and a reset connection beside it read as "did not answer". The walker now visits every
+  child of an aggregate; nothing else it walks carries more than one exception (an error record carries one). The
+  precedence is unchanged. `DirectoryCredentialRejection` keeps its own walk: it does not visit error records, and
+  sharing this walker would change what it decides. Tests: the mixed failure in both child orders at the classifier
+  and at the read (one session, nothing forced, the second controller never asked).
 
 ## Callers of the shared pieces to move later (not edited here)
 
