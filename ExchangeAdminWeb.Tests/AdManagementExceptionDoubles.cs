@@ -37,3 +37,10 @@ public class ADException(string message = "a required audit event could not be g
 /// </summary>
 public class ADServerDownException(string message = "the server is not operational")
     : System.Exception(message);
+
+/// <summary>
+/// Stands in for the module's "Cannot find an object with identity". Only its full name is matched, so nothing here
+/// says what the real type derives from; it can carry another exception inside it, for a failure that carries both.
+/// </summary>
+public class ADIdentityNotFoundException(string message = "Cannot find an object with identity", System.Exception? inner = null)
+    : System.Exception(message, inner);

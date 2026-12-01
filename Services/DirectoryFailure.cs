@@ -7,10 +7,16 @@ namespace ExchangeAdminWeb.Services;
 internal enum DirectoryFailureKind
 {
     /// <summary>
-    /// The server answered, or nothing shows that it did not: no such object, an attribute it would not give, a value
-    /// that cannot be read, any failure this reading does not recognise.
+    /// The server answered, and its answer is the failure: no such object, or what a command returned being refused
+    /// by the read itself - an attribute the server would not give, a value that cannot be read.
     /// </summary>
     Answered,
+
+    /// <summary>
+    /// Nothing this reading recognises, either way. It is not evidence that a server is down, so a caller treats it as
+    /// the server's answer - and can say that it did so.
+    /// </summary>
+    Unrecognised,
 
     /// <summary>There is positive evidence that the server could not be reached or did not answer.</summary>
     DidNotAnswer,
@@ -25,8 +31,18 @@ internal enum DirectoryFailureKind
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Did not answer</b> is read only from these, and each is evidence that the request did not reach a server that
-/// answered it:
+/// <b>Answered</b> is read from a mark that only a server's answer carries, and such a mark decides whatever else
+/// the failure carries: a failure that says "no such object" and also carries a timeout is the server's answer. A
+/// lost connection around an answer does not make the answer one that another server may be asked to replace. The
+/// marks are <c>Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException</c> and
+/// <c>System.ServiceModel.FaultException</c> - the fault a server sends back - by their full names, and an error
+/// record of category <see cref="ErrorCategory.ObjectNotFound"/> or <see cref="ErrorCategory.PermissionDenied"/>. A
+/// failure made of nothing but this app's own <see cref="DirectoryUnavailableException"/> is an answer too: the read
+/// raises it over what a command returned.
+/// </para>
+/// <para>
+/// <b>Did not answer</b> is read only from these, where no mark of an answer is carried, and each is evidence that
+/// the request did not reach a server that answered it:
 /// </para>
 /// <list type="bullet">
 /// <item><c>Microsoft.ActiveDirectory.Management.ADServerDownException</c>, the ActiveDirectory module's own type for
@@ -44,12 +60,13 @@ internal enum DirectoryFailureKind
 /// it.
 /// </para>
 /// <para>
-/// Everything else is <see cref="DirectoryFailureKind.Answered"/>. An unrecognised failure is not evidence that a
-/// server is down, so nothing is asked of another server for it.
+/// Everything else is <see cref="DirectoryFailureKind.Unrecognised"/>. An unrecognised failure is not evidence that
+/// a server is down, so nothing is asked of another server for it.
 /// </para>
 /// </remarks>
 internal static class DirectoryFailure
 {
+    private const string IdentityNotFound = "Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException";
     private const string ServerDown = "Microsoft.ActiveDirectory.Management.ADServerDownException";
     private const string Communication = "System.ServiceModel.CommunicationException";
     private const string Fault = "System.ServiceModel.FaultException";
@@ -64,7 +81,17 @@ internal static class DirectoryFailure
         if (carried.Any(e => e is DirectorySessionException or CommandNotFoundException))
             return DirectoryFailureKind.SessionUnavailable;
 
-        return carried.Any(ShowsNoAnswer) ? DirectoryFailureKind.DidNotAnswer : DirectoryFailureKind.Answered;
+        // An answer first: whatever else a failure carries, a server that said "no such object" answered. The session
+        // is ruled out above, because PowerShell files a command it does not have under the not-found category too.
+        if (carried.Any(ShowsAnAnswer))
+            return DirectoryFailureKind.Answered;
+
+        if (carried.Any(ShowsNoAnswer))
+            return DirectoryFailureKind.DidNotAnswer;
+
+        return carried.All(e => e is DirectoryUnavailableException)
+            ? DirectoryFailureKind.Answered
+            : DirectoryFailureKind.Unrecognised;
     }
 
     /// <summary>
@@ -119,11 +146,18 @@ internal static class DirectoryFailure
             or ParentContainsErrorRecordException
         || e.GetType() == typeof(RuntimeException);
 
+    private static bool ShowsAnAnswer(Exception e) =>
+        IsNamed(e, IdentityNotFound)
+        || IsNamed(e, Fault)
+        || CategoryOf(e) is ErrorCategory.ObjectNotFound or ErrorCategory.PermissionDenied;
+
     private static bool ShowsNoAnswer(Exception e) =>
         e is TimeoutException
         || IsNamed(e, ServerDown)
         || (IsNamed(e, Communication) && !IsNamed(e, Fault))
-        || (e as IContainsErrorRecord)?.ErrorRecord?.CategoryInfo.Category == ErrorCategory.ConnectionError;
+        || CategoryOf(e) == ErrorCategory.ConnectionError;
+
+    private static ErrorCategory? CategoryOf(Exception e) => (e as IContainsErrorRecord)?.ErrorRecord?.CategoryInfo.Category;
 
     // The exception's type, or any type it derives from, by full name.
     private static bool IsNamed(Exception e, string fullName)
