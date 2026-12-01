@@ -290,7 +290,12 @@ public class CalendarPermissionService : ExchangeServiceBase
         });
         if (noEntry && !result.Success)
             result = result.WithMessage($"{result.Message.Trim().TrimEnd('.')}.{NoEntryNow(user)}");
-        return RefusedAtBindingIf(refusedAtBinding, Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed"))
+        // A binding that failed on the pool's retry, after an earlier attempt sent the removal, is no refusal before the
+        // write: the change was sent, and says the retry could not bind it again.
+        var sentBeforeTheBinding = refusedAtBinding && submission.Submitted;
+        if (sentBeforeTheBinding && !result.Success)
+            result = result.WithMessage($"{result.Message.Trim().TrimEnd('.')}. {RetryNotBound}");
+        return RefusedAtBindingIf(refusedAtBinding && !sentBeforeTheBinding, Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed"))
             .WithWrittenGrantee(named);
     }
 
@@ -300,6 +305,10 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// send of this very command - the Exchange Online module sends a request again by itself - may have removed it.
     /// </summary>
     internal static string NoEntryNow(string user) => $" Exchange reports no permission entry for {user} on this calendar now.";
+
+    /// <summary>What a removal says whose retry could not bind the change again after an earlier attempt sent it.</summary>
+    internal const string RetryNotBound =
+        "The removal was sent once, on a connection that answered with the error Exchange gives before it runs a command, and the retry on a fresh connection could not bind the change again.";
 
     /// <summary>kd-43. What <paramref name="from"/> - one command's tracker - flagged, carried to <paramref name="to"/>, the attempt's.</summary>
     internal static void Carry(ConnectionErrorTracker from, ConnectionErrorTracker to)
