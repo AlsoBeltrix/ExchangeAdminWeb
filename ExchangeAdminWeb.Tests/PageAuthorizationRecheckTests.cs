@@ -199,7 +199,7 @@ public class PageAuthorizationRecheckTests
         Assert.Contains(
             $"var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, {write}) {requiring}",
             body);
-        Assert.Equal(1, Regex.Matches(body, Regex.Escape("new WritePermission(")).Count);
+        Assert.Single(Regex.Matches(body, Regex.Escape("new WritePermission(")));
         Assert.Contains("await permission.AskOperatorAsync();", body);
         Assert.Contains(handedOn, body);
 
