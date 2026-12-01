@@ -1264,7 +1264,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   to Prevent Self-Grant; only a global administrator saves the module's vault fields and web-services address.
   The planner also reports that findings 5 and 6 describe Mailbox and Calendar Permissions as they run today
   (Full Access and a calendar Set not read back; a Send As removal confirmed through the trustee filter).
-  Codex is reviewing revision 3 (2138728e..c171dc3f); then the summary goes to the owner for approval.
+  REVISION 3 REVIEWED BY CODEX: NOT ready - 1 CRITICAL, 15 HIGH, 2 MEDIUM
+  (`.agents/review/delegate-settings-plan-r3-codex-2026-12-01.md`). Three reviews, 18 / 20 / 18 findings: the
+  document does not converge under rewrites. METHOD CHANGED: REVISION 4 is a DELTA by a Fable xhigh planning agent
+  (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
+  stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
+  fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
   (an) SESSION RE-CHECK FIFTH ROUND MERGED 91343c79, app 2.37.37 at b4de05e1 (2026-12-01): branch
   `fix/session-recheck-dc-retry-5` at b4dbe856 - all five findings of the fourth round's review repaired, one
   commit each with a guard proof: a first lookup that says "disabled" is the read's result at once (the lookup
