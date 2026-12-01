@@ -5,6 +5,36 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner answers (second message): promotion by folder swap approved; Migration's Send As listing withdrawn; Default and Anonymous must be changeable
+
+Answering three questions re-put with their context the same day.
+
+- **Promotion by swap: approved.** Put to him as "stop copying into the live folder: build the new version in a
+  folder beside prod, check it is complete, then swap the two folders by renaming (under a second), keeping the
+  old one to swap back. What you get: prod's folder is always one whole version. Cost: a rewrite of how promotion
+  works, reviewed like the rest. Biggest risk: it changes the script that touches prod." Owner: "yes swap". Scope
+  of the go: the PROD PROMOTION only. Built from master's promotion script (which already restarts prod on every
+  path), not from the paused deploy branch; plan record `docs/PromotionSwap-Plan.md`, written first by the
+  implementing agent with the exec summary above. Reviewed blind twice BEFORE merge. The dev deploy stays a mirror
+  for now. The paused branch `fix/deploy-premirror-backup` is not continued for the promotion; what of it is still
+  wanted for the dev deploy (the backup before the mirror, the locks) is decided after the swap lands.
+- **Migration's Send As listing is withdrawn.** Asked whether the pre-move check should list only named Send As
+  grants: "no change to how it works currently. I've been here for 14 years and what you're describing about send
+  as not working after a migration is untrue". The listing (hybrid plan outcome 6, slice 6) was an agent-written
+  plan item, never an owner ruling; its premise ("a move does not carry Send As") is untrue in this environment by
+  the owner's own knowledge. It is removed: the eligibility check says nothing about Send As, as in the deployed
+  version. LESSON, binding: a premise about how Exchange or the directory behaves in this environment that comes
+  from a plan or an agent, not from the owner or from a recorded observation, is an assumption - it is labelled as
+  one and shown to the owner in plain words BEFORE anything an admin reads is built on it.
+- **Calendar Permissions must be able to change the built-in Default and Anonymous entries, on cloud mailboxes
+  too.** "we often need to change default or anonymous permissions, but not every time. are you asking if I want
+  you to break our workflow with the tool that's supposed to enable easier workflows?" Checked at the deployed
+  commit 337aaccd: the cloud path validated the user as a recipient first, so both names were always refused in
+  Exchange Online - a gap, now closed (same handling as on-premises). OPEN, asked the same day: whether the two
+  built-in entries are exempt from Prevent Self-Grant (today a grant to either is refused when that setting is on,
+  because a right granted to everyone is granted to the operator); built behind one constant, unchanged until he
+  answers.
+
 ### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
 
 Given in one message, answering nine numbered questions. His words are quoted.
