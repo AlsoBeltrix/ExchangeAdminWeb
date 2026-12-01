@@ -260,11 +260,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             .Returns(call => Task.FromResult(DispatchTo((string)call[0])));
     }
 
-    // What the relay does with one copy of a notice: the administrators' copy as a test set it, any other as _mailDispatch.
-    private NotificationDispatch? _administratorsMailDispatch;
+    // What the relay does with one copy of a notice: as a test set it for that address, any other as _mailDispatch.
     private NotificationDispatch DispatchTo(string recipients) =>
-        _dispatchByAddress.TryGetValue(recipients, out var given) ? given
-        : recipients == Administrators && _administratorsMailDispatch is { } theirs ? theirs : _mailDispatch;
+        _dispatchByAddress.TryGetValue(recipients, out var given) ? given : _mailDispatch;
 
     // What the relay does with a copy to one address, when a test says so for that address.
     private readonly Dictionary<string, NotificationDispatch> _dispatchByAddress = new(StringComparer.OrdinalIgnoreCase);
@@ -1422,7 +1420,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(CloudLookupKind.SourceNotEstablished, result.Cloud);
         Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
-        Assert.Empty(_graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
         Assert.Equal("NOT TOUCHED", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
         Assert.Contains("could not be put to the protection check", result.Error, StringComparison.Ordinal);
         Assert.Equal(EmergencyDisableService.SourceNotEstablishedNotice, Mails()[0].State!.Label);
@@ -1736,7 +1734,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(CloudLookupKind.PlanChanged, result.Cloud);
         Assert.Contains("no longer synced from on-premises, so a run would also disable it in the cloud - which was not confirmed", result.CloudDetail, StringComparison.Ordinal);
-        Assert.Empty(_graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
     }
 
@@ -1752,7 +1750,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(CloudLookupText.IdentifiersDisagree(CloudId, boundElsewhere), result.CloudDetail);
         Assert.Contains($"object id {CloudId}", result.CloudDetail, StringComparison.Ordinal);
         Assert.Contains($"object id {boundElsewhere}", result.CloudDetail, StringComparison.Ordinal);
-        Assert.Empty(_graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
     }
 
