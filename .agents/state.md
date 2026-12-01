@@ -1378,6 +1378,16 @@ lines not marked otherwise were carried as they stood.
 
 ## Next
 
+- **OWNER ASKED TO BE REMINDED BEFORE DEPLOYMENT (2026-12-01): "remind me before deployment to verify the app
+  permissions on the app."** When the work is handed to him for the dev deployment - and again before any
+  deployment that carries Delegate Settings - say, first thing: verify the permissions on the app registration.
+  What was told to him that day: the Exchange Online connection's app must be allowed to run `Set-Mailbox` (Send
+  on Behalf) and `Set-CalendarProcessing` (room approvers) besides the mailbox and folder permission commands it
+  runs today - the supervisor has NOT checked which Exchange role it holds; and Delegate Settings needs an app
+  registration with the Microsoft Graph APPLICATION permission `MailboxSettings.ReadWrite`, admin consent, a
+  client secret, and a vault secret with fields named Tenant ID, Application ID, Client Secret whose id goes in
+  the module's "Graph App Delinea Secret ID" field. Do not drop this line until he has been reminded at a
+  deployment hand-over and has answered.
 - **Behind the work in `## Now`** (the order between these groups is the owner's): the new module
   the owner has waiting (`.agents/decisions.md` 2026-10-23); and three plans approved 2026-10-12
   and not started, in his stated order (`.agents/decisions.md` 2026-10-12 - scope is not a gate,
