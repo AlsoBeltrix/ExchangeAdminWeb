@@ -313,9 +313,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers an inherited allowing entry for the grantee -
-    /// one no removal takes away.
+    /// one no removal takes away. On-premises, the value <see cref="InheritedFullControl"/> makes it an inherited allow
+    /// of full control of the account, naming no extended right.
     /// </summary>
     public Hashtable SendAsInherited { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The value of an on-premises <see cref="SendAsInherited"/> key whose inherited allow is full control of the account.</summary>
+    public const string InheritedFullControl = "full control";
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form, on-premises: the account's read also answers an allowing entry of the
@@ -2036,7 +2040,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 elseif ($global:SendAsDenies["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = ($deny -eq 'inherited'); ExtendedRights = @('Send-As') }
                 }
-                if ($global:SendAsInherited["AD|$Identity|$User"]) {
+                if ("$($global:SendAsInherited["AD|$Identity|$User"])" -eq 'full control') {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; AccessRights = @('GenericAll'); ExtendedRights = $null }
+                }
+                elseif ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsOfUnreportedInheritance["AD|$Identity|$User"]) {

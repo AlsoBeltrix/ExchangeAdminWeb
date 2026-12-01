@@ -639,7 +639,11 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// (<see cref="SendAsWeighing"/>): a grant is in effect when an
     /// allowing entry names the grantee, no Deny written on the object does, and nothing puts it in doubt.
     /// </summary>
-    internal readonly record struct SendAsReading(SendAsWeighing Weighed)
+    /// <param name="Wider">
+    /// The same rows weighed with every allow that lets the grantee send - one through full control or every extended
+    /// right as well as one that names Send As - for what a removal leaves; the default where a side has no wider right.
+    /// </param>
+    internal readonly record struct SendAsReading(SendAsWeighing Weighed, SendAsWeighing Wider = default)
     {
         /// <summary>An allowing entry of the grantee's own: written on the object, or one whose row does not say it is inherited.</summary>
         public bool Allows => Weighed.OwnAllow || Weighed.UnplacedAllow;
@@ -661,8 +665,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         public string? Doubt => Weighed.Doubt;
 
         /// <summary>The reading of the rows that count for the grantee's Send As (<paramref name="counts"/>), each weighed as an allow or a Deny and by where it is written.</summary>
-        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> counts) =>
-            new(rows.Where(counts).Aggregate(default(SendAsWeighing), (weighed, row) => weighed.With(isDeny(row), InheritanceOf(row))));
+        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> counts, Func<PSObject, bool>? widerCounts = null)
+        {
+            SendAsWeighing Weigh(Func<PSObject, bool> by) =>
+                rows.Where(by).Aggregate(default(SendAsWeighing), (weighed, row) => weighed.With(isDeny(row), InheritanceOf(row)));
+            return new(Weigh(counts), widerCounts is null ? default : Weigh(widerCounts));
+        }
     }
 
     /// <summary>
@@ -743,20 +751,44 @@ public class MailboxPermissionService : ExchangeServiceBase
     private const string InheritedEntryMayStillGrantOpening = "an inherited entry may still grant Send As";
 
     /// <summary>
-    /// What the read that settled a removal has to say of an inherited allowing entry left behind, or null when there
-    /// is none that counts: it still grants the right, or - beside an inherited Deny, or one whose inheritance is not
-    /// reported - it may. One beside a Deny written on the object grants nothing, and nothing is said.
+    /// What a side says when a removal is settled and an allowing entry for a wider right - full control of the
+    /// account, or every extended right on it - is left: no removal of Send As takes it, and it lets the grantee send.
+    /// </summary>
+    internal const string WiderRightStillGrants = "an entry giving full control or every extended right still grants Send As";
+
+    /// <summary>As <see cref="WiderRightStillGrants"/>, beside a Deny that may override it: the doubt is said.</summary>
+    internal static string WiderRightMayStillGrant(string doubt) => $"an entry giving full control or every extended right may still grant Send As ({doubt})";
+
+    /// <summary>The words every note of an entry that may still grant the right carries, and no other note does.</summary>
+    private const string MayStillGrantWords = "may still grant Send As";
+
+    /// <summary>
+    /// What the read that settled a removal has to say of an allowing entry left behind, or null when there is none
+    /// that counts: an inherited one that names Send As, or one for a wider right (<see cref="SendAsReading.Wider"/>),
+    /// still grants the right, or - beside an inherited Deny, or one whose inheritance is not reported - it may. One
+    /// beside a Deny written on the object grants nothing, and nothing is said.
     /// </summary>
     private static string? InheritedLeftNote(SendAsReading read) =>
         read.Grants ? InheritedEntryStillGrants
         : read.InheritedAllows && read.Doubt is { } doubt ? InheritedEntryMayStillGrant(doubt)
+        : read.Wider.Holds ? WiderRightStillGrants
+        : read.Wider.Allowed && read.Wider.Doubt is { } widerDoubt ? WiderRightMayStillGrant(widerDoubt)
         : null;
 
-    /// <summary>What a settled removal's note says an inherited entry still does: nothing when there is no note.</summary>
+    /// <summary>What a settled removal's note says an entry left behind still does: nothing when there is no note.</summary>
     private static SendAsInherited InheritedSaidBy(string? note) =>
         note is null ? SendAsInherited.None
-        : note.StartsWith(InheritedEntryMayStillGrantOpening, StringComparison.Ordinal) ? SendAsInherited.MayStillGrant
+        : note.Contains(MayStillGrantWords, StringComparison.Ordinal) ? SendAsInherited.MayStillGrant
         : SendAsInherited.StillGrants;
+
+    /// <summary>
+    /// What a settled side's note says of the entry a removal left behind, without what the write's own outcome said
+    /// before it (<see cref="ExchangeOnlineSide"/> puts that first): null when the side leaves none.
+    /// </summary>
+    internal static string? LeftBehind(SendAsSide side) =>
+        side.Inherited == SendAsInherited.None || side.Note is not { } note ? null
+        : note.LastIndexOf("; ", StringComparison.Ordinal) is var at and >= 0 ? note[(at + 2)..]
+        : note;
 
     /// <summary>A removal's settled on-premises side, with what the read that settled it shows of an inherited entry left behind.</summary>
     private static SendAsSide WithInheritedLeft(SendAsSide side, SendAsReading read)
@@ -766,9 +798,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// What the grantee and the mailbox owner are told beside a removal that leaves an inherited entry: the entry on
-    /// the mailbox was removed, and they can still send as it - on the one side that has such an entry when the other
-    /// has none. Null when no side has one.
+    /// What the grantee and the mailbox owner are told beside a removal that leaves an allowing entry: the entry on
+    /// the mailbox was removed, and they can, or may, still send as it - said once when every side says the same, and
+    /// side by side, each with its own words, when the sides differ or one side has no such entry. Null when no side
+    /// has one.
     /// </summary>
     internal static string? InheritedLeftSaidToPeople(IReadOnlyList<SendAsSide> sides)
     {
@@ -776,9 +809,13 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (left.Count == 0)
             return null;
 
-        var where = left.Count == sides.Count ? "" : $" ({string.Join(" and ", left.Select(side => SendAsSide.In(side.Side)))})";
-        var allows = left.Any(side => side.Inherited == SendAsInherited.StillGrants) ? "still allows" : "may still allow";
-        return $"the entry on the mailbox was removed, but an inherited entry {allows} sending as this mailbox{where}";
+        static string Said(SendAsSide side) =>
+            $"{(LeftBehind(side)?.StartsWith("an inherited", StringComparison.Ordinal) == false ? "an entry giving wider rights" : "an inherited entry")} "
+            + $"{(side.Inherited == SendAsInherited.StillGrants ? "still allows" : "may still allow")} sending as this mailbox";
+        var said = left.Select(Said).ToList();
+        if (left.Count == sides.Count && said.Distinct(StringComparer.Ordinal).Count() == 1)
+            return $"the entry on the mailbox was removed, but {said[0]}";
+        return $"the entry on the mailbox was removed, but {string.Join(", and ", left.Select((side, i) => $"{said[i]} ({SendAsSide.In(side.Side)})"))}";
     }
 
     // AccessControlType by its name or, where only the number arrives, by its number: Allow is 0, Deny is 1.
@@ -984,6 +1021,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
         var foundAfterError = sides.Any(side => side.FoundAfterError); // the side in order: in place, not known whether this change made it so
+
+        // A removal whose settled side leaves an allowing entry took the entry there, not the right: every mail says so.
+        var stillAllows = grant ? SendAsInherited.None
+            : sides.FirstOrDefault(side => side.State is SendAsSideState.Confirmed or SendAsSideState.Unchanged)?.Inherited ?? SendAsInherited.None;
         var peopleNotTold = owed.State == SendAsSideState.Unknown ? (exchangeOnlineOwed ? PeopleNotToldExchangeOnlineOutcomeUnknown : PeopleNotToldOutcomeUnknown)
             : result.HalfAppliedRights.Count == 0 ? (foundAfterError ? PeopleNotToldFoundAfterError : PeopleNotToldNothingChanged(grant, exchangeOnlineOwed))
             : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
@@ -995,7 +1036,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed,
                 settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed),
                 settledSideFoundAfterError: foundAfterError,
-                owed: owed.Owed); // not written, outcome not known, or written and not confirmed: each said as it is
+                owed: owed.Owed, // not written, outcome not known, or written and not confirmed: each said as it is
+                settledSideStillAllows: stillAllows);
         }
         catch (Exception ex)
         {
@@ -1009,7 +1051,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         var writtenNotConfirmed = owed.Owed == SendAsOwed.WrittenNotConfirmed;
         try
         {
-            await email.SendHalfAppliedUserNotificationAsync(user, target, performedBy, grant, exchangeOnlineOwed, writtenNotConfirmed);
+            await email.SendHalfAppliedUserNotificationAsync(user, target, performedBy, grant, exchangeOnlineOwed, writtenNotConfirmed, stillAllows);
         }
         catch (Exception ex)
         {
@@ -1018,7 +1060,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            await email.SendHalfAppliedOwnerNotificationAsync(target, user, performedBy, grant, exchangeOnlineOwed, writtenNotConfirmed);
+            await email.SendHalfAppliedOwnerNotificationAsync(target, user, performedBy, grant, exchangeOnlineOwed, writtenNotConfirmed, stillAllows);
         }
         catch (Exception ex)
         {
@@ -1245,11 +1287,17 @@ public class MailboxPermissionService : ExchangeServiceBase
                 : $"{only} Nothing was written {here}{notNeeded}. An {missing.Side} entry that is still there lets {user} send as this mailbox until it is removed";
         }
 
-        // A first side that had nothing to change was not written by this change: it is said as it was found.
+        // A first side that had nothing to change was not written by this change: it is said as it was found. A removal
+        // whose first side leaves an allowing entry took the entry, not the right: said of the entry, and what still
+        // grants is said after.
         var unchanged = first.State == SendAsSideState.Unchanged;
-        var settled = !unchanged ? $"Send As was {done} {here}"
-            : first.FoundAfterError ? $"Send As is {(grant ? "in place" : "absent")} {here} ({first.Note})" // found so after an error: not said to have been there before
-            : grant ? $"Send As was already in place {here}" : $"Send As was already absent {here}";
+        var left = grant ? null : LeftBehind(first);
+        var what = left is null ? "Send As" : "The Send As entry";
+        var settled = !unchanged ? $"{what} was {done} {here}"
+            : first.FoundAfterError ? $"{what} is {(grant ? "in place" : "absent")} {here} ({first.Note})" // found so after an error: not said to have been there before
+            : grant ? $"Send As was already in place {here}" : $"{what} was already absent {here}";
+        var stillSends = left is null ? ""
+            : $"Note: {left} {here}, so {user} {(first.Inherited == SendAsInherited.StillGrants ? "can still" : "may still be able to")} send as this mailbox from {first.Side}. ";
         var not = unchanged ? $"but was NOT {done}" : "but NOT";
         var head = missing.State switch
         {
@@ -1266,7 +1314,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         return grant
             ? $"{head} {meanwhile} "
               + (unchanged ? $"The {written} entry was left as it was" : $"The {written} grant was left in place")
-            : $"{head} An {missing.Side} entry that is still there lets {user} send as this mailbox from {missing.Side} until it is removed. "
+            : $"{head} {stillSends}An {missing.Side} entry that is still there lets {user} send as this mailbox from {missing.Side} until it is removed. "
               + (unchanged ? $"Nothing was changed {here}" : $"The {written} removal was left in place");
     }
 
@@ -1523,7 +1571,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// beside one is not in effect. An allow counts only when it names Send As: that is the entry this change writes
     /// and removes. An allow through full control lets its trustee send as well, but it is not this change's entry, so
     /// it is neither "already in place" for a grant - the named entry is still written, and stands when the wider
-    /// right is taken away - nor an entry a removal has to take.
+    /// right is taken away - nor an entry a removal has to take. It is weighed in <see cref="SendAsReading.Wider"/>, so
+    /// a removal that leaves one says the grantee can still send.
     /// <para>
     /// An entry that applies only to the objects below the account (<see cref="AppliesToTheAccount"/>) neither lets the
     /// grantee send as the mailbox nor denies it, so it is not counted - by the read before a write and by the read-back
@@ -1532,7 +1581,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </para>
     /// </remarks>
     internal static SendAsReading OnPremReading(IEnumerable<PSObject> rows) =>
-        SendAsReading.Of(rows, OnPremDenies, OnPremCountsForTheGrantee);
+        SendAsReading.Of(rows, OnPremDenies, OnPremCountsForTheGrantee, widerCounts: row => OnPremRoute(row) is not null);
 
     private static bool OnPremCountsForTheGrantee(PSObject row) =>
         OnPremRoute(row) is { } route && (route == SendAsRoute.ByName || OnPremDenies(row));

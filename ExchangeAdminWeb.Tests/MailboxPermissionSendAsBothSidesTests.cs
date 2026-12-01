@@ -1049,6 +1049,92 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.DoesNotContain("still grants", result.Message, StringComparison.Ordinal);
     }
 
+    // Full control of the account lets its holder send as the mailbox. A removal of the named entry does not take it,
+    // and whether the named entry is gone is what decides the removal: what still grants is said beside it.
+    [Fact]
+    public async Task ARemovalOnPremises_ThatLeavesAnInheritedFullControlAllow_IsASuccess_AndSaysTheGranteeCanStillSend()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = ExchangeWriteHarness.InheritedFullControl;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Remove-ADPermission"));
+        var onPrem = Side(result, SendAsSide.OnPremises);
+        Assert.Equal((SendAsSideState.Confirmed, SendAsInherited.StillGrants, MailboxPermissionService.WiderRightStillGrants), (onPrem.State, onPrem.Inherited, onPrem.Note));
+        Assert.Contains($"on-premises: removed and confirmed, but {MailboxPermissionService.WiderRightStillGrants}.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["SendAs - the entry on the mailbox was removed, but an entry giving wider rights still allows sending as this mailbox (on-premises)"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+    }
+
+    // Two sides that leave different things are told apart: one where the grantee can still send, one where they may.
+    [Fact]
+    public async Task ARemoval_WhoseSidesLeaveDifferentInheritedOutcomes_TellsEachSideItsOwn()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = true;
+        _h.SendAsDenies[OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox (in Exchange Online), "
+            + "and an inherited entry may still allow sending as this mailbox (on-premises)"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+    }
+
+    // A removal confirmed on the first side that leaves an inherited entry there, and is not confirmed on the second:
+    // nobody is told the access ended on the first side. The result, the follow-up and both people's mails say the
+    // entry went and the grantee can still send from there.
+    [Fact]
+    public async Task ARemoval_ThatLeavesAnInheritedEntryOnTheFirstSide_AndIsNotConfirmedOnTheSecond_NeverSaysTheFirstSideRemovedTheAccess()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.LostWrites["Remove-ADPermission"] = true;
+
+        var (email, result) = await Notified(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Contains("The Send As entry was removed in Exchange Online but is NOT confirmed on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.Contains($"Note: {MailboxPermissionService.InheritedEntryStillGrants} in Exchange Online, so {Trustee} can still send as this mailbox from Exchange Online.",
+            result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Send As was removed", result.Message, StringComparison.Ordinal);
+
+        Assert.Equal(HalfAppliedMails, Sent(email));
+        var followUp = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+        Assert.Equal(SendAsInherited.StillGrants, followUp[12]);
+        await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, false, false, true, SendAsInherited.StillGrants);
+        await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, false, false, true, SendAsInherited.StillGrants);
+
+        var (adminSubject, adminBody) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", false,
+            "on-premises: NOT confirmed", "INC100", owed: SendAsOwed.WrittenNotConfirmed, settledSideStillAllows: SendAsInherited.StillGrants);
+        var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", false, false, true, SendAsInherited.StillGrants);
+        var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", false, false, true, SendAsInherited.StillGrants);
+        Assert.Contains("Send As entry removed in Exchange Online and still allowed there", adminSubject, StringComparison.Ordinal);
+        Assert.Contains("for jdoe@contoso.test had its own entry removed in Exchange Online and confirmed,", adminBody, StringComparison.Ordinal);
+        Assert.Contains("An entry the removal does not take - inherited, or for a wider right - still lets jdoe@contoso.test send as the mailbox from a cloud mailbox.",
+            adminBody, StringComparison.Ordinal);
+        Assert.Contains("Your own Send As entry on the mailbox below has been removed in Exchange Online, but another entry there still allows you to send as this mailbox "
+            + "from a cloud (Exchange Online) mailbox.", userBody, StringComparison.Ordinal);
+        Assert.Contains("The Send As entry for jdoe@contoso.test on your mailbox has been removed in Exchange Online, but another entry there still lets them send as your "
+            + "mailbox from a cloud (Exchange Online) mailbox.", ownerBody, StringComparison.Ordinal);
+        Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>
+        {
+            Assert.DoesNotContain("Send As access to the mailbox below has been removed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("Send As on your mailbox has been removed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("was removed in Exchange Online and confirmed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("Access to Your Mailbox Has Been Removed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("Mailbox Access Removed", said, StringComparison.Ordinal);
+        });
+    }
+
     [Fact]
     public async Task ARemoval_ThatLeavesNoInheritedEntry_TellsThePeopleOfTheRightAsBefore()
     {

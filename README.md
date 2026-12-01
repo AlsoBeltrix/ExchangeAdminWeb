@@ -548,12 +548,18 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   is said as that, in the message and in the administrators' follow-up email, never as granted, removed or confirmed
   by this change.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
-  failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
-  away: when one still grants Send As on a side after the removal, the message says so for that side, and the
-  removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
-  "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
-  with the side when only one has such an entry - never only "removed"; the administrators' email and the row
-  carry the side's note, on a cloud-only mailbox too. An inherited entry beside a Deny that may override it - an
+  failure, so a mailbox that was put right by hand can be cleaned up. Whether the grantee's own named entry is gone
+  decides the removal; an entry it does not take - an inherited one, or on-premises an allow of full control of the
+  account or of every extended right on it - is read back beside it, and when one still grants Send As on a side the
+  message says so for that side ("an entry giving full control or every extended right still grants Send As"), and
+  the removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
+  "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox" -
+  once when every side says the same, and side by side ("... (in Exchange Online), and an inherited entry may still
+  allow sending as this mailbox (on-premises)") when the sides differ or only one has such an entry - never only
+  "removed"; the administrators' email and the row carry the side's note, on a cloud-only mailbox too. When the
+  other side is then not settled, the message ("The Send As entry was removed in Exchange Online ... Note: ...") and
+  all three follow-up emails say the entry was removed on the first side and that the grantee can, or may, still
+  send from there - never that their access there has been removed. An entry beside a Deny that may override it - an
   inherited Deny, or one whose inheritance is not reported - is said as the doubt it is: "an inherited entry may
   still grant Send As (an inherited Deny may override it)", and the people are told it "may still allow" sending.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
