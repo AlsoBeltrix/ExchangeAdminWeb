@@ -797,8 +797,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// The authorization re-check asked immediately before a side is written: null when the operator may still make the
     /// change, otherwise the refusal. A re-check that throws refuses - it is never read as "still authorized".
     /// </summary>
-    private Task<string?> ReauthorizationRefusalAsync(Func<Task<string?>> reauthorize) =>
-        AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "a Send As write");
+    /// <remarks>
+    /// A CSV run's side asks the run's own check (<see cref="ExchangeServiceBase.CsvRunPermission"/>), which is bounded
+    /// and remembers a refusal for every later row: it is asked as it is, so the side's answer is the run's.
+    /// </remarks>
+    private Task<string?> ReauthorizationRefusalAsync(Func<Task<string?>> reauthorize) => reauthorize.Target is CsvRunPermission run
+        ? run.RefusalAsync()
+        : AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "a Send As write");
 
     /// <summary>The <c>extra</c> keys a Send As side is recorded under: which side the row is for, and what became of it.</summary>
     internal const string SendAsSideAuditKey = "sendAsSide";
@@ -1887,7 +1892,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
                     var namesNoAccount = NamesNoAccount(row.User, removal: !isAdd);
                     var sendAsExchangeOnline = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true && !namesNoAccount
-                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorize, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
+                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), permission.RefusalAsync, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
 
                     // A change that is not bound on both sides is written on-premises alone, and still for the grantee's
@@ -1911,7 +1916,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     // A Send As row on a directory-synced mailbox is written on both sides, as a single change is: this
                     // row's grantee is bound to its on-premises account before anything of the row is written.
                     var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
-                        ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), reauthorize, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
+                        ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), permission.RefusalAsync, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
                         : null;
                     step = PermissionChangeFailure.TheWrite;
                     result = isAdd

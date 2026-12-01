@@ -2994,6 +2994,27 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(["MailboxPermissions", "MailboxPermissions", "MailboxPermissions"], run.PoliciesAsked);
     }
 
+    [Fact]
+    public async Task ACsvRunsPermissionRefusedAtARowsSecondSide_IsTheRunsRefusal_AndALaterRowIsRefusedInItsWords_ThoughTheStoreRecovers()
+    {
+        var (validator, _, onPremEntry) = await CsvWorld();
+        var asked = 0;
+
+        // Held when the first row is routed, refused before its Exchange Online side, held again from then on.
+        var bulk = await RunCsv(new Service(_h), validator, Mail(), isAdd: true,
+            MailboxCsv($"{OnPremBox},{SyncedGrantee},False,True,False", $"{OnPremBox},{SyncedGrantee},True,False,False"),
+            () => Task.FromResult(Interlocked.Increment(ref asked) == 2 ? SelfGrantRefusalRecord.ReauthorizationDenied : null));
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Contains("Send As was granted on-premises but NOT in Exchange Online: authorization was refused before the Exchange Online write",
+            bulk.Entries[0].Message, StringComparison.Ordinal); // the first side's own outcome is kept
+        Assert.True(_h.SendAsEntries.ContainsKey(onPremEntry));
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, bulk.Entries[1].Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxPermission")); // the later row sent nothing
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(2, asked); // the remembered refusal is not asked again
+    }
+
     // ---- the page hands the service what the Exchange Online half needs --------------------------------------------------
 
     [Fact]
