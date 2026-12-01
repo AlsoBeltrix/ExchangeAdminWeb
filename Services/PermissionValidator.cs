@@ -1028,6 +1028,14 @@ public class PermissionValidator
         if (!GetPreventSelfGrant())
             return null;
 
+        // A well-known principal stands for many accounts, or for the mailbox's own: a right granted to it is granted to
+        // the operator through it. Refused by what it is, before anything is asked.
+        if (ExchangeServiceBase.WellKnown(affectedUser) is { } wellKnown)
+        {
+            _logger.LogWarning("A grant to the well-known principal {Principal} was refused by Prevent Self-Grant", wellKnown.Name);
+            return WellKnownSelfGrantRefusal(wellKnown);
+        }
+
         // kd-88: timed and logged; inside the change's operation it shares that operation's credential fetch.
         using var check = DirectoryReadOperation.BeginCheck(_logger, SelfGrantCheckName, affectedUser);
 
@@ -1675,6 +1683,11 @@ public class PermissionValidator
     /// <summary>The refusal when the self-grant check could not put <paramref name="identity"/> to Exchange (aud-a28y).</summary>
     internal static string SelfGrantCheckIncomplete(string identity) =>
         SelfGrantCheckIncompleteBecause($"Exchange Online could not resolve '{identity}'");
+
+    /// <summary>The refusal of a grant to a well-known principal while Prevent Self-Grant is on: it says why.</summary>
+    internal static string WellKnownSelfGrantRefusal(ExchangeServiceBase.WellKnownPrincipal principal) =>
+        $"Access denied: '{principal.Name}' is a well-known principal that stands for {principal.StandsFor}, so a right granted "
+        + "to it can be granted to you through it, and Prevent Self-Grant refuses it; nothing was written.";
 
     /// <summary>The refusal when the self-grant check could not be completed, for <paramref name="reason"/> (aud-a43).</summary>
     internal static string SelfGrantCheckIncompleteBecause(string reason) =>

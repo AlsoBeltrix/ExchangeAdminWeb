@@ -161,6 +161,17 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
     }
 
     [Fact]
+    public async Task AnExchangeOnlineChangeAskingForNeitherRight_SendsNothing_AndNamesNobody()
+    {
+        _h.AddRecipient(Trustee, TrusteeRecipient, aliases: "jdoe");
+
+        var result = await Service().AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), "jdoe", fullAccess: false, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
+
+        Assert.Empty(_h.Writes);
+        Assert.Null(result.WrittenGrantee);
+    }
+
+    [Fact]
     public async Task AnExchangeOnlineRemovalTypedAsASid_NamesThatSid_AndAChangeRefusedBeforeItWasSentNamesNobody()
     {
         var bySid = await Service().RemoveMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), EntrySid, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
