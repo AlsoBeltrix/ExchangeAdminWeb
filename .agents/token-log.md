@@ -608,3 +608,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex on the re-check repairs merge: general 4.48M in (4.32M cached), 12.9K out; writes 2.37M in (2.24M cached), 9.8K out; twelve findings; a second repair round on Opus (`d1d`).
 - 2026-12-01 Codex closure review of the Delegate Settings plan revision 4: 3M in (2.86M cached), 17.5K out; not ready; revision 5 removes unasked machinery (Fable xhigh).
 - 2026-12-01 session re-check sixth round: Opus 213K tokens; merged 94cdeca4, app 2.37.39; supervisor-gated; one Codex pass dispatched.
+- 2026-12-01 Codex review of the session re-check sixth round: 2.21M in (2.11M cached), 11.7K out; six findings, one declined; a seventh, narrow round on Opus (`dc7`).

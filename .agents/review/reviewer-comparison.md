@@ -1390,3 +1390,28 @@ leaves, then close the rest in the smallest way (scratchpad `brief-plan-delegate
 asked for is removed. Of the reviewer's four owner questions: the first (how he sets Send on Behalf on-premises
 for a cloud mailbox today) is already put to him; the second falls with the removed route; the third and
 fourth are answered by stating the limit and by the Send on Behalf contract.
+## Session re-check, sixth round, merge 94cdeca4 - cross-family (Codex), one pass with the fail-open lens
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 19392aa0 .. head
+27b72eac; 2026-12-01; capability proof passed. Verbatim: `.agents/review/session-recheck-dc6-codex-2026-12-01.md`.
+
+Result: 3 HIGH (reviewer), 2 MEDIUM, 1 LOW. Triage by the supervisor (2026-12-01):
+
+- F1 (reviewer HIGH): DECLINED. A second controller's "member" after a real failure of the first stands,
+  replication lag included: it is the owner's request ("if one call fails, does it try a different one") and
+  README's limits say so. The reviewer has raised it in three reviews; here it follows from the sixth round's
+  repair that the reviewer itself asked for (a forced discovery counted under the domain it names). Reason
+  recorded here; the next dispatch states the ruling so that it is not reported again.
+- F3 (reviewer HIGH; supervisor MEDIUM): ADMITTED. The sixth round decides "inside the deadline" when the
+  publication holds the lock, so a timely answer that waited for the lock is a timeout - and a timely DENIAL
+  can then be covered by the older answer. A consequence of the fifth round's finding 1 repair.
+- F2 (reviewer HIGH; supervisor LOW-MEDIUM, the shape is not shown to occur): ADMITTED. With every aggregate
+  child walked, a transport error in one child makes "did not answer" of a failure whose other child shows a
+  reply that is not a recognised answer. A consequence of the fifth round's finding 2 repair.
+- F4 MEDIUM: ADMITTED in the small (a discovery is shared with a named waiter only when its answer's domain is
+  the waiter's). F5 MEDIUM (the bound test can pass without proving which path settled): ADMITTED, repaired
+  with F3's tests. F6 LOW (README): ADMITTED.
+
+Three of the six follow from the previous round's repairs. SEVENTH ROUND, held to four narrow changes: an Opus
+agent, worktree `dc7`, branch `fix/session-recheck-dc-retry-7` (scratchpad `brief-dc7.md`). Not part of the
+like-for-like tally.

@@ -1332,8 +1332,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (an answer after it is one failed read, charged once); a forced discovery is counted under the domain its
   answer names, and the host's own domain is remembered once learned; the stalled-discovery text.
   SUPERVISOR-GATED on the trial merge 78af73d5, whose tree is the merge's: build 19 warnings; 11447 xUnit (11435
-  + 12); format; diff-check; ASCII. Codex review of 19392aa0..27b72eac running (one pass, the fail-open lens).
-  If it returns nothing above LOW, this line of work is closed apart from the dev checks.
+  + 12); format; diff-check; ASCII. REVIEWED BY CODEX (`.agents/review/session-recheck-dc6-codex-2026-12-01.md`):
+  six findings, three of them consequences of the sixth round's own repairs. One DECLINED again (a second
+  controller's "member" after a real failure stands - the owner's request). SEVENTH ROUND, four narrow changes: a
+  timely answer is not lost to the lock (a timely denial above all); branches of an aggregate failure judged
+  apart; a discovery shared only with a waiter of its own domain; one README sentence. An Opus agent in worktree
+  `dc7`, branch `fix/session-recheck-dc-retry-7` (scratchpad `brief-dc7.md`).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
