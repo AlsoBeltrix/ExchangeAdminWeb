@@ -1041,8 +1041,8 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   branch `fix/migration-no-sendas-listing`, to remove it whole (Migration 1.27.18); question (d)'s first half is
   closed; the listing-only pieces in `MailboxPermissionService.cs` are deleted by the permissions agent after
   that merge. (h) Calendar's Default and Anonymous become changeable on cloud mailboxes (added to the
-  permissions round, `r4`), same Prevent Self-Grant rule as on-premises behind one constant; ASKED: exempt the
-  built-in entries from Prevent Self-Grant?
+  permissions round, `r4`), and, by the owner's ruling the same day ("prevent self grant does not
+  apply to default or anonymous"), exempt from Prevent Self-Grant on both sides - sent to the agent; closed.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

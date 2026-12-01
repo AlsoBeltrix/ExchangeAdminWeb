@@ -30,10 +30,13 @@ Answering three questions re-put with their context the same day.
   too.** "we often need to change default or anonymous permissions, but not every time. are you asking if I want
   you to break our workflow with the tool that's supposed to enable easier workflows?" Checked at the deployed
   commit 337aaccd: the cloud path validated the user as a recipient first, so both names were always refused in
-  Exchange Online - a gap, now closed (same handling as on-premises). OPEN, asked the same day: whether the two
-  built-in entries are exempt from Prevent Self-Grant (today a grant to either is refused when that setting is on,
-  because a right granted to everyone is granted to the operator); built behind one constant, unchanged until he
-  answers.
+  Exchange Online - a gap, now closed (same handling as on-premises). Asked the same day whether the two
+  built-in entries are exempt from Prevent Self-Grant (a grant to either was refused when that setting is on,
+  because a right granted to everyone is granted to the operator), he ruled: **"prevent self grant does not
+  apply to default or anonymous."** So on both sides, single and CSV, a grant to the calendar's `Default` or
+  `Anonymous` entry is not put to the self-grant check, whatever the setting. Scope, as applied: exactly those
+  two names, on Calendar Permissions only (on Mailbox Permissions they are ordinary grantee names); the
+  authorization re-check, the ticket rule and the protected-principal check on the target mailbox still apply.
 
 ### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
 
