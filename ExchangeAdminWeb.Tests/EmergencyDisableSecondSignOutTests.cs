@@ -81,6 +81,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private const string AsATenantReportsIt = "(as a tenant reports it)";
     private bool _cloudExists = true;
 
+    // The object id of the cloud account the tenant holds under the SID and the name: another object, once a test
+    // replaces it.
+    private string _cloudObjectId = CloudId;
+
     // The on-premises account a synced cloud account is reported synced from: null, this account where it was looked
     // up; "", none reported.
     private string? _cloudSourceDn;
@@ -621,6 +625,34 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
+
+    [Fact]
+    public void ASignOutOfAnotherCloudObject_DoesNotSettleTheSignOutTheDisableLeftOwed_ForTheObjectItActedOn()
+    {
+        // The disable acts on cloud object A and leaves its sign-out owed now: its revoke is refused.
+        _revokeAnswers = false;
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+        var disable = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal(CloudId, disable.CloudObjectId);
+        Assert.True(PageSaysASignOutIsOwed(page));
+        var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal(CloudId, Text(owedRow, "cloudObjectId"));
+        Assert.Equal("tenant", Text(owedRow, "tenant"));
+
+        // Before Sign out again, another object B carries the SID and is disabled; its sign-out is "done" - for B.
+        const string another = "00000000-0000-4000-8000-0000000000bb";
+        _cloudObjectId = another;
+        _cloudEnabled = false;
+        _enabledOnPremises = false;
+        _revokeAnswers = true;
+        SignOutAgainOn(page);
+
+        Assert.Contains($"POST /v1.0/users/{another}/revokeSignInSessions", _graphPaths);
+        Assert.False(Field<bool>(page, "secondSignOutDone"));
+        Assert.True(PageSaysASignOutIsOwed(page));
+        Assert.Contains(SecondSignOutText.AnotherObject(another, CloudId), Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+    }
 
     [Fact]
     public void AfterADisableThatMovedTheAccountToTheLockdownOu_SignOutAgain_ReadsItWhereItIsNow_AndSignsItOut()
@@ -4131,7 +4163,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             var listed = _cloudExists && CloudSid is { } carried
                 && asked.Contains($"onPremisesSecurityIdentifier eq '{carried}'", StringComparison.Ordinal);
             return Json(listed
-                ? $$"""{"value":[{"id":"{{CloudId}}","onPremisesSecurityIdentifier":"{{CloudSid}}"}]}"""
+                ? $$"""{"value":[{"id":"{{_cloudObjectId}}","onPremisesSecurityIdentifier":"{{CloudSid}}"}]}"""
                 : """{"value":[]}""");
         }
 
@@ -4180,7 +4212,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var user = new Dictionary<string, object?>
         {
-            ["id"] = CloudId,
+            ["id"] = _cloudObjectId,
             ["accountEnabled"] = enabled,
             ["displayName"] = "Alex Doe (cloud)",
             ["userPrincipalName"] = Account.UserPrincipalName,
@@ -4482,11 +4514,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         internal override void LogSecondSignOutOwed(
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
-            SecondSignOutState state, RevokeOutcome revoke, string text)
+            SecondSignOutState state, RevokeOutcome revoke, string text, string? cloudObjectId = null, string? tenant = null)
         {
             if (owedRowCannotBeWritten())
                 throw new IOException("The audit log could not be written.");
-            base.LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text);
+            base.LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text, cloudObjectId, tenant);
         }
     }
 

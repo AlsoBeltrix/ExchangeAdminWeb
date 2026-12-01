@@ -40,6 +40,9 @@ public sealed class GraphTokenClient
 
     public bool IsConfigured => !string.IsNullOrEmpty(_tenantId) && !string.IsNullOrEmpty(_clientId) && !string.IsNullOrEmpty(_clientSecret);
 
+    /// <summary>The tenant this client reads and writes: an object id is an object's only within it.</summary>
+    public string TenantId => _tenantId;
+
     public GraphTokenClient(string tenantId, string clientId, string clientSecret, HttpClient httpClient)
     {
         _httpClient = httpClient;

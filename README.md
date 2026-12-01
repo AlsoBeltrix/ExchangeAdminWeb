@@ -1331,7 +1331,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   and the on-premises account, whichever way the cloud stands, with the module's own directory secret -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
   - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
-    sessions are revoked and the sign-out is done;
+    sessions are revoked and the sign-out is done. A sign-out a disable left owed is owed for the cloud object it
+    acted on - the owed row carries its `cloudObjectId` and `tenant` - and the page counts it done only for a revoke
+    of that object in that tenant; one of another object (the name or the SID leads elsewhere now) says that the
+    owed sign-out is STILL OWED;
   - the cloud shows it disabled and the directory shows it ENABLED: its sessions are revoked, and the run is a
     warning, never done - the next directory sync re-enables a synced account in the cloud, so the account has to
     be disabled again. Filed `EmergencyDisable_SignOutNow` with an owed row; the notice states

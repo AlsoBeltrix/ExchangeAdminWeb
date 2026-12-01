@@ -850,7 +850,13 @@
                 ? result.Message
                 : $"{result.Message} {SecurityNotificationText.For(result.Notification, SecurityNotificationText.SignOutNotice)}";
 
-            if (result.Done)
+            // A sign-out the disable left owed is owed for the cloud object it acted on: a revoke of another object -
+            // the name resolves elsewhere now, or another object carries the SID - does not settle it.
+            var owedFor = disableResult is { } run && SecondSignOutText.OwedHere(run.SecondSignOut) ? run : null;
+            if (owedFor is not null && result.SessionsRevoked && !result.RevokedTheObject(owedFor.CloudObjectId, owedFor.CloudTenant))
+                said = $"{said} {SecondSignOutText.AnotherObject(result.CloudObjectId, owedFor.CloudObjectId!)}";
+
+            if (result.Done && (owedFor is null || result.SettlesTheSignOutOwedFor(owedFor.CloudObjectId, owedFor.CloudTenant)))
             {
                 operationResult = (true, said);
                 secondSignOutDone = true;

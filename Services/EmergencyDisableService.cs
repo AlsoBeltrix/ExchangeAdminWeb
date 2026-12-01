@@ -281,6 +281,10 @@ public static class SecondSignOutText
     public static string StillOwed(string reason) =>
         $"{reason.Trim().TrimEnd('.')}. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
+    /// <summary>A revoke of another cloud object than the one a disable left a sign-out owed for: it does not settle that one.</summary>
+    public static string AnotherObject(string? signedOut, string owedFor) =>
+        $"This run signed out cloud object {signedOut ?? "(unknown)"}; the sign-out the disable left owed is for cloud object {owedFor}, and it is STILL OWED.";
+
     public static string Done(string upn) =>
         $"The cloud shows {upn} disabled and its sign-in sessions were revoked: {WhatARevokeDoes}. The sign-out is done.";
 
@@ -840,9 +844,25 @@ public sealed record SecondSignOutResult(
     SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted,
     // For a check that awaits confirmation: the cloud account it read and how it is matched - what the
     // operator is shown, and what the confirmed run is then held to.
-    CloudLookup? Cloud = null)
+    CloudLookup? Cloud = null,
+    // For a run that sent a revoke: the cloud object it was sent to, and the tenant of its id.
+    string? CloudObjectId = null,
+    string? CloudTenant = null)
 {
     public bool Done => Outcome == SecondSignOutOutcome.Done;
+
+    /// <summary>
+    /// Whether this run settles a sign-out owed for the cloud object a disable acted on: done, and sent to that same
+    /// object in that same tenant. A disable that acted on no cloud object leaves its owed sign-out to whichever
+    /// object is this account's.
+    /// </summary>
+    public bool SettlesTheSignOutOwedFor(string? objectId, string? tenant) => Done && RevokedTheObject(objectId, tenant);
+
+    /// <summary>Whether this run's revoke went to that cloud object in that tenant - or no object is named.</summary>
+    public bool RevokedTheObject(string? objectId, string? tenant) =>
+        objectId is null
+        || (string.Equals(objectId, CloudObjectId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(tenant ?? "", CloudTenant ?? "", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether this run revoked the account's sessions, done or not.</summary>
     public bool SessionsRevoked => Outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed
@@ -936,7 +956,11 @@ public sealed record EmergencyDisableResult(
     ResolvedDirectoryPrincipal? Target = null,
     // Whether the cloud account the run wrote is synced from on-premises: what is owed for one it left enabled
     // is said differently for each.
-    bool CloudSynced = true);
+    bool CloudSynced = true,
+    // The cloud object the run acted on, by its object id, and the tenant that id is in: a sign-out it leaves owed is
+    // owed for that object, and is settled only by a revoke of it.
+    string? CloudObjectId = null,
+    string? CloudTenant = null);
 
 /// <summary>
 /// Outcome of the lockdown-OU move. Only <see cref="NotRequested"/>, <see cref="Moved"/> and
@@ -1561,7 +1585,8 @@ public class EmergencyDisableService
                         disableEntraResult.Status == ReadBackText.NotConfirmed))
                 + (lookup.Kind == CloudLookupKind.MatchedByName ? $" {lookup.Detail}" : "")
                 + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")
-                + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : ""));
+                + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : ""),
+                cloud?.ObjectId, cloud is null ? null : graphClient?.TenantId);
 
         // 9. Send security team notification. One notice: for a run that leaves a sign-out owed, or whose
         // own sign-out is unconfirmed, it is not sent as a plain SUCCESS or FAILED - its subject, header and
@@ -1584,7 +1609,8 @@ public class EmergencyDisableService
             : target;
         opScope.Complete(overallSuccess, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome,
-            lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow, cloud is null || isSynced);
+            lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow, cloud is null || isSynced,
+            cloud?.ObjectId, cloud is null ? null : graphClient?.TenantId);
     }
 
     /// <summary>A step's result before the step has run: a run that stops early says so of every step it did not reach.</summary>
@@ -3044,13 +3070,13 @@ public class EmergencyDisableService
             // The run's own row is written. Whatever fails from here - the owed row, the mail, its gap row -
             // does not unmake it: the answer stands. Its notice is "not attempted" until one has been: nothing
             // is said of a notice before the step that sends it.
-            settled = new SecondSignOutResult(outcome, message);
+            settled = new SecondSignOutResult(outcome, message, CloudObjectId: cloud.ObjectId, CloudTenant: graphClient.TenantId);
 
             // Signed out, and more is owed - after the sync, or because the account is enabled on-premises and has
             // to be disabled again: what is still owed is its own durable row, as after a disable. A row that
             // cannot be written is logged and does not stop the notice, which carries what is owed too.
             if (outcome is SecondSignOutOutcome.SignedOutNowStillOwed or SecondSignOutOutcome.SignedOutEnabledOnPremises)
-                TryLogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message);
+                TryLogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message, cloud.ObjectId, graphClient.TenantId);
 
             var details = new Dictionary<string, string>
             {
@@ -3862,11 +3888,11 @@ public class EmergencyDisableService
     /// </summary>
     private void TryLogSecondSignOutOwed(
         ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
-        SecondSignOutState state, RevokeOutcome revoke, string text)
+        SecondSignOutState state, RevokeOutcome revoke, string text, string? cloudObjectId, string? tenant)
     {
         try
         {
-            LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text);
+            LogSecondSignOutOwed(target, performedBy, ip, ticket, state, revoke, text, cloudObjectId, tenant);
         }
         catch (Exception ex)
         {
@@ -3889,9 +3915,10 @@ public class EmergencyDisableService
     /// says it in words. A row of its own, not successful: something is still to be done for this account.
     /// </summary>
     /// <remarks>Internal virtual as a test seam, as <see cref="CreateDirectoryRunspace"/> is: a test makes this one row fail.</remarks>
+    /// <param name="cloudObjectId">The cloud object the sign-out is owed for, when the run acted on one; with the tenant its id is in.</param>
     internal virtual void LogSecondSignOutOwed(
         ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket,
-        SecondSignOutState state, RevokeOutcome revoke, string text)
+        SecondSignOutState state, RevokeOutcome revoke, string text, string? cloudObjectId = null, string? tenant = null)
     {
         _audit.LogModuleAction(
             performedBy,
@@ -3902,7 +3929,13 @@ public class EmergencyDisableService
             false,
             ticket,
             text,
-            new Dictionary<string, object?> { ["secondSignOut"] = state.ToString(), ["revoke"] = revoke.ToString() });
+            new Dictionary<string, object?>
+            {
+                ["secondSignOut"] = state.ToString(),
+                ["revoke"] = revoke.ToString(),
+                ["cloudObjectId"] = cloudObjectId,
+                ["tenant"] = tenant,
+            });
     }
 
     /// <summary>
