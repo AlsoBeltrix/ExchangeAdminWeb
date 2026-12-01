@@ -1245,6 +1245,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   permission before each row (Codex's P1), the stored rows left in the shared database; (2) Codex's P2-P12;
   (3) what is left of the earlier list: A9, A10, the first half of A11, B4-B10, Part C. `GroupManagementOnPrem`
   was checked: it is that module's write permission, not an on-premises/cloud split - untouched.
+  (al) CODEX ON THE SECOND PERMISSIONS MERGE 019a0854 (`.agents/review/permissions-r5-codex-2026-12-01.md`;
+  triage in `reviewer-comparison.md`): ONE FAIL-OPEN HIGH ON MASTER (2.37.36, not deployed) - a bare word such
+  as `network`, `system`, `users`, `Everyone` typed as the grantee of an on-premises change is taken for the
+  Windows principal of that name instead of the mailbox, account or group that carries it; with Prevent
+  Self-Grant off that grants Full Access to a very wide principal. Plus a Send As removal for a well-known
+  trustee reported "removed" with an inherited allow left, and eight lesser findings. All admitted and SENT to
+  the agent in `r6` as a new Part 0 (the bare-name rule first, alone in its commit), ahead of the OnPrem
+  removal. DO NOT DEPLOY master until Part 0 is merged. (am) DELEGATE SETTINGS PLAN REVISION 3 handed back on
+  `plan/delegate-settings-2` at c171dc3f (1,550 lines; exec summary 104 lines; "nothing left to decide"): all 20
+  findings of the second review confirmed and answered in the design (two in part); fourteen slices, five of
+  them shared-code (what the re-check gains, a journal of writes in flight in a new per-instance file
+  `config\exchangeadmin-writes.db`, mails that report whether they went, settings only a global administrator
+  can save, the two permission engines); two blockers stated, not built round (B1: on-premises Exchange may not
+  offer the Send on Behalf parameter on a cloud mailbox's on-premises record - documented for 2010 and 2013
+  only; B2: Exchange Online may refuse the change on synced objects). Three design choices made without asking,
+  each said in the summary: Default and Anonymous changeable on all five folders; removing a folder entry put
+  to Prevent Self-Grant; only a global administrator saves the module's vault fields and web-services address.
+  The planner also reports that findings 5 and 6 describe Mailbox and Calendar Permissions as they run today
+  (Full Access and a calendar Set not read back; a Send As removal confirmed through the trustee filter).
+  Codex is reviewing revision 3 (2138728e..c171dc3f); then the summary goes to the owner for approval.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

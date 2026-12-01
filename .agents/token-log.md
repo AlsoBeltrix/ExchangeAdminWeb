@@ -599,3 +599,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex review of the session re-check fourth round: 2.34M input (2.22M cached), 11.7K output; five findings; a fifth round started on Opus (`dc5`).
 - 2026-12-01 Codex review of the Delegate Settings plan revision 2: 3.55M in (3.39M cached), 15.7K out. Not ready; the third revision waits for the owner's decisions.
 - 2026-12-01 permissions round, second part: Opus 343K tokens; merged 019a0854, app 2.37.36; Codex two passes dispatched; an Opus agent (`r6`) on the OnPrem removal, Codex's P1-P12 and the remainder.
+- 2026-12-01 Codex on the second permissions merge: general 3.8M input (3.64M cached) 11.7K output; writes 3.28M input (3.15M cached) 11.1K output; one fail-open HIGH on master, sent to the agent in `r6`. Delegate Settings plan revision 3: Fable xhigh 525K tokens; Codex review dispatched.

@@ -1272,3 +1272,34 @@ decisions (the Graph app, the web-services account, where Send on Behalf is writ
 most of these findings sit in are built at all, so the owner is asked first and the revision follows his
 answers. Supervisor's recommendation to the owner changed after this review: a smaller first version without
 the Graph and web-services parts.
+## Permissions round, second part, merge 019a0854 - cross-family (Codex), two passes
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base 10be8937 .. head 30364225; 2026-12-01; capability proof passed in both. Verbatim:
+`.agents/review/permissions-r5-codex-2026-12-01.md`. Code written by Opus.
+
+Result: no CRITICAL. General pass 2 HIGH, 6 MEDIUM, 2 LOW; narrow pass 2 HIGH, 4 MEDIUM; W1 = G1, W2 = G2,
+W4 = G8, W5 = G5, and W6 is the earlier P8. Triage by the supervisor (2026-12-01): G1 read in the code and
+found as quoted. All ADMITTED:
+
+- G1 = W1 HIGH, FAIL-OPEN, ON MASTER (2.37.36, not deployed): `ExchangeServiceBase.WellKnown` matches the bare
+  half of a well-known name (`network`, `system`, `users`, `administrators`, `self` ...) and the two names with
+  no authority half (`Everyone`, `CREATOR OWNER`). A real mailbox, account or group so named, typed as the
+  grantee of an on-premises change, is silently taken for the Windows principal: with Prevent Self-Grant off,
+  Full Access goes to every account signed in over the network; the same word binds the real recipient on a
+  cloud row. Repair rule: text that could name a directory account is never taken for a Windows principal - a
+  principal is selected only by its SID or its full name with the authority; a bare word is bound like any
+  grantee; where nothing binds, the refusal says to type the SID or the full name.
+- G2 = W2 HIGH: a Send As removal for a well-known trustee on a synced mailbox skips the read-back and says
+  "removed" while an inherited allow remains.
+- G3 MEDIUM: validation, record and notices use the typed text, not the trustee selected. G4 MEDIUM: the
+  categorical self-grant refusal depends on how the group was typed. G5 = W5 MEDIUM: an unknown sync state is
+  let through for a well-known trustee. G6 MEDIUM: a principal typed by SID is sent by an English name.
+  G7 MEDIUM: the help promises a first-time calendar grant the tests do not establish. G8 = W4 MEDIUM: a retry
+  can leave `mutationAttempted: false` beside a written grantee. W3 MEDIUM: an on-premises "nothing changed"
+  is announced as a change. G9, G10 LOW.
+
+CAUSE for G1, the supervisor's: the brief for B3 said "well-known principals" without saying how one is told
+from an account that carries the same word; the agent's hand-back said "bare name" plainly and the supervisor
+merged it without asking what a bare `network` binds to. Repairs: sent to the Opus agent already in those
+files (`r6`) as a new Part 0, G1 first and alone in its commit. Not part of the like-for-like tally.
