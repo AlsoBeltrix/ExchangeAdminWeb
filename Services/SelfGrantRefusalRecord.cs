@@ -45,12 +45,9 @@ internal static class SelfGrantRefusalRecord
 
     /// <summary>
     /// aud-a70 (5). The record of a change refused before its write: <c>SubmitSingle</c>'s refusals once the target is validated
-    /// (the location unreadable or nowhere, on-premises not permitted) and <c>ExecuteOnPrem</c>'s authorization refusal.
+    /// (the location unreadable or nowhere) and <c>ExecuteOnPrem</c>'s authorization refusal.
     /// </summary>
     internal const string RefusedChangeRecord = "the refused permission change";
-
-    /// <summary>aud-a70 (5). <c>ExecuteOnPrem</c>'s refusal when the operator may not change on-premises permissions.</summary>
-    internal const string OnPremNotAuthorized = "Authorization denied for on-prem operations. Nothing was written.";
 
     /// <summary>kd-40. The <c>refusedAt</c> of a refusal at the ticket's check.</summary>
     internal const string TicketRefusalStep = "TicketValidation";

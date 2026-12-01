@@ -434,10 +434,10 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         if (removal) SetField(component, "tabIndex", 1);
         if (onPremAuthorization is not null || onPremDenied)
         {
-            // aud-a70 (5): or the operator is not permitted to change on-premises permissions.
+            // aud-a70 (5): or the operator may no longer use the module when the confirmed change is re-checked.
             var authorization = (IAuthorizationService)component.GetType().GetProperty("AuthorizationService", Members)!.GetValue(component)!;
             authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(),
-                    page == MailboxPage ? "MailboxPermissionsOnPrem" : "CalendarPermissionsOnPrem")
+                    page == MailboxPage ? "MailboxPermissions" : "CalendarPermissions")
                 .Returns(onPremAuthorization is not null
                     ? Task.FromException<AuthorizationResult>(onPremAuthorization)
                     : Task.FromResult(AuthorizationResult.Failed()));
@@ -1335,74 +1335,6 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         .AddInMemoryCollection(new Dictionary<string, string?> { ["OnPremExchange:ServerUri"] = "https://exchange.contoso.test/PowerShell/" })
         .Build();
 
-    /// <summary>
-    /// <paramref name="page"/>'s <c>SubmitSingle</c> over a Full Access or Reviewer grant to someone else on a mailbox only
-    /// on-premises Exchange holds - Exchange Online answers that it has none, the harness's stand-in on-premises finds it -
-    /// whose on-premises permission check throws <paramref name="failure"/>; the result, the page's warnings, and whether the
-    /// change was staged for the operator's confirmation.
-    /// </summary>
-    private async Task<(PermissionResult Result, IReadOnlyList<(string Message, Exception? Exception)> Warnings, bool Staged)> SubmitToAMailboxOnlyOnPremisesHolds(
-        string page, Exception failure)
-    {
-        using var pool = PoolWhereExchangeOnlineHoldsNoMailbox();
-        ComponentBase component;
-        Func<IReadOnlyList<(string Message, Exception? Exception)>> warnings;
-        if (page == MailboxPage)
-        {
-            var logger = new CapturingLogger<MailboxPermissions>();
-            component = new MailboxPermissions();
-            Wire(component, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, logger);
-            Set(component, "MailboxService", new OnPremMailboxService(_h, pool, WithAnOnPremServer()));
-            SetField(component, "grantFullAccess", true);
-            SetField(component, "grantSendAs", false);
-            warnings = () => logger.Warnings;
-        }
-        else
-        {
-            var logger = new CapturingLogger<CalendarPermissions>();
-            component = new CalendarPermissions();
-            Wire(component, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, logger);
-            Set(component, "CalendarService", new OnPremCalendarService(_h, pool, WithAnOnPremServer()));
-            SetField(component, "accessRight", CalendarAccessRight.Reviewer);
-            warnings = () => logger.Warnings;
-        }
-        SetField(component, "affectedUser", Other);
-        var authorization = (IAuthorizationService)component.GetType().GetProperty("AuthorizationService", Members)!.GetValue(component)!;
-        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(),
-                page == MailboxPage ? "MailboxPermissionsOnPrem" : "CalendarPermissionsOnPrem")
-            .Returns(Task.FromException<AuthorizationResult>(failure));
-
-        await Call(component, "SubmitSingle");
-
-        Assert.False(GetField<bool>(component, "isLoading"));
-        return (Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result")), warnings(),
-            GetField<bool>(component, "onPremConfirmPending"));
-    }
-
-    [Theory]
-    [MemberData(nameof(Pages))]
-    public async Task ASingleChangeThatThrowsBeforeTheWrite_IsRecordedAsFailed(string page)
-    {
-        // SubmitSingle's one step before the write that can throw: the on-premises permission check, asked once the location
-        // read finds the mailbox on-premises. Nothing was written, so the row is Failed - never Undetermined.
-        var failure = new InvalidOperationException("raw-text-a73");
-        failure.Data[ExchangeServiceBase.PsErrorsDataKey] = new[] { "the policy store cannot be read" };
-
-        var (result, warnings, staged) = await SubmitToAMailboxOnlyOnPremisesHolds(page, failure);
-
-        var banner = "The change was not made: a step before the write failed: the policy store cannot be read. Nothing was written.";
-        Assert.False(result.Success);
-        Assert.Equal(banner, result.Message);
-        Assert.False(staged);
-        var record = Assert.Single(_h.AuditRows());
-        Assert.Equal(page == MailboxPage ? "AddFullAccess" : "SetCalendar", Text(record, "action"));
-        Assert.Equal("Failed", Text(record, "result"));
-        Assert.Equal(banner, Text(record, "error"));
-        Assert.Same(failure, Assert.Single(warnings).Exception);
-        Assert.NotEmpty(_h.CallsTo("Invoke-Command"));
-        Assert.Empty(_h.Writes);
-    }
-
     // ---- aud-a75: the on-premises write's catch files by its step, as SubmitSingle's does --------------------------------
 
     [Theory]
@@ -1642,8 +1574,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
     public static TheoryData<string, string> PagesAndRefusalsBeforeTheWrite => new()
     {
-        { MailboxPage, "the location cannot be read" }, { MailboxPage, "no mailbox anywhere" }, { MailboxPage, "on-premises not permitted" },
-        { CalendarPage, "the location cannot be read" }, { CalendarPage, "no mailbox anywhere" }, { CalendarPage, "on-premises not permitted" },
+        { MailboxPage, "the location cannot be read" }, { MailboxPage, "no mailbox anywhere" },
+        { CalendarPage, "the location cannot be read" }, { CalendarPage, "no mailbox anywhere" },
     };
 
     /// <summary>On-premises Exchange answering, as Exchange does, that it holds no such mailbox and no such remote mailbox.</summary>
@@ -1667,25 +1599,25 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     /// result, the page's warnings, the refusal's words and whether anything was staged for confirmation.
     /// </summary>
     private async Task<(PermissionResult Result, IReadOnlyList<(string Message, Exception? Exception)> Warnings, string Refusal, bool Staged)> RefuseBeforeTheWrite(
-        string page, string refusal)
+        string page, string refusal, bool onlyTheModulesPermission = false)
     {
         ExoConnectionPool? pool = null;
         string? onPremScript = null;
         string expected;
         switch (refusal)
         {
+            case "staged":
+                pool = PoolWhereExchangeOnlineHoldsNoMailbox();
+                expected = "";
+                break;
             case "the location cannot be read":
                 _h.Failures["Get-Mailbox"] = "the directory is busy";
                 expected = $"Could not determine mailbox location for {Target}: Exchange Online could not be asked: the directory is busy. Nothing was written.";
                 break;
-            case "no mailbox anywhere":
+            default:
                 pool = PoolWhereExchangeOnlineHoldsNoMailbox();
                 onPremScript = OnPremHoldsNothing;
                 expected = $"Could not determine mailbox location for {Target}. No cloud mailbox, on-prem mailbox, or on-prem remote mailbox was found. Nothing was written.";
-                break;
-            default:
-                pool = PoolWhereExchangeOnlineHoldsNoMailbox();
-                expected = $"{Target} is an on-premises mailbox. Please escalate this ticket to the Exchange team. Nothing was written.";
                 break;
         }
 
@@ -1713,17 +1645,23 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
                 warnings = () => logger.Warnings;
             }
             SetField(component, "affectedUser", Other);
-            if (refusal == "on-premises not permitted")
+            if (onlyTheModulesPermission)
             {
+                // Every policy but the module's own is refused: no other may be asked for a mailbox on either side.
                 var authorization = (IAuthorizationService)component.GetType().GetProperty("AuthorizationService", Members)!.GetValue(component)!;
-                authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(),
-                        page == MailboxPage ? "MailboxPermissionsOnPrem" : "CalendarPermissionsOnPrem")
+                var modulePolicy = page == MailboxPage ? "MailboxPermissions" : "CalendarPermissions";
+                authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Is<string>(policy => policy != modulePolicy))
                     .Returns(Task.FromResult(AuthorizationResult.Failed()));
             }
 
             await Call(component, "SubmitSingle");
 
             Assert.False(GetField<bool>(component, "isLoading"));
+            if (refusal == "staged")
+            {
+                Assert.Null(GetField<PermissionResult>(component, "result"));
+                return (null!, warnings(), expected, GetField<bool>(component, "onPremConfirmPending"));
+            }
             return (Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result")), warnings(), expected,
                 GetField<bool>(component, "onPremConfirmPending"));
         }
@@ -1757,13 +1695,25 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Pages))]
+    public async Task AMailboxThatLivesOnPremises_IsStagedForConfirmation_UnderTheModulesPermissionAlone(string page)
+    {
+        var (_, warnings, _, staged) = await RefuseBeforeTheWrite(page, "staged", onlyTheModulesPermission: true);
+
+        Assert.True(staged);
+        Assert.Empty(warnings);
+        Assert.Empty(_h.AuditRows());
+        Assert.Empty(_h.Writes);
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
     public async Task TheOnPremWrite_WhenNotAuthorized_IsRecordedAsFailed_NothingWasWritten(string page)
     {
-        // ExecuteOnPrem's own authorization refusal, the twin of SubmitSingle's on-premises refusal, returned with no row too.
+        // ExecuteOnPrem's own re-check of the module's permission, refused after the confirmation: recorded as refused.
         var (result, warnings) = await ConfirmOnPrem(page, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, onPremDenied: true);
 
         Assert.False(result.Success);
-        Assert.Equal("Authorization denied for on-prem operations. Nothing was written.", result.Message);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
         var record = Assert.Single(_h.AuditRows());
         Assert.Equal(page == MailboxPage ? "OnPrem_AddFullAccess" : "OnPrem_SetCalendar", Text(record, "action"));
         Assert.Equal("Failed", Text(record, "result"));

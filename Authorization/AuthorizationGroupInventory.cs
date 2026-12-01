@@ -90,6 +90,9 @@ public sealed class AuthorizationGroupInventory
 
         foreach (var (section, groups) in sectionAccess)
         {
+            // A retired alias's rows stay stored but grant nothing.
+            if (Modules.ModuleCatalog.RetiredPolicyAliases.Contains(section))
+                continue;
             foreach (var sid in GroupMembershipChecker.UsableSidsOnly(groups))
                 grants.Add(new AuthorizationGrant(SectionAccessSource + section, sid));
         }

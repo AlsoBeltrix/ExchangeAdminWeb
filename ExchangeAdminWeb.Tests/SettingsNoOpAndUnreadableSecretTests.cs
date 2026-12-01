@@ -19,7 +19,9 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class SettingsNoOpAndUnreadableSecretTests : IDisposable
 {
     private const string Module = "MailboxPermissions";
-    private const string OnPremAlias = "MailboxPermissionsOnPrem";
+    // A module whose Access tab holds a second, granular permission beside its main one.
+    private const string GranularModule = "GroupManagement";
+    private const string GranularAlias = "GroupManagementOnPrem";
     private const string GroupA = "S-1-5-21-1000-2000-3000-4001";
     private const string GroupB = "S-1-5-21-1000-2000-3000-4002";
     private const string Cfo = "cfo@contoso.com";
@@ -53,11 +55,11 @@ public sealed class SettingsNoOpAndUnreadableSecretTests : IDisposable
 
     // ---- section access: a change made elsewhere equal to the save ----------------------------
 
-    private void SeedAccess(string[] module, string[]? onPrem = null)
+    private void SeedAccess(string[] module, string[]? granular = null, string moduleAlias = Module)
     {
-        var access = new Dictionary<string, string[]> { [Module] = module };
-        if (onPrem is not null)
-            access[OnPremAlias] = onPrem;
+        var access = new Dictionary<string, string[]> { [moduleAlias] = module };
+        if (granular is not null)
+            access[GranularAlias] = granular;
         new SectionAccessRepository(TestConfigStore.Create(_h.Root)).SaveAll(access);
     }
 
@@ -102,23 +104,23 @@ public sealed class SettingsNoOpAndUnreadableSecretTests : IDisposable
     public async Task ModuleConfig_AnEqualChangeOnOneAlias_DoesNotStopTheEditOnAnother()
     {
         // Removals only: a grant the save adds would be asked of the directory, and nothing here may be.
-        SeedAccess([GroupA, GroupB], onPrem: [GroupA]);
-        var page = _h.OpenModuleConfig(Module);
-        OtherInstanceSaves(Module, [GroupA, GroupB], [GroupA]);
-        Assert.True(AccessList(page, Module).Remove(GroupB));
-        Assert.True(AccessList(page, OnPremAlias).Remove(GroupA));
+        SeedAccess([GroupA, GroupB], granular: [GroupA], moduleAlias: GranularModule);
+        var page = _h.OpenModuleConfig(GranularModule);
+        OtherInstanceSaves(GranularModule, [GroupA, GroupB], [GroupA]);
+        Assert.True(AccessList(page, GranularModule).Remove(GroupB));
+        Assert.True(AccessList(page, GranularAlias).Remove(GroupA));
 
         await _h.RunAsync(page, "SaveSectionAccessAsync");
 
         var stored = StoredAccess();
-        Assert.Equal(new[] { GroupA }, stored[Module]);
-        Assert.Equal(Array.Empty<string>(), stored.GetValueOrDefault(OnPremAlias) ?? []);
+        Assert.Equal(new[] { GroupA }, stored[GranularModule]);
+        Assert.Equal(Array.Empty<string>(), stored.GetValueOrDefault(GranularAlias) ?? []);
         var records = _h.AuditEvents();
         Assert.Equal(2, records.Count);
-        var noOp = Assert.Single(records, r => Text(r, "section") == Module);
-        Assert.Equal(new[] { Module }, Names(noOp, "alreadyApplied"));
+        var noOp = Assert.Single(records, r => Text(r, "section") == GranularModule);
+        Assert.Equal(new[] { GranularModule }, Names(noOp, "alreadyApplied"));
         Assert.Empty(Names(noOp, "removed"));
-        var written = Assert.Single(records, r => Text(r, "section") == OnPremAlias);
+        var written = Assert.Single(records, r => Text(r, "section") == GranularAlias);
         Assert.Equal(new[] { GroupA }, Names(written, "removed"));
         Assert.Empty(Names(written, "alreadyApplied"));
     }

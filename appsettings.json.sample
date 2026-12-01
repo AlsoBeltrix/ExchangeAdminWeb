@@ -40,7 +40,6 @@
     ],
     "SectionAccess": {
       "MailboxPermissions": ["DOMAIN\\Exchange-Admins"],
-      "MailboxPermissionsOnPrem": ["DOMAIN\\Exchange-Admins"],
       "GroupManagement": ["DOMAIN\\Exchange-Admins"],
       "GroupManagementOnPrem": ["DOMAIN\\Exchange-Admins"],
       "M365GroupManagement": ["DOMAIN\\Exchange-Admins"],
@@ -50,7 +49,6 @@
       "ADAttributeEditorLevel2": ["DOMAIN\\Exchange-Admins"],
       "ADAttributeEditorLevel3": ["DOMAIN\\Exchange-Admins"],
       "CalendarPermissions": ["DOMAIN\\Exchange-Admins"],
-      "CalendarPermissionsOnPrem": ["DOMAIN\\Exchange-Admins"],
       "MigrationCheck": ["DOMAIN\\Exchange-Admins", "DOMAIN\\Migration-Team"],
       "MigrationCreate": ["DOMAIN\\Exchange-Admins", "DOMAIN\\Migration-Team"],
       "MigrationManage": ["DOMAIN\\Exchange-Admins"],

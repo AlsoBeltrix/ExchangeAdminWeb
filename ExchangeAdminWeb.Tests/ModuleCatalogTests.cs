@@ -480,9 +480,24 @@ public class ModuleCatalogTests
     [Fact]
     public void Catalog_GetByPolicyAlias_GranularPermission()
     {
-        var module = _catalog.GetByPolicyAlias("MailboxPermissionsOnPrem");
+        var module = _catalog.GetByPolicyAlias("GroupManagementOnPrem");
         Assert.NotNull(module);
-        Assert.Equal("MailboxPermissions", module.Id);
+        Assert.Equal("GroupManagement", module.Id);
+    }
+
+    [Theory]
+    [InlineData("MailboxPermissions", "MailboxPermissionsOnPrem")]
+    [InlineData("CalendarPermissions", "CalendarPermissionsOnPrem")]
+    public void Catalog_MailboxAndCalendarPermissions_HaveOnePermissionForBothSides_AndTheRetiredAliasesNameNoPolicy(string module, string retired)
+    {
+        Assert.Empty(_catalog.GetById(module)!.GranularPermissions);
+        Assert.Null(_catalog.GetByPolicyAlias(retired));
+        Assert.DoesNotContain(retired, _catalog.GetConfigurablePolicyAliases());
+        Assert.Contains(retired, ModuleCatalog.RetiredPolicyAliases);
+        var options = new Microsoft.AspNetCore.Authorization.AuthorizationOptions();
+        _catalog.ConfigureAuthorizationPolicies(options, new[] { "AdminGroup" });
+        Assert.Null(options.GetPolicy(retired));
+        Assert.NotNull(options.GetPolicy(module));
     }
 
     [Fact]
@@ -491,9 +506,7 @@ public class ModuleCatalogTests
         var aliases = _catalog.GetConfigurablePolicyAliases();
 
         Assert.Contains("MailboxPermissions", aliases);
-        Assert.Contains("MailboxPermissionsOnPrem", aliases);
         Assert.Contains("CalendarPermissions", aliases);
-        Assert.Contains("CalendarPermissionsOnPrem", aliases);
         Assert.Contains("MigrationCheck", aliases);
         Assert.Contains("MigrationCreate", aliases);
         Assert.Contains("MigrationManage", aliases);
@@ -540,7 +553,7 @@ public class ModuleCatalogTests
         Assert.Contains("MessageTraceSearch", aliases);
         Assert.Contains("CloudPasswordReset", aliases);
         Assert.Contains("CloudPasswordResetReveal", aliases);
-        Assert.Equal(46, aliases.Count);
+        Assert.Equal(44, aliases.Count);
     }
 
     [Fact]
@@ -552,8 +565,8 @@ public class ModuleCatalogTests
         var expectedPolicies = new[]
         {
             "AdminSettings",
-            "MailboxPermissions", "MailboxPermissionsOnPrem",
-            "CalendarPermissions", "CalendarPermissionsOnPrem",
+            "MailboxPermissions",
+            "CalendarPermissions",
             "MigrationCheck", "MigrationCreate", "MigrationManage",
             "DelegationReport", "MessageTrace", "RecipientLookup", "OutOfOffice",
             "EventLog"
@@ -653,8 +666,8 @@ public class ModuleCatalogTests
         var expected = new HashSet<string>(StringComparer.Ordinal)
         {
             "ExchangeOnline",
-            "MailboxPermissions", "MailboxPermissionsOnPrem",
-            "CalendarPermissions", "CalendarPermissionsOnPrem",
+            "MailboxPermissions",
+            "CalendarPermissions",
             "MigrationCheck", "MigrationCreate", "MigrationManage",
             "DelegationReport",
             "MessageTrace", "MessageTraceSearch",
