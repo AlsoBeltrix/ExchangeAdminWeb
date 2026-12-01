@@ -978,15 +978,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // can follow an add its own first try made. The read decides: the list's members are read again,
                     // and a list that holds the room has it - the row is not a failure, the room is not recorded as
                     // added by it, and the step says so with Exchange Online's words. A list that does not show the
-                    // room, or could not be read, leaves the failure as it is.
+                    // room, or could not be read, leaves the failure as it is. A failure whose structure shows that
+                    // no answer came back is not told as Exchange Online's answer: the step says the answer was not
+                    // received, and what the read shows.
                     if (!RoomIsOnTheListNow(ps, listGuid, roomPrimary))
                         throw;
                     alreadyInList = true;
+                    var addFailed = ResolveFailure(addFailure).primary.Trim().TrimEnd('.');
                     result.Steps.Add(new RoomOperationStep
                     {
                         Stage = $"Already in '{roomListName}'",
                         Success = true,
-                        Error = $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({ResolveFailure(addFailure).primary.Trim().TrimEnd('.')}), and read back the room is on the list. It is not recorded as added by this row.",
+                        Error = ReadFailure(addFailure, tracker) == FailureReading.AnswerLost
+                            ? $"Add-DistributionGroupMember was sent, and {AnswerNotReceived} ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
+                            : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
                     });
                 }
             }

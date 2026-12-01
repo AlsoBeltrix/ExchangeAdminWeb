@@ -1193,8 +1193,11 @@ Room mailbox metadata configuration and booking policy management.
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
   again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and says "Exchange
   answered that it is already in place: Add-DistributionGroupMember failed (<Exchange's words>), and read back the
-  room is on the list. It is not recorded as added by this row." - and one that does not show the room leaves the
-  failure as it was. The on-premises add reads the group's membership back after a refused or failing write in the
+  room is on the list. It is not recorded as added by this row." - or, when the failure shows that no answer came
+  back, "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (<the
+  failure's words>). Read back, the room is on the list. It is not recorded as added by this row." - and one that
+  does not show the room leaves the failure as it was. The on-premises add reads the group's membership back after
+  a refused or failing write in the
   same way ("Membership confirmed present after Active Directory refused the add as a value already there").
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this

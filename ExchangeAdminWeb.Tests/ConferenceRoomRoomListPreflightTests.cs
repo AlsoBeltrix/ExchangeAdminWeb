@@ -389,8 +389,11 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Single(_h.CallsTo("Add-DistributionGroupMember"));
         var step = Assert.Single(result.Steps, s => s.Stage == $"Already in '{List}'");
         Assert.True(step.Success);
+        // An add whose answer did not come back is not told as Exchange Online's answer: the read alone shows the room.
         Assert.Equal(
-            $"Exchange answered that it is already in place: Add-DistributionGroupMember failed ({words.TrimEnd('.')}), and read back the room is on the list. "
+            (failure == "the answer lost"
+                ? "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (The request was not answered). Read back, the room is on the list. "
+                : $"Exchange answered that it is already in place: Add-DistributionGroupMember failed ({words.TrimEnd('.')}), and read back the room is on the list. ")
             + "It is not recorded as added by this row.",
             step.Error);
         Assert.DoesNotContain(result.Steps, s => s.Stage == $"Add to '{List}'");
