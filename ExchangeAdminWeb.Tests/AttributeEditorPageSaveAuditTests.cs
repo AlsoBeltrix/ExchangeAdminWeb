@@ -70,6 +70,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Email", _h.Email);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
@@ -299,14 +300,36 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.False(notice.Success);
     }
 
+    // The page's own check cannot be made: the authorization service throws. Nothing was tried - no session was
+    // opened - so it is a refusal, recorded as the page's authorization refusal is and announced to nobody. It is not
+    // a failed save for the catch to record and mail.
+    [Fact]
+    public async Task APermissionThatCannotBeChecked_IsARefusal_NotAFailedSave_AndMailsNobody()
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        _authorizationFailure = new InvalidOperationException("the authorization store could not be read");
+
+        await ConfirmSave(page);
+
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown.Message);
+        AssertRefusal(Assert.Single(_h.AuditEvents()), "Authorization", alex.Upn, shown.Message);
+        Assert.Equal(0, _h.Service.SessionsOpened);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Empty(_h.Notices);
+    }
+
     // ---- the catch -----------------------------------------------------------------------------
 
     [Fact]
     public async Task AnExceptionTheSaveDoesNotReturn_LeavesOneFailureRecord_AndTheCatchsOneNotice()
     {
+        // The save throws where it catches nothing: its protected-principal check.
         var alex = _h.Ad.AddAlex();
         var page = PageShowing(alex, Title());
-        _authorizationFailure = new InvalidOperationException("the authorization store could not be read");
+        _h.Protection.Decide = _ => throw new InvalidOperationException("the protection rules could not be read");
 
         await ConfirmSave(page);
 

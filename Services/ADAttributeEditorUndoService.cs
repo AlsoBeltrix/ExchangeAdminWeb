@@ -171,12 +171,12 @@ public class ADAttributeEditorUndoService : IUndoableModule
         // REQUIRED: undo reverses a change to a principal that may since have become protected,
         // so it needs the same servicer decision as a forward edit. Null refuses.
         System.Security.Claims.ClaimsPrincipal? actingUser,
-        // REQUIRED: the event log's own authorization re-check, asked for the save as the last thing awaited
-        // before the reversal is written. Everything this undo was allowed on is asked again then: the event
-        // log's permissions, by its answer; that this module is still switched on; and the level the operator
-        // holds at that moment, which the save holds the reversal's attributes to. Null, or one that throws,
-        // refuses.
-        Func<Task<UndoAuthority>>? reauthorize)
+        // REQUIRED: what the event log's undo needs of its operator. Everything this undo was allowed on is asked
+        // again, as one call, as the last thing awaited before the reversal is written: the event log's
+        // permissions; that this module is still switched on, which is added here; and what the save adds - the
+        // level the operator holds at that moment and, for a protected account, the servicer grant. Null, or an
+        // ask that throws or does not answer, refuses.
+        WritePermission? permission)
     {
         var target = GetString(auditEvent, "target");
         var originalOperationId = GetString(auditEvent, "operationId");
@@ -315,7 +315,9 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 ip,
                 ticket,
                 actingUser,
-                reauthorize is null ? null : () => AuthorityNowAsync(reauthorize),
+                // The event log's policies are not this module's, so its kill switch is not inside them: asked here.
+                permission?.Also(_ => Task.FromResult(
+                    _moduleEnablement.IsModuleEnabled("ADAttributeEditor") ? null : new WriteRefusal(ModuleDisabled, "ModuleEnablement"))),
                 maxLevel,
                 reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
 
@@ -368,26 +370,6 @@ public class ADAttributeEditorUndoService : IUndoableModule
     }
 
     private const string ModuleDisabled = "ADAttributeEditor module is not enabled.";
-
-    /// <summary>
-    /// The reversal's answer to its save's re-check, immediately before the write: the event log's answer first,
-    /// then - of the operator that answer names - what this module allowed the undo on. The module must still be
-    /// switched on, and the level is the one the operator holds now, read as the editor reads it.
-    /// </summary>
-    private async Task<AttributeEditAuthority> AuthorityNowAsync(Func<Task<UndoAuthority>> reauthorize)
-    {
-        var now = await reauthorize();
-        if (now.Refusal is { } refusal)
-            return AttributeEditAuthority.Refused(refusal);
-
-        if (!_moduleEnablement.IsModuleEnabled("ADAttributeEditor"))
-            return AttributeEditAuthority.Refused(ModuleDisabled);
-
-        // An answer that names no operator, or cannot be asked what they hold, is left for the save to refuse.
-        return now.Granted
-            ? new AttributeEditAuthority(now.Operator, await ADAttributeEditorService.MaxLevelAsync(now.Holds))
-            : new AttributeEditAuthority(null, null);
-    }
 
     /// <summary>The undo's trace operation (aud-a28o).</summary>
     /// <remarks>

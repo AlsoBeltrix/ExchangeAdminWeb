@@ -216,7 +216,7 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
                 var result = await editor.SaveAsync(
                     AttributeEditorHarness.PrincipalFor(user),
                     new Dictionary<string, string?> { ["department"] = department },
-                    "svc-bulk-jobs", "-", "CHG-BULK-7", actingUser: null, reauthorize: AttributeEditorHarness.StillAuthorized);
+                    "svc-bulk-jobs", "-", "CHG-BULK-7", actingUser: null, permission: AttributeEditorHarness.StillAuthorized);
                 if (result.Success)
                     saved++;
             }

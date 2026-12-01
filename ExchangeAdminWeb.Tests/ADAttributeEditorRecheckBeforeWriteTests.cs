@@ -26,34 +26,28 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     private readonly List<(IReadOnlyList<string> Calls, int SchemaReads)> _asks = [];
     private bool _permitted = true;
 
-    /// <summary>The operator the caller's re-check answers with, and the level they hold then.</summary>
-    private System.Security.Claims.ClaimsPrincipal? _operatorNow = AttributeEditorHarness.Operator();
-    private int? _levelNow = 3;
+    /// <summary>The operator the circuit holds when an ask reads it, and the level they hold then.</summary>
+    private System.Security.Claims.ClaimsPrincipal _operatorNow = AttributeEditorHarness.Operator();
+    private int _levelNow = 3;
 
     public void Dispose() => _h.Dispose();
 
     /// <summary>
-    /// The undo's caller's re-check, as the event log answers it: it notes what the directory had been asked so far,
-    /// and answers with the operator as they are now and a way to ask what they hold - the one level permission of
-    /// their level - or with the refusal.
+    /// What the caller's write needs of its operator, as a page states it - one policy - over an authorization
+    /// service that notes what the directory had been asked each time that policy is asked, answers it from
+    /// <see cref="_permitted"/>, and answers the level permissions with the one of the operator's level now.
     /// </summary>
-    private Task<UndoAuthority> UndoRecheck()
-    {
-        _asks.Add((_h.Ad.Calls, _h.Ad.SchemaReads.Count));
-        return Task.FromResult(_permitted
-            ? new UndoAuthority(_operatorNow, policy => Task.FromResult(policy == $"ADAttributeEditorLevel{_levelNow}"))
-            : UndoAuthority.Refused(Denied));
-    }
+    private WritePermission Permission() => WriteAuthorityStandIn.Permission(
+        policy =>
+        {
+            if (policy != WriteAuthorityStandIn.Policy)
+                return policy == $"ADAttributeEditorLevel{_levelNow}";
 
-    /// <summary>
-    /// The save's caller's re-check: it notes what the directory had been asked so far, and answers with the operator
-    /// and their level as they are now, or with the refusal.
-    /// </summary>
-    private Task<AttributeEditAuthority> SaveRecheck()
-    {
-        _asks.Add((_h.Ad.Calls, _h.Ad.SchemaReads.Count));
-        return Task.FromResult(_permitted ? new AttributeEditAuthority(_operatorNow, _levelNow) : AttributeEditAuthority.Refused(Denied));
-    }
+            _asks.Add((_h.Ad.Calls, _h.Ad.SchemaReads.Count));
+            return _permitted;
+        },
+        Denied,
+        operatorNow: () => _operatorNow);
 
     /// <summary>Something changes while the save prepares: as the object is re-read, after the domain controller is pinned.</summary>
     private void DuringTheReRead(Action change) =>
@@ -66,14 +60,14 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     /// <summary>The permission goes while the save prepares.</summary>
     private void WithdrawThePermissionDuringTheReRead() => DuringTheReRead(() => _permitted = false);
 
-    private Task<AttributeSaveResult> SaveTitle(LocalAd.User user, Func<Task<AttributeEditAuthority>>? reauthorize) =>
-        Save(user, new() { ["title"] = "Lead Analyst" }, reauthorize);
+    private Task<AttributeSaveResult> SaveTitle(LocalAd.User user, WritePermission? permission) =>
+        Save(user, new() { ["title"] = "Lead Analyst" }, permission);
 
     private Task<AttributeSaveResult> Save(LocalAd.User user, Dictionary<string, string?> values,
-        Func<Task<AttributeEditAuthority>>? reauthorize, System.Security.Claims.ClaimsPrincipal? actingUser = null, int? maxLevel = null) =>
+        WritePermission? permission, System.Security.Claims.ClaimsPrincipal? actingUser = null, int? maxLevel = null) =>
         _h.Service.SaveAsync(
             AttributeEditorHarness.PrincipalFor(user), values, Actor, Ip, Ticket,
-            actingUser ?? AttributeEditorHarness.Operator(), reauthorize, maxLevel);
+            actingUser ?? AttributeEditorHarness.Operator(), permission, maxLevel);
 
     private static string Text(JsonElement record, string property) =>
         record.TryGetProperty(property, out var value) ? value.GetString() ?? "" : "";
@@ -103,7 +97,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         var alex = _h.Ad.AddAlex();
         WithdrawThePermissionDuringTheReRead();
 
-        var result = await SaveTitle(alex, SaveRecheck);
+        var result = await SaveTitle(alex, Permission());
 
         Assert.Empty(_h.Ad.Sets);
         Assert.DoesNotContain(Write(alex), _h.Ad.Calls);
@@ -126,7 +120,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     {
         var alex = _h.Ad.AddAlex();
 
-        var result = await SaveTitle(alex, SaveRecheck);
+        var result = await SaveTitle(alex, Permission());
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Lead Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
@@ -148,7 +142,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     {
         var alex = _h.Ad.AddAlex();
 
-        var result = await SaveTitle(alex, reauthorize: null);
+        var result = await SaveTitle(alex, permission: null);
 
         Assert.Empty(_h.Ad.Sets);
         Assert.False(result.Success);
@@ -162,7 +156,8 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     {
         var alex = _h.Ad.AddAlex();
 
-        var result = await SaveTitle(alex, () => throw new InvalidOperationException("the section access store could not be read"));
+        var result = await SaveTitle(alex, WriteAuthorityStandIn.Permission(
+            _ => throw new InvalidOperationException("the section access store could not be read")));
 
         Assert.Empty(_h.Ad.Sets);
         Assert.False(result.Success);
@@ -174,19 +169,24 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     [Fact]
     public async Task ARecheckThatDoesNotAnswer_IsRefusedAtItsBound_AndSendsNoWrite()
     {
-        // The save asks holding a directory throttle slot and an open session: a check that stalls is refused at
-        // the bound, not waited on.
+        // The save asks holding a directory throttle slot and an open session: a check that stalls - here a read
+        // that blocks before the ask ever yields - is refused at the bound, not waited on.
         var alex = _h.Ad.AddAlex();
-        var service = _h.CreateServiceWithRecheckBound(TimeSpan.FromMilliseconds(300));
-        var never = new TaskCompletionSource<AttributeEditAuthority>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var letGo = new ManualResetEventSlim();
+        var stalled = WriteAuthorityStandIn
+            .Permission(_ =>
+            {
+                letGo.Wait(TimeSpan.FromSeconds(20));
+                return true;
+            })
+            .WithBound(TimeSpan.FromMilliseconds(300));
 
-        var saving = service.SaveAsync(
-            AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Lead Analyst" }, Actor, Ip, Ticket,
-            AttributeEditorHarness.Operator(), () => never.Task);
+        var saving = SaveTitle(alex, stalled);
         var settled = await Task.WhenAny(saving, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
 
         Assert.Same(saving, settled);
         var result = await saving;
+        letGo.Set();
         Assert.Empty(_h.Ad.Sets);
         Assert.False(result.Success);
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Error);
@@ -200,7 +200,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         // No write is sent, so there is nothing to re-check before: the save ends in its prepare half.
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
 
-        var result = await SaveTitle(alex, SaveRecheck);
+        var result = await SaveTitle(alex, Permission());
 
         Assert.True(result.Success, result.Error);
         Assert.Empty(_h.Ad.Sets);
@@ -217,7 +217,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         var alex = _h.Ad.AddAlex();
         DuringTheReRead(() => _levelNow = 0);
 
-        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, SaveRecheck, maxLevel: 1);
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 1);
 
         const string refused = "Access denied: you do not have permission to edit title.";
         Assert.Empty(_h.Ad.Sets);
@@ -240,7 +240,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         alex.Attributes["extensionAttribute5"] = "CC-100";
         DuringTheReRead(() => _levelNow = 1);
 
-        var result = await Save(alex, new() { ["title"] = "Lead Analyst", ["extensionAttribute5"] = costCentre }, SaveRecheck, maxLevel: 2);
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst", ["extensionAttribute5"] = costCentre }, Permission(), maxLevel: 2);
 
         if (written)
         {
@@ -266,7 +266,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         // The operator the circuit holds by then is no longer in the servicer group.
         DuringTheReRead(() => _operatorNow = AttributeEditorHarness.Operator());
 
-        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, SaveRecheck,
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(),
             actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
 
         const string refused = "Target is a protected principal and cannot be modified.";
@@ -286,33 +286,13 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         _h.GrantServicer();
         _operatorNow = AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid);
 
-        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, SaveRecheck,
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(),
             actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
 
         Assert.True(result.Success, result.Error);
         Assert.Single(_h.Ad.Sets);
         Assert.Contains(AttributeEditorHarness.ServicerSid,
             Text(Assert.Single(_h.AuditEvents()), ProtectedPrincipalServicing.AuditKey), StringComparison.Ordinal);
-    }
-
-    // An answer that leaves out what the save needs - the operator, or the level of a save held to one - is not an
-    // answer: the write is refused as a re-check that could not be made.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnAnswerWithoutTheOperatorOrTheLevel_IsRefusedAsARecheckThatCouldNotBeMade(bool withoutTheOperator)
-    {
-        var alex = _h.Ad.AddAlex();
-        if (withoutTheOperator)
-            _operatorNow = null;
-        else
-            _levelNow = null;
-
-        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, SaveRecheck, maxLevel: 1);
-
-        Assert.Empty(_h.Ad.Sets);
-        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Error);
-        Assert.True(result.ReauthorizationRefused);
     }
 
     [Theory]
@@ -334,11 +314,11 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
     // ---- the undo, which reaches the same save ---------------------------------------------------
 
-    private Task<UndoResult> UndoTheTitle(LocalAd.User user, Func<Task<UndoAuthority>>? reauthorize,
+    private Task<UndoResult> UndoTheTitle(LocalAd.User user, WritePermission? permission,
         System.Security.Claims.ClaimsPrincipal? actingUser = null) =>
         _h.CreateUndoService().ExecuteUndoAsync(
             AttributeEditorHarness.ForwardEdit(user, "title", from: "Analyst", to: "Lead Analyst"),
-            Actor, Ip, Ticket, actingUser ?? AttributeEditorHarness.Operator(), reauthorize);
+            Actor, Ip, Ticket, actingUser ?? AttributeEditorHarness.Operator(), permission);
 
     /// <summary>
     /// Something changes while the undo's save prepares. The pin is read by the save alone, so the change lands after
@@ -383,7 +363,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         WhileTheUndosSavePrepares(() => _levelNow = 0);
 
-        var result = await UndoTheTitle(alex, UndoRecheck);
+        var result = await UndoTheTitle(alex, Permission());
 
         AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Access denied: you do not have permission to edit title.");
         Assert.Single(_asks);
@@ -396,7 +376,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         WhileTheUndosSavePrepares(() => _h.SwitchTheModule(on: false));
 
-        var result = await UndoTheTitle(alex, UndoRecheck);
+        var result = await UndoTheTitle(alex, Permission());
 
         AssertTheUndoWasRefusedAtItsRecheck(alex, result, "ADAttributeEditor module is not enabled.");
     }
@@ -410,19 +390,19 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         _h.GrantServicer();
         WhileTheUndosSavePrepares(() => _operatorNow = AttributeEditorHarness.Operator());
 
-        var result = await UndoTheTitle(alex, UndoRecheck, actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
+        var result = await UndoTheTitle(alex, Permission(), actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
 
         AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Target is a protected principal and cannot be modified.");
     }
 
-    // An answer that names no operator is not an answer.
+    // An ask that cannot be made is not an answer.
     [Fact]
-    public async Task AnUndoWhoseRecheckNamesNoOperator_IsRefusedAsARecheckThatCouldNotBeMade()
+    public async Task AnUndoWhoseRecheckCannotBeMade_IsRefused_AndSendsNoWrite()
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
-        _operatorNow = null;
 
-        var result = await UndoTheTitle(alex, UndoRecheck);
+        var result = await UndoTheTitle(alex, WriteAuthorityStandIn.Permission(
+            _ => throw new InvalidOperationException("the section access store could not be read")));
 
         AssertTheUndoWasRefusedAtItsRecheck(alex, result, AuthorizationRecheck.UnreadableNothingWritten);
     }
@@ -433,7 +413,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         WhileTheUndosSavePrepares(() => _permitted = false);
 
-        var result = await UndoTheTitle(alex, UndoRecheck);
+        var result = await UndoTheTitle(alex, Permission());
 
         var (calls, schemaReads) = Assert.Single(_asks);
         Assert.Contains(ReRead(alex), calls);
@@ -459,7 +439,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         edit["_undoMaxLevel"] = 0;
 
         var result = await _h.CreateUndoService().ExecuteUndoAsync(
-            edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator(), UndoRecheck);
+            edit, Actor, Ip, Ticket, AttributeEditorHarness.Operator(), Permission());
 
         Assert.False(result.Success);
         Assert.Empty(_asks);
@@ -474,7 +454,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
 
-        var result = await UndoTheTitle(alex, UndoRecheck);
+        var result = await UndoTheTitle(alex, Permission());
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
@@ -490,7 +470,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
 
-        var result = await UndoTheTitle(alex, reauthorize: null);
+        var result = await UndoTheTitle(alex, permission: null);
 
         Assert.Empty(_h.Ad.Sets);
         Assert.False(result.Success);

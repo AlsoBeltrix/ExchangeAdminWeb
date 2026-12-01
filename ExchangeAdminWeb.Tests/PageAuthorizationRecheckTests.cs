@@ -29,21 +29,21 @@ public class PageAuthorizationRecheckTests
     public void AdminEventLog_ExecuteUndo_RechecksBothPoliciesBeforeWrite()
     {
         var body = GetMethodBody("AdminEventLog.razor", "ExecuteUndo");
-        Assert.Contains("AuthorizeAsync(undoState.User, \"EventLog\")", body);
-        Assert.Contains("AuthorizeAsync(undoState.User, \"UndoAuditedActions\")", body);
+        Assert.Contains(".Requiring(\"EventLog\", notAuthorized)", body);
+        Assert.Contains(".Requiring(\"UndoAuditedActions\", notAuthorized)", body);
 
-        // The same check is asked before the module is called and handed to the module, which asks it
+        // What the undo needs is asked before the module is called and handed to the module, which asks all of it
         // again as the last thing awaited before it writes (EventLogUndoRefusalTests runs both).
         var code = ProgressScan.CodeView(body);
-        var firstAsk = code.IndexOf("await UndoAuthorityAsync()", StringComparison.Ordinal);
+        var firstAsk = code.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var handedOn = code.IndexOf("handler.ExecuteUndoAsync(", StringComparison.Ordinal);
         Assert.True(firstAsk >= 0 && handedOn > firstAsk, "ExecuteUndo no longer asks its re-check before it calls the module");
-        Assert.Matches(new Regex(@"handler\.ExecuteUndoAsync\([^;]*\bUndoAuthorityAsync\)\s*;", RegexOptions.Singleline), code);
+        Assert.Matches(new Regex(@"handler\.ExecuteUndoAsync\([^;]*\bpermission\)\s*;", RegexOptions.Singleline), code);
 
         // Its answer is used, not discarded: a refusal ends the handler before the module is called, and the answer
-        // names the operator - read afresh - whose permissions the module is given a way to ask.
-        Assert.Matches(new Regex(@"var allowed = await UndoAuthorityAsync\(\);\s*if \(!allowed\.Granted\)\s*\{[^}]*\breturn;", RegexOptions.Singleline), code);
-        Assert.Contains("AuthorizationService.AuthorizeAsync(undoState.User, policy)", code);
+        // names the operator - read afresh - the module is called for.
+        Assert.Matches(new Regex(@"var allowed = await permission\.AskOperatorAsync\(\);\s*if \(!allowed\.Granted\)\s*\{[^}]*\breturn;", RegexOptions.Singleline), code);
+        Assert.Contains("var undoingOperator = allowed.Operator;", code);
     }
 
     [Fact]
@@ -181,24 +181,32 @@ public class PageAuthorizationRecheckTests
         Assert.Empty(asking);
     }
 
-    [Fact]
-    public void ADAttributeEditor_ConfirmSave_AnswersTheSavesRecheckWithTheOperatorAndTheirLevelReadAfresh()
+    // A page whose service makes the protected-principal check itself states what the write needs of its operator,
+    // asks it once through the shared ask, and hands that same permission on: the service adds its own to it,
+    // accounts for the target and asks all of it last. The page asks on its own nowhere.
+    [Theory]
+    [InlineData("ADAttributeEditor.razor", "ConfirmSave", "\"an attribute write\"",
+        ".Requiring(\"ADAttributeEditor\", \"Authorization denied.\");",
+        "var result = await EditorService.SaveAsync(target, proposedValues, currentUser, clientIpAddress, ticket, actingUser: editingOperator, permission, maxLevel: saveMaxLevel);")]
+    [InlineData("AdminEventLog.razor", "ExecuteUndo", "\"an undo\"",
+        ".Requiring(\"EventLog\", notAuthorized) .Requiring(\"UndoAuditedActions\", notAuthorized);",
+        "var result = await handler.ExecuteUndoAsync( fields, userName, clientIp, ticket, undoingOperator, permission);")]
+    public void WriteHandlerWhoseServiceChecksTheTarget_StatesWhatItsWriteNeedsOnce_AsksItThroughTheSharedAsk_AndHandsItOn(
+        string page, string handler, string write, string requiring, string handedOn)
     {
-        var body = Prose(GetMethodBody("ADAttributeEditor.razor", "ConfirmSave"));
+        var body = Prose(GetMethodBody(page, handler));
 
         Assert.Contains(
-            "async Task<System.Security.Claims.ClaimsPrincipal?> EditingOperatorAsync() { "
-            + "var authState = await AuthStateProvider.GetAuthenticationStateAsync(); "
-            + "var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, \"ADAttributeEditor\"); "
-            + "return authCheck.Succeeded ? authState.User : null; }",
+            $"var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, {write}) {requiring}",
             body);
+        Assert.Equal(1, Regex.Matches(body, Regex.Escape("new WritePermission(")).Count);
+        Assert.Contains("await permission.AskOperatorAsync();", body);
+        Assert.Contains(handedOn, body);
 
-        // The save is answered with the operator that check returns then, and the level of that same operator.
-        Assert.Contains(
-            "reauthorize: async () => await EditingOperatorAsync() is { } operatorNow "
-            + "? new AttributeEditAuthority(operatorNow, await MaxLevelOfAsync(operatorNow)) "
-            + ": AttributeEditAuthority.Refused(notAuthorized),",
-            body);
+        // No ask of its own beside it: the handler reads the authentication state only for a name to record, and
+        // asks no policy the permission states.
+        Assert.DoesNotContain("AuthorizeAsync(authState.User", body);
+        Assert.DoesNotContain("AuthorizeAsync(undoState.User", body);
     }
 
     private static string Prose(string source) => Regex.Replace(source, @"\s+", " ");

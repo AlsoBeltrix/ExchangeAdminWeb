@@ -50,7 +50,7 @@ public static class AuthorizationRecheck
     {
         if (authority is null)
         {
-            logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write);
+            Report(() => logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write));
             return WriteRefusal.NotMade(atRecheck: true);
         }
 
@@ -70,7 +70,7 @@ public static class AuthorizationRecheck
     {
         if (reauthorize is null)
         {
-            logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write);
+            Report(() => logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write));
             return UnreadableNothingWritten;
         }
 
@@ -93,13 +93,26 @@ public static class AuthorizationRecheck
             // The check runs on behind the refusal; what it ends with is nobody's to act on, and must not go unobserved.
             _ = asking.ContinueWith(late => _ = late.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            logger.LogWarning("The authorization re-check before {Write} did not answer within {Seconds} seconds - refusing", write, bound.TotalSeconds);
+            Report(() => logger.LogWarning("The authorization re-check before {Write} did not answer within {Seconds} seconds - refusing", write, bound.TotalSeconds));
             return (false, default);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "The authorization re-check before {Write} could not be made - refusing", write);
+            Report(() => logger.LogWarning(ex, "The authorization re-check before {Write} could not be made - refusing", write));
             return (false, default);
+        }
+    }
+
+    // A logging provider that throws decides nothing here: the refusal stands, and is not turned into an exception
+    // for its caller to file as something else.
+    private static void Report(Action log)
+    {
+        try
+        {
+            log();
+        }
+        catch (Exception)
+        {
         }
     }
 }

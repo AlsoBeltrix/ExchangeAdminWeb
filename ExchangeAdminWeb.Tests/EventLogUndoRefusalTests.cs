@@ -117,6 +117,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = Ip });
         SetProperty(page, "Progress", progress ?? _progress);
@@ -411,6 +412,29 @@ public sealed class EventLogUndoRefusalTests : IDisposable
             e => e.TryGetProperty("result", out var outcome) ? outcome.GetString() : null));
     }
 
+    /// <summary>
+    /// The record of an undo whose authorization check could not be made, and what the operator was shown: the
+    /// module's own refused-undo record, for the event and under the ticket the undo was confirmed with.
+    /// </summary>
+    private void AssertRefusedBecauseTheCheckCouldNotBeMade(Page page, LocalAd.User alex)
+    {
+        var shown = Field<string?>(page, "undoError");
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown);
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(record, "action"));
+        Assert.Equal("ADAttributeEditor", Text(record, "category"));
+        Assert.Equal("Failed", Text(record, "result"));
+        Assert.Equal("Authorization", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(shown, Text(record, "error"));
+        Assert.Equal("op-forward-1", Text(record, "originalOperationId"));
+        Assert.Equal(alex.Upn, Text(record, "target"));
+        Assert.Equal("operator", Text(record, "user"));
+        Assert.Equal(Ip, Text(record, "ip"));
+        Assert.Equal(Ticket, Text(record, "ticket"));
+    }
+
     /// <summary>The event log's own record of an undo it did not hand to a module.</summary>
     private static void AssertEventLogRecord(JsonElement record, string shown, LocalAd.User alex)
     {
@@ -450,13 +474,43 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         AssertNotReversed(page);
     }
 
+    // The authorization store failing under the page's own check. The check could not be made, which is a refusal -
+    // nothing was handed to a module, nothing was written - and is recorded as the page's authorization refusal is:
+    // the module's refused-undo record. It is not an unexpected error for the catch to file.
     [Theory]
     [InlineData("EventLog")]
-    [InlineData("ADAttributeEditorLevel3")]
-    public async Task AnUndoThatThrowsBeforeItsModuleIsCalled_LeavesOneFailureRecord(string faulted)
+    [InlineData("UndoAuditedActions")]
+    public async Task AnUndoWhoseAuthorizationCannotBeChecked_IsRefused_AndRecordedAsTheAuthorizationRefusalIs(string faulted)
     {
-        // The authorization store failing under the page's re-check, or under the level check after it:
-        // either way the module is never called, so the page's catch is the only place left to record it.
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        Hold(faulted).SetException(new InvalidOperationException(StoreUnreadable));
+
+        await ExecuteUndo(page);
+
+        var shown = Field<string?>(page, "undoError");
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown);
+        Assert.Null(Field<string?>(page, "undoSuccess"));
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(record, "action"));
+        Assert.Equal("Failed", Text(record, "result"));
+        Assert.Equal("Authorization", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(shown, Text(record, "error"));
+
+        Assert.Equal(0, _h.Service.SessionsOpened);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Empty(_h.Notices);
+        AssertNotReversed(page);
+    }
+
+    [Fact]
+    public async Task AnUndoThatThrowsBeforeItsModuleIsCalled_LeavesOneFailureRecord()
+    {
+        // The authorization store failing under the level read that follows the page's own check: the module is
+        // never called, so the page's catch is the only place left to record it.
+        const string faulted = "ADAttributeEditorLevel3";
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
         Hold(faulted).SetException(new InvalidOperationException(StoreUnreadable));
@@ -479,14 +533,39 @@ public sealed class EventLogUndoRefusalTests : IDisposable
 
     // ---- aud-a63: a logging provider that throws decides nothing about the undo's outcome ---------------------------
 
-    [Theory]
-    [InlineData("EventLog")]
-    [InlineData("ADAttributeEditorLevel3")]
-    public async Task AnUndoThatThrowsBeforeItsModuleIsCalled_WithALoggerThatThrows_IsRecordedAndFailed_AndNothingEscapes(string faulted)
+    // The same of the shared ask: it reports a check that could not be made, and a provider that throws there must
+    // not turn the refusal into an exception.
+    [Fact]
+    public async Task AnUndoWhoseAuthorizationCannotBeChecked_WithALoggerThatThrows_IsStillRefusedAndRecorded_AndNothingEscapes()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var logger = new ThrowingLogger<Page>();
+        var progress = new RecordingProgress();
+        var page = PageConfirming(
+            AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"), logger: logger, progress: progress);
+        Hold("EventLog").SetException(new InvalidOperationException(StoreUnreadable));
+
+        var escaped = await Record.ExceptionAsync(() => ExecuteUndo(page));
+
+        var shown = Field<string?>(page, "undoError");
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Null(escaped);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown);
+        Assert.Equal("ADAttributeEditor_Undo", Text(record, "action"));
+        Assert.Equal("Authorization", Text(record, "refusedAt"));
+        Assert.Equal<(string Label, bool Success, string? Message)>([("Undoing the selected action", false, shown)], progress.Completed);
+        Assert.False(Field<bool>(page, "undoExecuting"));
+        AssertNotReversed(page);
+        Assert.Equal(1, logger.Attempts);
+    }
+
+    [Fact]
+    public async Task AnUndoThatThrowsBeforeItsModuleIsCalled_WithALoggerThatThrows_IsRecordedAndFailed_AndNothingEscapes()
     {
         // The defect: the catch reported the exception first, with no guard. A provider that threw left undoError unset,
         // so no record was written, the finally completed the activity as a success, and the exception reached the
         // circuit.
+        const string faulted = "ADAttributeEditorLevel3";
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         var logger = new ThrowingLogger<Page>();
         var progress = new RecordingProgress();
@@ -591,9 +670,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         var escaped = await Record.ExceptionAsync(() => undo);
 
         Assert.Null(escaped);
-        var shown = Field<string?>(page, "undoError");
-        Assert.Contains(StoreUnreadable, shown, StringComparison.Ordinal);
-        AssertEventLogRecord(Assert.Single(_h.AuditEvents()), shown!, alex);
+        AssertRefusedBecauseTheCheckCouldNotBeMade(page, alex);
         Assert.False(Field<bool>(page, "undoExecuting"));
 
         await CloseUndoPanel(page);
@@ -626,9 +703,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         var escaped = await Record.ExceptionAsync(() => undo);
 
         Assert.Null(escaped);
-        var shown = Field<string?>(page, "undoError");
-        Assert.Contains(StoreUnreadable, shown, StringComparison.Ordinal);
-        AssertEventLogRecord(Assert.Single(_h.AuditEvents()), shown!, alex);
+        AssertRefusedBecauseTheCheckCouldNotBeMade(page, alex);
     }
 
     [Fact]
@@ -676,9 +751,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         check.SetException(new InvalidOperationException(StoreUnreadable));
         Assert.Null(await Record.ExceptionAsync(() => undo));
 
-        var shown = Field<string?>(page, "undoError");
-        Assert.Contains(StoreUnreadable, shown, StringComparison.Ordinal);
-        AssertEventLogRecord(Assert.Single(_h.AuditEvents()), shown!, alex);
+        AssertRefusedBecauseTheCheckCouldNotBeMade(page, alex);
         Assert.Same(confirmed, Field<object?>(page, "undoTargetEvent"));
     }
 
@@ -705,9 +778,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.True(secondReturnedAtOnce, "the second ExecuteUndo waited on the first one's check instead of returning");
         Assert.Equal(0, recordsWhileTheFirstRuns);
         Assert.Null(escaped);
-        var shown = Field<string?>(page, "undoError");
-        Assert.Contains(StoreUnreadable, shown, StringComparison.Ordinal);
-        AssertEventLogRecord(Assert.Single(_h.AuditEvents()), shown!, alex);
+        AssertRefusedBecauseTheCheckCouldNotBeMade(page, alex);
         Assert.False(Field<bool>(page, "undoExecuting"));
     }
 
@@ -892,7 +963,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
 
         public Task<UndoResult> ExecuteUndoAsync(
             Dictionary<string, object?> auditEvent, string performedBy, string ip, string ticket, ClaimsPrincipal? actingUser,
-            Func<Task<UndoAuthority>>? reauthorize) =>
+            WritePermission? permission) =>
             throw new InvalidOperationException("no undo runs in these tests");
 
         public void LogUndoRefused(

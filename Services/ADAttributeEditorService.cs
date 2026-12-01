@@ -34,31 +34,18 @@ public sealed record AttributeChange(string Name, string Label, string? OldValue
 
 public sealed record AttributeLegendEntry(string Description, string? Note = null, string? Source = null);
 
-/// <param name="ReauthorizationRefused">
-/// The save was refused by the authorization re-check asked immediately before the write: the object had been
-/// re-read and nothing was sent. Recorded as a refusal and, unlike every other result, announced to nobody.
+/// <param name="RecheckRefusal">
+/// Set when the save was refused by the authorization re-check asked immediately before the write: the object had
+/// been re-read and nothing was sent.
 /// </param>
 public sealed record AttributeSaveResult(
     bool Success,
     string? Error,
     List<AttributeChange>? AppliedChanges,
-    bool ReauthorizationRefused = false);
-
-/// <summary>
-/// A caller's answer to a save's authorization re-check, asked immediately before the write: who the operator is now
-/// and what they hold now, or the refusal. The caller answers only what it alone can see; the save applies its own
-/// rules to the answer - the level its changes need, the servicer grant a protected account needs.
-/// </summary>
-/// <param name="Operator">The operator as read afresh for this answer; null with a refusal.</param>
-/// <param name="MaxLevel">
-/// The highest attribute level the operator holds now (<see cref="ADAttributeEditorService.MaxLevelAsync"/>). Null
-/// only where the save was given no level to hold its changes to.
-/// </param>
-/// <param name="Refusal">Null while the caller's own permission still holds, otherwise what the operator is shown.</param>
-public sealed record AttributeEditAuthority(System.Security.Claims.ClaimsPrincipal? Operator, int? MaxLevel, string? Refusal = null)
+    WriteRefusal? RecheckRefusal = null)
 {
-    /// <summary>The caller's own permission is no longer held.</summary>
-    public static AttributeEditAuthority Refused(string refusal) => new(null, null, refusal);
+    /// <summary>The save was refused by the authorization re-check asked immediately before the write.</summary>
+    public bool ReauthorizationRefused => RecheckRefusal is not null;
 }
 
 /// <summary>
@@ -1025,13 +1012,6 @@ public class ADAttributeEditorService
     internal virtual Task<(string username, string password, string domain)?> GetCredentialsAsync(string purpose) =>
         _moduleCredentials.GetCredentialsAsync("ADAttributeEditor", purpose);
 
-    /// <summary>
-    /// How long a save waits for its authorization re-check: <see cref="AuthorizationRecheck.Bound"/>. The save asks it
-    /// holding one of the two directory throttle slots and an open session, so a check that has stalled is refused
-    /// rather than waited on. A test seam, because a test cannot wait thirty seconds for a stall.
-    /// </summary>
-    internal TimeSpan RecheckBound { get; init; } = AuthorizationRecheck.Bound;
-
     public async Task<AttributeLookupResult> LookupAsync(string identity)
     {
         var creds = await GetCredentialsAsync("attribute lookup");
@@ -1082,17 +1062,17 @@ public class ADAttributeEditorService
         // would silently make every caller that forgot it unable to service - or invite an ambient
         // lookup, which attributes a bypass to whoever is on the thread. Null refuses.
         System.Security.Claims.ClaimsPrincipal? actingUser,
-        // REQUIRED and not defaulted: the caller's authorization re-check, asked once the object has been
-        // re-read and verified, as the last thing awaited before the write is sent. It answers who the operator
-        // is now and the level they hold now, or the refusal; this save then applies its own rules to that
-        // answer - the level its changes need, the servicer grant a protected account needs. Null, or one that
-        // throws or does not answer, refuses.
-        Func<Task<AttributeEditAuthority>>? reauthorize,
+        // REQUIRED and not defaulted: what the caller's write needs of its operator - the caller's own policies
+        // and whatever else it allowed the write on. This save adds its own to it - the level its changes need,
+        // the servicer grant a protected account needs - and asks all of it, afresh and as one call, once the
+        // object has been re-read and verified, as the last thing awaited before the write is sent. Null, or an
+        // ask that throws or does not answer, refuses.
+        WritePermission? permission,
         int? maxLevel = null,
         // Set by the undo path only, so the notice reads as a reversal rather than another update.
         AttributeEditReversal? reversal = null)
     {
-        var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, reauthorize, maxLevel,
+        var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, permission, maxLevel,
             isReversal: reversal is not null);
         if (!result.ReauthorizationRefused)
             await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
@@ -1129,6 +1109,14 @@ public class ADAttributeEditorService
     private static string LevelRefusal(IEnumerable<string> aboveLevel) =>
         $"Access denied: you do not have permission to edit {string.Join(", ", aboveLevel)}.";
 
+    // The level question, asked at the re-check of the operator as read for that ask: the level they hold then,
+    // against the attributes the write is about to change.
+    private static async Task<WriteRefusal?> LevelRefusalAsync(WriteAsk ask, IReadOnlyCollection<string> changing, List<EditableAttribute> levels)
+    {
+        var aboveLevelNow = AboveLevel(changing, levels, await MaxLevelAsync(ask.Holds));
+        return aboveLevelNow.Count > 0 ? new WriteRefusal(LevelRefusal(aboveLevelNow), "LevelCheck") : null;
+    }
+
     private async Task<AttributeSaveResult> SaveAndAuditAsync(
         ResolvedDirectoryPrincipal target,
         Dictionary<string, string?> proposedValues,
@@ -1136,7 +1124,7 @@ public class ADAttributeEditorService
         string ip,
         string ticket,
         System.Security.Claims.ClaimsPrincipal? actingUser,
-        Func<Task<AttributeEditAuthority>>? reauthorize,
+        WritePermission? permission,
         int? maxLevel,
         bool isReversal)
     {
@@ -1238,54 +1226,32 @@ public class ADAttributeEditorService
 
             using (prepared)
             {
-                // The caller answers who the operator is now and what they hold now. Everything this write was
-                // allowed on is then asked again of that answer, by the rules that allowed it: the caller's own
-                // permission, the level of the attributes actually being changed, and - for a protected account -
-                // the servicer grant. Asked through the shared re-check, so an answer that throws or never comes
-                // refuses.
-                Func<Task<string?>>? recheck = reauthorize is null ? null : async () =>
-                {
-                    var now = await reauthorize();
-                    if (now.Refusal is { } callerRefusal)
-                        return callerRefusal;
-                    if (now.Operator is null)
-                        return AuthorizationRecheck.UnreadableNothingWritten;
+                // Everything this write was allowed on, asked again of the operator as they are now, as one call:
+                // what the caller needs of them, the level of the attributes actually being changed, and - for a
+                // protected account - the servicer grant, from the servicer entry as it stands now.
+                var changing = prepared.Changes.Select(change => change.Name).ToList();
+                var needed = permission is not null && maxLevel.HasValue
+                    ? permission.Also(ask => LevelRefusalAsync(ask, changing, everyLevel))
+                    : permission;
+                var authority = needed?.ForTarget(protectionResult.IsProtected
+                    ? TargetProtection.Protected(_servicers, ServicerModuleId, protectionResult.MatchedRules, qualifier: null,
+                        new WriteRefusal(ProtectedTargetRefusal, WriteRefusal.ProtectedPrincipalStep))
+                    : TargetProtection.NotProtected);
 
-                    if (maxLevel.HasValue)
-                    {
-                        if (now.MaxLevel is not { } levelNow)
-                            return AuthorizationRecheck.UnreadableNothingWritten;
-
-                        var aboveLevelNow = AboveLevel(prepared.Changes.Select(change => change.Name), everyLevel, levelNow);
-                        if (aboveLevelNow.Count > 0)
-                            return LevelRefusal(aboveLevelNow);
-                    }
-
-                    if (protectionResult.IsProtected)
-                    {
-                        // Bound, as the first evaluation is: the record names who permits the write now.
-                        servicedNote = ProtectedPrincipalServicing.NoteFor(
-                            _servicers, now.Operator, ServicerModuleId, protectionResult.MatchedRules);
-                        if (servicedNote is null)
-                            return ProtectedTargetRefusal;
-                    }
-
-                    return null;
-                };
-
-                if (await AuthorizationRecheck.RefusalAsync(recheck, _logger, "an attribute write", RecheckBound) is { } denied)
+                if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an attribute write") is { } refusal)
                 {
                     // One record for one refusal. A forward save's is the editor's own, written here; an undo's is
                     // the undo's refused record, which its caller writes from this result.
                     if (!isReversal)
                     {
-                        LogRefusal(target, performedBy, ip, ticket, "Authorization", denied);
+                        LogRefusal(target, performedBy, ip, ticket, "Authorization", refusal.Message);
                     }
 
-                    return new(false, denied, null, ReauthorizationRefused: true);
+                    return new(false, refusal.Message, null, RecheckRefusal: refusal);
                 }
 
-                var noteForTheWrite = servicedNote;
+                // The note of the ask that just let the write go: who may service a protected account now.
+                var noteForTheWrite = authority?.ServicedNote;
                 return await Task.Run(() => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, noteForTheWrite));
             }
         }
@@ -2402,9 +2368,9 @@ public class ADAttributeEditorService
         string ticket,
         string step,
         string reason) =>
-        WriteRefusal(target.UserPrincipalName, performedBy, ip, ticket, step, reason);
+        RecordRefusal(target.UserPrincipalName, performedBy, ip, ticket, step, reason);
 
-    private void WriteRefusal(string target, string performedBy, string ip, string ticket, string step, string reason)
+    private void RecordRefusal(string target, string performedBy, string ip, string ticket, string step, string reason)
     {
         _audit.LogModuleAction(
             performedBy,
@@ -2434,7 +2400,7 @@ public class ADAttributeEditorService
     {
         try
         {
-            WriteRefusal(target?.UserPrincipalName ?? "(none)", performedBy, ip, ticket, refusedAt, reason);
+            RecordRefusal(target?.UserPrincipalName ?? "(none)", performedBy, ip, ticket, refusedAt, reason);
         }
         catch (Exception ex)
         {

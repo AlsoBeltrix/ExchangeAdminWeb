@@ -871,7 +871,9 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   verified, as the last thing before the write, against the operator as they are at that moment: the module
   permission, the level of the attributes actually being changed, and - for a protected account - the servicer grant.
   An operator who lost any of them meanwhile is refused: nothing is written, the refusal is recorded and nobody is
-  mailed. An undo from the Event Log is checked the same way, on everything it was allowed on: the Event Log's own
+  mailed. A check that could not be made - the access settings could not be read, or it did not answer in time -
+  refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never filed as a
+  failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the Event Log's own
   two permissions, the module still being enabled, the operator's level for the attributes being restored, and the
   servicer grant of a protected account
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
