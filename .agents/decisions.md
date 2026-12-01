@@ -5,6 +5,20 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: coding agents on Opus 5.5; only planning on Fable 5.2 xhigh
+
+Owner: "verify that the coding agents are opus 5.5 and not fable. only planning agent should be using fable 5.2
+xhigh." Verified the same hour from the agents' transcripts: every coding agent then running was on
+`claude-fable-5-2` (launched so under the earlier default "Fable implements end to end", D1). Applied at once:
+each running Fable coder was told to stop at a clean point, commit, and hand its branch over with a note; fresh
+agents on Opus continue each branch; the promotion-swap agent keeps only the plan record. Planning agents get
+`model: "fable"`, `effort: "xhigh"`. Consequence for review, decided by the supervisor and told to the owner (he
+may overrule): the 2026-11-12 rule that a reviewer runs on a different Claude model from the author's stands, and
+Fable is now reserved for planning, so commits Opus wrote are reviewed on Sonnet 5.5; commits Fable wrote before
+this ruling are still reviewed on Opus. `.agents/repo-guidance.md` (Token Budget, "Model per phase") carries the
+rule. Background: on 2026-11-17 seven Fable agents at once exhausted the owner's individual spend limit and
+stopped all work for two weeks.
+
 ### 2026-12-01 - Owner answers (second message): promotion by folder swap approved; Migration's Send As listing withdrawn; Default and Anonymous must be changeable
 
 Answering three questions re-put with their context the same day.
