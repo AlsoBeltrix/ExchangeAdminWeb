@@ -585,3 +585,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 deploy packet B (locks): 301,772 tokens, 66 tool calls after the resume; merged into the branch at b8c05a8f. Packet C stopped by the supervisor after the owner's always-start ruling. Deploy branch paused.
 - 2026-12-01 Conference Rooms fifth round: the same Fable agent, 223,126 tokens, 59 tool calls after the resume; merged 40266ab1, app 2.37.30; one blind review of rounds 4 and 5 dispatched.
 - 2026-12-01 Conference Rooms rounds 4+5 review: one Opus pass. Nothing above LOW; five LOW queued.
+- 2026-12-01 owner answers: promotion by swap approved (fresh Fable agent, worktree `swap`); Migration Send As listing withdrawn (Migration agent resumed, worktree `mig4`); Default/Anonymous in Exchange Online added to the permissions round.

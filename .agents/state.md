@@ -1033,6 +1033,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (c) Out of Office stays one permission (closed). (d) STILL WITH THE OWNER, re-asked with context: the
   Migration Send As list (named grants only, or also full-control holders); whether Calendar Permissions should
   change the built-in Default and Anonymous rows on cloud mailboxes as it does on-premises.
+  SECOND MESSAGE the same day (`.agents/decisions.md`, top entry): (f) PROMOTION BY FOLDER SWAP APPROVED
+  ("yes swap"): a fresh Fable agent builds it from MASTER's promotion script in worktree `swap`, branch
+  `feat/promotion-swap` (new scratchpad `brief-swap.md`), plan record `docs/PromotionSwap-Plan.md` first; two
+  blind reviews before merge. The paused deploy branch is not continued for the promotion. (g) MIGRATION'S SEND
+  AS LISTING WITHDRAWN (its premise is untrue per the owner): the Migration agent resumed in worktree `mig4`,
+  branch `fix/migration-no-sendas-listing`, to remove it whole (Migration 1.27.18); question (d)'s first half is
+  closed; the listing-only pieces in `MailboxPermissionService.cs` are deleted by the permissions agent after
+  that merge. (h) Calendar's Default and Anonymous become changeable on cloud mailboxes (added to the
+  permissions round, `r4`), and, by the owner's ruling the same day ("prevent self grant does not
+  apply to default or anonymous"), exempt from Prevent Self-Grant on both sides - sent to the agent; closed.
+  THIRD MESSAGE the same day: (i) MODELS - coding agents on Opus 5.5, only planning on Fable 5.2 xhigh
+  (`.agents/decisions.md`, top entry; `.agents/repo-guidance.md` Token Budget). The Fable coders in `d1b`, `dc3`,
+  `r4`, `mig4` were told to stop at a clean point and hand over with a note; `swap` keeps only the plan record;
+  fresh Opus agents continue each branch. (j) The Emergency Disable agent was stopped by a stray stop from the
+  owner's terminal and could not be resumed; a fresh OPUS agent finishes `h7` from bc1eebcd (new scratchpad
+  `brief-h7-finish.md`): T6's guard proofs, T7, the two owner rulings, the merge and gates. (k) NEW MODULE
+  asked for by the owner - managing delegate settings for white-glove support (protected principals protected
+  as targets, with a permission for staff who may service them); three clarifying questions put to him; a
+  Fable xhigh planning agent starts when he answers.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

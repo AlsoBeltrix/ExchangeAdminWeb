@@ -232,8 +232,13 @@ derivation live in `docs/history/TokenBudget-Plan.md`; measure with `tools/Get-T
 against the committed baseline `.agents/token-baseline.json`. Every cost the tool
 prints is an estimate at first-party list rates, scoped to this machine's transcripts.
 
-- **Model per phase (D1 2026-08-14, amended 2026-08-27 and 2026-10-21 - `.agents/decisions.md`):**
-  Default when the owner names no arrangement: Fable implements end to end, one fresh
+- **Model per phase (D1 2026-08-14, amended 2026-08-27, 2026-10-21 and 2026-12-01 - `.agents/decisions.md`):**
+  OWNER RULING 2026-12-01, which replaces the default that follows: CODING agents run on Opus 5.5
+  (`model: "opus"`); only PLANNING runs on Fable 5.2 at xhigh effort (`model: "fable"`, `effort: "xhigh"`);
+  a blind reviewer runs on a model different from the one that wrote the commits it reads and never on
+  Fable (Opus for commits Fable wrote before the ruling; Sonnet 5.5 for commits Opus wrote). The supervising
+  session is the owner's own choice of model. Superseded default, kept for history:
+  when the owner names no arrangement, Fable implements end to end, one fresh
   session per slice. The owner may instead name implementation agents dispatched from a
   supervising session (as for Comms-10k Revision 6 on 2026-10-15 and ConfigDbToolInApp on
   2026-10-21); the supervisor stays thin - brief, wait, dispatch review, triage, record -
