@@ -567,7 +567,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                       + "The grant was written: it is in effect only once that Deny entry is removed."
                     : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online. "
                       + "The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show.")
-                + otherSide) with { AcceptedNotConfirmed = true };
+                + otherSide) with
+            { AcceptedNotConfirmed = true };
         }
         catch (Exception ex)
         {
