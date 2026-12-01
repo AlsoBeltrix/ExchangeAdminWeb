@@ -246,6 +246,82 @@ public class GraphTokenClientTests
         Assert.False(ok);
     }
 
+    // ---- a token in hand ------------------------------------------------------------------------------------
+    //
+    // For a write with something to do immediately before it is sent: the token is taken, that is done, and the
+    // request is sent with the token - so the request fetches nothing, whatever the token's lifetime.
+
+    /// <summary>Issues tokens that last a minute - which a client renews before every request it makes of its own accord - and counts them.</summary>
+    private sealed class ShortLivedTokens : HttpMessageHandler
+    {
+        public int TokensIssued { get; private set; }
+
+        public List<string> Sent { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.Host == "login.microsoftonline.com")
+            {
+                TokensIssued++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($$"""{"access_token":"token-{{TokensIssued}}","expires_in":60}""")
+                });
+            }
+
+            Sent.Add($"{request.Method} {request.RequestUri.AbsolutePath} as {request.Headers.Authorization?.Parameter}");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }
+    }
+
+    [Fact]
+    public async Task ARequestSentWithATokenInHand_FetchesNothing_AndIsSentWithThatToken()
+    {
+        var handler = new ShortLivedTokens();
+        var client = new GraphTokenClient("tenant", "client", "secret", new HttpClient(handler));
+
+        var token = await client.TakeTokenAsync(TestContext.Current.CancellationToken);
+        var issuedBeforeTheSends = handler.TokensIssued;
+        var deleted = await client.DeleteWithStatusAsync("/devices/x", token, TestContext.Current.CancellationToken);
+        var posted = await client.PostNoContentWithStatusAsync("/deviceManagement/managedDevices/x/retire", body: null, token, TestContext.Current.CancellationToken);
+
+        Assert.True(deleted.Ok);
+        Assert.True(posted.Ok);
+        Assert.Equal(1, issuedBeforeTheSends);
+        Assert.Equal(1, handler.TokensIssued);
+        Assert.Equal(
+            ["DELETE /v1.0/devices/x as token-1", "POST /v1.0/deviceManagement/managedDevices/x/retire as token-1"],
+            handler.Sent);
+    }
+
+    // Without one, each request takes its own - which, for a token this short-lived, is a fetch each time.
+    [Fact]
+    public async Task ARequestSentWithoutOne_TakesItsOwnToken()
+    {
+        var handler = new ShortLivedTokens();
+        var client = new GraphTokenClient("tenant", "client", "secret", new HttpClient(handler));
+
+        await client.DeleteWithStatusAsync("/devices/x", TestContext.Current.CancellationToken);
+        await client.DeleteWithStatusAsync("/devices/y", TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, handler.TokensIssued);
+        Assert.Equal(["DELETE /v1.0/devices/x as token-1", "DELETE /v1.0/devices/y as token-2"], handler.Sent);
+    }
+
+    [Fact]
+    public async Task ATokenTakenFromAnotherClient_IsRefused_AndNothingIsSent()
+    {
+        var handler = new ShortLivedTokens();
+        var client = new GraphTokenClient("tenant", "client", "secret", new HttpClient(handler));
+        var other = new GraphTokenClient("other-tenant", "client", "secret", new HttpClient(new ShortLivedTokens()));
+        var foreign = await other.TakeTokenAsync(TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.DeleteWithStatusAsync("/devices/x", foreign, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.PostNoContentWithStatusAsync("/x", body: null, foreign, TestContext.Current.CancellationToken));
+
+        Assert.Empty(handler.Sent);
+    }
+
     // ---- Absolute @odata.nextLink support (docs/RiskyUsersCompleteResults-Plan.md S1) ----
     //
     // Graph returns @odata.nextLink absolute, and this client prepended its base URL to whatever

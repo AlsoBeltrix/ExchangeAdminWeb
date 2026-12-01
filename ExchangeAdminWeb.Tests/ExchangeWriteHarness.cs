@@ -303,6 +303,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public const string InheritedDeny = "inherited";
 
     /// <summary>
+    /// The value of an on-premises <see cref="SendAsDenies"/> key whose Deny, written on the account, denies full
+    /// control of it and names no extended right: it carries Send As without naming it.
+    /// </summary>
+    public const string FullControlDeny = "full control";
+
+    /// <summary>As <see cref="FullControlDeny"/>, for a Deny of every extended right on the account, naming none.</summary>
+    public const string AllExtendedRightsDeny = "all extended rights";
+
+    /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers an inherited allowing entry for the grantee -
     /// one no removal takes away.
     /// </summary>
@@ -314,6 +323,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
     /// write changes it.
     /// </summary>
     public Hashtable OnPremSendAsBelowOnly { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Keys of <see cref="SendAsEntries"/>' form, on-premises: the account's read also answers an allowing entry for the
+    /// grantee whose row does not say whether it is inherited (no <c>IsInherited</c>). No write changes it.
+    /// </summary>
+    public Hashtable OnPremSendAsOfUnreportedInheritance { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Command name to anything: that permission write records its call and answers without error, and changes nothing a
@@ -1433,6 +1448,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("FailsAfterApplying", FailsAfterApplying);
         rs.SessionStateProxy.SetVariable("SendAsInherited", SendAsInherited);
         rs.SessionStateProxy.SetVariable("SendAsBelowOnly", OnPremSendAsBelowOnly);
+        rs.SessionStateProxy.SetVariable("SendAsOfUnreportedInheritance", OnPremSendAsOfUnreportedInheritance);
         rs.SessionStateProxy.SetVariable("StaleReads", StaleReads);
         rs.SessionStateProxy.SetVariable("StaleReadsShow", StaleReadsShow);
         rs.SessionStateProxy.SetVariable("OnPremAccounts", OnPremAccounts);
@@ -2010,11 +2026,21 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 if (Test-StandInSendAsShown 'Get-ADPermission' "AD|$Identity|$User") {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As') }
                 }
-                if ($global:SendAsDenies["AD|$Identity|$User"]) {
-                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = ("$($global:SendAsDenies["AD|$Identity|$User"])" -eq 'inherited'); ExtendedRights = @('Send-As') }
+                $deny = "$($global:SendAsDenies["AD|$Identity|$User"])"
+                if ($deny -eq 'full control') {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = $false; AccessRights = @('GenericAll'); ExtendedRights = $null }
+                }
+                elseif ($deny -eq 'all extended rights') {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = $false; AccessRights = @('ExtendedRight'); ExtendedRights = $null }
+                }
+                elseif ($global:SendAsDenies["AD|$Identity|$User"]) {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = ($deny -eq 'inherited'); ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }
+                }
+                if ($global:SendAsOfUnreportedInheritance["AD|$Identity|$User"]) {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsBelowOnly["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $false; ExtendedRights = @('Send-As'); InheritanceType = 'Descendents' }

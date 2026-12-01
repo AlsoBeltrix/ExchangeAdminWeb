@@ -24,6 +24,11 @@ public class GroupAuthorizationHandlerTests : IDisposable
     private readonly SqliteConfigStore _store;
     private readonly ModuleEnablementRepository _enablementRepo;
 
+    // What the handler's two services read through: the same store, each behind its own switch, so a test can make
+    // the section-access reads or the enablement reads fail as an unreadable database does.
+    private readonly AttributeEditorHarness.SwitchableStore _sectionReads;
+    private readonly AttributeEditorHarness.SwitchableStore _enablementReads;
+
     public GroupAuthorizationHandlerTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"gah-test-{Guid.NewGuid():N}");
@@ -31,6 +36,8 @@ public class GroupAuthorizationHandlerTests : IDisposable
         Directory.CreateDirectory(_configDir);
         _store = TestConfigStore.Create(_tempDir);
         _enablementRepo = new ModuleEnablementRepository(_store);
+        _sectionReads = new AttributeEditorHarness.SwitchableStore(_store);
+        _enablementReads = new AttributeEditorHarness.SwitchableStore(_store);
     }
 
     public void Dispose()
@@ -52,9 +59,9 @@ public class GroupAuthorizationHandlerTests : IDisposable
         env.ContentRootPath.Returns(_tempDir);
 
         var catalog = new ModuleCatalog();
-        var sectionAccess = new SectionAccessService(config, Substitute.For<ILogger<SectionAccessService>>(), env, catalog, new SectionAccessRepository(_store));
+        var sectionAccess = new SectionAccessService(config, Substitute.For<ILogger<SectionAccessService>>(), env, catalog, new SectionAccessRepository(_sectionReads));
         var moduleConfig = new ModuleConfigService(catalog, env, TestConfigStore.CreateModuleConfig(_tempDir), Substitute.For<ILogger<ModuleConfigService>>());
-        var enablement = new ModuleEnablementService(catalog, env, moduleConfig, new ModuleEnablementRepository(_store), config, Substitute.For<ILogger<ModuleEnablementService>>());
+        var enablement = new ModuleEnablementService(catalog, env, moduleConfig, new ModuleEnablementRepository(_enablementReads), config, Substitute.For<ILogger<ModuleEnablementService>>());
 
         return new GroupAuthorizationHandler(
             Substitute.For<ILogger<GroupAuthorizationHandler>>(), sectionAccess, catalog, enablement);
@@ -266,5 +273,146 @@ public class GroupAuthorizationHandlerTests : IDisposable
 
         Assert.False(context.HasSucceeded);
         Assert.True(context.HasFailed);
+    }
+
+    // ---- what each denial says of itself ------------------------------------------------------------------
+
+    private static GroupAuthorizationRequirement MailboxPermissions => new("MailboxPermissions", dynamic: true);
+
+    private void GrantAndEnableMailboxPermissions()
+    {
+        WriteSectionAccess(new() { ["MailboxPermissions"] = [ExchangeAdminsSid] });
+        WriteEnablement(new() { ["ExchangeOnline"] = true, ["MailboxPermissions"] = true });
+    }
+
+    private static string[] Reasons(AuthorizationHandlerContext context) =>
+        context.FailureReasons.Select(reason => reason.Message).ToArray();
+
+    /// <summary>Whether the denial says the store deciding it could not be read, rather than that the operator is refused.</summary>
+    private static bool SaysTheStoreWasUnreadable(AuthorizationHandlerContext context) =>
+        context.FailureReasons.Any(reason => reason is AuthorizationStoreUnreadable);
+
+    // A denial the stores decided is never filed as a store that could not be read.
+    [Theory]
+    [InlineData("not a member")]
+    [InlineData("module disabled")]
+    [InlineData("no groups")]
+    public async Task DynamicSection_ADenialTheStoresDecided_DoesNotSayAStoreWasUnreadable(string denial)
+    {
+        var handler = CreateHandler();
+        WriteEnablement(new() { ["ExchangeOnline"] = true, ["MailboxPermissions"] = denial != "module disabled" });
+        if (denial != "no groups")
+            WriteSectionAccess(new() { ["MailboxPermissions"] = [ExchangeAdminsSid] });
+
+        var context = await HandleAsync(
+            handler, MailboxPermissions, MakeUser(denial == "not a member" ? OtherGroupSid : ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.False(SaysTheStoreWasUnreadable(context));
+    }
+
+    [Fact]
+    public async Task DynamicSection_NonMember_Denies_AndSaysTheOperatorIsInNoAllowedGroup()
+    {
+        var handler = CreateHandler();
+        GrantAndEnableMailboxPermissions();
+
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(OtherGroupSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.Equal(["User CONTOSO\\tester is not a member of any allowed group for MailboxPermissions"], Reasons(context));
+    }
+
+    [Fact]
+    public async Task DynamicSection_DisabledModule_SaysTheModuleIsDisabled()
+    {
+        var handler = CreateHandler();
+        WriteSectionAccess(new() { ["MailboxPermissions"] = [ExchangeAdminsSid] });
+        WriteEnablement(new() { ["ExchangeOnline"] = true, ["MailboxPermissions"] = false });
+
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.Equal(["Module Mailbox Permissions is currently disabled."], Reasons(context));
+    }
+
+    // A module is off while the module it depends on is off, whatever its own toggle says.
+    [Fact]
+    public async Task DynamicSection_ParentModuleDisabled_DeniesEvenForGroupMember_AndSaysTheModuleIsDisabled()
+    {
+        var handler = CreateHandler();
+        WriteSectionAccess(new() { ["MailboxPermissions"] = [ExchangeAdminsSid] });
+        WriteEnablement(new() { ["ExchangeOnline"] = false, ["MailboxPermissions"] = true });
+
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.Equal(["Module Mailbox Permissions is currently disabled."], Reasons(context));
+    }
+
+    [Fact]
+    public async Task DynamicSection_EnabledModuleWithNoGroups_SaysNoGroupsAreConfigured()
+    {
+        var handler = CreateHandler();
+        WriteEnablement(new() { ["ExchangeOnline"] = true, ["MailboxPermissions"] = true });
+
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.Equal(["No groups configured for MailboxPermissions. Contact your administrator."], Reasons(context));
+    }
+
+    // ---- a store that cannot be read ------------------------------------------------------------------------
+
+    // Denied, and said apart from a refusal: nothing is known of the operator's access.
+    [Fact]
+    public async Task DynamicSection_SectionStoreUnreadable_DeniesEvenForGroupMember_AndSaysTheStoreCouldNotBeRead()
+    {
+        var handler = CreateHandler();
+        GrantAndEnableMailboxPermissions();
+        Assert.True((await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid))).HasSucceeded);
+
+        _sectionReads.ReadsFail = true;
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.True(SaysTheStoreWasUnreadable(context));
+        Assert.Equal(["The groups allowed for MailboxPermissions could not be read."], Reasons(context));
+    }
+
+    [Fact]
+    public async Task DynamicSection_EnablementStoreUnreadable_DeniesEvenForGroupMember_AndSaysTheStoreCouldNotBeRead()
+    {
+        var handler = CreateHandler();
+        GrantAndEnableMailboxPermissions();
+        Assert.True((await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid))).HasSucceeded);
+
+        _enablementReads.ReadsFail = true;
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.True(SaysTheStoreWasUnreadable(context));
+        Assert.Equal(["Whether module Mailbox Permissions is enabled could not be read."], Reasons(context));
+    }
+
+    // A static requirement carries its own groups and reads neither store.
+    [Fact]
+    public async Task StaticGroups_AreDecidedWithoutTheStores_SoUnreadableOnesChangeNothing()
+    {
+        var handler = CreateHandler();
+        _sectionReads.ReadsFail = true;
+        _enablementReads.ReadsFail = true;
+        var requirement = new GroupAuthorizationRequirement([ExchangeAdminsSid]);
+
+        var member = await HandleAsync(handler, requirement, MakeUser(ExchangeAdminsSid));
+        var nonMember = await HandleAsync(handler, requirement, MakeUser(OtherGroupSid));
+
+        Assert.True(member.HasSucceeded);
+        Assert.False(nonMember.HasSucceeded);
+        Assert.Equal(["User CONTOSO\\tester is not a member of any allowed group for Application"], Reasons(nonMember));
     }
 }

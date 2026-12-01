@@ -70,6 +70,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Email", _h.Email);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
@@ -203,14 +204,15 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
 
     // The page's first check passes; what the save was allowed on goes while it re-reads the account - the module
     // permission, the operator's level for the attribute being changed, or the circuit itself, which touches no
-    // permission and which only a check that reads the operator afresh can see. The save asks the page again before
-    // it writes and refuses, with the page's record and no notice.
+    // permission and which only a check that reads the operator afresh can see. The save asks all of it again before
+    // it writes and refuses by what refused: the permission or the circuit with the page's authorization record and
+    // no notice, the level as the level refusal the save records and announces when it finds one as it begins.
     [Theory]
-    [InlineData("permission", "Authorization denied.")]
-    [InlineData("level", "Access denied: you do not have permission to edit title.")]
-    [InlineData("circuit", "Authorization denied.")]
-    public async Task WhatTheSaveWasAllowedOn_WithdrawnWhileItPrepared_IsRefusedByTheSave_WithThePagesRefusalRecord_AndNoNotice(
-        string withdrawn, string shownRefusal)
+    [InlineData("permission", "Authorization denied.", "Authorization", false)]
+    [InlineData("level", "Access denied: you do not have permission to edit title.", "LevelCheck", true)]
+    [InlineData("circuit", "Authorization denied.", "Authorization", false)]
+    public async Task WhatTheSaveWasAllowedOn_WithdrawnWhileItPrepared_IsRefusedByTheSave_AndRecordedAndAnnouncedByWhatRefused(
+        string withdrawn, string shownRefusal, string refusedAt, bool announced)
     {
         var alex = _h.Ad.AddAlex();
         var page = PageShowing(alex, Title());
@@ -238,9 +240,11 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         var shown = Shown(page);
         Assert.False(shown.Success);
         Assert.Equal(shownRefusal, shown.Message);
-        AssertRefusal(Assert.Single(_h.AuditEvents()), "Authorization", alex.Upn, shown.Message);
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusal(record, refusedAt, alex.Upn, shown.Message);
+        Assert.True(record.GetProperty("foundAtRecheck").GetBoolean());
         Assert.Equal(1, _h.Service.SessionsOpened);
-        Assert.Empty(_h.Notices);
+        Assert.Equal(announced ? 1 : 0, _h.Notices.Count);
         Assert.Equal(2, _authorization.ReceivedCalls().Count(call => Equals(call.GetArguments()[2], "ADAttributeEditor")));
     }
 
@@ -299,14 +303,36 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.False(notice.Success);
     }
 
+    // The page's own check cannot be made: the authorization service throws. Nothing was tried - no session was
+    // opened - so it is a refusal, recorded as the page's authorization refusal is and announced to nobody. It is not
+    // a failed save for the catch to record and mail.
+    [Fact]
+    public async Task APermissionThatCannotBeChecked_IsARefusal_NotAFailedSave_AndMailsNobody()
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        _authorizationFailure = new InvalidOperationException("the authorization store could not be read");
+
+        await ConfirmSave(page);
+
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown.Message);
+        AssertRefusal(Assert.Single(_h.AuditEvents()), "Authorization", alex.Upn, shown.Message);
+        Assert.Equal(0, _h.Service.SessionsOpened);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Empty(_h.Notices);
+    }
+
     // ---- the catch -----------------------------------------------------------------------------
 
     [Fact]
     public async Task AnExceptionTheSaveDoesNotReturn_LeavesOneFailureRecord_AndTheCatchsOneNotice()
     {
+        // The save throws where it catches nothing: its protected-principal check.
         var alex = _h.Ad.AddAlex();
         var page = PageShowing(alex, Title());
-        _authorizationFailure = new InvalidOperationException("the authorization store could not be read");
+        _h.Protection.Decide = _ => throw new InvalidOperationException("the protection rules could not be read");
 
         await ConfirmSave(page);
 

@@ -42,46 +42,51 @@ namespace ExchangeAdminWeb.Services;
 /// rest of it: where the route's controller is of the account's domain, it is asked for the account too.
 /// </para>
 /// <para>
-/// <b>A second controller is asked only when the first did not answer.</b> That is read from the failure's structure
-/// (<see cref="DirectoryFailure"/>): the server could not be contacted, the connection failed, the request timed out,
-/// or the attempt ran out of <see cref="FirstAttemptBound"/>. A controller that answers is believed, whatever it
-/// answers: no such account, an attribute it would not give, a value that cannot be read are the read's failure,
-/// said as that controller's answer, and nothing is asked of another - a second controller that has not yet heard of
-/// a deletion must never be the one that answers for a deleted account. A failure this reading does not recognise is
-/// treated the same way. A session that cannot be used at all is said as that and ends the read.
+/// <b>One attempt at a time, and at most two.</b> The first attempt has the whole of the read's time. Whatever it
+/// ends with is the read's result - a membership, or the controller's own failure (no such account, an attribute
+/// it would not give, a value that cannot be read), said as that controller's answer; a failure
+/// <see cref="DirectoryFailure"/> does not recognise is taken as its answer too, and said as that; a session that
+/// cannot be used is said as that - with one exception: a call to its controller that failed to be answered (the
+/// server could not be contacted, the connection failed, the command itself timed out; read from the failure's
+/// structure). Then, and only then, a second attempt asks another controller in what is left of the read's time,
+/// and its result is the read's. A controller that is slow, or silent until the caller's time runs out, is not
+/// evidence that it is down: it is waited for, and nothing else is asked or rediscovered.
 /// </para>
 /// <para>
-/// <b>The second attempt.</b> The locator is asked again for the domain of the controller that did not answer, and
-/// for that domain only, once: a domain whose controller answered is not rediscovered. It is told to discard what it
-/// remembers (<c>-ForceDiscover</c>) unless that was done for the domain less than <see cref="RediscoveryWindow"/>
-/// ago by any read of this process - the memory is the operating system's, shared by every program on the server -
-/// and inside that window it is asked without forcing, since what it remembers was just refreshed. Either way a
-/// locator that names the controller that did not answer, or none, gets no second read. A read the second controller
-/// answers is a successful read; where two controllers would disagree because a change has not replicated, the
-/// answer is the one of the read that succeeded.
+/// <b>The second attempt</b> goes round the controller that did not answer. The locator is asked again for the same
+/// domain, once, through <see cref="ForcedRediscoveryLimit"/>: told to discard what it remembers
+/// (<c>-ForceDiscover</c>) unless a forced discovery of that domain named a controller less than
+/// <see cref="RediscoveryWindow"/> ago - the memory is the operating system's, shared by every program on the server
+/// - and handed the result of one that is under way for another read rather than beginning a second. A locator that
+/// names the same controller again, or none, ends the attempt, and that controller is asked by no later step of it
+/// either. This is the only place a rediscovery is forced. A domain whose controller has answered is not
+/// rediscovered.
 /// </para>
 /// <para>
-/// <b>The domain's own name</b> - where Windows picks the controller, the only way this read was made before - is
-/// asked for a step only when the locator can name no controller for it and no controller has failed to answer, and
-/// is logged as a warning. That keeps the read no worse than it was where the locator itself is what fails. It is
-/// never used to go round a controller that did not answer: Windows would pick that controller again.
+/// <b>The domain's own name</b> - where Windows picks the controller - is asked for a step only when the locator can
+/// name no controller for it, and is logged as a warning. It is never used to go round a controller that has not
+/// answered where Windows could pick that controller again: in a second attempt it is asked only of a domain known
+/// to be another than that controller's.
 /// </para>
 /// <para>
-/// <b>Time.</b> The caller's token bounds the whole read. Inside it the first attempt has
-/// <see cref="FirstAttemptBound"/>, half of the re-check's bound: a controller that has not answered by then is
-/// asked to stop and is counted as not having answered, and the second attempt has the rest. The read does not wait
-/// for the first attempt to stop, because a directory command that has been asked to stop is not known to return:
-/// each attempt runs on a worker of its own, in a session of its own that its worker closes when its command
-/// returns.
+/// <b>Time.</b> The caller's token bounds the whole read, and both attempts with it. Each attempt runs on a worker of
+/// its own, in a session of its own that its worker closes when its command returns.
+/// </para>
+/// <para>
+/// <b>When the read ends</b> - with a result, a failure or the caller's cancel - an attempt still running is asked to
+/// stop and is not waited for, because a directory command that has been asked to stop is not known to return; a
+/// forced discovery it began is counted as under way until its command returns. From that moment it writes nothing:
+/// the report, the route mapping and the log take nothing from an attempt of a read that has ended, whatever its
+/// command returns later.
 /// </para>
 /// <para>
 /// <b>One slot.</b> A read holds one of <see cref="MaxConcurrentLookups"/> slots from its admission until the read
 /// and every attempt it started have really ended - the <see cref="AdSiteDirectory"/> rule, that a native worker
 /// keeps its slot until it ends, so attempts that do not return cannot pile up: there are never more than two
-/// workers to a slot, and a slot whose attempt never returns is never lent again. The caller's cancellation stops
-/// the running command and starts no further command or attempt. A cancelled read is the caller's
-/// <see cref="OperationCanceledException"/>, never a directory failure; a route it had read to the end before the
-/// cancel is kept, and a lookup the cancel overtook is not.
+/// workers to a slot, and a slot whose attempt never returns is never lent again. A read that gets no slot in its
+/// caller's time says so, in its report and in one warning, with how long the oldest slot has been held. A
+/// cancelled read is the caller's <see cref="OperationCanceledException"/>, never a directory failure; a route it
+/// had read to the end before the cancel is kept, and a lookup the cancel overtook is not.
 /// </para>
 /// <para>
 /// Strict about what counts as an answer: exactly one account from each read and no cmdlet error
@@ -100,9 +105,9 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     internal const int MaxConcurrentLookups = 4;
 
     /// <summary>
-    /// How long after one forced rediscovery of a domain the next is refused, for every read of this process. A
-    /// read's whole bound: every read that was under way when a controller was replaced ends inside it, and is
-    /// handed the replacement rather than forcing another.
+    /// How long after a forced rediscovery of a domain has named a controller the next is refused, for every read
+    /// of this process. A read's whole bound: every read that was under way when a controller was replaced ends
+    /// inside it, and is handed the replacement rather than forcing another.
     /// </summary>
     internal static readonly TimeSpan RediscoveryWindow = CircuitRevalidationSettings.LookupTimeout;
 
@@ -112,6 +117,10 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     private readonly SemaphoreSlim _admission = new(MaxConcurrentLookups, MaxConcurrentLookups);
     private readonly ConcurrentDictionary<string, string> _domainServers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ForcedRediscoveryLimit _rediscovery = new(RediscoveryWindow);
+
+    // When each slot now held was taken, so that a read that gets none can say how long the oldest has been held.
+    private readonly object _slotsSync = new();
+    private readonly List<DateTimeOffset> _slotsTaken = [];
 
     public OperatorMembershipDirectory()
         : this(() => new PowerShellDirectoryCommands(), TranslateWithLsa)
@@ -136,18 +145,10 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     internal TaskScheduler WorkerScheduler { get; init; } = TaskScheduler.Default;
 
     /// <summary>
-    /// The clock the first attempt's bound and the rediscovery window are measured on. A test sets its own; nothing
-    /// else does.
+    /// The clock the read's time, the rediscovery window and a slot's age are measured on. A test sets its own;
+    /// nothing else does.
     /// </summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
-
-    /// <summary>
-    /// How long the first attempt may take before its controller is counted as not having answered: half of the
-    /// re-check's bound. A read that answers takes a second or two and a refused connection fails at once, so a
-    /// controller silent for half the bound is not answering; the other half is the second controller's, which has
-    /// the same work to do and a discovery besides.
-    /// </summary>
-    internal TimeSpan FirstAttemptBound { get; init; } = CircuitRevalidationSettings.LookupTimeout / 2;
 
     /// <summary>How many of the <see cref="MaxConcurrentLookups"/> slots are free right now, for a test to see what is held.</summary>
     internal int FreeSlots => _admission.CurrentCount;
@@ -164,16 +165,38 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         if (string.IsNullOrWhiteSpace(userSid))
             throw new DirectoryUnavailableException("A blank account SID reached the membership lookup.");
 
-        await _admission.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var slot = new Slot(_admission);
+        cancellationToken.ThrowIfCancellationRequested();
+        var admission = _admission.WaitAsync(cancellationToken);
+        var waited = !admission.IsCompleted;
+        if (waited)
+        {
+            // Every slot is held. Until the read gets one its report says so, in words that are right whenever they
+            // are read: a caller whose time runs out during the wait reads them then.
+            report.Waiting(WaitingForASlot);
+        }
+
+        try
+        {
+            await admission.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (waited)
+        {
+            // One warning, so that slots held by commands that do not return are in the log as the cause.
+            _logger.LogWarning(
+                "Membership read: given up before it began, because {Why}. A slot is held until every directory command of its read has returned, so a command that never returns keeps one until the app pool is recycled",
+                WaitingForASlot());
+            throw;
+        }
+
+        var read = new Read(this, userSid, netBiosDomain, report);
         try
         {
             report.Begin();
-            return await ReadAsync(userSid, netBiosDomain, report, slot, cancellationToken).ConfigureAwait(false);
+            return await ReadAsync(read, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            slot.Leave();
+            read.End();
         }
     }
 
@@ -232,27 +255,201 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         return sids;
     }
 
-    // The read's one admission slot, given back when the read and every attempt it started have really ended. An
-    // attempt the read gave up on goes on holding it until its command returns.
-    private sealed class Slot(SemaphoreSlim admission)
+    // What a read that has no slot yet is waiting for, as things stand at the moment this is asked: how many slots
+    // are held, and for how long the oldest has been.
+    private string WaitingForASlot()
     {
+        int held;
+        var oldest = TimeSpan.Zero;
+        lock (_slotsSync)
+        {
+            held = _slotsTaken.Count;
+            if (held > 0)
+                oldest = Clock.GetUtcNow() - _slotsTaken.Min();
+        }
+
+        var waiting = $"the read was still waiting for one of the {MaxConcurrentLookups} membership-read slots";
+        return held == 0 ? waiting : $"{waiting}: {held} were held by earlier reads, the oldest for {oldest.TotalSeconds:0} seconds";
+    }
+
+    // The read's one admission slot, given back when the read and every attempt it started have really ended. An
+    // attempt that outlives its read goes on holding it until its command returns.
+    private sealed class Slot
+    {
+        private readonly OperatorMembershipDirectory _owner;
+        private readonly DateTimeOffset _taken;
         private int _holders = 1;
+
+        public Slot(OperatorMembershipDirectory owner)
+        {
+            _owner = owner;
+            _taken = owner.Clock.GetUtcNow();
+            lock (owner._slotsSync)
+                owner._slotsTaken.Add(_taken);
+        }
 
         public void Enter() => Interlocked.Increment(ref _holders);
 
         public void Leave()
         {
-            if (Interlocked.Decrement(ref _holders) == 0)
-                admission.Release();
+            if (Interlocked.Decrement(ref _holders) != 0)
+                return;
+
+            lock (_owner._slotsSync)
+                _owner._slotsTaken.Remove(_taken);
+
+            _owner._admission.Release();
+        }
+    }
+
+    // One read: what its attempts share, and the gate that closes when it ends. An attempt writes to the report, to
+    // the route mapping and to the log only through here, and only while the read is open and the attempt itself has
+    // not been cancelled - so nothing an attempt's command returns after the read has ended reaches any of them.
+    private sealed class Read
+    {
+        private readonly OperatorMembershipDirectory _owner;
+        private readonly object _sync = new();
+        private readonly List<CancellationTokenSource> _attempts = [];
+        private bool _closed;
+        private string? _domain;
+
+        public Read(OperatorMembershipDirectory owner, string userSid, string? netBiosDomain, MembershipReadReport report)
+        {
+            _owner = owner;
+            UserSid = userSid;
+            NetBiosDomain = netBiosDomain;
+            Report = report;
+            Slot = new Slot(owner);
+        }
+
+        public string UserSid { get; }
+
+        public string? NetBiosDomain { get; }
+
+        public MembershipReadReport Report { get; }
+
+        public Slot Slot { get; }
+
+        // The DNS name of the account's domain where this read, or an earlier one, has learned it. What this read
+        // has once had stands for both its attempts, whatever another read does to the shared mapping meanwhile.
+        public bool TryRoute(out string? domain)
+        {
+            lock (_sync)
+            {
+                if (_domain is null && NetBiosDomain is not null && _owner._domainServers.TryGetValue(NetBiosDomain, out var known))
+                    _domain = known;
+
+                domain = _domain;
+                return domain is not null;
+            }
+        }
+
+        public void Learn(string domain, CancellationToken attempt)
+        {
+            lock (_sync)
+            {
+                if (_closed || attempt.IsCancellationRequested || NetBiosDomain is null)
+                    return;
+
+                _domain = domain;
+                _owner._domainServers[NetBiosDomain] = domain;
+            }
+        }
+
+        // An ask is put in the report, or the attempt stops here: one that has been cancelled asks nothing more.
+        public int Asking(string? controller, MembershipAskPurpose purpose, CancellationToken attempt)
+        {
+            lock (_sync)
+            {
+                if (_closed || attempt.IsCancellationRequested)
+                    throw new OperationCanceledException(attempt);
+
+                return Report.Asking(controller, purpose);
+            }
+        }
+
+        public void Settle(int ask, MembershipAskState state, CancellationToken attempt)
+        {
+            lock (_sync)
+            {
+                if (!_closed && !attempt.IsCancellationRequested)
+                    Report.Settle(ask, state);
+            }
+        }
+
+        public void Log(CancellationToken attempt, Action<ILogger> write)
+        {
+            lock (_sync)
+            {
+                if (!_closed && !attempt.IsCancellationRequested)
+                    write(_owner._logger);
+            }
+        }
+
+        public void Track(CancellationTokenSource attempt)
+        {
+            lock (_sync)
+                _attempts.Add(attempt);
+        }
+
+        // From here on no attempt of this read writes anything.
+        public void Close()
+        {
+            lock (_sync)
+                _closed = true;
+        }
+
+        // The read is over: closed, every attempt still running asked to stop - never waited for - and the read's
+        // own hold on its slot given up.
+        public void End()
+        {
+            CancellationTokenSource[] attempts;
+            lock (_sync)
+            {
+                _closed = true;
+                attempts = _attempts.ToArray();
+            }
+
+            foreach (var attempt in attempts)
+            {
+                try
+                {
+                    attempt.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The attempt has ended, and its worker has released the source.
+                }
+            }
+
+            Slot.Leave();
         }
     }
 
     // A domain controller the locator named: its host, the domain the locator was asked for (null: the host's own) and
     // the domain the locator said the controller is of, where it said.
-    private sealed record Controller(string Host, string? AskedDomain, string? Domain)
+    private sealed record Controller(string Host, string? AskedDomain, string? Domain);
+
+    // What a second attempt goes round: the controller the first attempt was asking when a call to it was not
+    // answered. Request is what the locator had been asked for it (null: the host's own domain).
+    private sealed record Avoid(string Host, string? Request, string? Domain, MembershipAskPurpose Purpose)
     {
-        // What a forced rediscovery of this controller's domain is counted under.
-        public string DomainKey => Domain ?? AskedDomain ?? string.Empty;
+        // What a forced rediscovery of this controller's domain is counted under, and so which reads share one: the
+        // domain's name as the locator gave it, or - where it gave none - the domain it was asked for, the host's own
+        // being the empty name. Never one key for two domains, so no read is handed a controller discovered for
+        // another. The host's own domain asked by its name and asked as the host's own may then be counted twice.
+        public string Key => Domain ?? Request ?? string.Empty;
+
+        // Whether a domain asked by name is known to be another than this controller's. A controller located for a
+        // named domain is of that domain; the host's own domain has no name here unless the locator gave one.
+        public bool IsOfAnotherDomainThan(string? request)
+        {
+            var own = Domain ?? Request;
+            return own is not null && request is not null && !string.Equals(own, request, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static Avoid Of(Controller controller, MembershipAskPurpose purpose) =>
+            new(controller.Host, controller.AskedDomain, controller.Domain, purpose);
     }
 
     // How an attempt ended.
@@ -261,13 +458,14 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         // The account was read.
         Answered,
 
-        // A controller answered, and its answer is the read's failure; or the read by the domain's own name failed.
+        // A controller answered, and its answer is the read's failure; or a failure that is taken as its answer; or
+        // the read by the domain's own name failed.
         Failed,
 
-        // The controller being asked could not be reached or did not answer, or the attempt ran out of its time.
+        // The controller being asked could not be reached, or the connection to it failed.
         DidNotAnswer,
 
-        // After a controller that did not answer: the locator named that controller again, or none.
+        // A second attempt that could ask no other controller: the locator named the same one again, or none.
         NoOtherController,
 
         // The session itself could not be used.
@@ -278,215 +476,176 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     // part of the read's failure, in full; Shape is the kind of failure from its structure alone, for the log.
     private sealed record Attempt(
         Ending Ending, OperatorDirectoryMembership? Membership, Controller? Controller, MembershipAskPurpose Purpose,
-        string Said, string Shape, Exception? Error);
+        string Said, string Shape, Exception? Error, bool Unrecognised = false);
 
-    // What an attempt is asking right now, shared by its worker and by the read, which may give the attempt up.
+    // What an attempt is doing right now: the controller being asked (null where none is, or where the domain's own
+    // name is), for what, and the ask's place in the report while one is open.
+    private readonly record struct Doing(Controller? Controller, MembershipAskPurpose Purpose, int? Ask);
+
+    // What an attempt is doing right now, kept by its worker for how the attempt ended.
     private sealed class Progress
     {
-        private readonly object _sync = new();
-        private Controller? _controller;
-        private MembershipAskPurpose _purpose;
-        private int? _ask;
+        private Doing _doing = new(null, MembershipAskPurpose.Route, null);
 
-        public void Asking(Controller? controller, MembershipAskPurpose purpose, int ask)
-        {
-            lock (_sync)
-            {
-                _controller = controller;
-                _purpose = purpose;
-                _ask = ask;
-            }
-        }
+        public void Locating(MembershipAskPurpose purpose) => _doing = new Doing(null, purpose, null);
 
-        public void Done()
-        {
-            lock (_sync)
-            {
-                _controller = null;
-                _ask = null;
-            }
-        }
+        public void Asking(Controller? controller, MembershipAskPurpose purpose, int ask) => _doing = new Doing(controller, purpose, ask);
 
-        public (Controller? Controller, MembershipAskPurpose Purpose, int? Ask) Current
-        {
-            get
-            {
-                lock (_sync)
-                    return (_controller, _purpose, _ask);
-            }
-        }
+        public void Done() => _doing = _doing with { Ask = null };
+
+        public Doing Current => _doing;
     }
 
-    // The whole read: an attempt; and only where its controller did not answer, one more, of a different controller.
-    // One failure for the caller however many controllers it met.
-    private async Task<OperatorDirectoryMembership> ReadAsync(
-        string userSid, string? netBiosDomain, MembershipReadReport report, Slot slot, CancellationToken cancellationToken)
+    // The whole read: one attempt at a time. The first has the whole of the caller's time, and whatever it ends with
+    // is the read's result - unless a call to its controller failed to be answered. Only then is a second attempt
+    // made, round that controller, and its result is the read's. Silence is not that: a first attempt still running
+    // when the caller's time is up ends the read as the caller's cancel, and nothing else is asked.
+    private async Task<OperatorDirectoryMembership> ReadAsync(Read read, CancellationToken cancellationToken)
     {
-        var first = await AttemptAsync(userSid, netBiosDomain, notAnswering: null, FirstAttemptBound, report, slot, cancellationToken)
-            .ConfigureAwait(false);
-        if (first.Membership is { } answered)
-            return answered;
-
+        var first = await Start(read, avoid: null, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
         if (first.Ending != Ending.DidNotAnswer)
-            throw Failure(netBiosDomain, report, first, second: null);
+            return first.Membership ?? throw Failure(read, first, second: null);
 
-        if (first.Controller is null)
+        // An attempt ends as not answered only while asking a controller the locator named.
+        if (first.Controller is not { } silent)
+            throw Failure(read, first, second: null);
+
+        _logger.LogWarning(
+            "Membership read: domain controller {Controller}, asked for {Purpose}, did not answer ({Shape}); a second domain controller is asked",
+            silent.Host, Said(first.Purpose), first.Shape);
+
+        var second = await Start(read, Avoid.Of(silent, first.Purpose), cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (second.Membership is { } retried)
+        {
+            _logger.LogInformation(
+                "Membership read: domain controller {First} did not answer and domain controller {Second} answered; the read succeeded and no failed read is counted",
+                silent.Host, second.Controller?.Host ?? "the one Windows picked");
+            return retried;
+        }
+
+        throw Failure(read, first, second);
+    }
+
+    // The read's failure: what was asked of whom, then each attempt's own account in full. The attempt that decided
+    // the read is logged by its kind only: the full text goes where a failed read's text always went, to the caller.
+    private DirectoryUnavailableException Failure(Read read, Attempt first, Attempt? second)
+    {
+        // Closed first: from here an attempt still running writes nothing, the route it may yet read included.
+        read.Close();
+        Forget(read.NetBiosDomain);
+
+        var firstDecides = second is null;
+        if (!firstDecides)
+        {
+            LogSecond(second!, "the read failed");
+        }
+        else if (first.Ending == Ending.SessionUnavailable)
         {
             _logger.LogWarning(
-                "Membership read: the first attempt ran out of its time while no domain controller was being asked ({Shape}); the locator is asked again",
+                "Membership read: the directory session could not be used ({Shape}); no domain controller was asked for it",
                 first.Shape);
+        }
+        else if (first.Controller is null)
+        {
+            _logger.LogWarning(
+                "Membership read: the read failed with no located domain controller being asked ({Shape})", first.Shape);
+        }
+        else if (first.Unrecognised)
+        {
+            _logger.LogWarning(
+                "Membership read: domain controller {Controller}, asked for {Purpose}, failed in a way that is not recognised as a domain controller not answering ({Shape}); the failure is taken as its answer, and no other domain controller is asked for it",
+                first.Controller.Host, Said(first.Purpose), first.Shape);
         }
         else
         {
             _logger.LogWarning(
-                "Membership read: domain controller {Controller}, asked for {Purpose}, did not answer ({Shape}); a second domain controller is asked",
+                "Membership read: domain controller {Controller} answered for {Purpose} with a failure ({Shape}); a domain controller that answers is not asked again of another",
                 first.Controller.Host, Said(first.Purpose), first.Shape);
         }
 
-        var second = await AttemptAsync(userSid, netBiosDomain, first, bound: null, report, slot, cancellationToken)
-            .ConfigureAwait(false);
-        if (second.Membership is { } retried)
-        {
-            _logger.LogInformation(
-                "Membership read: {First} did not answer and domain controller {Second} answered; the read succeeded and no failed read is counted",
-                first.Controller?.Host ?? "the first attempt", second.Controller?.Host ?? "the one Windows picked");
-            return retried;
-        }
+        var parts = new List<string> { read.Report.Describe(), first.Said };
+        if (second is not null && second.Said.Length > 0)
+            parts.Add(second.Said);
 
-        throw Failure(netBiosDomain, report, first, second);
+        var message = string.Join(" ", parts);
+        var cause = (firstDecides ? first : second!).Error;
+        return cause is null ? new DirectoryUnavailableException(message) : new DirectoryUnavailableException(message, cause);
     }
 
-    // The read's failure: what was asked of whom, then each attempt's own account in full. The attempt that ended the
-    // read is logged by its kind only: the full text goes where a failed read's text always went, to the caller.
-    private DirectoryUnavailableException Failure(string? netBiosDomain, MembershipReadReport report, Attempt first, Attempt? second)
+    // How a second attempt ended without the account, by its kind only.
+    private void LogSecond(Attempt second, string then)
     {
-        Forget(netBiosDomain);
-
-        var last = second ?? first;
-        switch (last.Ending)
+        switch (second.Ending)
         {
             case Ending.DidNotAnswer:
                 _logger.LogWarning(
-                    "Membership read: domain controller {Controller}, asked second for {Purpose}, did not answer either ({Shape})",
-                    last.Controller?.Host ?? "the one Windows picked", Said(last.Purpose), last.Shape);
+                    "Membership read: domain controller {Controller}, asked second for {Purpose}, did not answer either ({Shape}); {Then}",
+                    second.Controller?.Host ?? "the one Windows picked", Said(second.Purpose), second.Shape, then);
                 break;
             case Ending.NoOtherController:
-                _logger.LogWarning("Membership read: no second domain controller was asked ({Shape})", last.Shape);
+                _logger.LogWarning("Membership read: no second domain controller was asked ({Shape}); {Then}", second.Shape, then);
                 break;
             case Ending.SessionUnavailable:
                 _logger.LogWarning(
-                    "Membership read: the directory session could not be used ({Shape}); no domain controller was asked for it",
-                    last.Shape);
+                    "Membership read: the second attempt's directory session could not be used ({Shape}); {Then}", second.Shape, then);
                 break;
             default:
-                if (last.Controller is null)
-                {
-                    _logger.LogWarning(
-                        "Membership read: the read failed with no located domain controller being asked ({Shape})", last.Shape);
-                }
-                else
-                {
-                    _logger.LogWarning(
-                        "Membership read: domain controller {Controller} answered for {Purpose} with a failure ({Shape}); a domain controller that answers is not asked again of another",
-                        last.Controller.Host, Said(last.Purpose), last.Shape);
-                }
-
+                _logger.LogWarning(
+                    "Membership read: domain controller {Controller}, asked second for {Purpose}, {How} ({Shape}); {Then}",
+                    second.Controller?.Host ?? "the one Windows picked", Said(second.Purpose),
+                    second.Unrecognised ? "failed in a way that is taken as its answer" : "answered with a failure", second.Shape, then);
                 break;
         }
-
-        var said = second is null ? first.Said : $"{first.Said} {second.Said}";
-        var message = $"{report.Describe()} {said}";
-        return last.Error is null ? new DirectoryUnavailableException(message) : new DirectoryUnavailableException(message, last.Error);
     }
 
-    // One attempt on a worker of its own. With a bound, the read stops waiting when it runs out: the attempt is asked
-    // to stop and is not waited for, and whatever controller it was asking is counted as not having answered.
-    private async Task<Attempt> AttemptAsync(
-        string userSid, string? netBiosDomain, Attempt? notAnswering, TimeSpan? bound, MembershipReadReport report, Slot slot,
-        CancellationToken cancellationToken)
+    // One attempt on a worker of its own, under a token of its own: the caller's cancel, or the read ending. The
+    // attempt can outlive the read, so its token source is released when its worker ends, and its hold on the read's
+    // slot with it.
+    private Task<Attempt> Start(Read read, Avoid? avoid, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // The attempt's own token: the caller's cancel, or the read giving the attempt up. The attempt can outlive this
-        // method, so the source is released when the attempt's worker ends, not here.
-        var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = source.Token;
         var progress = new Progress();
-        var rediscover = notAnswering?.Controller;
         Task<Attempt> worker;
 
-        slot.Enter();
+        read.Slot.Enter();
         try
         {
+            read.Track(source);
             worker = Task.Factory.StartNew(() =>
             {
                 try
                 {
-                    return Try(userSid, netBiosDomain, rediscover, progress, report, attempt.Token);
+                    return Try(read, avoid, progress, token);
                 }
                 finally
                 {
-                    slot.Leave();
+                    read.Slot.Leave();
                 }
             }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, WorkerScheduler);
         }
         catch
         {
-            slot.Leave();
-            attempt.Dispose();
+            read.Slot.Leave();
+            source.Dispose();
             throw;
         }
 
         _ = worker.ContinueWith(task =>
         {
             _ = task.Exception;
-            attempt.Dispose();
+            source.Dispose();
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-        try
-        {
-            return bound is { } limit
-                ? await worker.WaitAsync(limit, Clock, cancellationToken).ConfigureAwait(false)
-                : await worker.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            // An attempt that ended just as its time ran out is taken at its own word.
-            return worker.IsCompletedSuccessfully
-                ? await worker.ConfigureAwait(false)
-                : GiveUp(attempt, progress, report, bound.GetValueOrDefault());
-        }
+        return worker;
     }
 
-    // The attempt's time ran out. What it was asking is settled first, so nothing the attempt does later can change
-    // what the read says of it; then it is asked to stop, which is never waited for.
-    private static Attempt GiveUp(CancellationTokenSource attempt, Progress progress, MembershipReadReport report, TimeSpan bound)
-    {
-        var (controller, purpose, ask) = progress.Current;
-        if (ask is { } index)
-            report.Settle(index, MembershipAskState.DidNotAnswer);
-
-        try
-        {
-            attempt.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // The attempt ended as its time ran out, and its worker has released the source.
-        }
-
-        var seconds = $"{bound.TotalSeconds:0} seconds";
-        var said = controller is null
-            ? $"The first attempt was given up after {seconds}, the time it is given, while no domain controller was being asked."
-            : $"{controller.Host} had not answered after {seconds}, the time the first domain controller is given.";
-        return new Attempt(Ending.DidNotAnswer, null, controller, purpose, said, $"no answer within {seconds}", null);
-    }
-
-    // One attempt, in a command session of its own: the route lookups where the domain's mapping is not known yet,
-    // then the two reads of the account. Throws only for a cancel of its token; every other end is an Attempt.
-    // notAnswering is the controller the attempt before found not answering: it is never asked again.
-    private Attempt Try(
-        string userSid, string? netBiosDomain, Controller? notAnswering, Progress progress, MembershipReadReport report,
-        CancellationToken cancellationToken)
+    // One attempt, in a command session of its own: where it goes round something, the locator's other controller
+    // first; then the route lookups where the domain's mapping is not known yet; then the two reads of the account.
+    // Throws only for a cancel of its token; every other end is an Attempt.
+    private Attempt Try(Read read, Avoid? avoid, Progress progress, CancellationToken cancellationToken)
     {
         // Why a step is asked by the domain's own name, where one is: the locator's own words, for the read's failure.
         var unlocated = string.Empty;
@@ -495,25 +654,31 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
             cancellationToken.ThrowIfCancellationRequested();
             using var commands = OpenSession();
             using var registration = commands.StopWhenCancelled(cancellationToken);
-            var rediscovered = false;
+
+            Controller? other = null;
+            if (avoid is not null)
+            {
+                var replaced = Replace(read, commands, avoid, progress, cancellationToken);
+                if (replaced.Ended is { } ended)
+                    return ended;
+
+                other = replaced.Controller;
+            }
 
             Controller? route = null;
-            string? domain = null;
-            if (netBiosDomain is not null && !_domainServers.TryGetValue(netBiosDomain, out domain))
+            if (!read.TryRoute(out var domain) && read.NetBiosDomain is { } netBiosDomain)
             {
-                // The route lookups, of a controller of the host's own domain. A mapping learned here is kept for a
-                // second attempt: it is a fact about the forest, not about a controller that fails after it.
-                var located = Locate(
-                    commands, askedDomain: null, MembershipAskPurpose.Route, notAnswering, ref rediscovered, ref unlocated,
-                    cancellationToken);
+                // The route lookups, of a controller of the host's own domain. A mapping learned here is the read's
+                // for both its attempts: it is a fact about the forest, not about a controller that fails after it.
+                var located = Locate(read, commands, request: null, MembershipAskPurpose.Route, avoid, other, progress, ref unlocated, cancellationToken);
                 if (located.Ended is { } ended)
                     return ended;
 
                 route = located.Controller;
-                progress.Asking(route, MembershipAskPurpose.Route, report.Asking(route?.Host, MembershipAskPurpose.Route));
+                progress.Asking(route, MembershipAskPurpose.Route, read.Asking(route?.Host, MembershipAskPurpose.Route, cancellationToken));
                 domain = SectionAccessGroupDirectory.ResolveDomainServer(commands, netBiosDomain, cancellationToken, route?.Host);
-                _domainServers[netBiosDomain] = domain;
-                Settle(progress, report, MembershipAskState.Answered);
+                read.Learn(domain, cancellationToken);
+                Settle(read, progress, MembershipAskState.Answered, cancellationToken);
             }
 
             // A controller that has just answered for the account's own domain is the one asked for the account: it is
@@ -526,17 +691,16 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
             }
             else
             {
-                var located = Locate(
-                    commands, domain, MembershipAskPurpose.Account, notAnswering, ref rediscovered, ref unlocated, cancellationToken);
+                var located = Locate(read, commands, domain, MembershipAskPurpose.Account, avoid, other, progress, ref unlocated, cancellationToken);
                 if (located.Ended is { } ended)
                     return ended;
 
                 account = located.Controller;
             }
 
-            progress.Asking(account, MembershipAskPurpose.Account, report.Asking(account?.Host, MembershipAskPurpose.Account));
-            var membership = ReadAccount(commands, userSid, account?.Host ?? domain, cancellationToken);
-            Settle(progress, report, MembershipAskState.Answered);
+            progress.Asking(account, MembershipAskPurpose.Account, read.Asking(account?.Host, MembershipAskPurpose.Account, cancellationToken));
+            var membership = ReadAccount(commands, read.UserSid, account?.Host ?? domain, cancellationToken);
+            Settle(read, progress, MembershipAskState.Answered, cancellationToken);
             return new Attempt(Ending.Answered, membership, account, MembershipAskPurpose.Account, string.Empty, string.Empty, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -546,12 +710,12 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         catch (Exception ex) when (cancellationToken.IsCancellationRequested)
         {
             // A command stopped by the cancel can end in an error of its own. That is the cancel, not the directory
-            // failing: it must not be counted as a failed read, and nothing is retried or forgotten for it.
+            // failing: it must not be counted as a failed read, and nothing is asked again or forgotten for it.
             throw new OperationCanceledException("The membership read was cancelled.", ex, cancellationToken);
         }
         catch (Exception ex)
         {
-            return Ended(ex, unlocated, progress, report);
+            return Ended(read, ex, unlocated, progress, cancellationToken);
         }
     }
 
@@ -569,92 +733,170 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         }
     }
 
-    private static void Settle(Progress progress, MembershipReadReport report, MembershipAskState state)
+    private static void Settle(Read read, Progress progress, MembershipAskState state, CancellationToken cancellationToken)
     {
         if (progress.Current.Ask is { } ask)
-            report.Settle(ask, state);
+            read.Settle(ask, state, cancellationToken);
 
         progress.Done();
     }
 
     // How an attempt that threw ended, read from the failure's structure: the session, a controller that did not
-    // answer, or - for everything else - an answer that is the read's failure.
-    private static Attempt Ended(Exception error, string unlocated, Progress progress, MembershipReadReport report)
+    // answer, a controller's answer, or a failure that is neither by its structure and is taken as the answer.
+    private static Attempt Ended(Read read, Exception error, string unlocated, Progress progress, CancellationToken cancellationToken)
     {
-        var (controller, purpose, ask) = progress.Current;
+        var doing = progress.Current;
         var kind = DirectoryFailure.Read(error);
         var shape = DirectoryFailure.Shape(error);
 
         if (kind == DirectoryFailureKind.SessionUnavailable)
         {
             return new Attempt(
-                Ending.SessionUnavailable, null, null, purpose,
+                Ending.SessionUnavailable, null, null, doing.Purpose,
                 $"The directory session could not be used: {Sentence(error.Message)}", shape, error);
         }
 
-        var didNotAnswer = kind == DirectoryFailureKind.DidNotAnswer;
-        if (ask is { } index)
-            report.Settle(index, didNotAnswer ? MembershipAskState.DidNotAnswer : MembershipAskState.AnsweredWithFailure);
+        if (doing.Ask is { } ask)
+        {
+            read.Settle(ask, kind switch
+            {
+                DirectoryFailureKind.DidNotAnswer => MembershipAskState.DidNotAnswer,
+                DirectoryFailureKind.Unrecognised => MembershipAskState.TakenAsAnswer,
+                _ => MembershipAskState.AnsweredWithFailure,
+            }, cancellationToken);
+        }
 
         var reason = Sentence(error is DirectoryUnavailableException
             ? error.Message
             : $"The directory lookup for the signed-in account failed: {error.Message}");
 
-        if (ask is null)
+        if (doing.Ask is null)
         {
             return new Attempt(
-                Ending.Failed, null, null, purpose, $"The read failed before a domain controller was asked: {reason}", shape, error);
+                Ending.Failed, null, null, doing.Purpose, $"The read failed while no domain controller was being asked: {reason}", shape, error);
         }
 
         // By the domain's own name there is no controller to tell apart from another, so the step's failure is the
         // read's, whatever its kind.
-        if (controller is null)
+        if (doing.Controller is not { } controller)
         {
             return new Attempt(
-                Ending.Failed, null, null, purpose,
+                Ending.Failed, null, null, doing.Purpose,
                 $"{unlocated}Asked by the domain's own name, where Windows picks the domain controller, the read failed: {reason}",
                 shape, error);
         }
 
-        return didNotAnswer
-            ? new Attempt(Ending.DidNotAnswer, null, controller, purpose, $"{controller.Host} did not answer: {reason}", shape, error)
-            : new Attempt(Ending.Failed, null, controller, purpose, $"{controller.Host} answered: {reason}", shape, error);
+        return kind switch
+        {
+            DirectoryFailureKind.DidNotAnswer => new Attempt(
+                Ending.DidNotAnswer, null, controller, doing.Purpose, $"{controller.Host} did not answer: {reason}", shape, error),
+            DirectoryFailureKind.Unrecognised => new Attempt(
+                Ending.Failed, null, controller, doing.Purpose,
+                $"{controller.Host} failed in a way that is not recognised as a domain controller not answering ({shape}), so the failure is taken as its answer: {reason}",
+                shape, error, Unrecognised: true),
+            _ => new Attempt(
+                Ending.Failed, null, controller, doing.Purpose, $"{controller.Host} answered: {reason}", shape, error),
+        };
     }
 
-    // The controller one step of an attempt asks: the one the locator names for askedDomain (the host's own when
-    // null); or none, where the locator names none and no controller has failed to answer, and the step asks the
-    // domain's own name. After a controller that did not answer, the locator is told to discover again - for that
-    // controller's domain only, once in the attempt, and forced only where the limit allows - and a locator that
-    // names that controller again, or none, ends the attempt: it is never asked a second time.
-    private (Controller? Controller, Attempt? Ended) Locate(
-        ISectionAccessDirectoryCommands commands, string? askedDomain, MembershipAskPurpose purpose, Controller? notAnswering,
-        ref bool rediscovered, ref string unlocated, CancellationToken cancellationToken)
+    // The controller a second attempt asks in place of the one that did not answer, or the attempt's end where there
+    // is none. It is found by discovering that controller's domain again - forced within the limit, shared with any
+    // read that is doing the same - and is never that controller. The only forced discovery of a read.
+    private (Controller? Controller, Attempt? Ended) Replace(
+        Read read, ISectionAccessDirectoryCommands commands, Avoid avoid, Progress progress, CancellationToken cancellationToken)
     {
-        var domainSaid = askedDomain ?? "the host's own domain";
+        var domainSaid = DomainSaid(avoid.Request);
+        progress.Locating(avoid.Purpose);
 
-        // Discovered again only for the domain of the controller that did not answer, and once in the attempt; told to
-        // discard what Windows remembers only where no read of this process did that for the domain a moment ago.
-        var again = notAnswering is not null && !rediscovered
-            && string.Equals(notAnswering.AskedDomain, askedDomain, StringComparison.OrdinalIgnoreCase);
-        var force = again && _rediscovery.TryTake(notAnswering!.DomainKey, Clock);
-        if (again)
+        var (answer, how) = _rediscovery.Rediscover(
+            avoid.Key, Clock,
+            force =>
+            {
+                read.Log(cancellationToken, log =>
+                {
+                    if (force)
+                    {
+                        log.LogInformation(
+                            "Membership read: Windows is told to discard the domain controller it remembers for {Domain} and discover another, which affects every program on this server; done at most once in {Seconds:0} seconds for a domain",
+                            domainSaid, RediscoveryWindow.TotalSeconds);
+                    }
+                    else
+                    {
+                        log.LogInformation(
+                            "Membership read: Windows was told to discover another domain controller for {Domain} less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
+                            domainSaid, RediscoveryWindow.TotalSeconds);
+                    }
+                });
+                return DomainControllerLocator.Locate(commands, avoid.Request, force, cancellationToken);
+            },
+            cancellationToken);
+
+        if (how == Rediscovery.Shared)
         {
-            rediscovered = true;
-            if (force)
-            {
-                _logger.LogInformation(
-                    "Membership read: Windows is told to discard the domain controller it remembers for {Domain} and discover another, which affects every program on this server; done at most once in {Seconds:0} seconds for a domain",
-                    domainSaid, RediscoveryWindow.TotalSeconds);
-            }
-            else
-            {
-                _logger.LogInformation(
-                    "Membership read: Windows was told to discover another domain controller for {Domain} less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
-                    domainSaid, RediscoveryWindow.TotalSeconds);
-            }
+            read.Log(cancellationToken, log => log.LogInformation(
+                "Membership read: another read was already having Windows discover another domain controller for {Domain}; what that named is used, and nothing more is discarded",
+                domainSaid));
         }
 
-        var answer = DomainControllerLocator.Locate(commands, askedDomain, force, cancellationToken);
+        if (how == Rediscovery.Stalled)
+        {
+            // Not waited for, and no other begun: the read is one failed read, as it was before a second controller
+            // was ever asked.
+            return (null, new Attempt(
+                Ending.NoOtherController, null, null, avoid.Purpose,
+                $"A forced discovery of a domain controller for {domainSaid} had been under way for more than {RediscoveryWindow.TotalSeconds:0} seconds without ending, so it was not waited for, no other was begun, and no second domain controller was asked.",
+                "a forced discovery that has not ended", null));
+        }
+
+        var asked = how switch
+        {
+            Rediscovery.Forced => $"The locator, told to discover again for {domainSaid},",
+            Rediscovery.Shared => $"The discovery another read had under way for {domainSaid}",
+            _ => $"The locator, asked again for {domainSaid} without discarding what it remembers,",
+        };
+
+        if (answer.Host is null)
+        {
+            var why = Sentence(answer.Error ?? "the locator named no domain controller").TrimEnd('.');
+            var shape = answer.Cause is { } cause ? DirectoryFailure.Shape(cause) : "no domain controller named";
+            if (answer.Cause is { } failed && DirectoryFailure.Read(failed) == DirectoryFailureKind.SessionUnavailable)
+            {
+                return (null, new Attempt(
+                    Ending.SessionUnavailable, null, null, avoid.Purpose, $"The directory session could not be used: {why}.", shape, failed));
+            }
+
+            return (null, new Attempt(
+                Ending.NoOtherController, null, null, avoid.Purpose,
+                $"{asked} named no domain controller ({why}), so no second domain controller was asked.",
+                $"the locator named none: {shape}", answer.Cause));
+        }
+
+        if (string.Equals(answer.Host, avoid.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, new Attempt(
+                Ending.NoOtherController, null, null, avoid.Purpose,
+                $"{asked} named {answer.Host} once more, so no second domain controller was asked.",
+                $"the locator named {answer.Host} again", null));
+        }
+
+        return (new Controller(answer.Host, avoid.Request, answer.Domain), null);
+    }
+
+    // The controller one step of an attempt asks: in a second attempt, for what the first was asking, the one that
+    // replaced it; otherwise the one the locator names for request (the host's own domain when null), asked as it
+    // is, never forced. Where the locator names none the step asks the domain's own name - except in a second
+    // attempt, unless the domain is known to be another than that of the controller gone round, where Windows could
+    // pick that controller again. A locator that names the controller gone round ends the attempt.
+    private (Controller? Controller, Attempt? Ended) Locate(
+        Read read, ISectionAccessDirectoryCommands commands, string? request, MembershipAskPurpose purpose, Avoid? avoid,
+        Controller? other, Progress progress, ref string unlocated, CancellationToken cancellationToken)
+    {
+        if (avoid is not null && other is not null && string.Equals(avoid.Request, request, StringComparison.OrdinalIgnoreCase))
+            return (other, null);
+
+        var domainSaid = DomainSaid(request);
+        progress.Locating(purpose);
+        var answer = DomainControllerLocator.Locate(commands, request, rediscover: false, cancellationToken);
         if (answer.Host is null)
         {
             var why = Sentence(answer.Error ?? "the locator named no domain controller");
@@ -666,31 +908,34 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
                     Ending.SessionUnavailable, null, null, purpose, $"The directory session could not be used: {why}", shape, failed));
             }
 
-            if (notAnswering is not null)
+            if (avoid is not null && !avoid.IsOfAnotherDomainThan(request))
             {
+                var silent = avoid.Host;
                 return (null, new Attempt(
                     Ending.NoOtherController, null, null, purpose,
-                    $"The locator, asked again, named no domain controller of {domainSaid} ({why.TrimEnd('.')}), so no second domain controller was asked.",
+                    $"The locator named no domain controller of {domainSaid} ({why.TrimEnd('.')}), and {domainSaid} is not known to be another domain than that of {silent}, which had not answered: its own name, where Windows could pick the same domain controller, was not asked.",
                     $"the locator named none: {shape}", answer.Cause));
             }
 
-            _logger.LogWarning(
-                "Membership read: no domain controller of {Domain} could be located ({Shape}), so the domain's own name is asked, where Windows picks the controller - the read as it was made before a controller was located first",
-                domainSaid, shape);
+            read.Log(cancellationToken, log => log.LogWarning(
+                "Membership read: no domain controller of {Domain} could be located ({Shape}), so the domain's own name is asked, where Windows picks the controller",
+                domainSaid, shape));
             unlocated += $"No domain controller of {domainSaid} could be located: {why} ";
             return (null, null);
         }
 
-        if (notAnswering is not null && string.Equals(answer.Host, notAnswering.Host, StringComparison.OrdinalIgnoreCase))
+        if (avoid?.Host is { } gone && string.Equals(answer.Host, gone, StringComparison.OrdinalIgnoreCase))
         {
             return (null, new Attempt(
                 Ending.NoOtherController, null, null, purpose,
-                $"The locator, asked again, named {answer.Host} once more, so no second domain controller was asked.",
+                $"The locator, asked for a domain controller of {domainSaid}, named {answer.Host}, which had not answered, so it was not asked a second time.",
                 $"the locator named {answer.Host} again", null));
         }
 
-        return (new Controller(answer.Host, askedDomain, answer.Domain), null);
+        return (new Controller(answer.Host, request, answer.Domain), null);
     }
+
+    private static string DomainSaid(string? request) => request ?? "the host's own domain";
 
     private static string Said(MembershipAskPurpose purpose) =>
         purpose == MembershipAskPurpose.Route ? "the route to the account's domain" : "the account";
@@ -744,8 +989,10 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     {
         var result = commands.InvokeCancellable("Get-ADUser", parameters, cancellationToken);
 
+        // An error that reached here as words alone has no structure to read, so it is carried as what it is: a
+        // failure of no recognised kind, not the refusal of something the controller returned.
         if (result.Error is not null)
-            throw new DirectoryUnavailableException($"{read} failed: {result.Error}");
+            throw new DirectoryUnavailableException($"{read} failed: {result.Error}", new InvalidOperationException(result.Error));
 
         var accounts = result.Rows.Where(row => row is not null).ToList();
         if (accounts.Count != 1)

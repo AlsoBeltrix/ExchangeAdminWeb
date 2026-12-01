@@ -43,34 +43,67 @@ public class DirectoryFailureTests
         Assert.Equal(DirectoryFailureKind.DidNotAnswer, DirectoryFailure.Read(error));
     }
 
-    // ------------------------------------------------------------------ the server answered, or nothing shows it did not
+    // ------------------------------------------------------------------ the server answered
 
     [Theory]
-    [InlineData("no such object")]
+    [InlineData("no such object, by its category")]
+    [InlineData("no such object, by the module's own type")]
     [InlineData("access denied")]
     [InlineData("a fault the server sent back")]
+    [InlineData("this app's own refusal of what a command returned")]
+    public void AnAnswerThatIsAFailure_IsAnAnswer(string shape)
+    {
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(Answer(shape)));
+    }
+
+    // ------------------------------------------------------------------ a failure that carries both marks
+
+    [Theory]
+    [InlineData("no such object, by its category", "a request that timed out")]
+    [InlineData("no such object, by its category", "the module's server-down exception")]
+    [InlineData("no such object, by its category", "a connection that failed")]
+    [InlineData("no such object, by its category", "an error record of the connection category")]
+    [InlineData("no such object, by the module's own type", "a request that timed out")]
+    [InlineData("no such object, by the module's own type", "the module's server-down exception")]
+    [InlineData("access denied", "a connection that failed")]
+    [InlineData("a fault the server sent back", "a request that timed out")]
+    public void AFailureThatCarriesAnAnswer_IsAnAnswer_WhateverElseItCarries_AndWhicheverIsOutermost(string answer, string noAnswer)
+    {
+        // Alone, each half is read as what it is: the mix is not decided by one of them being unreadable.
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(Answer(answer)));
+        Assert.Equal(DirectoryFailureKind.DidNotAnswer, DirectoryFailure.Read(NoAnswer(noAnswer)));
+
+        // The answer inside the failure that shows no answer, and the other way round.
+        var answerInside = new CmdletInvocationException("The command failed.", NoAnswer(noAnswer, inner: Answer(answer)));
+        var answerOutside = new CmdletInvocationException("The command failed.", Answer(answer, inner: NoAnswer(noAnswer)));
+
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(answerInside));
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(answerOutside));
+    }
+
+    // ------------------------------------------------------------------ nothing this reading recognises
+
+    [Theory]
     [InlineData("the module's general exception")]
     [InlineData("a plain error")]
     [InlineData("a resource said to be unavailable, and nothing else")]
-    [InlineData("this app's own refusal of an answer")]
+    [InlineData("an error that reached the read as words alone")]
     [InlineData("the words of an outage, in an error that is not one by its type")]
-    public void AnAnswer_OrAFailureThatShowsNothing_IsNotEvidenceThatTheServerIsDown(string shape)
+    public void AFailureThatShowsNothingEitherWay_IsUnrecognised_AndIsNotEvidenceThatTheServerIsDown(string shape)
     {
         Exception error = shape switch
         {
-            "no such object" => Stopped(new InvalidOperationException("Cannot find an object with identity: 'S-1-5-21-1-2-3-1105'."), ErrorCategory.ObjectNotFound),
-            "access denied" => Stopped(new UnauthorizedAccessException("Insufficient access rights to perform the operation."), ErrorCategory.PermissionDenied),
-            "a fault the server sent back" => new System.ServiceModel.FaultException("The server returned a fault."),
             "the module's general exception" => new ADException("A referral was returned from the server."),
             "a plain error" => new InvalidOperationException("A local error has occurred."),
             "a resource said to be unavailable, and nothing else" =>
                 Stopped(new InvalidOperationException("The resource is unavailable."), ErrorCategory.ResourceUnavailable),
-            "this app's own refusal of an answer" => new DirectoryUnavailableException("The account lookup returned 0 objects; exactly one was expected."),
+            "an error that reached the read as words alone" =>
+                new DirectoryUnavailableException("The account lookup failed: boom", new InvalidOperationException("boom")),
             _ => new InvalidOperationException(
                 "Unable to contact the server. This may be because this server does not exist, it is currently down, or it does not have the Active Directory Web Services running."),
         };
 
-        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(error));
+        Assert.Equal(DirectoryFailureKind.Unrecognised, DirectoryFailure.Read(error));
     }
 
     // ------------------------------------------------------------------ the session
@@ -144,23 +177,49 @@ public class DirectoryFailureTests
         Assert.Equal(DirectoryFailureKind.SessionUnavailable, DirectoryFailure.Read(error));
     }
 
-    [Fact]
-    public void EveryDirectorySession_OpensWithTheModule_AndWithoutItsDrive()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("1")]
+    [InlineData("")]
+    public void EveryDirectorySession_OpensWithTheModule_AndWithoutItsDrive_WhateverTheProcessStartedWith(string? startedWith)
     {
-        // Cleared first: the variable is the process's, and another test may already have built a session's state.
-        Environment.SetEnvironmentVariable(PowerShellDirectoryCommands.DefaultDriveSwitch, null);
+        // The variable is the process's: it may be unset, or set by whatever started the process to load the drive.
+        // It is read here by the name the module documents, so a name the module does not read fails this.
+        Environment.SetEnvironmentVariable("ADPS_LoadDefaultDrive", startedWith);
 
         // Building the state opens nothing: the module is loaded only when a runspace is opened with it.
         InitialSessionState state = PowerShellDirectoryCommands.SessionState();
 
-        Assert.Equal("0", Environment.GetEnvironmentVariable(PowerShellDirectoryCommands.DefaultDriveSwitch));
-        Assert.Equal("ADPS_LoadDefaultDrive", PowerShellDirectoryCommands.DefaultDriveSwitch);
+        Assert.Equal("0", Environment.GetEnvironmentVariable("ADPS_LoadDefaultDrive"));
         Assert.Contains(state.Modules, module => module.Name == "ActiveDirectory");
     }
 
+    // A failure that is a server's answer, alone or carrying another failure inside it.
+    private static Exception Answer(string shape, Exception? inner = null) => shape switch
+    {
+        "no such object, by its category" =>
+            Stopped(new InvalidOperationException("Cannot find an object with identity: 'S-1-5-21-1-2-3-1105'."), ErrorCategory.ObjectNotFound, inner),
+        "no such object, by the module's own type" =>
+            new ADIdentityNotFoundException("Cannot find an object with identity: 'S-1-5-21-1-2-3-1105'.", inner),
+        "access denied" =>
+            Stopped(new UnauthorizedAccessException("Insufficient access rights to perform the operation."), ErrorCategory.PermissionDenied, inner),
+        "a fault the server sent back" =>
+            Stopped(new System.ServiceModel.FaultException("The server returned a fault."), ErrorCategory.NotSpecified, inner),
+        _ => new DirectoryUnavailableException("The account lookup returned 0 objects; exactly one was expected."),
+    };
+
+    // A failure that shows the server was not reached, alone or carrying another failure inside it.
+    private static Exception NoAnswer(string shape, Exception? inner = null) => shape switch
+    {
+        "a request that timed out" => new TimeoutException("The request timed out.", inner),
+        "the module's server-down exception" => Stopped(new ADServerDownException(), ErrorCategory.ResourceUnavailable, inner),
+        "a connection that failed" => new System.ServiceModel.CommunicationException("The socket was aborted.", inner),
+        _ => Stopped(new InvalidOperationException("The connection was closed."), ErrorCategory.ConnectionError, inner),
+    };
+
     // A command stopped on its error, as -ErrorAction Stop surfaces it: the command's own exception sits in the
     // thrown exception's error record, with its category, and not in its inner exception.
-    private static RuntimeException Stopped(Exception raised, ErrorCategory category) =>
-        new("The running command stopped because the preference variable \"ErrorActionPreference\" is set to Stop.", null,
+    private static RuntimeException Stopped(Exception raised, ErrorCategory category, Exception? inner = null) =>
+        new("The running command stopped because the preference variable \"ErrorActionPreference\" is set to Stop.", inner,
             new ErrorRecord(raised, "Stopped", category, null));
 }

@@ -6,12 +6,13 @@ using Microsoft.Extensions.Logging;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// The membership read behind the session re-check asks one located domain controller by name. A controller that
-/// answers is believed, whatever it answers; one that does not answer is replaced, once, at once, by a different one.
+/// The membership read behind the session re-check asks one located domain controller by name. Whatever it answers,
+/// however late, is the read's result; only a call to it that fails to be answered has it replaced, once, by a
+/// different one. One that is slow or silent is waited for, and nothing else is asked or rediscovered.
 /// </summary>
 /// <remarks>
 /// Every answer comes from <see cref="StandInDomain"/>: controllers that answer, answer with a failure, do not
-/// answer or hang, behind a locator that hands out the controller it remembers until it is told to discover again.
+/// answer, hang or are slow, behind a locator that hands out the controller it remembers until it is told to discover again.
 /// Time is a stand-in clock that moves only when a test moves it. No runspace is opened and no directory is reached.
 /// </remarks>
 public class MembershipReadSecondControllerTests
@@ -184,7 +185,7 @@ public class MembershipReadSecondControllerTests
     }
 
     [Fact]
-    public async Task TwoControllersThatDisagree_TheAnswerIsTheOneOfTheReadThatSucceeded()
+    public async Task TheFirstDoesNotAnswer_AndTheSecondHoldsAnotherMembership_TheSecondsIsTheReads()
     {
         var (domain, dc1, dc2) = TwoControllers();
         var directory = Create(domain);
@@ -244,32 +245,59 @@ public class MembershipReadSecondControllerTests
     [Theory]
     [InlineData("groups it would not give")]
     [InlineData("no such domain in the forest")]
-    [InlineData("an error that shows nothing about the controller")]
     public async Task AnAnswerThatIsAFailure_IsTheReadsFailure_AndIsNotAskedOfAnotherController(string answer)
     {
         var (domain, dc1, _) = TwoControllers();
         var netBiosDomain = StandInDomain.NetBios;
-        switch (answer)
-        {
-            case "groups it would not give":
-                dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: true, []);
-                break;
-            case "no such domain in the forest":
-                netBiosDomain = "ELSEWHERE";
-                break;
-            default:
-                dc1.AnswersWith = "A local error has occurred.";
-                break;
-        }
+        if (answer == "groups it would not give")
+            dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: true, []);
+        else
+            netBiosDomain = "ELSEWHERE";
 
         var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
             () => Create(domain).GetMembershipAsync(OperatorSid, netBiosDomain, Ct));
 
+        Assert.Contains("which answered with a failure. ", ex.Message, StringComparison.Ordinal);
         Assert.Contains($"{Dc1} answered: ", ex.Message, StringComparison.Ordinal);
         Assert.Single(domain.Sessions);
         Assert.Single(domain.Discoveries);
         Assert.All(domain.Discoveries, discovery => Assert.False(discovery.Forced));
         Assert.DoesNotContain(domain.Calls, c => c.Server == Dc2);
+    }
+
+    [Fact]
+    public async Task AFailureOfNoRecognisedKind_IsTakenAsTheControllersAnswer_AndSaidAsThat_WithTheShapeToAdd()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var log = new RecordingLog();
+        var directory = Create(domain, log);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+
+        // Nothing in it shows whether the controller was reached: not a type or a category this reading knows.
+        dc1.AnswersWith = "A local error has occurred.";
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        // It is not said to be an answer the controller gave, and not said to be a controller that did not answer:
+        // it is said to be taken as the answer, with the type that names the shape.
+        Assert.Equal(
+            $"Asked: {Dc1} for the account, whose failure is taken as its answer. "
+            + $"{Dc1} failed in a way that is not recognised as a domain controller not answering (InvalidOperationException), "
+            + "so the failure is taken as its answer: The directory lookup for the signed-in account failed: A local error has occurred.",
+            ex.Message);
+
+        // No second controller, and nothing told to discover again.
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.Equal(["Get-ADDomainController", "Get-ADUser"], calls.Select(c => c.Command));
+        Assert.False(calls[0].Forced);
+
+        var warning = Assert.Single(log.At(LogLevel.Warning));
+        Assert.Contains(
+            $"domain controller {Dc1}, asked for the account, failed in a way that is not recognised as a domain controller not answering (InvalidOperationException)",
+            warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("A local error", warning, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -352,7 +380,8 @@ public class MembershipReadSecondControllerTests
 
         Assert.StartsWith($"Asked: {Dc1} for the account, which did not answer. ", ex.Message, StringComparison.Ordinal);
         Assert.EndsWith(
-            $"The locator, asked again, named {Dc1} once more, so no second domain controller was asked.", ex.Message, StringComparison.Ordinal);
+            $"The locator, told to discover again for {StandInDomain.Dns}, named {Dc1} once more, so no second domain controller was asked.",
+            ex.Message, StringComparison.Ordinal);
 
         var calls = domain.Calls.Skip(before).ToList();
         Assert.Equal(["Get-ADDomainController", "Get-ADUser", "Get-ADDomainController"], calls.Select(c => c.Command));
@@ -380,7 +409,7 @@ public class MembershipReadSecondControllerTests
 
         // By the domain's own name Windows would pick the controller that did not answer, so that read is not made.
         Assert.EndsWith(
-            $"The locator, asked again, named no domain controller of {StandInDomain.Dns} ({StandInDomain.NoneFound.TrimEnd('.')}), "
+            $"The locator, told to discover again for {StandInDomain.Dns}, named no domain controller ({StandInDomain.NoneFound.TrimEnd('.')}), "
             + "so no second domain controller was asked.",
             ex.Message, StringComparison.Ordinal);
         var calls = domain.Calls.Skip(before).ToList();
@@ -603,37 +632,456 @@ public class MembershipReadSecondControllerTests
             () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
 
         Assert.EndsWith(
-            $"The locator, asked again, named {Dc2} once more, so no second domain controller was asked.", ex.Message, StringComparison.Ordinal);
+            $"The locator, asked again for {StandInDomain.Dns} without discarding what it remembers, named {Dc2} once more, "
+            + "so no second domain controller was asked.",
+            ex.Message, StringComparison.Ordinal);
         var calls = domain.Calls.Skip(before).ToList();
         Assert.Equal(["Get-ADDomainController", "Get-ADUser", "Get-ADDomainController"], calls.Select(c => c.Command));
         Assert.All(calls.Where(c => c.Command == "Get-ADDomainController"), discovery => Assert.False(discovery.Forced));
     }
 
     [Fact]
-    public void TheLimit_AllowsOneForcedRediscoveryOfADomainInAWindow_ForEveryoneWhoSharesIt()
+    public async Task ARediscoveryThatNamedNoController_DoesNotUseUpTheWindow_TheNextReadForcesItsOwn()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var directory = Create(domain, clock: clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        // The first controller is down, and the forced discovery that should replace it finds none - this once.
+        StandInDomain.TakeDown(dc1);
+        var forced = 0;
+        domain.OnCommand = call => domain.LocatorFailure = call.Forced && ++forced == 1 ? StandInDomain.NoneFound : null;
+        await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+        var before = domain.Discoveries.Count;
+
+        // The next read, the same instant: what Windows remembers was not refreshed, so asking without forcing would
+        // be handed the controller that is down. It forces a discovery of its own, which names the second.
+        var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Equal([false, true], domain.Discoveries.Skip(before).Select(d => d.Forced));
+        Assert.Equal(2, forced);
+    }
+
+    [Fact]
+    public async Task WhereTheLocatorDoesNotNameItsDomain_ADiscoveryIsCountedUnderTheDomainItWasAskedFor()
+    {
+        // One domain, and a locator that does not say which domain its controller is of: nothing shows that the
+        // controller located for the host's own domain and the one located for the account's domain by name are of
+        // the same domain, so each is counted under what it was asked for.
+        var (domain, dc1, dc2) = TwoControllers();
+        domain.LocatorNamesItsDomain = false;
+        var clock = new D7Clock();
+        var directory = Create(domain, clock: clock);
+
+        // The controller asked for the route does not answer: one forced discovery, of the host's own domain.
+        StandInDomain.TakeDown(dc1);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.Equal([(null, true)], domain.Discoveries.Where(d => d.Forced).Select(d => (d.DomainName, d.Forced)));
+
+        // Moments later the controller asked for the account, located by the domain's name, does not answer. That
+        // name has a window of its own, so its forced discovery is made, and names the other controller.
+        StandInDomain.BringUp(dc1);
+        StandInDomain.TakeDown(dc2);
+        var before = domain.Discoveries.Count;
+
+        var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Equal([(StandInDomain.Dns, false), (StandInDomain.Dns, true)], domain.Discoveries.Skip(before).Select(d => (d.DomainName, d.Forced)));
+        Assert.Equal(Dc1, domain.AccountReadServers[^1]);
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task AForcedDiscoveryUnderWayForOneDomain_IsNeverHandedToAReadOfAnother()
+    {
+        // Two domains, and a locator that does not say which domain its controller is of.
+        var (domain, r1, _, a1, _) = TwoDomains();
+        domain.LocatorNamesItsDomain = false;
+        var directory = Create(domain, clock: new D7Clock());
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        StandInDomain.TakeDown(r1);
+        StandInDomain.TakeDown(a1);
+
+        // A read of the host's own domain finds its controller down, and its forced discovery of that domain is held.
+        using var underWay = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        domain.OnCommand = call =>
+        {
+            if (call.Forced && call.DomainName is null)
+            {
+                underWay.Set();
+                goOn.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+            }
+        };
+        var hostRead = Task.Run(() => directory.GetMembershipAsync(OperatorSid, null, Ct), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The host domain's forced discovery never began.");
+
+        try
+        {
+            // Meanwhile a read of the account's domain finds its controller down. It is not handed the host domain's
+            // discovery: it makes its own, of its own domain, and asks only a controller of that domain.
+            var before = domain.Calls.Count;
+            var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+            Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+            var calls = domain.Calls.Skip(before).ToList();
+            Assert.Contains(calls, c => c.Forced && c.DomainName == StandInDomain.Dns);
+            Assert.All(calls.Where(c => c.Command == "Get-ADUser"), call => Assert.Contains(call.Server, new[] { Account1, Account2 }));
+            Assert.Equal(Account2, calls.Last(c => c.Command == "Get-ADUser").Server);
+        }
+        finally
+        {
+            goOn.Set();
+        }
+
+        await Assert.ThrowsAsync<DirectoryUnavailableException>(() => hostRead.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData("a membership", false)]
+    [InlineData("no such account", false)]
+    [InlineData("a failure of no recognised kind", false)]
+    [InlineData("a session without the directory commands", false)]
+    [InlineData("a locator that names no controller", false)]
+    [InlineData("silence until the caller's time is up", false)]
+    [InlineData("a route controller that cannot be contacted", true)]
+    [InlineData("an account controller that cannot be contacted", true)]
+    public async Task ARediscoveryIsForced_OnlyAfterACallToAControllerWasNotAnswered(string firstMeets, bool forced)
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var directory = Create(domain, clock: new D7Clock());
+        if (firstMeets != "a route controller that cannot be contacted")
+            await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Discoveries.Count;
+
+        switch (firstMeets)
+        {
+            case "no such account":
+                dc1.Accounts.Remove(OperatorSid);
+                break;
+            case "a failure of no recognised kind":
+                dc1.AnswersWith = "A local error has occurred.";
+                break;
+            case "a session without the directory commands":
+                domain.ModuleMissing = true;
+                break;
+            case "a locator that names no controller":
+                domain.LocatorFailure = StandInDomain.NoneFound;
+                dc1.Accounts.Remove(OperatorSid);
+                break;
+            case "silence until the caller's time is up":
+                dc1.Hangs = true;
+                break;
+            case "a route controller that cannot be contacted":
+            case "an account controller that cannot be contacted":
+                StandInDomain.TakeDown(dc1);
+                break;
+        }
+
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, bound.Token);
+        if (firstMeets == "silence until the caller's time is up")
+        {
+            Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the controller.");
+            await bound.CancelAsync();
+        }
+
+        try
+        {
+            await read.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        }
+        catch (Exception ex) when (ex is DirectoryUnavailableException or OperationCanceledException)
+        {
+            // How the read ended is the other tests' subject; what it rediscovered is this one's.
+        }
+
+        Assert.Equal(forced ? 1 : 0, domain.Discoveries.Skip(before).Count(d => d.Forced));
+        Assert.Equal(forced ? Dc2 : Dc1, domain.Cached);
+    }
+
+    // ------------------------------------------------------------------ the limit itself
+
+    [Fact]
+    public void TheLimit_ForcesOnceForADomain_AsksUnforcedInsideTheWindow_AndForcesAgainAfterIt()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        var forced = new List<bool>();
+        LocatedController Locate(bool force)
+        {
+            forced.Add(force);
+            return new LocatedController(Dc2, StandInDomain.Dns, null, null);
+        }
+
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("CONTOSO.TEST", clock, Locate, Ct).How);
+
+        // Another domain has a window of its own.
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("corp.test", clock, Locate, Ct).How);
+
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+
+        // The caller's discovery was told to force exactly where the limit says it was forced.
+        Assert.Equal([true, false, false, true, false, true, false], forced);
+    }
+
+    [Theory]
+    [InlineData("named no controller")]
+    [InlineData("was given up by its caller")]
+    public void TheLimit_AForcedDiscoveryThatRefreshedNothing_StartsNoWindow(string ended)
     {
         var clock = new D7Clock();
         var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
 
-        Assert.True(limit.TryTake("contoso.test", clock));
-        Assert.False(limit.TryTake("contoso.test", clock));
-        Assert.False(limit.TryTake("CONTOSO.TEST", clock));
+        if (ended == "named no controller")
+        {
+            var none = limit.Rediscover("contoso.test", clock, _ => new LocatedController(null, null, "none", null), Ct);
+            Assert.Equal(Rediscovery.Forced, none.How);
+        }
+        else
+        {
+            using var caller = new CancellationTokenSource();
+            Assert.ThrowsAny<OperationCanceledException>(() => limit.Rediscover(
+                "contoso.test", clock,
+                _ =>
+                {
+                    caller.Cancel();
+                    throw new OperationCanceledException(caller.Token);
+                },
+                caller.Token));
+        }
 
-        // Another domain has a window of its own.
-        Assert.True(limit.TryTake("corp.test", clock));
-
-        clock.Advance(TimeSpan.FromSeconds(59));
-        Assert.False(limit.TryTake("contoso.test", clock));
-
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(limit.TryTake("contoso.test", clock));
-        Assert.False(limit.TryTake("contoso.test", clock));
+        // Nothing was refreshed, so the next caller is not told to ask without forcing.
+        var next = limit.Rediscover("contoso.test", clock, _ => new LocatedController(Dc2, StandInDomain.Dns, null, null), Ct);
+        Assert.Equal(Rediscovery.Forced, next.How);
     }
 
-    // ------------------------------------------------------------------ time: the first attempt's bound
+    [Theory(Timeout = 20000)]
+    [InlineData("names a controller")]
+    [InlineData("names none")]
+    [InlineData("is given up by its caller")]
+    [InlineData("is given up by its caller, and its command names a controller all the same")]
+    public async Task TheLimit_ACallerThatComesWhileADiscoveryIsUnderWay_WaitsForIt_AndNeverAsksUnforcedMeanwhile(string theOneUnderWay)
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        using var firstCaller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var givenUp = theOneUnderWay.StartsWith("is given up", StringComparison.Ordinal);
+        var namesOne = theOneUnderWay is "names a controller" or "is given up by its caller, and its command names a controller all the same";
+
+        // The first caller's forced discovery, held where a test can end it as it likes. A command its caller gave up
+        // either stops or, asked to stop, completes all the same.
+        var first = Task.Run(() => limit.Rediscover(
+            "contoso.test", clock,
+            _ =>
+            {
+                underWay.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                if (!namesOne)
+                    firstCaller.Token.ThrowIfCancellationRequested();
+
+                return namesOne
+                    ? new LocatedController(Dc2, StandInDomain.Dns, null, null)
+                    : new LocatedController(null, null, "none", null);
+            },
+            firstCaller.Token), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first discovery never began.");
+
+        // A second caller, on a thread of its own so that it can be seen to wait.
+        var asked = new List<bool>();
+        string? handed = null;
+        Rediscovery? how = null;
+        var waiter = new Thread(() =>
+        {
+            var second = limit.Rediscover(
+                "contoso.test", clock,
+                force =>
+                {
+                    lock (asked)
+                        asked.Add(force);
+                    return new LocatedController(Account2, StandInDomain.Dns, null, null);
+                },
+                CancellationToken.None);
+            handed = second.Answer.Host;
+            how = second.How;
+        })
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        await WaitUntil(() => waiter.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), "the second caller is waiting");
+
+        // While the first is under way the second has asked the locator nothing: asked unforced now, it would be
+        // handed the controller that is being replaced.
+        lock (asked)
+            Assert.Empty(asked);
+
+        if (givenUp)
+        {
+            // Given up, the first caller's discovery is still under way while its command has not returned: forced
+            // now, a second discovery could fall inside the window of the first, should that command complete.
+            await firstCaller.CancelAsync();
+            Assert.False(waiter.Join(TimeSpan.FromMilliseconds(500)), "The second caller went on while the discovery given up had not returned.");
+            lock (asked)
+                Assert.Empty(asked);
+        }
+
+        letGo.Set();
+
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The second caller never came back.");
+        if (namesOne)
+        {
+            // Handed what the first named, with no discovery of its own; and the window is started.
+            Assert.Equal(Rediscovery.Shared, how);
+            Assert.Equal(Dc2, handed);
+            Assert.Empty(asked);
+            Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, _ => new LocatedController(Dc2, StandInDomain.Dns, null, null), Ct).How);
+        }
+        else
+        {
+            // The first refreshed nothing, so the second makes the forced discovery itself.
+            Assert.Equal(Rediscovery.Forced, how);
+            Assert.Equal(Account2, handed);
+            Assert.Equal([true], asked);
+        }
+
+        if (givenUp && !namesOne)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        else
+            Assert.Equal(Rediscovery.Forced, (await first).How);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheLimit_ACallerWaitsForADiscoveryUnderWay_OnlyInsideItsOwnTime()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var first = Task.Run(() => limit.Rediscover(
+            "contoso.test", clock,
+            _ =>
+            {
+                underWay.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                return new LocatedController(Dc2, StandInDomain.Dns, null, null);
+            },
+            CancellationToken.None), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first discovery never began.");
+
+        // A second caller, on a thread of its own so that it can be seen to wait before its time is ended.
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var asked = 0;
+        Exception? ended = null;
+        var waiter = new Thread(() =>
+        {
+            try
+            {
+                limit.Rediscover(
+                    "contoso.test", clock,
+                    _ =>
+                    {
+                        Interlocked.Increment(ref asked);
+                        return new LocatedController(Account2, StandInDomain.Dns, null, null);
+                    },
+                    caller.Token);
+            }
+            catch (OperationCanceledException ex)
+            {
+                ended = ex;
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        await WaitUntil(() => waiter.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), "the second caller is waiting");
+
+        await caller.CancelAsync();
+
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The second caller went on waiting after its time was ended.");
+        Assert.NotNull(ended);
+        Assert.Equal(0, asked);
+
+        letGo.Set();
+        Assert.Equal(Rediscovery.Forced, (await first).How);
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData("names a controller")]
+    [InlineData("names none")]
+    public async Task TheLimit_ADiscoveryUnderWayForTheWholeWindow_IsWaitedForByNoOne_AndNoOtherIsBegunUntilItReturns(string whenItReturns)
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var first = Task.Run(() => limit.Rediscover(
+            "contoso.test", clock,
+            _ =>
+            {
+                underWay.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                return whenItReturns == "names a controller"
+                    ? new LocatedController(Dc2, StandInDomain.Dns, null, null)
+                    : new LocatedController(null, null, "none", null);
+            },
+            CancellationToken.None), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first discovery never began.");
+
+        // A caller that comes while it is under way waits for it - until it has been under way for the whole window.
+        var asked = 0;
+        LocatedController Locate(bool force)
+        {
+            Interlocked.Increment(ref asked);
+            return new LocatedController(Account2, StandInDomain.Dns, null, null);
+        }
+
+        (LocatedController Answer, Rediscovery How)? waited = null;
+        var waiter = new Thread(() => waited = limit.Rediscover("contoso.test", clock, Locate, CancellationToken.None))
+        {
+            IsBackground = true,
+        };
+        var timers = clock.TimerCount;
+        waiter.Start();
+        await WaitUntil(() => clock.TimerCount > timers, "the second caller is waiting");
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.False(waiter.Join(TimeSpan.FromMilliseconds(300)), "The caller stopped waiting before the window was up.");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The caller went on waiting for a discovery under way for the whole window.");
+        Assert.Equal(Rediscovery.Stalled, waited!.Value.How);
+        Assert.Null(waited.Value.Answer.Host);
+
+        // A caller that comes later is not made to wait at all, and begins no discovery of its own.
+        var later = limit.Rediscover("contoso.test", clock, Locate, Ct);
+        Assert.Equal(Rediscovery.Stalled, later.How);
+        Assert.Null(later.Answer.Host);
+        Assert.Equal(0, asked);
+
+        // Its command returns at last. One that named a controller starts the window then; one that named none
+        // leaves the next caller to force its own.
+        letGo.Set();
+        Assert.Equal(Rediscovery.Forced, (await first).How);
+        var next = limit.Rediscover("contoso.test", clock, Locate, Ct);
+        Assert.Equal(whenItReturns == "names a controller" ? Rediscovery.Unforced : Rediscovery.Forced, next.How);
+        Assert.Equal(1, asked);
+    }
+
+    // ------------------------------------------------------------------ time: slowness and silence are not evidence
 
     [Fact(Timeout = 30000)]
-    public async Task AFirstControllerThatHasNotAnsweredInItsTime_IsGivenUp_AndTheSecondAnswersInsideTheSameRead()
+    public async Task AFirstControllerSilentToTheBound_IsTheOnlyOneAsked_NothingIsRediscovered_AndTheNextReadAsksItAgain()
     {
         var (domain, dc1, _) = TwoControllers();
         var clock = new D7Clock();
@@ -641,42 +1089,202 @@ public class MembershipReadSecondControllerTests
         var directory = Create(domain, log, clock);
         await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
         var sessionsBefore = domain.Sessions.Count;
+        var discoveriesBefore = domain.Discoveries.Count;
 
-        // It neither answers nor refuses - and a controller in that state does not answer a discovery either.
+        // It neither answers nor refuses - and a controller in that state does not answer a fresh discovery either,
+        // so a forced one would replace it.
         dc1.Hangs = true;
         dc1.AnswersLocator = false;
-        var timers = clock.TimerCount;
+        var report = new MembershipReadReport();
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, report, bound.Token);
         Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the first controller.");
-        await WaitUntil(() => clock.TimerCount > timers, "the first attempt's bound is set");
-        Assert.False(read.IsCompleted);
 
-        // One second short of its time the read is still waiting on the first controller; at its time it moves on.
-        clock.Advance(directory.FirstAttemptBound - TimeSpan.FromSeconds(1));
-        await Task.Delay(50, Ct);
+        // Fifty-nine seconds of silence: still the one attempt, on the one controller.
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await Task.Delay(100, Ct);
+        Assert.False(read.IsCompleted);
+        var sessions = domain.Sessions.Skip(sessionsBefore).ToList();
+        Assert.Single(sessions);
+        Assert.False(sessions[0].StopRequested, "The first attempt was asked to stop before the read's time was up.");
+
+        // The caller's time is up. The read ends as the caller's cancel, which the re-check counts as one failed read.
+        await bound.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.True(sessions[0].StopRequested, "The command still running on the first controller was not asked to stop.");
+        await WaitUntil(() => sessions[0].Disposed, "the session is closed");
+        await WaitUntil(() => directory.FreeSlots == OperatorMembershipDirectory.MaxConcurrentLookups, "the read's slot is given back");
+
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.Equal($"Asked: {Dc1} for the account, which had not answered yet.", report.Describe());
+        Assert.All(domain.Discoveries.Skip(discoveriesBefore), discovery => Assert.False(discovery.Forced));
+        Assert.Equal(Dc1, domain.Cached);
+        Assert.Empty(log.At(LogLevel.Warning));
+
+        // The next read asks the controller Windows still remembers, and nothing is forced then either.
+        using var next = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var hanging = domain.Hanging;
+        var again = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, next.Token);
+        await WaitUntil(() => domain.Hanging > hanging, "the next read is waiting on its controller");
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await next.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => again.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+
+        Assert.Equal(Dc1, domain.AccountReadServers[^1]);
+        Assert.All(domain.Discoveries.Skip(discoveriesBefore), discovery => Assert.False(discovery.Forced));
+        Assert.Equal(Dc1, domain.Cached);
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData("no such account")]
+    [InlineData("the account disabled")]
+    [InlineData("a smaller membership")]
+    public async Task AFirstControllerThatIsSlow_AndAnswersAChangeAtFiftySeconds_IsBelieved_AndNoSecondIsAsked(string firstAnswers)
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var directory = Create(domain, log, clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var routeLookups = domain.Calls.Count(c => c.Command == "Get-ADRootDSE");
+        var discoveriesBefore = domain.Discoveries.Count;
+        var sessionsBefore = domain.Sessions.Count;
+
+        // The change has reached the first controller and not the second, which still holds the account as it was.
+        switch (firstAnswers)
+        {
+            case "no such account":
+                dc1.Accounts.Remove(OperatorSid);
+                break;
+            case "the account disabled":
+                dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: false, [GroupA, DomainUsers]);
+                break;
+            default:
+                dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: true, [DomainUsers]);
+                break;
+        }
+
+        // The first is slow, not silent; a fresh discovery would name the second, which still says "member".
+        dc1.Slow = true;
+        dc1.AnswersLocator = false;
+        var report = new MembershipReadReport();
+
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, report, Ct);
+        await WaitUntil(() => domain.Hanging == 1, "the first controller is being waited for");
+        clock.Advance(TimeSpan.FromSeconds(50));
+        await Task.Delay(100, Ct);
         Assert.False(read.IsCompleted);
         Assert.Single(domain.Sessions.Skip(sessionsBefore));
-        clock.Advance(TimeSpan.FromSeconds(1));
 
+        // The first answers at fifty seconds. What it says is the read's result.
+        dc1.LetGo();
+
+        if (firstAnswers == "no such account")
+        {
+            var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Assert.Equal(
+                $"Asked: {Dc1} for the account, which answered with a failure. "
+                + $"{Dc1} answered: The directory lookup for the signed-in account failed: Cannot find an object with identity: '{OperatorSid}' under: 'DC=contoso,DC=test'.",
+                ex.Message);
+
+            // A failed read, as any other: the route is forgotten, and the next read finds the domain again.
+            StandInDomain.BringUp(dc1);
+            dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: true, [GroupA, DomainUsers]);
+            await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+            Assert.Equal(routeLookups + 1, domain.Calls.Count(c => c.Command == "Get-ADRootDSE"));
+        }
+        else
+        {
+            var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            Assert.Equal(firstAnswers != "the account disabled", membership.AccountEnabled);
+            var groups = firstAnswers == "the account disabled" ? new[] { DomainUsers, GroupA } : new[] { DomainUsers };
+            Assert.Equal(groups.Order(), membership.GroupSids.Order());
+        }
+
+        // No second controller was asked, nothing was rediscovered, and what Windows remembers is as it was. (After
+        // "no such account" the test makes one more read of its own, in a session of its own.)
+        Assert.Equal(firstAnswers == "no such account" ? 2 : 1, domain.Sessions.Count - sessionsBefore);
+        Assert.All(domain.AccountReadServers, server => Assert.Equal(Dc1, server));
+        Assert.All(domain.Discoveries.Skip(discoveriesBefore), discovery => Assert.False(discovery.Forced));
+        Assert.Equal(Dc1, domain.Cached);
+        Assert.DoesNotContain(log.Lines, line => line.Message.Contains("second domain controller", StringComparison.Ordinal));
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData(35)]
+    [InlineData(55)]
+    public async Task AFirstControllerThatIsSlow_AndAnswersAMembershipLate_IsTheReadsAnswer_WithNoSecondControllerAndNoRediscovery(int seconds)
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var directory = Create(domain, log, clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var discoveriesBefore = domain.Discoveries.Count;
+        var sessionsBefore = domain.Sessions.Count;
+        dc1.Slow = true;
+        dc1.AnswersLocator = false;
+
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        await WaitUntil(() => domain.Hanging == 1, "the controller is being waited for");
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+        await Task.Delay(100, Ct);
+        Assert.False(read.IsCompleted);
+
+        dc1.LetGo();
         var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
-        var sessions = domain.Sessions.Skip(sessionsBefore).ToList();
-        Assert.Equal(2, sessions.Count);
-        Assert.True(sessions[0].StopRequested, "The command still running on the first controller was not asked to stop.");
-        Assert.Equal([Dc1, Dc2, Dc2], domain.AccountReadServers.Skip(2));
-        Assert.Contains(
-            $"domain controller {Dc1}, asked for the account, did not answer (no answer within 30 seconds)",
-            Assert.Single(log.At(LogLevel.Warning)), StringComparison.Ordinal);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.All(domain.AccountReadServers, server => Assert.Equal(Dc1, server));
+        Assert.All(domain.Discoveries.Skip(discoveriesBefore), discovery => Assert.False(discovery.Forced));
+        Assert.Equal(Dc1, domain.Cached);
+        Assert.Empty(log.At(LogLevel.Warning));
+    }
 
-        // The first attempt's command returned once it was stopped: its session is closed and its slot given back.
-        await WaitUntil(() => sessions.All(session => session.Disposed), "both sessions are closed");
-        await WaitUntil(() => directory.FreeSlots == OperatorMembershipDirectory.MaxConcurrentLookups, "the read's slot is given back");
+    [Theory(Timeout = 30000)]
+    [InlineData(2)]
+    [InlineData(50)]
+    public async Task AFirstControllerWhoseCallFailsAsServerDown_HasASecondAskedInWhatIsLeft_WhoseAnswerIsTheReads(int seconds)
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var directory = Create(domain, log, clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Discoveries.Count;
+        var sessionsBefore = domain.Sessions.Count;
+
+        // The first takes a while to say that it cannot be contacted.
+        StandInDomain.TakeDown(dc1);
+        dc1.Slow = true;
+
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        await WaitUntil(() => domain.Hanging == 1, "the first controller is being waited for");
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+        await Task.Delay(50, Ct);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+
+        // Its call fails as a server that cannot be contacted: only now is a second controller sought, and its answer
+        // is the read's. Nothing is charged.
+        dc1.LetGo();
+        var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Equal([false, true], domain.Discoveries.Skip(before).Select(d => d.Forced));
+        Assert.Equal(2, domain.Sessions.Count - sessionsBefore);
+        Assert.Equal(Dc2, domain.AccountReadServers[^1]);
+        Assert.Contains(
+            $"domain controller {Dc1}, asked for the account, did not answer (ADServerDownException); a second domain controller is asked",
+            Assert.Single(log.At(LogLevel.Warning)), StringComparison.Ordinal);
+        Assert.Contains(
+            log.At(LogLevel.Information),
+            line => line.Contains($"{Dc1} did not answer and domain controller {Dc2} answered", StringComparison.Ordinal));
     }
 
     [Fact(Timeout = 30000)]
-    public async Task AFirstAttemptThatRunsOutOfItsTimeInTheLocator_IsGivenUp_AndNothingIsRediscoveredForIt()
+    public async Task ALocatorThatDoesNotReturn_IsWaitedFor_AndNothingElseIsAskedOrRediscovered()
     {
         var (domain, _, _) = TwoControllers();
         var clock = new D7Clock();
@@ -684,29 +1292,30 @@ public class MembershipReadSecondControllerTests
         var directory = Create(domain, log, clock);
         await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
         var before = domain.Discoveries.Count;
+        var sessionsBefore = domain.Sessions.Count;
 
         // It is the locator that does not return: no controller was asked, so none has failed to answer.
         domain.HangingDiscoveries = 1;
-        var timers = clock.TimerCount;
+        var report = new MembershipReadReport();
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, report, bound.Token);
         Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the locator.");
-        await WaitUntil(() => clock.TimerCount > timers, "the first attempt's bound is set");
-        clock.Advance(directory.FirstAttemptBound);
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await Task.Delay(100, Ct);
+        Assert.False(read.IsCompleted);
 
-        var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await bound.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
 
-        // The second attempt asks the locator as a first one would - nothing is forced, for there is no controller to
-        // get away from - and the controller it names answers.
-        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
-        Assert.Equal([false, false], domain.Discoveries.Skip(before).Select(d => d.Forced));
-        Assert.Contains(
-            "the first attempt ran out of its time while no domain controller was being asked (no answer within 30 seconds)",
-            Assert.Single(log.At(LogLevel.Warning)), StringComparison.Ordinal);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.Equal([false], domain.Discoveries.Skip(before).Select(d => d.Forced));
+        Assert.Equal("No domain controller had been asked.", report.Describe());
+        Assert.Empty(log.At(LogLevel.Warning));
     }
 
     [Fact(Timeout = 30000)]
-    public async Task AFirstAttemptWhoseCommandNeverReturns_IsNotWaitedFor_AndHoldsTheReadsSlotUntilItDoesReturn()
+    public async Task AnAttemptWhoseCommandNeverReturns_IsNotWaitedForWhenTheReadEnds_AndHoldsTheReadsSlotUntilItDoesReturn()
     {
         var (domain, dc1, _) = TwoControllers();
         var clock = new D7Clock();
@@ -719,27 +1328,23 @@ public class MembershipReadSecondControllerTests
         dc1.Hangs = true;
         dc1.NeverReturns = true;
         dc1.AnswersLocator = false;
-        var timers = clock.TimerCount;
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, bound.Token);
         Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the first controller.");
-        await WaitUntil(() => clock.TimerCount > timers, "the first attempt's bound is set");
-        clock.Advance(directory.FirstAttemptBound);
 
-        // The read ends with the second controller's answer although the first attempt is still where it was.
-        var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        // The caller's time is up. The read ends there although its attempt is still where it was.
+        await bound.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
 
         var sessions = domain.Sessions.Skip(sessionsBefore).ToList();
-        Assert.Equal(2, sessions.Count);
+        Assert.Single(sessions);
         var abandoned = workers.Tasks[1];
         Assert.True(sessions[0].StopRequested, "The abandoned attempt was not asked to stop.");
         Assert.False(abandoned.IsCompleted, "The abandoned attempt's worker ended although its command had not returned.");
         Assert.False(sessions[0].Disposed, "A session was closed under a command that was still running in it.");
 
-        // Everything the read could release, it has: the second attempt's session is closed. What it cannot - the
-        // abandoned attempt's worker and session - still holds the read's slot, so such attempts cannot pile up.
-        await WaitUntil(() => sessions[1].Disposed, "the second attempt's session is closed");
+        // The abandoned attempt's worker and session still hold the read's slot, so such attempts cannot pile up.
         Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups - 1, directory.FreeSlots);
 
         // When the command does return, its worker closes its session and the slot is given back.
@@ -750,7 +1355,7 @@ public class MembershipReadSecondControllerTests
     }
 
     [Fact(Timeout = 30000)]
-    public async Task WhenNeitherAttemptsCommandReturns_TheReadStillEndsAtItsCallersBound_AsACancel_AndLeavesOneSlotHeld()
+    public async Task WhenTheSecondAttemptsCommandNeverReturns_TheReadStillEndsAtItsCallersBound_AsACancel_AndLeavesOneSlotHeld()
     {
         var (domain, dc1, dc2) = TwoControllers();
         var clock = new D7Clock();
@@ -759,33 +1364,290 @@ public class MembershipReadSecondControllerTests
         await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
         var sessionsBefore = domain.Sessions.Count;
 
-        dc1.Hangs = dc1.NeverReturns = true;
-        dc1.AnswersLocator = false;
+        // The first cannot be contacted; the second, asked for that reason, never returns.
+        StandInDomain.TakeDown(dc1);
         dc2.Hangs = dc2.NeverReturns = true;
-        var timers = clock.TimerCount;
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
         var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, bound.Token);
-        await WaitUntil(() => domain.Hanging == 1 && clock.TimerCount > timers, "the first attempt is waiting on its controller");
-        clock.Advance(directory.FirstAttemptBound);
-        await WaitUntil(() => domain.Hanging == 2, "the second attempt is waiting on its controller");
+        await WaitUntil(() => domain.Hanging == 1, "the second attempt is waiting on its controller");
         Assert.False(read.IsCompleted);
 
         // The caller's bound runs out: the read ends there, as the caller's cancel and as nothing else.
         await bound.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
 
-        // Two attempts, no third; both asked to stop; one slot held for the two of them, not two.
+        // Two attempts, one after the other, no third; the first had ended; one slot held.
         var sessions = domain.Sessions.Skip(sessionsBefore).ToList();
         Assert.Equal(2, sessions.Count);
-        Assert.All(sessions, session => Assert.True(session.StopRequested, "An attempt was not asked to stop."));
+        Assert.True(workers.Tasks[1].IsCompleted, "The first attempt was still running when the second began.");
+        Assert.True(sessions[1].StopRequested, "The second attempt was not asked to stop.");
         Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups - 1, directory.FreeSlots);
 
         domain.Release();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workers.Tasks[1].WaitAsync(TimeSpan.FromSeconds(10), Ct));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => workers.Tasks[2].WaitAsync(TimeSpan.FromSeconds(10), Ct));
         Assert.All(sessions, session => Assert.True(session.Disposed, "A session was left open."));
         Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups, directory.FreeSlots);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InASecondAttempt_ADomainTheLocatorNamesNoneFor_IsAskedByItsOwnName_OnlyWhereItIsKnownToBeAnotherDomain(bool locatorNamesItsDomain)
+    {
+        // The route's controller, of the host's own domain, cannot be contacted; another answers the route. For the
+        // account's domain - located for the first time in this read - the locator names none.
+        var (domain, r1, _, _, _) = TwoDomains();
+        domain.LocatorNamesItsDomain = locatorNamesItsDomain;
+        StandInDomain.TakeDown(r1);
+        domain.OnCommand = call => domain.LocatorFailure =
+            call.Command == "Get-ADDomainController" && call.DomainName == StandInDomain.Dns ? StandInDomain.NoneFound : null;
+        var log = new RecordingLog();
+        var read = Create(domain, log).GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        if (locatorNamesItsDomain)
+        {
+            // The controller that did not answer is of another domain, and the locator said so: Windows cannot pick
+            // it for this one, so the account is asked by the domain's own name, as in a first attempt.
+            var membership = await read;
+            Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+            Assert.Equal([StandInDomain.Dns, StandInDomain.Dns], domain.AccountReadServers);
+            Assert.Contains(
+                log.At(LogLevel.Warning),
+                line => line.Contains($"no domain controller of {StandInDomain.Dns} could be located", StringComparison.Ordinal)
+                    && line.Contains("the domain's own name is asked", StringComparison.Ordinal));
+        }
+        else
+        {
+            // Nothing says which domain the controller that did not answer is of. The account's domain may be its
+            // domain, so its own name is not asked - and the text does not say the locator was asked "again" for it.
+            var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(() => read);
+            Assert.EndsWith(
+                $"The locator named no domain controller of {StandInDomain.Dns} ({StandInDomain.NoneFound.TrimEnd('.')}), "
+                + $"and {StandInDomain.Dns} is not known to be another domain than that of {Route1}, which had not answered: "
+                + "its own name, where Windows could pick the same domain controller, was not asked.",
+                ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(domain.Calls, c => c.Command == "Get-ADUser");
+        }
+
+        // Either way only the host's own domain was discovered again.
+        Assert.Equal([(null, true)], domain.Discoveries.Where(d => d.Forced).Select(d => (d.DomainName, d.Forced)));
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task TheRouteAReadHasOnceHad_StandsForItsSecondAttempt_WhateverAnotherReadsFailureForgetsMeanwhile()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        StandInDomain.TakeDown(dc1);
+
+        // The read is held between its two attempts: at the forced discovery its second attempt begins with.
+        using var between = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        var held = false;
+        domain.OnCommand = call =>
+        {
+            if (!call.Forced || held)
+                return;
+
+            held = true;
+            between.Set();
+            goOn.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+        };
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.True(between.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached its second attempt.");
+
+        // Meanwhile another read of the same domain fails on a controller's answer, and the shared route is forgotten.
+        domain.Cached = Dc2;
+        await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(DomainSid + "-9999", StandInDomain.NetBios, Ct));
+        domain.Cached = Dc1;
+        var routeLookups = domain.Calls.Count(c => c.Command == "Get-ADRootDSE");
+        goOn.Set();
+
+        // The read has not lost its route: its second attempt goes straight to the account, on the controller its one
+        // forced discovery named.
+        var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Equal(routeLookups, domain.Calls.Count(c => c.Command == "Get-ADRootDSE"));
+        Assert.Single(domain.Discoveries, d => d.Forced);
+    }
+
+    // ------------------------------------------------------------------ an attempt that outlives its read
+
+    [Theory(Timeout = 30000)]
+    [InlineData("the first", "a membership")]
+    [InlineData("the first", "no such account")]
+    [InlineData("the second", "a membership")]
+    [InlineData("the second", "no such account")]
+    public async Task AnAttemptThatOutlivesItsRead_AndThenReturnsAnAnswer_ChangesNothing(string outlived, string laterAnswer)
+    {
+        // Nothing is known of the account's domain yet, so the attempt that outlives its read has the route to learn.
+        var (domain, dc1, dc2) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var workers = new RecordingScheduler();
+        var directory = new OperatorMembershipDirectory(domain.OpenSession, _ => null, log) { Clock = clock, WorkerScheduler = workers };
+
+        // The one that outlives the read is slow: it answers only when it is let go, whatever its session has been
+        // told. For the second to be asked, a call to the first fails as a server that cannot be contacted.
+        StandInDomain.Controller late;
+        if (outlived == "the first")
+        {
+            dc1.Slow = true;
+            late = dc1;
+        }
+        else
+        {
+            StandInDomain.TakeDown(dc1);
+            dc2.Slow = true;
+            late = dc2;
+        }
+
+        var report = new MembershipReadReport();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var read = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, report, caller.Token);
+        await WaitUntil(() => domain.Hanging == 1, "the slow controller is being waited for");
+
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        var outliving = workers.Tasks[^1];
+
+        // The read is over. The attempt it left running is where it was, and holds the read's slot.
+        Assert.False(outliving.IsCompleted, "The attempt ended although its command had not returned.");
+        Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups - 1, directory.FreeSlots);
+        var said = report.Describe();
+        var asks = report.Asks;
+        var lines = log.Lines.Count;
+
+        // Its command returns at last, with an answer.
+        if (laterAnswer == "no such account")
+            late.Accounts.Remove(OperatorSid);
+        late.LetGo();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => outliving.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+
+        // Nothing took anything from it: not the report, not the log and not the route. Its session is closed, and
+        // the slot is back.
+        Assert.Equal(said, report.Describe());
+        Assert.Equal(asks, report.Asks);
+        Assert.Equal(lines, log.Lines.Count);
+        Assert.All(domain.Sessions, session => Assert.True(session.Disposed, "A session was left open."));
+        Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups, directory.FreeSlots);
+
+        var routeLookups = domain.Calls.Count(c => c.Command == "Get-ADRootDSE");
+        StandInDomain.BringUp(dc1);
+        late.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: true, [GroupA, DomainUsers]);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.Equal(routeLookups + 1, domain.Calls.Count(c => c.Command == "Get-ADRootDSE"));
+    }
+
+    // ------------------------------------------------------------------ two reads, one forced discovery
+
+    [Fact(Timeout = 30000)]
+    public async Task TwoReadsWhoseControllerDidNotAnswer_ShareOneForcedDiscovery_AndTheSecondAsksTheLocatorNothingMeanwhile()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var directory = Create(domain, log, clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        StandInDomain.TakeDown(dc1);
+
+        // The first read's forced discovery is held where it has not yet refreshed what Windows remembers.
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        domain.OnCommand = call =>
+        {
+            if (!call.Forced)
+                return;
+
+            underWay.Set();
+            letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+        };
+        var first = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first read's forced discovery never began.");
+
+        // A second read finds the same controller not answering, and needs the same discovery. Asked unforced now,
+        // the locator would hand it the controller that is being replaced.
+        var sessionsBefore = domain.Sessions.Count;
+        var second = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        await WaitUntil(
+            () => domain.Sessions.Count == sessionsBefore + 2
+                && domain.Sessions[^1].OpenedOn.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin),
+            "the second read is waiting for the discovery under way");
+        var waiting = domain.Sessions[^1];
+        Assert.DoesNotContain(domain.Calls, c => c.Session == waiting.Id);
+        Assert.False(second.IsCompleted);
+
+        letGo.Set();
+        var answers = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        // One forced discovery served both. The second read asked the locator nothing in its second attempt: it was
+        // handed the controller the first read's discovery named, and asked that.
+        Assert.All(answers, membership => Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order()));
+        Assert.Single(domain.Discoveries, d => d.Forced);
+        var asked = domain.Calls.Where(c => c.Session == waiting.Id).ToList();
+        Assert.Equal(["Get-ADUser", "Get-ADUser"], asked.Select(c => c.Command));
+        Assert.All(asked, call => Assert.Equal(Dc2, call.Server));
+        Assert.Contains(
+            log.At(LogLevel.Information),
+            line => line.Contains("another read was already having Windows discover another domain controller", StringComparison.Ordinal));
+    }
+
+    // ------------------------------------------------------------------ every slot held
+
+    [Fact(Timeout = 30000)]
+    public async Task WhenEverySlotIsHeld_AReadGivenUpWhileItWaitsForOne_SaysSo_InItsReportAndInOneWarning()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        var clock = new D7Clock();
+        var log = new RecordingLog();
+        var directory = Create(domain, log, clock);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        // Four reads whose command never returns, each given up by its caller: every slot stays held.
+        dc1.Hangs = dc1.NeverReturns = true;
+        using var givenUp = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var stuck = Enumerable.Range(0, OperatorMembershipDirectory.MaxConcurrentLookups)
+            .Select(_ => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, givenUp.Token))
+            .ToList();
+        await WaitUntil(() => domain.Hanging == OperatorMembershipDirectory.MaxConcurrentLookups, "every slot's command is hanging");
+        await givenUp.CancelAsync();
+        foreach (var read in stuck)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.Equal(0, directory.FreeSlots);
+        Assert.Empty(log.At(LogLevel.Warning));
+
+        // Two hundred seconds later a read waits for a slot until its caller's time is up.
+        clock.Advance(TimeSpan.FromSeconds(200));
+        var callsBefore = domain.Calls.Count;
+        var report = new MembershipReadReport();
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var waiting = directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, report, bound.Token);
+        Assert.False(waiting.IsCompleted);
+
+        // While it waits its report already says what for, so a caller whose time runs out reads the cause whenever
+        // it looks - and the age of the oldest slot is the age at that moment.
+        const string why = "the read was still waiting for one of the 4 membership-read slots: 4 were held by earlier reads, the oldest for";
+        Assert.True(report.Begun);
+        Assert.Equal($"No domain controller had been asked, because {why} 200 seconds.", report.Describe());
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal($"No domain controller had been asked, because {why} 260 seconds.", report.Describe());
+
+        await bound.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+
+        // It asked nothing, and one warning says why.
+        Assert.Equal(callsBefore, domain.Calls.Count);
+        Assert.Equal($"No domain controller had been asked, because {why} 260 seconds.", report.Describe());
+        Assert.Contains(
+            $"given up before it began, because {why} 260 seconds.",
+            Assert.Single(log.At(LogLevel.Warning)), StringComparison.Ordinal);
+
+        // When the commands do return, the slots are given back.
+        domain.Release();
+        await WaitUntil(() => directory.FreeSlots == OperatorMembershipDirectory.MaxConcurrentLookups, "every slot is given back");
     }
 
     // ------------------------------------------------------------------ the read's bound: the caller's token
@@ -934,6 +1796,40 @@ public class MembershipReadSecondControllerTests
         // route lookups, a discovery and the two reads of the account. The one under test is held where it arrives.
         var (domain, _, _) = TwoControllers();
         domain.LocatorNamesItsDomain = false;
+
+        var reached = await HeldAtItsCommand_TheCallersCancelCancelsItsToken(domain, ordinal, command);
+
+        Assert.Equal(1, reached.Session);
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData(3, "Get-ADDomainController")]
+    [InlineData(4, "Get-ADRootDSE")]
+    [InlineData(5, "Get-ADObject")]
+    [InlineData(6, "Get-ADDomainController")]
+    [InlineData(7, "Get-ADUser")]
+    [InlineData(8, "Get-ADUser")]
+    public async Task EveryCommandOfTheSecondAttempt_RunsUnderATokenTheCallersCancelCancels(int ordinal, string command)
+    {
+        // The controller asked for the route cannot be contacted, and the locator does not say its controller's
+        // domain. The first attempt is two commands: a discovery and one route lookup. The second, in a session of
+        // its own, is six: the forced discovery, the two route lookups, a discovery for the account's domain and the
+        // two reads of the account. The one under test is held where it arrives.
+        var (domain, dc1, _) = TwoControllers();
+        domain.LocatorNamesItsDomain = false;
+        StandInDomain.TakeDown(dc1);
+
+        var reached = await HeldAtItsCommand_TheCallersCancelCancelsItsToken(domain, ordinal, command);
+
+        Assert.Equal(2, reached.Session);
+        Assert.Equal(ordinal == 3, reached.Forced);
+    }
+
+    // Holds the read at its ordinal-th command, cancels the caller's source there, and sees the command's own token
+    // cancelled by it; then lets the command go, and sees the read end as cancelled with no command after it.
+    private static async Task<StandInDomain.Call> HeldAtItsCommand_TheCallersCancelCancelsItsToken(
+        StandInDomain domain, int ordinal, string command)
+    {
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         using var arrived = new ManualResetEventSlim();
         using var proceed = new ManualResetEventSlim();
@@ -962,6 +1858,7 @@ public class MembershipReadSecondControllerTests
         proceed.Set();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
         Assert.Equal(ordinal, domain.Calls.Count);
+        return reached!;
     }
 
     // ------------------------------------------------------------------ what a read says of itself
@@ -1001,6 +1898,35 @@ public class MembershipReadSecondControllerTests
         report.Settle(ask + 1, MembershipAskState.Answered);
 
         Assert.Equal(MembershipAskState.DidNotAnswer, Assert.Single(report.Asks).State);
+    }
+
+    [Fact]
+    public void TheReadsReport_SaysAFailureOfNoRecognisedKindIsTakenAsTheControllersAnswer()
+    {
+        var report = new MembershipReadReport();
+        var ask = report.Asking(Dc1, MembershipAskPurpose.Account);
+        report.Settle(ask, MembershipAskState.TakenAsAnswer);
+
+        Assert.Equal($"Asked: {Dc1} for the account, whose failure is taken as its answer.", report.Describe());
+    }
+
+    [Fact]
+    public void TheReadsReport_SaysWhatAReadThatHasNotStartedIsWaitingFor_AsThingsStandWhenItIsAsked_UntilTheReadStarts()
+    {
+        var report = new MembershipReadReport();
+        var seconds = 10;
+
+        report.Waiting(() => $"the read was still waiting, for {seconds} seconds");
+
+        // The directory has the read, so the report has begun; and the words are made when they are asked for.
+        Assert.True(report.Begun);
+        Assert.Equal("No domain controller had been asked, because the read was still waiting, for 10 seconds.", report.Describe());
+        seconds = 25;
+        Assert.Equal("No domain controller had been asked, because the read was still waiting, for 25 seconds.", report.Describe());
+
+        // Once the read starts it is waiting for nothing.
+        report.Begin();
+        Assert.Equal("No domain controller had been asked.", report.Describe());
     }
 
     // ------------------------------------------------------------------ the shared locator

@@ -837,7 +837,7 @@ public abstract class ExchangeServiceBase
 
     /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
     internal const string RemovalBySidHint =
-        "To remove an entry whose holder cannot be found - a deleted account, an account of another forest - type the entry's SID, as the mailbox shows it.";
+        "To remove an entry whose holder cannot be found - a deleted account, an account of another forest - type the entry's SID, as the mailbox shows it (a calendar entry may also be typed as its folder shows it, NT User:S-1-5-21-...).";
 
     /// <summary>Why no account was bound, for an on-premises change handed no binding of its grantee at all.</summary>
     internal const string GranteeNotBoundForThisChange = "none was bound for this change";

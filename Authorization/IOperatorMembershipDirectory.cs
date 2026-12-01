@@ -67,7 +67,13 @@ public enum MembershipAskState
     /// <summary>The controller answered, and its answer is a failure: no such account, an attribute it would not give.</summary>
     AnsweredWithFailure,
 
-    /// <summary>The controller could not be reached, or did not answer in the time it was given.</summary>
+    /// <summary>
+    /// The ask failed in a way that is not recognised as a controller not answering, so the failure is taken as the
+    /// controller's answer.
+    /// </summary>
+    TakenAsAnswer,
+
+    /// <summary>The controller could not be reached, or the connection to it failed.</summary>
     DidNotAnswer,
 }
 
@@ -85,6 +91,7 @@ public sealed class MembershipReadReport
     private readonly object _sync = new();
     private readonly List<Ask> _asks = [];
     private bool _begun;
+    private Func<string>? _waiting;
 
     /// <summary>
     /// One ask. <see cref="Controller"/> is null where no controller could be named and the domain's own name was
@@ -116,7 +123,25 @@ public sealed class MembershipReadReport
     public void Begin()
     {
         lock (_sync)
+        {
             _begun = true;
+            _waiting = null;
+        }
+    }
+
+    /// <summary>
+    /// Records that the read is with its directory and has not started: it is waiting for something, and
+    /// <paramref name="why"/> says for what, in words that are right at the moment they are asked for - a caller
+    /// whose time runs out during the wait reads them then. <see cref="Begin"/> ends it.
+    /// </summary>
+    public void Waiting(Func<string> why)
+    {
+        ArgumentNullException.ThrowIfNull(why);
+        lock (_sync)
+        {
+            _begun = true;
+            _waiting = why;
+        }
     }
 
     /// <summary>
@@ -133,10 +158,7 @@ public sealed class MembershipReadReport
         }
     }
 
-    /// <summary>
-    /// Records how the ask at <paramref name="ask"/> ended. The first word on an ask stands: an attempt the read gave
-    /// up on, whose command returns later, cannot change what the read already said of it.
-    /// </summary>
+    /// <summary>Records how the ask at <paramref name="ask"/> ended. The first word on an ask stands.</summary>
     public void Settle(int ask, MembershipAskState state)
     {
         lock (_sync)
@@ -146,14 +168,23 @@ public sealed class MembershipReadReport
         }
     }
 
-    /// <summary>The asks in words: which controller was asked for what, and which answered.</summary>
+    /// <summary>
+    /// The read in words: which controller was asked for what, and which answered - or, where none was asked
+    /// because the read was still waiting to start, what it was waiting for.
+    /// </summary>
     public string Describe()
     {
-        var asks = Asks;
-        if (asks.Count == 0)
-            return "No domain controller had been asked.";
+        Ask[] asks;
+        Func<string>? waiting;
+        lock (_sync)
+        {
+            asks = _asks.ToArray();
+            waiting = _waiting;
+        }
 
-        return "Asked: " + string.Join("; ", asks.Select(Said)) + ".";
+        return asks.Length > 0 ? "Asked: " + string.Join("; ", asks.Select(Said)) + "."
+            : waiting is null ? "No domain controller had been asked."
+            : $"No domain controller had been asked, because {waiting()}.";
     }
 
     private static string Said(Ask ask)
@@ -164,6 +195,7 @@ public sealed class MembershipReadReport
         {
             MembershipAskState.Answered => "which answered",
             MembershipAskState.AnsweredWithFailure => "which answered with a failure",
+            MembershipAskState.TakenAsAnswer => "whose failure is taken as its answer",
             MembershipAskState.DidNotAnswer => "which did not answer",
             _ => "which had not answered yet",
         };

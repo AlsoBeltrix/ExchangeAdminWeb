@@ -52,8 +52,8 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
     private BlockedSenderService Service(ExoConnectionPool pool, TimeSpan? bound = null) =>
         new(pool, null!, _logger, _exchange.Trace) { UnblockBound = bound ?? ShortBound };
 
-    /// <summary>The unblock's authorization re-check, answering that the operator may still unblock.</summary>
-    private static Task<string?> StillAuthorized() => Task.FromResult<string?>(null);
+    /// <summary>The unblock's authority, of an operator who may still unblock.</summary>
+    private static WriteAuthority StillAuthorized => WriteAuthorityStandIn.Allowing();
 
     /// <summary>A service whose pool already holds a connected runspace, then the stall switched on.</summary>
     private async Task<BlockedSenderService> WarmedServiceThatStalls(TimeSpan? bound = null)
@@ -484,6 +484,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         Set(page, "Audit", _exchange.Audit);
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", authorization);
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "OperationTrace", _exchange.Trace);
         Set(page, "Logger", NullLogger<Page>.Instance);

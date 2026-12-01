@@ -501,6 +501,8 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         Inject(page, "Audit", _audit);
         Inject(page, "AuthStateProvider", authState);
         Inject(page, "AuthorizationService", authorization);
+        if (page.GetType().GetProperty("Revocation", PrivateInstance) is not null)
+            Inject(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Inject(page, "Email", Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance));
         Inject(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, _http)));
         Inject(page, "ProtectedPrincipalService", _protection);

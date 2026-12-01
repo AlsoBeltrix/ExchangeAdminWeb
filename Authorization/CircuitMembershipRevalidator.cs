@@ -99,13 +99,14 @@ public sealed record MembershipRevalidationResult(
 /// two-minute stall in the directory ended every tab that was checked during it.
 /// </para>
 /// <para>
-/// What fails here is the directory's whole read. Where its first domain controller does not answer, that read asks
-/// a second, different one, at once, before it fails (<see cref="Services.OperatorMembershipDirectory"/>); a
-/// controller that answers is believed, whatever it answers. So a read the second controller answered is an answer
-/// and charges nothing, and a read that failed - on one controller's answer, or on two that did not answer - is one
-/// failed read: the counting rule above is unchanged. Both attempts run inside the one
-/// <see cref="CircuitRevalidationOptions.LookupTimeout"/>; a check whose time runs out says which controllers its
-/// read had asked, for what, and which had answered.
+/// What fails here is the directory's whole read. Where a call to its first domain controller fails to be answered,
+/// that read asks a second, different one in what is left of the read's time
+/// (<see cref="Services.OperatorMembershipDirectory"/>); a controller that is only slow is waited for, and is not
+/// gone round. So a read the second controller answered is an answer and charges nothing, and a read that failed -
+/// on one controller's answer, or on two that did not answer - is one failed read: the counting rule above is
+/// unchanged. Both attempts run inside the one <see cref="CircuitRevalidationOptions.LookupTimeout"/>. A check whose
+/// time runs out is one failed read, as it always was, and says which controllers its read had asked, for what,
+/// and which had answered.
 /// </para>
 /// <para>
 /// Throws only <see cref="OperationCanceledException"/>, and only for the caller's own token (the

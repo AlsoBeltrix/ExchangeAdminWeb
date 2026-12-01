@@ -228,7 +228,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
         Assert.Equal($"{Trustee} has been granted SendAs rights to {Typed}. "
-            + "Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed.", result.Message);
+            + "Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed. "
+            + "Confirmed from the grantee's own entries; a Deny on a group the grantee belongs to is not read.", result.Message);
         Assert.Equal(1, service.CredentialRequests);
         Assert.Equal(1, service.Connects);
     }
@@ -762,6 +763,166 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(service.Pauses);
     }
 
+    // "Already in place" on-premises is the confirmation's own question: an entry of the grantee's own that is in effect.
+    // One that is there and in doubt is not - the grant is written, and read back.
+    [Theory]
+    [InlineData("an allow of unreported inheritance beside an inherited Deny", true)]
+    [InlineData("an allow written on the account beside an inherited Deny", false)]
+    public async Task AnOnPremisesEntryThatIsInDoubt_IsNotAlreadyInPlace_SoTheGrantIsWritten_WhileOneInEffectIsLeftAsItIs(string entries, bool written)
+    {
+        _h.SendAsDenies[OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+        if (written)
+            _h.OnPremSendAsOfUnreportedInheritance[OnPremEntry] = true;
+        else
+            _h.SendAsEntries[OnPremEntry] = true;
+        Assert.NotEmpty(entries);
+
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(written ? 1 : 0, _h.CallsTo("Add-ADPermission").Count);
+        Assert.Equal(written ? SendAsSideState.Confirmed : SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+    }
+
+    // ---- a write Exchange Online accepted and the read-back does not confirm: not confirmed, never refused ------------
+
+    [Theory]
+    [InlineData(true, "not shown", true)]
+    [InlineData(true, "not shown", false)]
+    [InlineData(true, "a Deny", true)]
+    [InlineData(true, "in doubt", true)]
+    [InlineData(false, "not shown", true)]
+    [InlineData(false, "not shown", false)]
+    public async Task AWriteExchangeOnlineAccepted_ThatTheReadBackDoesNotConfirm_IsThatSideNotConfirmed_SaidAsWritten_AndTheOtherSideIsNotAttempted(
+        bool grant, string how, bool synced)
+    {
+        // Nothing refused the write. What the read-back leaves open is whether the entry is in effect: the side is not
+        // confirmed, the message says the entry was written and what to look at, and - as when the on-premises side
+        // comes first and is not confirmed - the other side is not written on top of it.
+        if (!grant)
+        {
+            _h.SendAsEntries[ExoEntry] = true;
+            _h.SendAsEntries[OnPremEntry] = true;
+        }
+        switch (how)
+        {
+            case "not shown": _h.LostWrites[grant ? "Add-RecipientPermission" : "Remove-RecipientPermission"] = true; break;
+            case "a Deny": _h.SendAsDenies[ExoEntry] = true; break;
+            default:
+                _h.LostWrites["Add-RecipientPermission"] = true;
+                _h.SendAsInherited[ExoEntry] = true;
+                _h.SendAsDenies[ExoEntry] = ExchangeWriteHarness.InheritedDeny;
+                break;
+        }
+        var service = new Service(_h);
+
+        var result = await Change(service, grant, synced ? Synced() : CloudOnly(), synced ? Bound() : null);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unconfirmed);
+        Assert.Empty(result.AppliedRights ?? []);
+        var written = grant ? "The grant was written: " : "The removal was written: ";
+        Assert.Contains(grant ? "Exchange Online accepted the grant, but " : "Exchange Online accepted the removal, but ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(written + how switch
+        {
+            "a Deny" => "it is in effect only once that Deny entry is removed.",
+            "in doubt" => "check the Deny entry that puts it in doubt.",
+            _ => grant
+                ? "check the mailbox's Send As entries in Exchange Online, where it may yet show."
+                : "check the mailbox's Send As entries in Exchange Online, where the entry may yet go.",
+        }, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("refused", result.Message, StringComparison.OrdinalIgnoreCase);
+
+        var cloud = Side(result, SendAsSide.ExchangeOnline);
+        Assert.Equal(SendAsSideState.NotConfirmed, cloud.State);
+        Assert.True(cloud.Attempted);
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.Null(MailboxPermissionService.HalfOwed(result));
+
+        if (synced)
+        {
+            Assert.EndsWith("Nothing was written on-premises.", result.Message, StringComparison.Ordinal);
+            var onPrem = Side(result, SendAsSide.OnPremises);
+            Assert.Equal(SendAsSideState.NotAttempted, onPrem.State);
+            Assert.Equal("the Exchange Online half was accepted and is not confirmed, so the on-premises half was not attempted", onPrem.Reason);
+            Assert.Empty(_h.CallsTo("Invoke-Command"));
+            Assert.Equal(0, service.Connects);
+        }
+        else
+        {
+            Assert.Single(result.SendAsSides!); // a cloud-only mailbox has the one side, and its row says what became of it
+            Assert.DoesNotContain("on-premises", result.Message, StringComparison.Ordinal);
+        }
+
+        // The change's own row is the Exchange Online side's: Failed, as a side that is not confirmed is filed, and
+        // marked as accepted and not confirmed - not as a write that side refused.
+        var row = Assert.Single(Record(result, synced ? Synced() : CloudOnly()), r => r.GetProperty("action").GetString() == "AddSendAs");
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("NotConfirmed", row.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        Assert.StartsWith("SendAs (Send As - Exchange Online: NOT confirmed (Exchange Online accepted the ", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant),
+            StringComparison.Ordinal);
+    }
+
+    // A Deny need not name Send As to deny it: one that denies full control of the account, or every extended right on
+    // it, is weighed by Windows before any allow. The read-back counts it, and so does the read before the write.
+    [Theory]
+    [InlineData(ExchangeWriteHarness.FullControlDeny, false)]
+    [InlineData(ExchangeWriteHarness.AllExtendedRightsDeny, false)]
+    [InlineData(ExchangeWriteHarness.FullControlDeny, true)]
+    [InlineData(ExchangeWriteHarness.AllExtendedRightsDeny, true)]
+    public async Task AGrantOnPremises_BesideADenyThatCarriesSendAsWithoutNamingIt_IsNotConfirmed_AndIsNeverAlreadyInPlace(string deny, bool entryAlreadyThere)
+    {
+        _h.SendAsDenies[OnPremEntry] = deny;
+        if (entryAlreadyThere)
+            _h.SendAsEntries[OnPremEntry] = true; // the grantee's own named entry, which the Deny overrides
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Contains("Send As was granted in Exchange Online but is NOT confirmed on-premises: on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Single(_h.CallsTo("Add-ADPermission")); // not "already in place": the Deny stands against the entry
+        Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // a Deny ends the read-back at once
+        Assert.Empty(service.Pauses);
+    }
+
+    [Theory]
+    [InlineData("GenericAll", true, true)]
+    [InlineData("ExtendedRight", true, true)]
+    [InlineData("983551", true, true)] // full control by its number
+    [InlineData("GenericAll", false, false)] // an allow through full control is not the entry this change writes
+    [InlineData("ReadProperty", true, false)] // a Deny of something that carries no Send As
+    public void AnOnPremisesRowThatNamesNoExtendedRight_CountsAsADenyWhenItCarriesSendAs_AndNeverAsThisChangesAllow(string accessRights, bool deny, bool counted)
+    {
+        PSObject Row(string? inheritanceType = null)
+        {
+            var row = new PSObject();
+            row.Properties.Add(new PSNoteProperty("AccessRights", new ArrayList { accessRights }));
+            row.Properties.Add(new PSNoteProperty("ExtendedRights", null));
+            row.Properties.Add(new PSNoteProperty("Deny", deny));
+            row.Properties.Add(new PSNoteProperty("IsInherited", false));
+            if (inheritanceType is not null)
+                row.Properties.Add(new PSNoteProperty("InheritanceType", inheritanceType));
+            return row;
+        }
+        var named = new PSObject();
+        named.Properties.Add(new PSNoteProperty("ExtendedRights", new ArrayList { "Send-As" }));
+        named.Properties.Add(new PSNoteProperty("Deny", false));
+        named.Properties.Add(new PSNoteProperty("IsInherited", false));
+
+        var alone = MailboxPermissionService.OnPremReading([Row()]);
+        var besideTheNamedAllow = MailboxPermissionService.OnPremReading([named, Row()]);
+        var belowTheAccountOnly = MailboxPermissionService.OnPremReading([named, Row("Descendents")]);
+
+        Assert.False(alone.Allows);
+        Assert.False(alone.Grants);
+        Assert.Equal(deny && counted, alone.Denies);
+        Assert.Equal(!(deny && counted), besideTheNamedAllow.Grants);
+        Assert.True(belowTheAccountOnly.Grants); // an entry that applies only below the account denies nothing on it
+    }
+
     // ---- a removal that leaves an inherited entry says so, and is not failed for it ------------------------------------
 
     [Fact]
@@ -811,6 +972,92 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.True(result.Success, result.Message);
         Assert.Equal($"SendAs rights removed for {Trustee} on {Typed}. Note: an inherited entry still grants Send As in Exchange Online, so {Trustee} can still send as this mailbox.",
             result.Message);
+    }
+
+    // The grantee and the owner are told what is true of a removal that leaves an inherited entry: the entry on the
+    // mailbox went, and the right did not. The administrators' mail and the row say the same.
+    [Theory]
+    [InlineData("both sides", "")]
+    [InlineData("on-premises only", " (on-premises)")]
+    [InlineData("a cloud-only mailbox", "")]
+    public async Task ARemoval_ThatLeavesAnInheritedEntry_TellsThePeopleTheEntryWasRemoved_AndThatTheyCanStillSend_NeverOnlyRemoved(string where, string side)
+    {
+        var cloudOnly = where == "a cloud-only mailbox";
+        _h.SendAsEntries[ExoEntry] = true;
+        if (where != "on-premises only")
+            _h.SendAsInherited[ExoEntry] = true;
+        if (!cloudOnly)
+        {
+            _h.SendAsEntries[OnPremEntry] = true;
+            _h.SendAsInherited[OnPremEntry] = true;
+        }
+
+        var result = await Change(new Service(_h), grant: false, cloudOnly ? CloudOnly() : Synced(), cloudOnly ? null : Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal([$"SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox{side}"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+
+        // The administrators' mail, and the change's own row, say it of the side.
+        Assert.Contains("but an inherited entry still grants Send As", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: false), StringComparison.Ordinal);
+        if (where != "on-premises only")
+        {
+            var row = Assert.Single(Record(result, cloudOnly ? CloudOnly() : Synced()), r => r.GetProperty("action").GetString() == "AddSendAs");
+            Assert.Equal(MailboxPermissionService.InheritedEntryStillGrants, row.GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString());
+        }
+    }
+
+    // An inherited allow beside an inherited Deny may still let the grantee send: which of the two wins the rows do not
+    // say. A removal that leaves that says the doubt - on the side, to the people, and on a cloud-only mailbox.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ARemoval_ThatLeavesAnInheritedEntryInDoubt_SaysTheDoubt_OnTheSide_AndToThePeople(bool synced, bool entryWasThere)
+    {
+        const string doubt = "an inherited entry may still grant Send As (an inherited Deny may override it)";
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsDenies[ExoEntry] = ExchangeWriteHarness.InheritedDeny;
+        if (synced)
+        {
+            if (entryWasThere)
+                _h.SendAsEntries[OnPremEntry] = true;
+            _h.SendAsInherited[OnPremEntry] = true;
+            _h.SendAsDenies[OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+        }
+
+        var result = await Change(new Service(_h), grant: false, synced ? Synced() : CloudOnly(), synced ? Bound() : null);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(doubt, Side(result, SendAsSide.ExchangeOnline).Note);
+        Assert.Equal(SendAsInherited.MayStillGrant, Side(result, SendAsSide.ExchangeOnline).Inherited);
+        Assert.Equal([$"SendAs{(synced && !entryWasThere ? " (removed in Exchange Online; already absent on-premises)" : "")} - "
+            + "the entry on the mailbox was removed, but an inherited entry may still allow sending as this mailbox"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+        if (synced)
+        {
+            Assert.Contains($"on-premises: {(entryWasThere ? "removed and confirmed" : "was not there, nothing changed")}, but {doubt}", result.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.EndsWith($"Note: {doubt} in Exchange Online, so {Trustee} may still be able to send as this mailbox.", result.Message, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("still grants", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARemoval_ThatLeavesNoInheritedEntry_TellsThePeopleOfTheRightAsBefore()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        var both = await Change(new Service(_h), grant: false, Synced(), Bound());
+        Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(both.ChangedRights, both, grant: false));
+
+        _h.SendAsEntries[ExoEntry] = true;
+        var cloudOnly = await Change(new Service(_h), grant: false, CloudOnly(), onPrem: null);
+        Assert.Null(cloudOnly.SendAsSides);
+        Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(cloudOnly.ChangedRights, cloudOnly, grant: false));
     }
 
     [Fact]
@@ -1421,6 +1668,108 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the new mails are plain ASCII")));
     }
 
+    // ---- the half that is not settled is said as what is known of it: not written, not known, written and not confirmed --
+
+    private static readonly string[] SaidOnlyOfAHalfThatWasNotWritten =
+        ["NOT completed", "recorded as failed. Complete", "run the change again", "will not work until", "half owed", "is pending"];
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void TheFollowUp_ForAHalfWhoseOutcomeIsNotKnown_SaysSo_SaysToCheckItFirst_AndNeverThatItFailedOrToRunTheChangeAgain(bool grant, bool exchangeOnlineOwed)
+    {
+        var (subject, body) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "outcome unknown (the entries could not be read back)", "INC100", MailboxPermissionService.PeopleNotToldOutcomeUnknown, exchangeOnlineOwed,
+            owed: SendAsOwed.OutcomeUnknown);
+
+        var (owed, owedWhere) = exchangeOnlineOwed ? ("Exchange Online", "in Exchange Online") : ("on-premises", "on-premises");
+        Assert.Contains($", {owed} outcome not known - shared@contoso.test", subject, StringComparison.Ordinal);
+        Assert.Contains(grant
+            ? $"and whether it was completed {owedWhere} is NOT known: the write was sent there, and what became of it could not be established."
+            : $"and whether the removal was completed {owedWhere} is NOT known: the write was sent there, and what became of it could not be established.",
+            body, StringComparison.Ordinal);
+        Assert.Contains($"The change is recorded as undetermined, not as failed. Check the {owed} entries for the grantee before anything else is done: the write may have taken.",
+            body, StringComparison.Ordinal);
+        Assert.All(SaidOnlyOfAHalfThatWasNotWritten, wrong =>
+        {
+            Assert.DoesNotContain(wrong, body, StringComparison.Ordinal);
+            Assert.DoesNotContain(wrong, subject, StringComparison.Ordinal);
+        });
+        Assert.All(body, c => Assert.True(c < 128, "the mail is plain ASCII"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void TheMails_ForAHalfThatWasWrittenAndIsNotConfirmed_SayItWasWritten_AndWhatIsBeingChecked_NeverThatItIsStillToBeDone(bool grant, bool exchangeOnlineOwed)
+    {
+        var (adminSubject, adminBody) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "NOT confirmed (accepted, and reading the entries back does not show it)", "INC100", exchangeOnlineOwed: exchangeOnlineOwed, owed: SendAsOwed.WrittenNotConfirmed);
+        var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", grant, exchangeOnlineOwed, owedWrittenNotConfirmed: true);
+        var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", grant, exchangeOnlineOwed, owedWrittenNotConfirmed: true);
+
+        var (owed, owedWhere) = exchangeOnlineOwed ? ("Exchange Online", "in Exchange Online") : ("on-premises", "on-premises");
+        Assert.Contains($", {owed} half written, not confirmed - shared@contoso.test", adminSubject, StringComparison.Ordinal);
+        Assert.Contains(grant
+            ? $"and it was written {owedWhere} as well, where it is NOT confirmed: the reason below says why."
+            : $"and the removal was written {owedWhere} as well, where it is NOT confirmed: the reason below says why.", adminBody, StringComparison.Ordinal);
+        Assert.Contains($"The change is recorded as failed, with the {owed} side marked not confirmed: the {owed} write was accepted. Check the {owed} entries for the grantee against the reason below",
+            adminBody, StringComparison.Ordinal);
+        Assert.Contains($"The grantee and the mailbox owner have been told that the {owed} part was written and is being checked.", adminBody, StringComparison.Ordinal);
+
+        Assert.EndsWith(grant ? $"{owed} being checked" : $"{owed} removal being checked", userSubject, StringComparison.Ordinal);
+        Assert.EndsWith(grant ? $"{owed} part being checked" : $"{owed} removal being checked", ownerSubject, StringComparison.Ordinal);
+        Assert.All(new[] { userBody, ownerBody }, body => Assert.Contains(
+            grant ? $"The {owed} part has been written as well, and IT is checking that it is in effect: until then, sending as " : $"The {owed} removal has been written as well, and IT is checking that it is in effect: until then, an {owed} entry may still ",
+            body, StringComparison.Ordinal));
+
+        Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>
+            Assert.All(SaidOnlyOfAHalfThatWasNotWritten.Append("until IT completes").Append("pending"), wrong => Assert.DoesNotContain(wrong, said, StringComparison.Ordinal)));
+        Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the mails are plain ASCII")));
+    }
+
+    [Theory]
+    [InlineData("not read back", SendAsOwed.OutcomeUnknown)]
+    [InlineData("not shown", SendAsOwed.WrittenNotConfirmed)]
+    [InlineData("refused", SendAsOwed.NotWritten)]
+    public async Task TheMailsAndTheMessage_ForAnOnPremisesHalfThatIsNotSettled_SayWhichOfTheThreeItIs(string how, SendAsOwed owed)
+    {
+        switch (how)
+        {
+            case "not read back": _h.Failures["Get-ADPermission"] = "The stand-in could not read the entries."; break; // accepted, and the read-back throws
+            case "not shown": _h.LostWrites["Add-ADPermission"] = true; break;
+            default: _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in."); break;
+        }
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(owed, Side(result, SendAsSide.OnPremises).Owed);
+        Assert.Equal(owed == SendAsOwed.OutcomeUnknown, result.Unconfirmed); // filed Undetermined only when the outcome is not known
+        var followUp = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+        Assert.Equal(owed, followUp[11]);
+
+        // The people: not told while the outcome is not known; told it is being checked when it was written; told it
+        // is pending when it was not.
+        Assert.Equal(owed == SendAsOwed.OutcomeUnknown
+            ? ["SendHalfOwedAdminNotificationAsync"]
+            : ["SendHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"], Sent(email));
+        if (owed != SendAsOwed.OutcomeUnknown)
+        {
+            await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, true, false, owed == SendAsOwed.WrittenNotConfirmed);
+            await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, true, false, owed == SendAsOwed.WrittenNotConfirmed);
+        }
+
+        // And the change's own message: a sender is refused for certain only when nothing was written.
+        Assert.Contains(owed == SendAsOwed.NotWritten
+            ? "On-premises senders will be refused until this is fixed."
+            : "On-premises senders may be refused until this is checked.", result.Message, StringComparison.Ordinal);
+    }
+
     // A reading weighs the grantee's entries in the order Windows weighs an object's: a Deny written on the object, an
     // allow written on it, an inherited Deny, an inherited allow - the weighing the listing of a mailbox's holders reads.
     [Fact]
@@ -1943,7 +2292,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(Trustee, cloud.GetProperty("affectedUser").GetString());
         Assert.Equal(GranteeAccount, onPrem.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
         Assert.False(onPrem.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
-        Assert.Equal("Success: SendAs (Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed.)",
+        Assert.Equal($"Success: SendAs (Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead})",
             "Success: " + MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true));
     }
 

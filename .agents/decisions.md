@@ -5,6 +5,35 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: no scheduled task for the promotion
+
+Asked whether the promotion should register a temporary Windows scheduled task (as SYSTEM, at boot and each
+minute, present only while a promotion runs) to finish or undo the swap and start prod if the promoting process
+is killed or the server loses power between two renames - the one case Codex's review showed no script can
+cover from inside its own process. Owner: "no scheduled tasks. if prod fails a promotion it's because of a code
+failure or something like it, yes? you've not illustrated how a scheduled task is going to resolve that." So:
+no scheduled task and no other recovery machinery outside the promoting process. Every failure the script can
+see (an error, a refusal, an operator stop) must end with prod on one whole version and its pool started by the
+script itself - that is the "prod is always started" rule, unchanged. A killed process or a power loss mid-swap
+leaves a journal; prod is then down until the repair command is run, which must put the folder right AND start
+prod. The plan's exec summary says so in one sentence. Lesson for the supervisor: the question did not say
+plainly that the task covered only a killed process, not a failed promotion.
+
+### 2026-12-01 - Owner ruling: plans and code are reviewed with Codex (GPT-6.2-Astra, xhigh)
+
+Owner, on being shown the Delegate Settings plan: "review the plan with codex-commercial.cmd GPT-6.2-Astra xhigh
+and use the same for code reviews. after the plan is reviewed, bring me still-open questions." So the reviewer
+for every plan and every merged or to-be-merged range is the cross-family harness `codex-commercial.cmd`
+(codex-cli 0.172.0 on this machine), model GPT-6.2-Astra, effort xhigh, launched read-only through the
+`codereview` playbook's dispatch. This supersedes, for as long as that harness runs, the same-family Claude
+reviewers (Opus, and the Sonnet arrangement the supervisor had proposed for Opus-written code). Dispatch facts
+found at the first launch (machine-local detail is in the gitignored `.agents/review/harnesses.local.json`):
+the harness rejects the name as typed ("The 'GPT-6.2-Astra' model is not supported ...") and accepts the id its
+own configuration carries, `gpt-6.2-astra`; the wrapper is a PowerShell script, so only LONG flags may be passed
+(`--sandbox`, `--cd`, `--model`, `--config`, `--output-last-message`) - a short `-o` is taken for a PowerShell
+parameter. Reviews already made by Claude models stand as recorded (`same-family`). After a plan review the
+supervisor brings the owner the questions still open, and nothing else.
+
 ### 2026-12-01 - Owner ruling: the promotion puts nothing in the folder that holds prod
 
 Told that the swap would keep the staged build and the last three old versions as folders beside prod

@@ -1069,6 +1069,121 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (p) The delegate-settings planning agent is NOT started: the owner interrupted the step that makes its
   worktree; his three answers are in - the module covers any mailbox (executives matter only as the requesters
   and as protected principals), the list of delegate settings put to him is right, both directions.
+  (q) SESSION RE-CHECK THIRD ROUND MERGED 35b8bcec, app 2.37.32 at 84390091 (2026-12-01). Fable wrote E1-E6
+  (da4880ab, d8635038, 2ca11b7a, b3189798); an Opus agent made the remaining guard proofs, repaired one decision
+  (a forced discovery its caller gave up stays under way until its command returns, so two cannot fall in one
+  window: 9c3f7317), merged master and gated: 11193 xUnit (11140 + 53), 19 warnings, format, diff-check, ASCII
+  clean, AGENT-RUN; master's tree identical to the gated tree (verified by diff); worktree and branch removed;
+  the plan record is Implemented. The first controller asked is never abandoned before the read's 60 s; at 30 s
+  a second is asked AS WELL; the first's answer stands whenever it answers; the second decides only when the
+  first did not answer or stayed silent to the bound (its held answer is then taken). The two MEDIUM defects
+  the last review found on master are closed by it. One blind review (Opus, 2026-12-01): ONE HIGH, ON MASTER (not
+  deployed) - the second attempt started on a timer forces a rediscovery with no evidence the first controller
+  is down, which moves every later re-check onto a controller that may not have heard of a removal: a REMOVED
+  OPERATOR CAN STAY SIGNED IN for as long as replication takes; and the second's held answer is taken at the
+  bound. Cause: the supervisor's briefs asked for more than the owner's request (a retry when a call FAILS).
+  FOURTH ROUND started (Opus, worktree `dc4`, branch `fix/session-recheck-dc-retry-4`; scratchpad
+  `brief-dc4.md`): the timer-started second attempt and the held answer are removed; a second controller is
+  asked only when a call to the first fails to be answered. TOLD TO THE OWNER: do not deploy master's session
+  re-check until this round is merged. (r) THE SWAP: an Opus agent built slices 1-3 on `feat/promotion-swap` to
+  d49c46d1 (814 Pester = 703 - 1 + 112, agent-reported): the plan amended for the owner's ruling (everything
+  under `-BackupRoot`, on prod's volume, refused if IIS publishes it - checked at run time), a module
+  `tools/PromotionSwap.psm1`, the promotion rewritten (stage, verify, stop, swap by renames, two levels of
+  `finally` each settling and then starting prod; a dead journal repaired first; `-Repair`), stop and kill tests
+  at every rename under both editions. A second Opus agent has slices 4-6 (`-SwapBack`, the pipeline's new
+  modes, the plan record; new scratchpad `brief-swap-finish.md`). Not merged; two blind reviews first; the
+  plan's exec summary says merging waits for the owner's word.
+  (s) DELEGATE SETTINGS MODULE: the Fable xhigh planning agent wrote `docs/DelegateSettings-Plan.md` (Draft,
+  awaiting owner approval; merged to master as a document). Eleven slices; three owner decisions in its exec
+  summary (how far 'what this person can act on' goes; the meeting-request choice on cloud mailboxes, which
+  needs a Graph app; the Outlook-only options on on-premises mailboxes, which need Exchange Web Services with
+  an impersonation role) and six assumptions about Exchange for him to correct; put to the owner 2026-12-01.
+  The planner also found: Mailbox Permissions and Calendar Permissions each still carry a separate on-premises
+  permission, against the owner's 'never permissioned apart' (the 2026-11-12 ruling kept the first) - put to
+  the owner; the module spec and guide headers are stale (2.37.4); the servicer breakout is a section-access
+  key kept by hand in `ModuleConfig.razor`, not a descriptor permission.
+  (t) REVIEWER CHANGED BY THE OWNER (2026-12-01): every plan and every code range is reviewed with the Codex
+  harness `codex-commercial.cmd`, model `gpt-6.2-astra`, xhigh, read-only (`.agents/decisions.md`, top entry;
+  repo guidance "Review is blind"). Launch scripts in the new scratchpad's `codex\` folder
+  (`start-code-review.ps1 -Name <n> -Base <sha> -Head <sha> [-WritePass]`); machine-local cache entry
+  `codex-commercial` in `harnesses.local.json`. (u) DELEGATE SETTINGS PLAN REVIEWED BY CODEX: return for
+  revision - 15 HIGH, 3 MEDIUM, 8 owner questions (verbatim in
+  `.agents/review/delegate-settings-plan-codex-2026-12-01.md`; triage in `reviewer-comparison.md`). The plan
+  is NOT ready for approval. A Fable xhigh planning agent revises it (worktree `plan-ds2`, branch
+  `plan/delegate-settings-2`, scratchpad `brief-plan-delegates-2.md`); six questions put to the owner the same
+  day (how far the person look-up goes; the meeting-request choice on cloud mailboxes; Outlook-only options on
+  on-premises mailboxes; where Send on Behalf is set today for a synced mailbox; room booking approvers; folding
+  the separate on-premises group lists of Mailbox and Calendar Permissions). (v) RE-CHECK BEFORE WRITE, SECOND
+  HALF OF THE FIRST BATCH, MERGED 3cdb1f88, app 2.37.33 at f2b2103c (2026-12-01): branch
+  `fix/recheck-before-write-b` at 905ed524 (one shared ask for everything a write was allowed on, the servicer
+  grant decided afresh at the last ask, an unreadable store told apart from a denial, refusals recorded by what
+  refused, MFA Reset's could-not-be-confirmed outcome, AD Attribute Editor and the Event Log's undo on the shared
+  ask; module patch bumps). SUPERVISOR-GATED on the trial merge 3072996b, whose tree differs from the merge only
+  by master's record files: build 19 warnings 0 errors; 11282 xUnit (master 11193 + 89); format; diff-check;
+  ASCII. REVIEWED BY CODEX, two passes (`.agents/review/recheck-b-codex-2026-12-01.md`; triage in
+  `reviewer-comparison.md`): no CRITICAL; eleven distinct findings, all admitted - a write can go out on a grant
+  decided just before the circuit was revoked (the ask now runs on a pool thread); the AD editor's last ask
+  re-reads levels but not the clear and value rules; an unknown MFA delete announced as FAILED; a refused Entra
+  removal worded as the retire; a refused undo mailed as "Reverted"; a lost Graph reply recorded as a plain
+  failure with no grant; reasons lost for an unreadable store in four places; two README sentences. REPAIRS: an
+  Opus agent in worktree `d1c`, branch `fix/recheck-codex-repairs` (scratchpad `brief-d1c.md`). The second
+  re-check batch (`.agents/review/recheck-survey-2026-11-17.md`) waits for these repairs: it builds on the same
+  shared piece. (w) EMERGENCY DISABLE HANDED BACK at 14e776f0 (branch `fix/hybrid-7-emergency-disable`; 11397
+  xUnit on a tree merged with master 7e84a0ab, agent-run): the owner's ruling built (cloud state unreadable ->
+  the on-premises steps run, nothing is written in the cloud, the run is INCOMPLETE with a sign-out owed at
+  once), T6's guard proofs made (19 mutations, each caught). The agent listed T7 as not done; the supervisor
+  read the code: T7's defect (Sign out again with the on-premises state unread filed as a completed sign-out)
+  no longer exists - since ad92585b that shape sends nothing and is filed as a refusal
+  (`OnPremisesStateUnreadable`), and the synced account with no on-premises half is refused beside it; the
+  remaining Done branch is a cloud-only account, where Done is right. T7 CLOSED, no commit owed. Trial merge
+  with master bbaeca70 at 6fb39731 in `trial`, supervisor gate running (`sup-gate-h7-trial.log`); then Codex
+  BEFORE merge. (x) PROMOTION SWAP BUILT, slices 4-6 at 722a9c41 on `feat/promotion-swap` (857 Pester = 814 +
+  24 + 19, agent-run; analyzer counts unchanged per file): `-SwapBack`, the pipeline's `-ProdSwapBack` and
+  `-ProdRepair`, the plan record with a 13-step hand rehearsal for a throwaway IIS application. Agent slips,
+  self-reported: one `sed -i` rename and an `rm` of its backup file; an edit made while a suite ran. ONE
+  UNEXPLAINED FAILURE: "T5: a failure after rename 4 finishes the swap" failed once in a full run at 6f6bc363 and
+  passed alone - to be explained before any merge. BOTH CODEX REVIEWS BLOCK IT
+  (`.agents/review/promotion-swap-codex-2026-12-01.md`; triage in `reviewer-comparison.md`): retention and
+  clean-up after the lock is released; a stop during the adoption of a dead journal deletes it; a failed start
+  is not retried and the journal is deleted with prod down; the repair starts whatever pool it is told; a backup
+  root can be created beside prod; folders owned by name; weak checks before a swap back; untrue sentences;
+  seven tests that cannot fail. NEXT: a Fable xhigh planning agent amends the plan on the branch with one design
+  answer (scratchpad `brief-swap-plan2.md`), then Opus builds it in slices, then two Codex reviews again. OWNER
+  QUESTION PUT 2026-12-01, not answered: a temporary scheduled task (SYSTEM, at boot and each minute, present
+  only while a promotion runs) that finishes or undoes the swap and starts prod if the promoting process is
+  killed - or none, and a killed promotion leaves prod down until the repair command is run. NOT merged: the
+  owner's word, after clean reviews and the rehearsal. (z) EMERGENCY DISABLE TRIAL GATE GREEN on 6fb39731
+  (master bbaeca70 + the branch): build 19 warnings; 11539 xUnit (11282 + 257); format; diff-check; ASCII. Both
+  Codex passes on bbaeca70..6fb39731 running BEFORE merge. Master has since moved in code (the permissions
+  merge): a new trial merge and gate are needed before it lands.
+  (y) PERMISSIONS ROUND, FIRST PART MERGED ea03df81, app 2.37.34 at 60f37dbf (2026-12-01; Mailbox Permissions
+  1.8.12, Calendar Permissions 1.4.25): branch `fix/hybrid-review-repairs-4` at a6282ca0 - the OWNER'S RULINGS on
+  the calendar's `Default` and `Anonymous` entries (changeable on cloud mailboxes as on-premises, named in
+  Exchange's spelling, nothing looked up; never put to Prevent Self-Grant; no grantee notice, the administrators'
+  mail says none was due), B2 (an orphaned calendar entry removed by its SID, bare or behind `NT User:` / `NT:` -
+  the two prefixes an unverified assumption, labelled), the dead Send As listing code deleted, with B1 and A1-A5
+  from the first agent. AGENT-GATED on a6282ca0, whose tree is master's merge apart from records: build 19
+  warnings; 11345 xUnit (master 11282 + 63); format; diff-check; ASCII. Codex review of 26693a91..60f37dbf
+  running (general, then writes). NOT DONE, with a fresh Opus agent (worktree `r5`, branch
+  `fix/hybrid-review-repairs-5`, scratchpad `brief-r5.md`): B3, A6-A10 and the first half of A11, B4-B10 (B6 is
+  Migration's), Part C. DEV CHECKS owed for this merge: whether Exchange Online accepts `-User Default` /
+  `-User Anonymous` on Set and Remove; whether either side lets a built-in entry be removed and in what words
+  it refuses; which orphaned-entry form each side's `-User` accepts.
+  (aa) OWNER RULING 2026-12-01: NO scheduled task for the promotion (`.agents/decisions.md`, top entry); the
+  swap's planning agent was told. (ab) CODEX ON THE PERMISSIONS MERGE ea03df81, two passes
+  (`.agents/review/permissions-r4-codex-2026-12-01.md`; triage in `reviewer-comparison.md`): no CRITICAL; twelve
+  distinct findings, all admitted - eleven are untrue or missing sentences in Send As and calendar results and
+  mails (an inherited allow that survives a removal not told; "was written" said of a write the read-back does
+  not show; None mailed as "Granted"; an unchanged Set announced; a calendar Set never read back), one is the
+  CSV row loop writing cloud rows on a permission asked once (routed to the second re-check batch; added to the
+  survey). Repairs P2-P12: a fresh Opus agent AFTER `r5` hands back (same files). (ac) CODEX ON EMERGENCY DISABLE
+  BEFORE MERGE, general pass: HOLD - ten HIGH, four MEDIUM (the protection re-check refreshes the DN but not the
+  name a rule matches; a name-only cloud match revoked with no protection verdict of its own; a SID match
+  overriding a conflicting object id; a sign-out-only confirmation that can become a disable when the account
+  stops being synced; an obligation cleared by signing out a different object; three wrong "not needed"
+  decisions from stale or other-controller readings; a revoke taken as made without reading the answer; the
+  missing-audit-row warning not reached on the real failure path). Three read in the code and found as quoted.
+  The narrow pass is running; then an Opus repair agent on the branch, a new trial merge and gate, Codex again.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1135,7 +1250,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.31). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.34). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
