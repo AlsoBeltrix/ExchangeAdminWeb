@@ -806,7 +806,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(result.Success);
         Assert.False(result.Unconfirmed);
         Assert.Contains("Send As was granted on-premises but NOT in Exchange Online: The trustee is not valid for the stand-in. "
-            + "Senders whose mailbox is in Exchange Online will be refused until this is fixed. The on-premises grant was left in place", result.Message, StringComparison.Ordinal);
+            + "Senders whose mailbox is in Exchange Online may be refused until this is fixed. The on-premises grant was left in place", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Partial", result.Message, StringComparison.Ordinal);
         Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.True(Side(result, SendAsSide.ExchangeOnline).Attempted);
@@ -1627,25 +1627,27 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
         Assert.Equal($"[Exchange Admin] FOLLOW-UP - Send As {(grant ? "granted" : "removed")} on-premises, Exchange Online half owed - shared@contoso.test - Ticket #INC100", adminSubject);
         Assert.Contains(grant
-            ? "Send As on shared@contoso.test for jdoe@contoso.test was granted on-premises and confirmed, but it was NOT completed in Exchange Online. jdoe@contoso.test can send as the mailbox from an on-premises mailbox now; sending from a cloud (Exchange Online) mailbox will not work until the Exchange Online entry is added."
+            ? "Send As on shared@contoso.test for jdoe@contoso.test was granted on-premises and confirmed, but it was NOT completed in Exchange Online. An entry naming jdoe@contoso.test "
+              + "(a Deny on a group they belong to is not read) is in place on-premises; nothing was written in Exchange Online (the reason below says why), so sending from a "
+              + "cloud (Exchange Online) mailbox may not work until the Exchange Online entry is added."
             : "Send As on shared@contoso.test for jdoe@contoso.test was removed on-premises and confirmed, but the removal was NOT completed in Exchange Online. An Exchange Online entry may still let jdoe@contoso.test send as the mailbox from a cloud (Exchange Online) mailbox until it is removed.",
             adminBody, StringComparison.Ordinal);
         Assert.Contains("Follow-up needed: the Exchange Online half of a Send As is owed", adminBody, StringComparison.Ordinal);
         Assert.Contains("The change is recorded as failed. Complete the Exchange Online half by hand, or run the change again once the cause is fixed. "
             + "The grantee and the mailbox owner have been told that the Exchange Online part is pending.", adminBody, StringComparison.Ordinal);
 
-        Assert.Equal(grant ? "Mailbox Access Granted - works from on-premises mailboxes now, Exchange Online pending" : "Mailbox Access Removed - Exchange Online removal pending", userSubject);
+        Assert.Equal(grant ? "Mailbox Access Granted - in place for on-premises mailboxes, Exchange Online pending" : "Mailbox Access Removed - Exchange Online removal pending", userSubject);
         Assert.Contains(grant
-            ? "It works now when you send from an on-premises mailbox. Sending as this mailbox from a cloud (Exchange Online) mailbox will not work until IT completes the Exchange Online part."
+            ? "The entry for you is in place on-premises, for sending from an on-premises mailbox. Sending as this mailbox from a cloud (Exchange Online) mailbox may not work until IT completes the Exchange Online part."
             : "Your Send As access to the mailbox below has been removed on-premises. An Exchange Online entry may still allow sending as this mailbox from a cloud (Exchange Online) mailbox until IT completes the removal.",
             userBody, StringComparison.Ordinal);
 
         Assert.Equal(grant ? "Access to Your Mailbox Has Been Granted - Exchange Online part pending" : "Access to Your Mailbox Has Been Removed - Exchange Online removal pending", ownerSubject);
         Assert.Contains(grant
-            ? "jdoe@contoso.test has been granted Send As on your mailbox. It works now when they send from an on-premises mailbox. Sending as your mailbox from a cloud (Exchange Online) mailbox will not work until IT completes the Exchange Online part."
+            ? "jdoe@contoso.test has been granted Send As on your mailbox. The entry for them is in place on-premises, for sending from an on-premises mailbox. Sending as your mailbox from a cloud (Exchange Online) mailbox may not work until IT completes the Exchange Online part."
             : "Send As on your mailbox has been removed for jdoe@contoso.test on-premises. An Exchange Online entry may still let them send as your mailbox from a cloud (Exchange Online) mailbox until IT completes the removal.",
             ownerBody, StringComparison.Ordinal);
-        Assert.DoesNotContain("works from cloud mailboxes now", userSubject, StringComparison.Ordinal);
+        Assert.DoesNotContain("for cloud mailboxes", userSubject, StringComparison.Ordinal);
         Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the mails are plain ASCII")));
     }
 

@@ -538,7 +538,7 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   `Children`) lets nobody send as the mailbox, so it is neither "already in place" nor a confirmation.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
-  in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
+  in Exchange Online but NOT on-premises: ... On-premises senders may be refused until this is fixed." The Exchange
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
   attempted. A half a side accepted and whose read-back does not confirm - not shown, or left in doubt by a Deny -
   is "NOT confirmed" on either side, never "FAILED": nothing refused it. The message says only what Exchange
@@ -595,13 +595,14 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   and never says to run the change again. Accepted and not confirmed (not shown yet, or left in doubt by a
   Deny): "the write was accepted ... where it is NOT confirmed", check the entries against the reason, and the grantee and
   the owner are told that part "has been accepted as well, and IT is checking that it is in effect". The change's
-  own message follows the same three: senders "will be refused until this is fixed" only when nothing was written;
+  own message follows the same three: senders "may be refused until this is fixed" when nothing was written;
   otherwise they "may be refused until this is checked".
 - **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
   also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
-  owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
-  not work until IT completes it (for a removal: that an on-premises entry may still allow it until IT completes the
-  removal). A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
+  owner are emailed what was observed: the entry for the grantee is in place in Exchange Online, for sending from a
+  cloud mailbox, and sending from an on-premises mailbox may not work until IT completes it (for a removal: that an
+  on-premises entry may still allow it until IT completes the removal). No mail says sending works or will be
+  refused: a Deny on a group is not read, and an entry may already be there. A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
   Exchange Online half was already in place (already absent, for a removal), only the administrators' follow-up
   goes, and it says which of those it was. Nothing is sent when the Exchange Online half is not confirmed.
 

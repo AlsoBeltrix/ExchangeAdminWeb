@@ -1309,11 +1309,11 @@ public class MailboxPermissionService : ExchangeServiceBase
             SendAsSideState.NotConfirmed => $"{settled} but is NOT confirmed {(unchanged && !grant ? "removed " : "")}{there}: {reason}.",
             _ => $"{settled}, and whether it was {done} {there} is unknown: {reason}.",
         };
-        // What it means for a sender, by what is known of the side that is not settled: one that was not written
-        // refuses them until it is; one whose outcome is not known, or that was written and is not confirmed, may -
-        // and is to be checked, not written again.
+        // What it means for a sender, by what is known of the side that is not settled: one this change wrote nothing
+        // to is to be fixed; one whose outcome is not known, or that was accepted and is not confirmed, is to be
+        // checked, not written again. Either way they may be refused: nothing read the entry there.
         var senders = onPremMissing ? "On-premises senders" : "Senders whose mailbox is in Exchange Online";
-        var meanwhile = missing.Owed == SendAsOwed.NotWritten ? $"{senders} will be refused until this is fixed." : $"{senders} may be refused until this is checked.";
+        var meanwhile = missing.Owed == SendAsOwed.NotWritten ? $"{senders} may be refused until this is fixed." : $"{senders} may be refused until this is checked.";
         return grant
             ? $"{head} {meanwhile} "
               + (unchanged ? $"The {written} entry was left as it was" : $"The {written} grant was left in place")
