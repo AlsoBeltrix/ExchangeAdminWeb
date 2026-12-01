@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Net.Sockets;
 using ExchangeAdminWeb.Authorization;
 
 namespace ExchangeAdminWeb.Services;
@@ -49,11 +50,18 @@ internal enum DirectoryFailureKind
 /// "Unable to contact the server". Matched by its full name, through base types, because the module's assembly ships
 /// with RSAT and is referenced nowhere (the reason <see cref="Comms10kReplaceWriter.IsRetryable"/> gives).</item>
 /// <item><see cref="TimeoutException"/>: the request ran out of the time the client gave it.</item>
-/// <item><c>System.ServiceModel.CommunicationException</c> and the types derived from it, by name - the failures of
-/// the connection to the directory web service - but not <c>System.ServiceModel.FaultException</c>, which derives
-/// from it and is the server's own answer.</item>
+/// <item><c>System.ServiceModel.EndpointNotFoundException</c>, by name: "a remote endpoint could not be found or
+/// reached".</item>
+/// <item>A <see cref="SocketException"/> whose error names the remote host as not reached or as dropping the
+/// connection: refused, reset, timed out, host down, host or network unreachable, host not found.</item>
 /// <item>An error record of category <see cref="ErrorCategory.ConnectionError"/>.</item>
 /// </list>
+/// <para>
+/// Not the rest of <c>System.ServiceModel.CommunicationException</c>'s family: it is "a communication error in either
+/// the service or client application", and holds failures raised over a reply that was received - a
+/// <c>ProtocolException</c> among them - as well as ones with no reply. Such a failure, with nothing above in it, is
+/// unrecognised.
+/// </para>
 /// <para>
 /// <b>Session unavailable</b> is <see cref="DirectorySessionException"/> or
 /// <see cref="CommandNotFoundException"/>: the runspace did not open, or the module that has the command is not in
@@ -68,8 +76,21 @@ internal static class DirectoryFailure
 {
     private const string IdentityNotFound = "Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException";
     private const string ServerDown = "Microsoft.ActiveDirectory.Management.ADServerDownException";
-    private const string Communication = "System.ServiceModel.CommunicationException";
+    private const string EndpointNotFound = "System.ServiceModel.EndpointNotFoundException";
     private const string Fault = "System.ServiceModel.FaultException";
+
+    // The socket errors that say the remote host was not reached or dropped the connection before answering. One of
+    // this host's own (no buffer space, an aborted operation) says nothing about the server.
+    private static readonly HashSet<SocketError> NoReply =
+    [
+        SocketError.ConnectionRefused,
+        SocketError.ConnectionReset,
+        SocketError.TimedOut,
+        SocketError.HostDown,
+        SocketError.HostUnreachable,
+        SocketError.NetworkUnreachable,
+        SocketError.HostNotFound,
+    ];
 
     /// <summary>What <paramref name="error"/> says about the server its command was sent to.</summary>
     internal static DirectoryFailureKind Read(Exception error)
@@ -154,7 +175,8 @@ internal static class DirectoryFailure
     private static bool ShowsNoAnswer(Exception e) =>
         e is TimeoutException
         || IsNamed(e, ServerDown)
-        || (IsNamed(e, Communication) && !IsNamed(e, Fault))
+        || IsNamed(e, EndpointNotFound)
+        || e is SocketException { SocketErrorCode: var code } && NoReply.Contains(code)
         || CategoryOf(e) == ErrorCategory.ConnectionError;
 
     private static ErrorCategory? CategoryOf(Exception e) => (e as IContainsErrorRecord)?.ErrorRecord?.CategoryInfo.Category;
