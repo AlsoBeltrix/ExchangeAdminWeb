@@ -187,10 +187,12 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
     }
 
     [Fact]
-    public async Task AnUnreadableServicerGrant_Refuses_FailClosed()
+    public async Task AnUnreadableServicerGrant_Refuses_FailClosed_AsACheckThatCouldNotBeMade()
     {
         // The same operator and grant as above, with the section-access store unreadable: an
-        // unreadable grant says nothing about membership, so the protected target is refused.
+        // unreadable grant says nothing about membership, so the write is refused - as a check that
+        // could not be made, never as a protected target this operator may not service, and with no
+        // notice of an attempt on a protected account.
         var alex = _h.Ad.AddAlex();
         _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
         _h.GrantServicer();
@@ -199,7 +201,8 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         var result = await Save(alex, new() { ["title"] = "Lead Analyst" },
             actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
 
-        AssertRefusedBeforeTheDirectory(result, "Target is a protected principal and cannot be modified.", "ProtectedPrincipalCheck");
+        AssertRefusedBeforeTheDirectory(result, AuthorizationRecheck.UnreadableNothingWritten, WriteRefusal.AuthorizationStep);
+        Assert.Empty(_h.Notices);
     }
 
     [Fact]

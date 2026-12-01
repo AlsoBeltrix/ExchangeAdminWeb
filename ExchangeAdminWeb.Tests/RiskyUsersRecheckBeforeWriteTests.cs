@@ -262,6 +262,31 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         AssertTheProtectedRefusal(page, foundAtRecheck: false);
     }
 
+    // A servicer entry that cannot be read, when the action begins or while the service gets its token: a check that
+    // could not be made, not a protected user the operator may not service, and nobody is told of an attempt.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AServicerEntryThatCannotBeRead_SendsNothing_AndIsACheckThatCouldNotBeMade(bool atTheRecheck)
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        if (atTheRecheck)
+            _h.Graph.OnTokenRequest = () => _h.SectionStore.ReadsFail = true;
+        else
+            _h.SectionStore.ReadsFail = true;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, WriteRefusal.AuthorizationStep, atTheRecheck);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Shown(page).Message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     /// <summary>
     /// A protected user's refusal: one row saying what matched, that the protected-principal check refused and that
     /// nothing was attempted; the sentence the operator is shown; and one administrator notice, of a failure.

@@ -432,6 +432,13 @@
                     return;
                 }
 
+                // The servicer entry could not be read: a check that could not be made, never a protected-user refusal.
+                if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.ServicerUnreadable)
+                {
+                    RefusePermission(ProtectedPrincipalServicing.ServicerUnreadableRefusal);
+                    return;
+                }
+
                 if (!protection.Allowed)
                 {
                     var reason = protection.Refusal switch

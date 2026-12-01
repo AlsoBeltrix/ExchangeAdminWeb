@@ -253,6 +253,33 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertTheProtectedRefusalWasShownAndAnnounced(page, row);
     }
 
+    // The servicer entry cannot be read, when the reset begins or at a later ask: nothing is known of the operator's
+    // grant. Refused as a check that could not be made - not as a protected user the operator may not service - and
+    // no administrator is told of an attempt on a protected account.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AServicerEntryThatCannotBeRead_RemovesNothing_AndIsACheckThatCouldNotBeMade(bool atTheRecheck)
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Policy, ServicerGroup);
+        var page = PageWithMethodsListed();
+        if (atTheRecheck)
+            WhenGraphIsSent(ListMethods, () => _h.SectionStore.ReadsFail = true);
+        else
+            _h.SectionStore.ReadsFail = true;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.DoesNotContain(_h.Graph.Requests, request => request.StartsWith("DELETE", StringComparison.Ordinal));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: atTheRecheck);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Shown(page).Message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     /// <summary>
     /// What a protected user's refusal carries wherever it was found: the kinds of method the user had, the sentence
     /// the operator is shown, and one administrator notice, of a failure.

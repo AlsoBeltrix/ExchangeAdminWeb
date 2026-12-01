@@ -466,10 +466,10 @@ public sealed class WritePermission
 /// </summary>
 public sealed class TargetProtection
 {
-    private readonly Func<ClaimsPrincipal, string?>? _servicedNote;
+    private readonly Func<ClaimsPrincipal, (string? Note, bool CouldNotBeRead)>? _servicedNote;
     private readonly WriteRefusal? _notServiced;
 
-    private TargetProtection(Func<ClaimsPrincipal, string?>? servicedNote, WriteRefusal? notServiced)
+    private TargetProtection(Func<ClaimsPrincipal, (string? Note, bool CouldNotBeRead)>? servicedNote, WriteRefusal? notServiced)
     {
         _servicedNote = servicedNote;
         _notServiced = notServiced;
@@ -502,17 +502,23 @@ public sealed class TargetProtection
     {
         var rules = matchedRules.ToArray();
         return new TargetProtection(
-            operatorNow => ProtectedPrincipalServicing.NoteFor(servicers, operatorNow, moduleId, rules, qualifier), notServiced);
+            operatorNow => ProtectedPrincipalServicing.Servicing(servicers, operatorNow, moduleId, rules, qualifier), notServiced);
     }
 
-    /// <summary>The note of the grant that holds now, or the refusal; neither for a target that is not protected.</summary>
+    /// <summary>
+    /// The note of the grant that holds now, or the refusal; neither for a target that is not protected. A servicer
+    /// entry that could not be read is a check that could not be made, refused in those words, and never the
+    /// protected target's refusal.
+    /// </summary>
     internal (string? Note, WriteRefusal? Refusal) Decide(ClaimsPrincipal operatorNow)
     {
         if (_servicedNote is null)
             return (null, null);
 
-        var note = _servicedNote(operatorNow);
-        return note is null ? (null, _notServiced) : (note, null);
+        var (note, couldNotBeRead) = _servicedNote(operatorNow);
+        if (note is not null)
+            return (note, null);
+        return (null, couldNotBeRead ? WriteRefusal.NotMade(atRecheck: false) : _notServiced);
     }
 }
 

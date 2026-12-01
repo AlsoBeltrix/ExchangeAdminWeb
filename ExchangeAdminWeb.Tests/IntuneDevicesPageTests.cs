@@ -295,10 +295,11 @@ public class IntuneDevicesPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
-        // Seven: authorization, the ticket, the typed device name of a wipe, a protected primary user, a protection
-        // check refused otherwise, the fail-closed catch for a throwing check, and everything again before the write.
+        // Eight: authorization, the ticket, the typed device name of a wipe, a protected primary user, a servicer entry
+        // that could not be read, a protection check refused otherwise, the fail-closed catch for a throwing check, and
+        // everything again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(7, returns.Count);
+        Assert.Equal(8, returns.Count);
 
         // The local function that records a refusal is declared among them and is not a call of itself.
         var previousExit = 0;

@@ -752,7 +752,8 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - For a protected user, who may service them is decided again at each of those checks after the first, from the
   module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
   reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
-  stops the reset part-way. The audit record names the
+  stops the reset part-way. A servicer group that cannot be read, at any of the checks, is a check that could not be
+  made - "Authorization could not be re-checked", announced to nobody - not a protected user's refusal. The audit record names the
   grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
@@ -916,8 +917,8 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   by what refused, the same way whether the first check or the last found it: the module permission as the page's own
   authorization refusal, which mails nobody; an attribute above the operator's level, or a protected account, as the
   save records and announces them when it begins. A refusal the last check found says so in its record
-  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read, or it did not
-  answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
+  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read (a protected
+  account's servicer group among them), or it did not answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
   filed as a failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the
   Event Log's own two permissions, the module still being enabled, the operator's level for the attributes being
   restored, and the servicer grant of a protected account. Its refused record says which of them refused. The record
@@ -1252,7 +1253,8 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   after the first, from the module's servicer group as it is configured at that moment:
   a grant withdrawn meanwhile refuses the action as a protected user's is, recorded and
   announced to administrators the same way, and the audit record of an action that was
-  sent names the grant that held at the last check
+  sent names the grant that held at the last check. A servicer group that cannot be read
+  is a check that could not be made, told and recorded as such and announced to nobody
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1343,7 +1345,8 @@ wipe a device via Microsoft Graph API.
   module's servicer group as it is configured at that moment: a grant withdrawn
   meanwhile refuses that request as a protected user's is, recorded and announced to
   administrators the same way, and the audit record of a request that was sent names the
-  grant that held at its last check
+  grant that held at its last check. A servicer group that cannot be read is a check that
+  could not be made, told and recorded as such and announced to nobody
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and

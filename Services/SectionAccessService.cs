@@ -63,11 +63,23 @@ public class SectionAccessService
 
     public string[] GetGroupsForSection(string section)
     {
-        var (data, source) = ReadSectionAccess();
-        if (source == SectionAccessSource.None)
-            return IsFailClosed(section) ? Array.Empty<string>() : _allowedGroups;
+        TryGetGroupsForSection(section, out var groups);
+        return groups;
+    }
 
-        return data.TryGetValue(section, out var groups) ? groups : Array.Empty<string>();
+    /// <summary>
+    /// <see cref="GetGroupsForSection"/> from one read of the store that also says whether it could be read: false when
+    /// it could not, and then <paramref name="groups"/> is the fail-closed empty list, which means nothing granted
+    /// and nothing known.
+    /// </summary>
+    public bool TryGetGroupsForSection(string section, out string[] groups)
+    {
+        var (data, source, readable) = ReadSectionAccessReportingFailure();
+        if (source == SectionAccessSource.None)
+            groups = IsFailClosed(section) ? Array.Empty<string>() : _allowedGroups;
+        else
+            groups = data.TryGetValue(section, out var held) ? held : Array.Empty<string>();
+        return readable;
     }
 
     /// <summary>
@@ -224,12 +236,6 @@ public class SectionAccessService
     public bool LegacyImportFailed => _legacyFileCorrupt;
 
     private enum SectionAccessSource { None, Fragment, AppSettings }
-
-    private (Dictionary<string, string[]> data, SectionAccessSource source) ReadSectionAccess()
-    {
-        var (data, source, _) = ReadSectionAccessReportingFailure();
-        return (data, source);
-    }
 
     // The one read every caller goes through. readable is false exactly when the result is the
     // fail-closed empty map standing in for a store that could not be read.

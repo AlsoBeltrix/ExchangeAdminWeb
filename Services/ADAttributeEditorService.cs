@@ -1241,8 +1241,18 @@ public class ADAttributeEditorService
         string? servicedNote = null;
         if (protectionResult.IsProtected)
         {
-            servicedNote = ProtectedPrincipalServicing.NoteFor(
+            (servicedNote, var servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                 _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
+
+            // A servicer entry that could not be read says nothing of the operator's grant: a check that could not be
+            // made, recorded as every such check is and announced to nobody - an undo's is its own record to write.
+            if (servicerUnreadable)
+            {
+                var notMade = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                if (!isReversal)
+                    LogRefusal(target, performedBy, ip, ticket, notMade);
+                return new(false, notMade.Message, null, RecheckRefusal: notMade);
+            }
 
             if (servicedNote is null)
             {

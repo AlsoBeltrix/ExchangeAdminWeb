@@ -249,8 +249,18 @@ public class ADAttributeEditorUndoService : IUndoableModule
             // without the grant that permitted it) - never this one, which may be gone by then.
             if (protCheck.IsProtected)
             {
-                var servicedWhenTheUndoBegan = ProtectedPrincipalServicing.NoteFor(
+                var (servicedWhenTheUndoBegan, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                     _servicers, actingUser, ServicerModuleId, protCheck.MatchedRules);
+
+                // An entry that could not be read says nothing of the grant: a check that could not be made.
+                if (servicerUnreadable)
+                {
+                    var notMade = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                    LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, notMade.Recorded,
+                        servicedNote: null, recheckRefusal: notMade);
+                    scope.Complete(false, notMade.Message);
+                    return new UndoResult(false, notMade.Message, null);
+                }
 
                 if (servicedWhenTheUndoBegan is null)
                 {

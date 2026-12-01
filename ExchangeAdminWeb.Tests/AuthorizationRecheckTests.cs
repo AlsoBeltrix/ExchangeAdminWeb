@@ -245,9 +245,10 @@ public sealed class AuthorizationRecheckTests
         Assert.EndsWith($"authorised by {AttributeEditorHarness.OperatorSid}", authority.ServicedNote, StringComparison.Ordinal);
     }
 
-    // An unreadable servicer entry says nothing about the grant: refused.
+    // An unreadable servicer entry says nothing about the grant: refused, as a check that could not be made - never as
+    // the protected target's refusal, which would say the operator may not service it.
     [Fact]
-    public async Task AServicerEntryThatCannotBeRead_Refuses()
+    public async Task AServicerEntryThatCannotBeRead_Refuses_AsACheckThatCouldNotBeMade()
     {
         using var h = new AttributeEditorHarness();
         h.SetServicers(AttributeEditorHarness.ServicerSid);
@@ -257,8 +258,33 @@ public sealed class AuthorizationRecheckTests
         var refusal = await authority.AskAsync();
 
         Assert.NotNull(refusal);
-        Assert.Equal(WriteRefusal.ProtectedPrincipalStep, refusal.RefusedAt);
+        Assert.Equal(WriteRefusal.AuthorizationStep, refusal.RefusedAt);
+        Assert.True(refusal.CouldNotBeMade);
+        Assert.False(refusal.OfTheTarget);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refusal.Recorded);
         Assert.Null(authority.ServicedNote);
+    }
+
+    // The servicer lookup itself answers the three ways: granted, not granted, could not be read.
+    [Fact]
+    public void TheServicerLookup_TellsAnEntryThatCannotBeReadFromOneThatDoesNotGrant()
+    {
+        using var h = new AttributeEditorHarness();
+        var servicer = AttributeEditorHarness.Operator(AttributeEditorHarness.OperatorSid, AttributeEditorHarness.ServicerSid);
+
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        Assert.True(h.Servicers.Evaluate(servicer, "ADAttributeEditor").Allowed);
+
+        h.SetServicers();
+        var notGranted = h.Servicers.Evaluate(servicer, "ADAttributeEditor");
+        Assert.False(notGranted.Allowed);
+        Assert.False(notGranted.CouldNotBeRead);
+
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        h.SectionStore.ReadsFail = true;
+        var unreadable = h.Servicers.Evaluate(servicer, "ADAttributeEditor");
+        Assert.False(unreadable.Allowed);
+        Assert.True(unreadable.CouldNotBeRead);
     }
 
     [Fact]
