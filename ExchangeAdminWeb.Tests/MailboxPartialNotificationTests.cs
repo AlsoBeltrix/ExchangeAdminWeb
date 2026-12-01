@@ -170,7 +170,8 @@ public class MailboxPartialNotificationTests
             File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "MailboxPermissionService.cs")), "internal static string PeopleToTellOf(");
         Assert.Contains("var applied = result.AppliedRights ?? [];", told, StringComparison.Ordinal);
         Assert.Contains("if (!result.Success && applied.Count == 0)", told, StringComparison.Ordinal);
-        Assert.Contains("string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType })", told, StringComparison.Ordinal);
+        Assert.Contains("var changed = result.ChangedRights;", told, StringComparison.Ordinal); // the applied set less what changed nothing
+        Assert.Contains("string.Join(\"+\", applied.Count > 0 ? changed : new[] { permType })", told, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"\.\s*Detail\b", RazorSyntax.CodeView(told));
 
         // And the handler's CODE never touches Detail at all. Comments and literals are blanked,

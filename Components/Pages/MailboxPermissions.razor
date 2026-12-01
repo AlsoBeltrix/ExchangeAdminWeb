@@ -964,7 +964,7 @@
             await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);
 
             step = PermissionChangeFailure.Finishing;
-            result = outcome = SelfGrantRefusalRecord.Said(opResult, rowsWritten);
+            result = outcome = SelfGrantRefusalRecord.Said(MailboxPermissionService.SaidAsChanged(opResult, user, target, isAdd), rowsWritten); // a right Exchange answered as changing nothing is said as no change
         }
         catch (Exception ex) when (PermissionChangeFailure.CancelledBeforeItWasSent(ex, onPremActivity.CancellationToken))
         {

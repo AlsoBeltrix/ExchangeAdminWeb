@@ -445,6 +445,70 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOnPremisesRowForAWellKnownPrincipalTypedByItsSid_IsWrittenByThatSid_NeverByAnEnglishName(bool mailbox, bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = " S-1-5-11 ";
+        _h.FolderPermissionUsers.Add("S-1-5-11");
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.True(entry.Status == "SUCCESS", entry.Message);
+        Assert.Equal("S-1-5-11", ExchangeWriteHarness.Argument(Assert.Single(OnPremWrites()), 1));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOnPremisesCalendarRowForAWellKnownPrincipalThatHoldsNoEntry_IsAddedByItsName_OrFailsInExchangesWords(bool exchangeRefuses)
+    {
+        const string invalid = "The user \"NT AUTHORITY\\Authenticated Users\" is either not valid SMTP address, or there is no matching information.";
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = @"NT AUTHORITY\Authenticated Users"; // no entry of its own on the calendar: the Set is answered so, and an Add follows
+        if (exchangeRefuses)
+            _h.Failures["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RefusedOnPrem(invalid);
+
+        var bulk = await Run(mailbox: false, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        var writes = OnPremWrites();
+        Assert.Equal([CalendarPermissionService.OnPremSetScript, CalendarPermissionService.OnPremAddScript], writes.Select(write => (string)write["Script"]!));
+        Assert.All(writes, write => Assert.Equal(_rowUser, ExchangeWriteHarness.Argument(write, 1)));
+        if (exchangeRefuses)
+        {
+            Assert.Equal("FAILED", entry.Status);
+            Assert.Contains(invalid.TrimEnd('.'), entry.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.True(entry.Status == "SUCCESS", entry.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesMailboxRowExchangeAnswersAsChangingNothing_IsNoChange_InTheRowAndTheRecord_AndNobodyIsTold(bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = @"NT AUTHORITY\SELF";
+        _h.Warnings[Write(mailbox: true, grant)] = grant
+            ? "The appropriate access control entry is already present on the object for account \"NT AUTHORITY\\SELF\"."
+            : "Can't remove the access control entry on the object for account \"NT AUTHORITY\\SELF\" because the ACE isn't present.";
+
+        var bulk = await Run(mailbox: true, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        Assert.StartsWith(@"No change: NT AUTHORITY\SELF ", entry.Message, StringComparison.Ordinal);
+        var row = Assert.Single(Rows(Action(mailbox: true, grant, onPrem: true)));
+        Assert.True(row.GetProperty(MailboxPermissionService.NothingChangedAuditKey).GetBoolean());
+        Assert.Empty(PeopleTold());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task WhileSelfGrantsArePrevented_AGrantToAWellKnownPrincipal_IsRefusedSayingWhy(bool mailbox)

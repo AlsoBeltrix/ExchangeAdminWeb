@@ -54,7 +54,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal on an on-premises mailbox by its SID or full name (S-1-1-0 for Everyone), a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal on an on-premises mailbox by its SID or full name (S-1-1-0 for Everyone; Exchange may refuse a first grant to one), a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
                         </div>
 
                         <div class="mb-3">

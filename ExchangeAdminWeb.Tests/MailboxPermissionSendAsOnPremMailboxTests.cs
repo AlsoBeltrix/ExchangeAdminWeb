@@ -309,9 +309,10 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData("S-1-1-0", "Everyone", true, true, true)]
     [InlineData(@"nt authority\authenticated users", @"NT AUTHORITY\Authenticated Users", false, true, true)]
     [InlineData("S-1-5-32-544", @"BUILTIN\Administrators", true, true, false)]
-    public async Task ARemovalOfAWellKnownPrincipal_NamesItByItsOwnName_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(
-        string typed, string named, bool fullAccess, bool sendAs, bool synced)
+    public async Task ARemovalOfAWellKnownPrincipal_NamesItByTheSidTypedOrByItsFullName_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(
+        string typed, string fullName, bool fullAccess, bool sendAs, bool synced)
     {
+        var named = typed.StartsWith("S-1-", StringComparison.Ordinal) ? typed : fullName; // a SID is sent as it is, never turned into an English name
         _h.AddMailbox(Primary, Mailbox);
         _h.SendAsEntries[$"AD|OBJ:{Primary}|{named}"] = true; // an entry of its own to remove, so the removal is sent
         var service = new Service(_h);
@@ -337,7 +338,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData(false)]
     public async Task ASendAsRemovalOfAWellKnownPrincipal_IsReadBack_AndAnInheritedAllowItLeavesIsSaid_NeverAPlainRemoval(bool synced)
     {
-        const string named = @"NT AUTHORITY\Authenticated Users";
+        const string named = "S-1-5-11"; // typed by its SID, so sent by it
         var entry = $"AD|OBJ:{Primary}|{named}";
         _h.AddMailbox(Primary, Mailbox);
         _h.SendAsEntries[entry] = true;
@@ -374,6 +375,49 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(SentToExchangeOnline());
         var write = Assert.Single(_h.CallsTo("Add-MailboxPermission").Concat(_h.CallsTo("Add-ADPermission")));
         Assert.Equal(@"NT AUTHORITY\SELF", ExchangeWriteHarness.Bound(write, "User")?.ToString());
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public async Task AGrantToAWellKnownPrincipalTypedByItsSid_IsWrittenByThatSid_NeverByAnEnglishName(bool fullAccess, bool sendAs, bool synced)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), " S-1-5-32-544 ",
+            fullAccess, sendAs, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.WrittenGrantee);
+        var write = Assert.Single(_h.CallsTo("Add-MailboxPermission").Concat(_h.CallsTo("Add-ADPermission")));
+        Assert.Equal("S-1-5-32-544", ExchangeWriteHarness.Bound(write, "User")?.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesRightExchangeAnswersAsChangingNothing_IsSaidAsNoChange_AndNobodyIsToldOfIt(bool grant)
+    {
+        const string user = @"NT AUTHORITY\SELF";
+        _h.AddMailbox(Primary, Mailbox);
+        _h.Warnings[grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"] = grant
+            ? $"The appropriate access control entry is already present on the object \"{Primary}\" for account \"{user}\"."
+            : $"Can't remove the access control entry on the object \"{Primary}\" for account \"{user}\" because the ACE isn't present.";
+        var service = new Service(_h);
+        var mailbox = ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, false);
+
+        var result = grant
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken)
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess"], result.UnchangedRights);
+        Assert.Equal("", MailboxPermissionService.PeopleToTellOf(result, "FullAccess", grant));
+        Assert.Equal(grant
+            ? $"No change: {user} already had FullAccess on {Typed} (Exchange reported nothing to grant)."
+            : $"No change: {user} did not have FullAccess on {Typed} (Exchange reported nothing to remove).",
+            MailboxPermissionService.SaidAsChanged(result, user, Typed, grant).Message);
     }
 
     [Fact]
@@ -2433,8 +2477,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
             MailboxCsv($"{OnPremBox},Administrators,True,False,False", $"{OnPremBox},{SyncedGrantee},True,False,False"), Held);
 
         Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
-        Assert.Equal($"Refused: '{OnPremBox}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-            + SelectedAWindowsPrincipal("Administrators", "S-1-5-32-544", @"BUILTIN\Administrators") + ". Nothing was written.", bulk.Entries[0].Message);
+        // Prevent Self-Grant is on in this world: its check refuses the row first, in the binding's own words.
+        Assert.Equal("Refused: " + SelectedAWindowsPrincipal("Administrators", "S-1-5-32-544", @"BUILTIN\Administrators") + ". Nothing was written.",
+            bulk.Entries[0].Message);
         var write = Assert.Single(_h.CallsTo("Add-MailboxPermission"));
         Assert.Equal(granteeAccount, Guid.Parse(ExchangeWriteHarness.Bound(write, "User")!.ToString()!));
     }
@@ -2465,6 +2510,32 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         {
             Assert.Equal(users.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxPermission")), "User")?.ToString());
         }
+    }
+
+    [Theory]
+    [InlineData(@"NT AUTHORITY\Authenticated Users", true)]
+    [InlineData("S-1-5-11", true)]
+    [InlineData(@"NT AUTHORITY\Authenticated Users", false)]
+    public async Task ACloudChange_TypedAsAListedWindowsPrincipal_IsRefusedBeforeAnythingIsAsked_EvenWhereARecipientAnswersTheText(string typed, bool grant)
+    {
+        var cloudBox = Guid.Parse("4e4e4e4e-1111-4222-8333-444444444444");
+        _h.AddMailbox("cloudbox@contoso.test", cloudBox);
+        _h.AddRecipient("lookalike@contoso.test", Guid.Parse("3f3f3f3f-1111-4222-8333-555555555555"), aliases: typed);
+        var service = new Service(_h);
+
+        var result = grant
+            ? await service.AddMailboxPermissionsAsync("cloudbox@contoso.test", ExchangeWriteHarness.Validated(cloudBox), typed,
+                fullAccess: true, sendAs: false, autoMapping: true, TestContext.Current.CancellationToken)
+            : await service.RemoveMailboxPermissionsAsync("cloudbox@contoso.test", ExchangeWriteHarness.Validated(cloudBox), typed,
+                fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: '{typed}' names the Windows principal NT AUTHORITY\\Authenticated Users (S-1-5-11), and Exchange Online holds no "
+            + "recipient for one: one can be named only on a mailbox that lives on-premises. Nothing was written.", result.Message);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Empty(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
     }
 
     [Fact]

@@ -801,10 +801,17 @@ public abstract class ExchangeServiceBase
     /// </summary>
     /// <remarks>
     /// No recipient, more than one, one with no GUID, and a read that could not be made each throw the refusal, before
-    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named.
+    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named. Text that
+    /// names a listed Windows principal (<see cref="WellKnown"/>) is refused before anything is asked: Exchange Online holds
+    /// no recipient for one, so no recipient it answered with could be what the text names.
     /// </remarks>
     protected static string BindGranteeByName(PowerShell ps, ConnectionErrorTracker tracker, string identity, bool removal)
     {
+        if (WellKnown(identity) is { } principal)
+            throw new InvalidOperationException(
+                $"Refused: '{identity.Trim()}' names the Windows principal {principal.Name} ({principal.Sid}), and Exchange Online holds no recipient for one: "
+                + $"one can be named only on a mailbox that lives on-premises. {NothingWritten}");
+
         ps.AddCommand("Get-Recipient")
           .AddParameter("Identity", identity)
           .AddParameter("ErrorAction", "Stop");
@@ -947,14 +954,17 @@ public abstract class ExchangeServiceBase
     /// <summary>
     /// What an on-premises command names a grantee by, or the refusal when there is nothing to name them by: the
     /// objectGUID of the account bound for the change (<see cref="PermissionValidator.BindGranteeInForestAsync"/>) - or,
-    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its own name
-    /// (<see cref="WellKnown"/>). Never the name typed. Asked before a credential is fetched or a session opened.
+    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its SID when it was
+    /// typed by it, its own full name otherwise (<see cref="WellKnown"/>). Never a name the text was resolved from. Asked before a credential is fetched or a session opened.
     /// </summary>
     /// <param name="rights">What is being written, as the refusal says it: "Full Access", "a calendar permission".</param>
     internal static (string? Identity, string? Refusal) OnPremGranteeIdentity(string target, string user, string rights, OnPremGrantee? bound, bool removal)
     {
+        // A principal typed by its SID is named by that SID, which is the same on every domain whatever its account is
+        // called there; one typed by its full name is named by that name. ASSUMPTION, unverified (no live call): that the
+        // on-premises -User of the MailboxPermission, ADPermission and MailboxFolderPermission commands takes a SID.
         if (WellKnown(user) is { } wellKnown)
-            return (wellKnown.Name, null);
+            return (string.Equals(user.Trim(), wellKnown.Sid, StringComparison.OrdinalIgnoreCase) ? wellKnown.Sid : wellKnown.Name, null);
         if (removal && TypedSid(user) is { } sid)
             return (sid, null);
         if (!string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid))
@@ -1393,7 +1403,7 @@ public abstract class ExchangeServiceBase
     /// </summary>
     internal static PermissionResult RefusedAtBindingIf(bool refusedAtBinding, PermissionResult result) =>
         refusedAtBinding && !result.Success && !result.Unconfirmed && result.RefusedBeforeWrite is null
-            ? RefusedAt(IdentityBindingRefusalStep, result.Message)
+            ? new PermissionResult { Success = false, Message = result.Message, Detail = result.Detail, RefusedBeforeWrite = IdentityBindingRefusalStep } // the errors beside the first kept
             : result;
 
     // kd-58 A2. The caller's cancel ends the read while it waits for a pool connection, or before Get-Mailbox is sent - never

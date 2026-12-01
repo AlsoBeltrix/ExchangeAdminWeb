@@ -325,14 +325,17 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(Side(result, SendAsSide.OnPremises).Attempted);
     }
 
-    [Fact]
-    public async Task TheOnPremisesSecretUnset_IsRefused_WithThatReason_BeforeAnythingIsWrittenOnEitherSide()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheOnPremisesSecretUnset_IsRefused_WithThatReason_BeforeAnythingIsWrittenOnEitherSide_AndRecordedAtTheCredentialStep(bool grant)
     {
         var service = new Service(_h) { SecretUnset = true };
 
-        var result = await Change(service, grant: true, Synced(), Bound());
+        var result = await Change(service, grant, Synced(), Bound());
 
         Assert.False(result.Success);
+        Assert.Equal(ExchangeServiceBase.OnPremCredentialRefusalStep, result.RefusedBeforeWrite);
         Assert.Equal(MailboxPermissionService.SendAsOnPremNotReady(Typed,
             $"{ExchangeServiceBase.OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)"), result.Message);
         Assert.EndsWith("Nothing was written.", result.Message, StringComparison.Ordinal);

@@ -1057,6 +1057,35 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Equal(failure.Message, row.GetProperty("error").GetString());
     }
 
+    [Fact]
+    public async Task ACalendarRemovalWhoseRetryCannotBindAfterItsFirstSend_IsNoRefusalBeforeTheWrite_AndSaysTheRetryCouldNotBind()
+    {
+        // The first attempt sends its removal and meets the pre-flight error; the pool runs it again on a fresh connection,
+        // where the mailbox can no longer be bound. Something was sent, so the change is no refusal before its write.
+        _h.Failures["Remove-MailboxFolderPermission"] = PreFlight;
+        var connects = 0;
+        using var pool = new ExoConnectionPool(_h.Config, _h.ModuleConfig, _h.Enablement, NullLogger<ExoConnectionPool>.Instance, _h.Trace,
+            (_, generation, _) =>
+            {
+                if (Interlocked.Increment(ref connects) > 1)
+                    _h.Failures["Get-Mailbox"] = ExchangeWriteHarness.Refused("The mailbox could not be found by the stand-in.");
+                var runspace = _h.OpenExchangeRunspace();
+                var ps = PowerShell.Create();
+                ps.Runspace = runspace;
+                return new PooledRunspace(runspace, ps, generation, "stand-in");
+            });
+
+        var result = await new CalendarLocatedInTheCloud(_h, pool).RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, connects);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        Assert.False(result.Success);
+        Assert.Null(result.RefusedBeforeWrite); // the removal was sent: no refusal before it
+        Assert.NotNull(result.WrittenGrantee); // for the grantee the first attempt named
+        Assert.EndsWith(CalendarPermissionService.RetryNotBound, result.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>A pool whose first connect gives a stand-in session and whose every later connect throws <paramref name="failure"/>.</summary>
     private ExoConnectionPool PoolThatConnectsOnce(Exception failure)
     {
