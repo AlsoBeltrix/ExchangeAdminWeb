@@ -1428,6 +1428,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   change still gets its one blind review. So: the repairs now in flight (`r7`, `d1d`, Emergency Disable round
   two) are merged on gates and guard proofs, without another generation pass. ONE question at a time to the
   owner.
+  (aw) THE CHECK-ON-ACTION PLAN IS WRITTEN: commit 4710017c on `plan/session-check-on-action` (worktree
+  `plan-sca`; `docs/SessionCheckOnAction-Plan.md`, 603 lines, exec summary 40 lines, six slices, all shared
+  code). It REMOVES the timer, the two-in-a-row count, the fallback to an older answer, the hold on a newly
+  opened tab, the whole `CircuitMembershipRevalidator` with its settlement at the bound, and the sharing of one
+  controller search between checks. It ADDS one rule (`OperatorAccessCheck`: per account, the answer and the one
+  read under way; Confirmed / Refused / Unverified), a hub filter that tells an operator's call from the
+  browser's automatic replies (the one new mechanism; slice 1 proves on dev that it works before anything else
+  is built), and a non-modal "could not be verified" notice. Limits it states: an untouched tab of a removed
+  operator keeps showing what it showed until touched; a job the server runs after the tab is closed is not
+  checked. Its one Codex review (c2eb5148..4710017c) is running; then the exec summary goes to the owner. NOT
+  approved; no code.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
