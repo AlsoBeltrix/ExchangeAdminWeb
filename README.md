@@ -746,9 +746,11 @@ Reset user MFA authentication methods via Microsoft Graph API.
   the first delete is refused, nothing is
   removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
   made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
-  recorded as "Authorization could not be re-checked", never as a denial. The audit record of such a refusal says what
-  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a check after the first
-  found it, `foundAtRecheck: true`
+  recorded as "Authorization could not be re-checked", never as a denial. The audit record of a refusal before the
+  first delete says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a
+  check after the first found it, `foundAtRecheck: true`. A refusal after a delete was sent is the part-way reset
+  described below: its record is not `mutationAttempted: false` - read `removedMethods`, `outcomeUnknownMethods` and
+  `notAttemptedMethods` for what was done
 - For a protected user, who may service them is decided again at each of those checks after the first, from the
   module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
   reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
