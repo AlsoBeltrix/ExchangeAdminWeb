@@ -1290,6 +1290,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `-Identity <SID>` is accepted and returns a bool; which exception shapes the ActiveDirectory module raises
   for an unreachable server (a shape outside the set means the second controller is not asked and the log says
   "not recognised").
+  (ao) RE-CHECK REPAIRS MERGED 802d745e, app 2.37.38 at 791654bc (2026-12-01): branch
+  `fix/recheck-codex-repairs` at 9384ae8d - all eleven findings of Codex's two passes on merge 3cdb1f88, one
+  commit each with a guard proof: the revocation mark read synchronously at the moment a write is issued, in the
+  shared piece (`AuthorizationRecheck.SendAsync`, `SendOnPoolAsync`, `CommandRecheck` - `RunAsync`'s
+  `beforeFirstCommand` is now a `CommandRecheck`, so a branch still passing a lambda will not compile at merge);
+  the AD save's last check validates names and values against the fresh rows; a servicer entry that cannot be
+  read is "could not be re-checked", not a protected-target refusal; one read per store in the group handler;
+  the first level checks are readability-aware; `ForTarget(null)` throws; the Entra removal's own refusal; MFA
+  Reset's three-state outcome with a NOT CONFIRMED mail (`EmailService` gained an optional `outcomeUnknown`);
+  "Reverted" lists only what was put back; a Graph reply lost after the send is Undetermined with the grant
+  (the rule in one place, `GraphTokenClient.LeavesTheOutcomeUnknown`); README. Module patch bumps: MFA Reset
+  1.6.14, Risky Users 1.6.13, Intune Devices 1.6.13, AD Attribute Editor 1.7.22, Event Log 1.5.11, Blocked
+  Senders 1.5.11. SUPERVISOR-GATED on the trial merge 6376e4eb, whose tree is the merge's: build 19 warnings;
+  11435 xUnit (11401 + 34); format; diff-check; ASCII. Codex review of 0becd00b..791654bc running (general,
+  then writes). Found beside the brief, NOT changed, queued for the second re-check batch: about ten modules
+  still call `NoteFor`, which reads an unreadable servicer entry as a protected-target refusal (Emergency
+  Disable, Group Management, Licensing, Migration, `PermissionValidator`, Self-Service, Account Lockout, the
+  editor's lookup gate, the undo preview); Blocked Senders' gate calls `Evaluate` directly. DEV CHECKS: a 504
+  from Graph after an applied action; how the NOT CONFIRMED mail looks.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1356,7 +1375,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.37). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.38). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
