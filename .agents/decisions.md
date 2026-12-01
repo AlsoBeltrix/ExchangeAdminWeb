@@ -5,6 +5,40 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner rulings: Delegate Settings is built whole; Send on Behalf on both sides always; room booking approvers on the page
+
+After Codex's second review of the plan the supervisor recommended a smaller first version (no Graph app, no
+mailbox-impersonation account) and put five decisions. Owner's answers, verbatim: "1. what / 2. the existing
+exchangeonline connection doesn't support this? why? / 3. again, what is wrong with the existing account? this
+all needs to work. no "well it was slightly hard so we scrapped one part of the plan so the whole fucking thing
+is a mess and no one trusts it because no one knows what to expect" hacks. at all. ever. / 4. both. always
+both. / 5. here too."
+
+- **STANDING RULE, binding on every plan and build: a module is built whole.** Difficulty, review findings or
+  cost are never a reason to cut a part of what was asked or to recommend a "smaller first version". If a part
+  cannot be built correctly, that is reported as a blocker with its reason; it is not dropped, deferred or
+  shipped as "set it in Outlook". The supervisor's recommendation is withdrawn.
+- Decision 2 (who gets the meeting requests, cloud mailboxes): BUILT. Checked the same day against Microsoft's
+  documentation (fetched): `Set-MailboxFolderPermission -SharingPermissionFlags Delegate` - "If there are
+  existing delegates, the user is added to the meeting message rule without changing how delegate messages are
+  sent", and no parameter of the cmdlet sets how they are sent; Graph `mailboxSettings` carries
+  `delegateMeetingMessageDeliveryOptions` (`sendToDelegateAndInformationToPrincipal`,
+  `sendToDelegateAndPrincipal`, `sendToDelegateOnly`). So that one setting goes through Graph, as other modules'
+  Graph calls do. Told to the owner: it need not be a new app registration - the permission can be added to one
+  he has, its secret entered in this module's vault record.
+- Decision 3 (the Outlook-only options on mailboxes that live on-premises): BUILT. The account needs the right
+  to act as a mailbox on-premises. WHICH account - the existing on-premises Exchange account Mailbox Permissions
+  uses, or a new one for this module - is asked of the owner ("existing" or "new") and NOT yet answered; his
+  question "what is wrong with the existing account?" was answered "nothing; the plan asked for a new one only
+  because of the app's rule that each module has its own vault account". Not to be read as a ruling until he
+  says the word.
+- Decision 4: Send on Behalf is written on BOTH sides, always ("both. always both."); a change is done only
+  when both sides show it; a side that does not take it is a failed change with the follow-up, as for Send As.
+- Decision 5: who approves a room's bookings is shown and changed on this page TOO (Conference Rooms keeps its
+  own handling).
+- Decision 1 (how far "what this person can act on" goes) was not understood as asked ("what") and was put
+  again in plain terms the same day; not yet answered.
+
 ### 2026-12-01 - Owner ruling: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions is removed
 
 Put to him as: on the Access tab of each of the two modules there is a main group box (who may use the page) and
