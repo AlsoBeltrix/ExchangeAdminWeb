@@ -1399,6 +1399,24 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         + "this person has under another name, or a deleted one, is not covered: check Entra ID.";
 
     [Fact]
+    public async Task AConfirmationToSignOutASyncedAccount_DoesNotBecomeACloudDisable_WhenTheAccountIsNoLongerSyncedAtTheWrite()
+    {
+        // Shown synced: the confirmation said its cloud disable is left to the sync. At the write the same object,
+        // under the same SID, is no longer synced - a run as confirmed would add a direct cloud disable.
+        var service = Service();
+        var confirmed = await ConfirmedAsShown(service, Account);
+        _cloudSid = AccountSid;
+        _synced = false;
+
+        var result = await service.DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, confirmed, moveToLockdownOu: false);
+
+        Assert.Equal(CloudLookupKind.PlanChanged, result.Cloud);
+        Assert.Contains("no longer synced from on-premises, so a run would also disable it in the cloud - which was not confirmed", result.CloudDetail, StringComparison.Ordinal);
+        Assert.Empty(_graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+    }
+
+    [Fact]
     public async Task ACloudObjectUnderThisAccountsSid_ThatIsNotTheObjectTheLookupBound_IsNotTouched_AndTheRunSaysWhichTwoDisagree()
     {
         const string boundElsewhere = "00000000-0000-4000-8000-0000000000b0";

@@ -1234,8 +1234,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     page shows what it found before anything is confirmed: which cloud account a run will act on and how it was
     found, with its display name, user principal name, creation date, sync state and object id. The confirmation
     lists exactly what will be done in the cloud for that, and nothing else. At the write the lookup is made
-    again, and the cloud writes go only to the object that was shown, found the same way: another object, or
-    another kind of match, writes nothing in the cloud - the on-premises steps run and the run is INCOMPLETE
+    again, and the cloud writes go only to the object that was shown, found the same way: another object, another
+    kind of match, or the same object now not synced (a run would add a cloud disable the confirmation did not
+    list), writes nothing in the cloud - the on-premises steps run and the run is INCOMPLETE
     (`INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED`, `cloudAccount: PlanChanged`), saying to
     look the account up again;
   - it carries this account's on-premises SID (`onPremisesSecurityIdentifier`), or is the object the lookup bound

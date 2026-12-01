@@ -474,7 +474,11 @@ public enum NameOnlyMatchRule
 /// object, and - for an account matched by its name only - whether the operator included it. A run writes in
 /// the cloud only what this says, and only to the object it names.
 /// </summary>
-public sealed record CloudConfirmation(CloudLookupKind Kind, string? ObjectId, bool NameOnlyMatchIncluded)
+/// <param name="CloudDisableConfirmed">
+/// Whether what was shown included disabling the cloud account itself - shown not synced. A run that would now
+/// disable it, the account being not synced at the write, is a plan that changed unless this is set.
+/// </param>
+public sealed record CloudConfirmation(CloudLookupKind Kind, string? ObjectId, bool NameOnlyMatchIncluded, bool CloudDisableConfirmed = false)
 {
     /// <summary>Nothing was shown, so nothing in the cloud was confirmed and nothing is written there.</summary>
     public static readonly CloudConfirmation Nothing = new(CloudLookupKind.Unreadable, null, false);
@@ -482,7 +486,8 @@ public sealed record CloudConfirmation(CloudLookupKind Kind, string? ObjectId, b
     /// <summary>What the operator confirmed, from what the page showed and the tick it offered for a match by name only.</summary>
     public static CloudConfirmation Of(CloudLookup? shown, bool nameOnlyMatchIncluded) => shown is null
         ? Nothing
-        : new(shown.Kind, shown.Account?.ObjectId, nameOnlyMatchIncluded && shown.Kind == CloudLookupKind.MatchedByName);
+        : new(shown.Kind, shown.Account?.ObjectId, nameOnlyMatchIncluded && shown.Kind == CloudLookupKind.MatchedByName,
+            shown.Account is { IsSynced: false });
 }
 
 /// <summary>
@@ -597,6 +602,11 @@ public static class CloudLookupText
                 $"a cloud account matched by its name only ({byName.Named}; object id {byName.ObjectId}).",
             _ => found.Detail ?? "nothing that was shown.",
         };
+
+    /// <summary>The same object, now not synced: a run would disable it in the cloud, which was not confirmed.</summary>
+    public static string PlanChangedToADisable(CloudAccount found) =>
+        "What Entra ID holds for this account is not what was shown when the run was confirmed, so nothing is written in the cloud. Found now: "
+        + $"the same cloud account ({found.Named}; object id {found.ObjectId}), no longer synced from on-premises, so a run would also disable it in the cloud - which was not confirmed.";
 
     /// <summary>What to do about a cloud account a run did not write, by why it did not.</summary>
     public static string WhatToDo(CloudLookupKind kind) => kind switch
@@ -1208,7 +1218,7 @@ public class EmergencyDisableService
         // that object, found that way, and a match by name only is written only as its rule says. Anything
         // else leaves the cloud untouched - the on-premises steps run as they do for any untouched account -
         // and the run says so. A state that could not be read is said as that, with why.
-        lookup = HoldToWhatWasConfirmed(lookup, confirmedCloud, NameOnlyMatches);
+        lookup = HoldToWhatWasConfirmed(lookup, confirmedCloud, NameOnlyMatches, disables: true);
         if (lookup.Kind == CloudLookupKind.Unreadable)
             lookup = lookup with { Detail = CloudStateUnreadableRule.NotRead(lookup.Detail) };
 
@@ -2117,7 +2127,11 @@ public class EmergencyDisableService
     /// inclusion - and is otherwise left untouched. A state that could not be read is not this piece's to
     /// judge: it is handed back as it is.
     /// </remarks>
-    internal static CloudLookup HoldToWhatWasConfirmed(CloudLookup found, CloudConfirmation confirmed, NameOnlyMatchRule rule)
+    /// <param name="disables">
+    /// Whether the run disables a cloud account that is not synced (a disable does; Sign out again only revokes): a
+    /// cloud disable the confirmation did not include is then a plan that changed.
+    /// </param>
+    internal static CloudLookup HoldToWhatWasConfirmed(CloudLookup found, CloudConfirmation confirmed, NameOnlyMatchRule rule, bool disables = false)
     {
         if (found.Kind == CloudLookupKind.Unreadable)
             return found;
@@ -2126,6 +2140,11 @@ public class EmergencyDisableService
             && string.Equals(found.Account?.ObjectId, confirmed.ObjectId, StringComparison.OrdinalIgnoreCase);
         if (!asShown)
             return new CloudLookup(CloudLookupKind.PlanChanged, null, CloudLookupText.PlanChanged(found));
+
+        // The same object, found the same way - and no longer synced: the run would add a cloud disable that was not
+        // what the operator confirmed, so it writes nothing in the cloud.
+        if (disables && found.Account is { IsSynced: false } nowNotSynced && !confirmed.CloudDisableConfirmed)
+            return new CloudLookup(CloudLookupKind.PlanChanged, null, CloudLookupText.PlanChangedToADisable(nowNotSynced));
 
         if (found.Kind != CloudLookupKind.MatchedByName)
             return found;
