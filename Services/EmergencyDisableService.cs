@@ -3192,15 +3192,18 @@ public class EmergencyDisableService
                     SecondSignOutText.StillOwed(GraphCredentialsUnavailable()), servicedNote);
 
             stage = "ReadState";
-            var plan = await AssessSignOutAsync(target, graphClient, confirmedCloud);
 
-            // The on-premises account was read by its object GUID, and the directory said where it is now. An
-            // account that has moved since it was looked up - into the lockdown OU by a disable, for one - is
-            // this run's account under its present name, and the protection check, which reads group and OU
-            // rules from where an account is, is made again for where it is before anything is sent.
-            // Everything the check reads of it comes from that read, and one that does not report what the check
-            // needs sends nothing.
-            var (asItIsNow, notReported) = plan.OnPremisesRead is { } read ? AsItIsNow(target, read) : (target, null);
+            // The on-premises account first, by its object GUID: the directory says where it is now and what it is
+            // called. An account that has moved or been renamed since it was looked up - into the lockdown OU by a
+            // disable, for one - is this run's account as it is now, and the protection check, which reads group
+            // and OU rules from where an account is, is made again on it before anything else. Only then is the
+            // cloud account looked for, against that identity: a cloud account found under the name the account
+            // had is not this one's. Everything the check reads of it comes from that read, and one that does not
+            // report what the check needs sends nothing.
+            var onPremisesRead = HasOnPremisesHalf(target)
+                ? await ReadOnPremisesForSignOutAsync(target)
+                : ((OnPremisesState?)null, (string?)null, "ReadEntraState");
+            var (asItIsNow, notReported) = onPremisesRead.Item1 is { } read ? AsItIsNow(target, read) : (target, null);
             if (asItIsNow is null)
                 return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
                     SecondSignOutText.StillOwed(NotCheckable(notReported!)));
@@ -3215,9 +3218,11 @@ public class EmergencyDisableService
                         $"{refusedWhereItIs} {changed} Nothing was sent.");
 
                 servicedNote = again.ServicedNote;
+                upn = target.UserPrincipalName;
                 stage = "ReadState";
             }
 
+            var plan = await AssessSignOutAsync(target, graphClient, confirmedCloud, onPremisesRead);
             if (plan.Cloud is not { } cloud)
                 return NotRevoked(plan.Outcome, plan.Step, plan.Text, servicedNote);
 
@@ -3363,8 +3368,12 @@ public class EmergencyDisableService
     /// For the confirmed run, what the operator was shown and confirmed: the revoke goes only to that. Null for
     /// the check, which shows what is there.
     /// </param>
+    /// <param name="onPremisesRead">
+    /// The on-premises account as the run read it before this, for the account as it is now (<paramref name="target"/>).
+    /// </param>
     private async Task<SignOutPlan> AssessSignOutAsync(
-        ResolvedDirectoryPrincipal target, GraphTokenClient graphClient, CloudConfirmation? heldTo)
+        ResolvedDirectoryPrincipal target, GraphTokenClient graphClient, CloudConfirmation? heldTo,
+        (OnPremisesState? State, string? NotRead, string Step) onPremisesRead)
     {
         var upn = target.UserPrincipalName;
 
@@ -3404,9 +3413,7 @@ public class EmergencyDisableService
         // The on-premises account, whichever way the cloud stands: the cloud's "disabled" is only the last
         // sync's word, and an account that is enabled on-premises is not disabled, whatever the cloud shows.
         var hasOnPremises = HasOnPremisesHalf(target);
-        var (onPremises, notRead, readStep) = hasOnPremises
-            ? await ReadOnPremisesForSignOutAsync(target)
-            : (null, null, "ReadEntraState");
+        var (onPremises, notRead, readStep) = onPremisesRead;
 
         SignOutPlan plan;
         if (!cloud.Enabled)

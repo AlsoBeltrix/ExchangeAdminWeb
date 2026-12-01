@@ -170,6 +170,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // The sAMAccountName the directory reads for the account now (null: the read does not report one), the names
     // the protection check was asked about in order, and the names it answers "protected" for.
     private string? _samNow = "adoe";
+
+    // The user principal name the directory reads for the account now: renamed since it was looked up, once a test sets it.
+    private string? _upnNow;
     private readonly List<string?> _protectionAskedSam = [];
     private readonly HashSet<string> _protectedSam = new(StringComparer.OrdinalIgnoreCase);
 
@@ -1094,6 +1097,28 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var row = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable_SecondSignOut_Refused");
         Assert.Equal("ProtectedPrincipalCheck", Text(row, "refusedAt"));
         Assert.Empty(Mails());
+    }
+
+    [Fact]
+    public async Task SignOutAgain_ForAnAccountRenamedSinceItWasLookedUp_LooksForTheCloudAccountUnderTheNameItHasNow_AndSendsNothingToTheOldOnes()
+    {
+        // A cloud account outside the sync, found by its name. The account was renamed on-premises after it was
+        // looked up: the old name's cloud account is no longer this account's, and none is under the new name.
+        const string renamed = "alex.renamed@example.test";
+        _synced = false;
+        _enabledOnPremises = false;
+        _upnNow = renamed;
+        _notFoundAt.Add(renamed);
+
+        var signOut = await SignOutAsShown(Account);
+
+        // The directory is read first, the account checked again as it is now, and only then is Entra ID asked -
+        // under the name the account has now.
+        Assert.Equal(["adoe", "adoe"], _protectionAskedSam);
+        Assert.Equal([$"GET /v1.0/users/{Uri.EscapeDataString(renamed)}"], _graphPaths);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.NotEqual(SecondSignOutOutcome.Done, signOut.Outcome);
+        Assert.False(signOut.SessionsRevoked);
     }
 
     [Fact]
@@ -4620,7 +4645,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
                 {{(_otherControllersShowEnabled is { } stale ? "if (\"$Server\" -ne '" + WriteController + "') { $enabled = $" + (stale ? "true" : "false") + " }" : "")}}
                 [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $global:StampedInfo
-                    SamAccountName = {{(_samNow is null ? "$null" : $"'{_samNow}'")}}; UserPrincipalName = '{{Account.UserPrincipalName}}'; SID = '{{AccountSid}}' }
+                    SamAccountName = {{(_samNow is null ? "$null" : $"'{_samNow}'")}}; UserPrincipalName = '{{_upnNow ?? Account.UserPrincipalName}}'; SID = '{{AccountSid}}' }
                 """),
             // The locator names one writable controller of the account's domain - or, when a test says so, none.
             ("Get-ADDomainController", $$"""
