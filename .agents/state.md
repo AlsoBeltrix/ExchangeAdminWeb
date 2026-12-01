@@ -1382,7 +1382,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (owner ruling), a CSV run asking the permission before each row, and the FAIL-OPEN HIGH of the second
   permissions merge CLOSED (a bare word is always an account). Agent-gated on e3e5ffd2, whose tree is the
   merge's apart from records (11473 xUnit = 11447 + 26); SUPERVISOR: Pester 703 passed, 0 failed, on the branch
-  (the installer's seed list changed). Codex review of 06a86d84..9f37993d running (general, then writes). NEXT,
+  (the installer's seed list changed). REVIEWED BY CODEX (`.agents/review/permissions-r6-codex-2026-12-01.md`):
+  ONE FAIL-OPEN HIGH STILL ON MASTER - a bare `Users` or `Administrators` is resolved by the forest binder to
+  the built-in group's own object and granted by its GUID; plus a CSV row's permission not asked again after the
+  location read, and a Send As side refusal not remembered by the run. All sent to the agent in `r7` as a new
+  Part 0. DO NOT DEPLOY master until Part 0 is merged. NEXT,
   an Opus agent in worktree `r7`, branch `fix/hybrid-review-repairs-7` (scratchpad `brief-r7.md`): (A) the rest
   of the second permissions review; (B) P2-P12 of the first; (C) A9, A10, half of A11, B4-B10, Part C. DEV
   CHECKS for this merge: someone in a module's main group only can change an on-premises mailbox, single and

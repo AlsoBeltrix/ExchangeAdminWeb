@@ -1431,3 +1431,26 @@ directory-read prerequisite binds every grant, built-in entries included; their 
 Self-Grant only). The reviewer's two owner questions: the first is already with the owner (how he sets Send on
 Behalf on-premises for a cloud mailbox today); the second is answered by the ruling. REVISION 6: ten bounded
 changes and three wordings (scratchpad `brief-plan-delegates-6.md`), then a closure review again.
+## Permissions: the OnPrem removal and the bare-name repair, merge 1c09e867 - cross-family (Codex), two passes
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 06a86d84 .. head
+9f37993d; 2026-12-01; capability proof passed in both. Verbatim:
+`.agents/review/permissions-r6-codex-2026-12-01.md`. Code written by Opus.
+
+Result: no CRITICAL. General pass 3 HIGH, 1 MEDIUM, 3 LOW; narrow pass 1 HIGH, 2 MEDIUM (W1 = G3, W2 = G2, W3
+is the earlier P12). Triage by the supervisor (2026-12-01), all ADMITTED:
+
+- G3 = W1 HIGH, FAIL-OPEN, ON MASTER: the last repair stopped a bare word being taken for a Windows principal
+  by its spelling, but the forest binder still resolves `Users` or `Administrators` to the built-in group's own
+  directory object and binds it by GUID - the grant goes to `BUILTIN\Users`, the banner says "Users", and the
+  categorical Prevent Self-Grant refusal is skipped. Repair: the SID of whatever was bound is checked against
+  the list; a listed principal reached by a bare word is refused, naming what it resolved to.
+- G1 HIGH: a CSV row's permission is asked before the mailbox's location is read; the on-premises write that
+  follows the wait for a session is not asked again. (Before the removal, the on-premises check sat after the
+  location read.) Repair: asked again immediately before the mutation, through the shared re-check piece.
+- G2 = W2 HIGH/MEDIUM: the Send As side checks use the raw ask, not the run's remembered refusal; a refusal at
+  a side does not stop later rows.
+- G4 MEDIUM: rows after a refusal are still validated against the directory before being refused.
+- G5, G6, G7 LOW.
+
+Sent to the Opus agent in `r7` as a new Part 0, G3 first and alone in its commit. Not part of the tally.
