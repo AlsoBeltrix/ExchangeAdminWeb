@@ -1,8 +1,8 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: In progress
+Status: Implemented
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-6`, cut from master `04a8fbd6` / 2026-12-01
+Last verified against code: the branch `fix/session-recheck-dc-retry-7`, cut from master `99575860` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
 `Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
@@ -11,8 +11,8 @@ Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approva
 "go" (`.agents/decisions.md`, "session re-check retries another domain controller"). The first slice merged at
 `b312c95e` and the first review's repairs at `3d1b5c02`; this record now also covers the repairs the second
 review asked for ("The second review's repairs", below), the third's ("The third review's repair") and the
-fourth's ("The fourth review's repairs (fifth round)") and the fifth's ("The fifth review's repairs (sixth
-round)").
+fourth's ("The fourth review's repairs (fifth round)"), the fifth's ("The fifth review's repairs (sixth
+round)") and the sixth's ("The sixth review's repairs (seventh round)").
 
 ## Exec summary
 
@@ -514,6 +514,34 @@ first child only (the answer-second cases at the classifier and at the read); th
 answer whatever the time (the answer-first order of the bound test); the window recorded under the request's key
 alone (the reviewer's case at the limit and at the read); the empty name not translated once learned (the limit
 test's last step); the old stalled text (the waited-to-the-limit test).
+
+## The sixth review's repairs (seventh round)
+
+One cross-family review of the sixth round's merge (`27b72eac`), six findings. Held to four narrow changes.
+
+- **Declined: the review's finding 1** (a second controller's "member" after a real failure of the first should
+  not stand unless confirmed). That is the owner's request itself, replication lag included, and README's limits
+  say so. The behaviour and the test that expects the second controller's answer stay.
+- **Finding 3** - a timely answer is not lost to the lock. The answer's arrival is taken on the monotonic clock as
+  the read returns, before the lock, and the one decision under the lock is made against it: an answer that came in
+  time is the check's result on either path, a denial included; one that came after the bound is never recorded.
+  Tests (with finding 5's demands): a "disabled" just inside the bound, its publication held past it, in each
+  order of taking the lock; a "member" after the bound, with a membership distinguishable from the recorded one,
+  records nothing. Both paths are gated, every gate fails the test on expiry, and both are seen to finish before
+  the assertions (test seams: `AfterSettling`, `RecordedMembershipFor`).
+- **Finding 2** - the branches of an aggregate are judged apart. An answer mark anywhere still decides; otherwise
+  "did not answer" only where every child of an aggregate, judged by itself, is; a chain of wrappers is one branch.
+  Tests: the protocol-reply-plus-reset aggregate in both orders, at the classifier and at the read (one session,
+  nothing forced, the second controller never asked).
+- **Finding 4** - a discovery under way is handed to a waiter that asked by name only when the answer's domain, if
+  it names one, is the waiter's; otherwise the waiter has no second controller from it. Test: the reviewer's case.
+- **Finding 6** - README: the window starts when a forced discovery returns a controller, and the all-domain
+  counting holds only until the server's own domain is known.
+
+Guard proofs, each made with the Edit tool and undone, each seen to fail the tests named: the decision taken at
+lock time (both orders of the disabled test); the deadline dropped (both orders of the late-answer test); the old
+any-child "did not answer" (both orders at the classifier and at the read); the shared answer handed over
+whatever its domain (the reviewer's case at the limit).
 
 ## Callers of the shared pieces to move later (not edited here)
 
