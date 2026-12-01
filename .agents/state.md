@@ -972,9 +972,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `fix/deploy-premirror-backup-a`, `brief-dep-a.md`) - `deploy.ps1` starts its pool only when everything it
   owes the folder is done (the settings file included, written by the one-step replace), tested under a stop
   on its own lifted regions; packet B (`dep-b`, `fix/deploy-premirror-backup-b`, `brief-dep-b.md`) - the locks
-  (never open and unrecorded; never taken from a live run; a probe never blocks a real run). Packets C (verdict
-  and note wording: W3, Y2, X3, X4+Y3, X5, X6, X9, V6, V7, V10, V11, W4, Q8) and D (V9, Q12, Q15, Q16, V12, Y5,
-  Y6's remainder, V8, the cluster sentence, then the merge of master) follow.
+  (never open and unrecorded; never taken from a live run; a probe never blocks a real run). PACKET A DONE and merged into
+  the branch by fast-forward (92698827, 962 Pester = 916 + 46, agent-reported; `dep-a` removed): in both regions
+  of `deploy.ps1` the pool is started only on a proof set by the try's last statement, a failure or a stop
+  after the mirror leaves it stopped with a verdict that says what the folder and its settings file hold, the
+  catch begins with a command, and `appsettings.json` is put in place by the one-step replace with the bytes
+  each edition wrote before. TOLD TO THE OWNER: on an UPGRADE a failure after the mirror (an unreadable
+  settings file at the reconciliation) now leaves the pool stopped where it used to start on the new build
+  with the old settings. Packet A's notes for later packets: a stop-entered catch during the mirror now gives
+  the mid-mirror note (untested); `Get-ApplicationChangeNote` can misstate its reason when the run created the
+  application and the settings were already written; the plan record's exec-summary counts are stale.
+  PACKET C started 2026-12-01 (`dep-c`, `fix/deploy-premirror-backup-c`, new scratchpad `brief-dep-c.md`): the
+  PROMOTION's verdicts and notes (Y2's promotion half, X3, X4+Y3, X5, X6, X9, V6, W3, W4). Still to cut:
+  packet D (`deploy.ps1`'s notes and the offer: Y2's deploy half, V7, V10, V11, Q8, the application note) and
+  packet E (V9, Q12, Q15, Q16, V12, Y5, Y6's remainder, V8, the cluster sentence, the plan record's summary,
+  then the merge of master). Two more stale test folders in `%TEMP%` since 2026-11-17 (`Pester_wfzg`, one lock
+  file, probably packet B's guard proof; `Pester_wood`), not deleted.
+- PAUSE 2026-11-17 07:27 to 2026-12-01 09:05: every agent in flight was cut off by the owner's individual
+  spend limit (HTTP 429), mid-work, with uncommitted edits left in `d1b`, `dc3`, `dep-b`, `cr5`. The owner
+  reset the limit 2026-12-01 ("continue. limits have been reset.") and all six were resumed from their
+  transcripts, told to inspect their uncommitted edits for a leftover guard-proof mutation first. During the
+  pause the owner PUSHED: `origin` and `github` both hold master 7adfe674 (verified with `git ls-remote`
+  2026-12-01). Nothing was deployed by the session. Commit trailer from 2026-12-01:
+  `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`. The session scratchpad moved to
+  `...\claude\a3b5ad4477e11f11\<session>\scratchpad`; the older briefs and `gated.ps1` stay at the old path,
+  which still exists.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
