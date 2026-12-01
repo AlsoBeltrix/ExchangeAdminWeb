@@ -1016,3 +1016,8 @@ Fourth round sent to the agent (scratchpad `brief-r4.md`), with the queued repai
 GUIDs (the names a bound identity stands for are handed to the shared readings). The Migration round's N6 and
 N8 are covered by these passes: N8's weighing is right for the rows it reads (finding above is about the rows
 it does not read); N6 has one LOW (the word-based stop). Not part of the like-for-like tally.
+## Migration: the Send As listing removed, merge bf82300f - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only; the code commit f61a2391 was written by Fable) dispatched 2026-12-01,
+looking both for anything of the listing left behind and for anything else lost by the removal. Until its
+result is added here the range is recorded as unreviewed.
