@@ -86,6 +86,16 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ABindingRefusal_KeepsTheResultsDetail_TheErrorsBesideTheFirst()
+    {
+        var refused = ExchangeServiceBase.RefusedAtBindingIf(true, PermissionResult.Fail("The mailbox could not be read.", "A second error. A third error."));
+
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, refused.RefusedBeforeWrite);
+        Assert.Equal("The mailbox could not be read.", refused.Message);
+        Assert.Equal("A second error. A third error.", refused.Detail);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -1403,7 +1403,7 @@ public abstract class ExchangeServiceBase
     /// </summary>
     internal static PermissionResult RefusedAtBindingIf(bool refusedAtBinding, PermissionResult result) =>
         refusedAtBinding && !result.Success && !result.Unconfirmed && result.RefusedBeforeWrite is null
-            ? RefusedAt(IdentityBindingRefusalStep, result.Message)
+            ? new PermissionResult { Success = false, Message = result.Message, Detail = result.Detail, RefusedBeforeWrite = IdentityBindingRefusalStep } // the errors beside the first kept
             : result;
 
     // kd-58 A2. The caller's cancel ends the read while it waits for a pool connection, or before Get-Mailbox is sent - never
