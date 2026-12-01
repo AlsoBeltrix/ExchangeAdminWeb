@@ -85,8 +85,9 @@ permissions and settings it is asked to change.
    last feature slice. Alternative: for on-premises mailboxes the page does folder levels, Send on Behalf, Full
    Access and Send As, and says plainly that those three are set in Outlook.
 
-**What this plan assumes about Exchange.** These come from Microsoft's documentation, not from you and not from
-anything observed in this environment. Correct any that is wrong before it is built on.
+**What this plan assumes about Exchange.** These come from Microsoft's documentation, or from my own reading where
+it is silent - not from you and not from anything observed in this environment. Correct any that is wrong before it
+is built on.
 
 - A. It assumes no single question tells what Full Access or folder access one person holds across all mailboxes,
   on either side. Decision 1 rests on this.
