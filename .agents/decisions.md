@@ -5,6 +5,101 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: the promotion puts nothing in the folder that holds prod
+
+Told that the swap would keep the staged build and the last three old versions as folders beside prod
+(`D:\inetpub\ExchangeAdminWeb.staged`, `...\ExchangeAdminWeb.previous.<stamp>`), the owner: "so you're cluttering
+up the D:\inetpub folder with more detritus? no." Rule: a deploy script never creates or leaves anything in the
+folder that holds a site's folder. The promotion's staged build, kept old versions and journal live under the
+backup root (`-BackupRoot`, default `D:\backups\ExchangeAdminWeb`), which must be on prod's volume so the swap
+stays a rename; a backup root on another volume is refused before anything is staged. Sent to the implementing
+agent, which amends `docs/PromotionSwap-Plan.md` first. General lesson: where a script will put files on the
+host is told to the owner, with the paths, before it is built.
+
+### 2026-12-01 - Owner ruling: coding agents on Opus 5.5; only planning on Fable 5.2 xhigh
+
+Owner: "verify that the coding agents are opus 5.5 and not fable. only planning agent should be using fable 5.2
+xhigh." Verified the same hour from the agents' transcripts: every coding agent then running was on
+`claude-fable-5-2` (launched so under the earlier default "Fable implements end to end", D1). Applied at once:
+each running Fable coder was told to stop at a clean point, commit, and hand its branch over with a note; fresh
+agents on Opus continue each branch; the promotion-swap agent keeps only the plan record. Planning agents get
+`model: "fable"`, `effort: "xhigh"`. Consequence for review, decided by the supervisor and told to the owner (he
+may overrule): the 2026-11-12 rule that a reviewer runs on a different Claude model from the author's stands, and
+Fable is now reserved for planning, so commits Opus wrote are reviewed on Sonnet 5.5; commits Fable wrote before
+this ruling are still reviewed on Opus. `.agents/repo-guidance.md` (Token Budget, "Model per phase") carries the
+rule. Background: on 2026-11-17 seven Fable agents at once exhausted the owner's individual spend limit and
+stopped all work for two weeks.
+
+### 2026-12-01 - Owner answers (second message): promotion by folder swap approved; Migration's Send As listing withdrawn; Default and Anonymous must be changeable
+
+Answering three questions re-put with their context the same day.
+
+- **Promotion by swap: approved.** Put to him as "stop copying into the live folder: build the new version in a
+  folder beside prod, check it is complete, then swap the two folders by renaming (under a second), keeping the
+  old one to swap back. What you get: prod's folder is always one whole version. Cost: a rewrite of how promotion
+  works, reviewed like the rest. Biggest risk: it changes the script that touches prod." Owner: "yes swap". Scope
+  of the go: the PROD PROMOTION only. Built from master's promotion script (which already restarts prod on every
+  path), not from the paused deploy branch; plan record `docs/PromotionSwap-Plan.md`, written first by the
+  implementing agent with the exec summary above. Reviewed blind twice BEFORE merge. The dev deploy stays a mirror
+  for now. The paused branch `fix/deploy-premirror-backup` is not continued for the promotion; what of it is still
+  wanted for the dev deploy (the backup before the mirror, the locks) is decided after the swap lands.
+- **Migration's Send As listing is withdrawn.** Asked whether the pre-move check should list only named Send As
+  grants: "no change to how it works currently. I've been here for 14 years and what you're describing about send
+  as not working after a migration is untrue". The listing (hybrid plan outcome 6, slice 6) was an agent-written
+  plan item, never an owner ruling; its premise ("a move does not carry Send As") is untrue in this environment by
+  the owner's own knowledge. It is removed: the eligibility check says nothing about Send As, as in the deployed
+  version. LESSON, binding: a premise about how Exchange or the directory behaves in this environment that comes
+  from a plan or an agent, not from the owner or from a recorded observation, is an assumption - it is labelled as
+  one and shown to the owner in plain words BEFORE anything an admin reads is built on it.
+- **Calendar Permissions must be able to change the built-in Default and Anonymous entries, on cloud mailboxes
+  too.** "we often need to change default or anonymous permissions, but not every time. are you asking if I want
+  you to break our workflow with the tool that's supposed to enable easier workflows?" Checked at the deployed
+  commit 337aaccd: the cloud path validated the user as a recipient first, so both names were always refused in
+  Exchange Online - a gap, now closed (same handling as on-premises). Asked the same day whether the two
+  built-in entries are exempt from Prevent Self-Grant (a grant to either was refused when that setting is on,
+  because a right granted to everyone is granted to the operator), he ruled: **"prevent self grant does not
+  apply to default or anonymous."** So on both sides, single and CSV, a grant to the calendar's `Default` or
+  `Anonymous` entry is not put to the self-grant check, whatever the setting. Scope, as applied: exactly those
+  two names, on Calendar Permissions only (on Mailbox Permissions they are ordinary grantee names); the
+  authorization re-check, the ticket rule and the protected-principal check on the target mailbox still apply.
+
+### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
+
+Given in one message, answering nine numbered questions. His words are quoted.
+
+- **Prod is always started.** Asked whether a promotion whose rollback failed or never ran should leave prod
+  stopped: "what? prod cannot EVER fail or not start. it's fucking PROD." Rule for every deploy script: whatever
+  a promotion met - a failure, a failed or missing rollback, an interruption - prod's app pool is started again
+  at the end, and the run says what state the folder is in. This is what the promotion script on master does
+  (its `finally` restarts prod whenever the run had stopped it). The unmerged deploy branch had added outcomes
+  that leave prod stopped (interrupted run, interrupted rollback, another run's marker, a held-back rollback);
+  those were the supervisor's decisions and are WRONG by this rule: they are to be reworked before that branch
+  can merge, and `$StartProdAfterFailedRollback` is settled as true, not pending. Open, proposed to the owner
+  the same day and not yet answered: making "prod can never be left broken" true by construction - the new
+  build is staged in a folder beside prod, verified, and swapped in by renaming, with the old folder kept to
+  swap back - instead of mirroring into the live folder.
+- **On-premises and cloud are never permissioned apart.** Asked whether Out of Office should have a separate
+  on-premises gate: "on-prem and cloud? those are never split permissioned. stop asking about that without
+  telling me why you're violating that basic rule." One permission covers both sides of a module, always. A
+  review finding that proposes a separate on-premises or cloud permission is closed against this rule by the
+  supervisor and is not taken to the owner. Out of Office stays as built.
+- **Emergency Disable, cloud state unreadable:** answered "yes" to "disable on-premises anyway and say so
+  (recommended), or refuse?" - taken as the recommendation: the on-premises steps run, nothing is written in
+  the cloud, the run is INCOMPLETE and says a sign-out is owed. **Cloud account matched by name only:** "1" -
+  the operator is shown the account and includes it only by ticking a box.
+- **Deploy timing is never a question for the owner:** "why is this a question from you to me? I deploy when I
+  want to." The supervisor reports what is on master and what is still in flight; it does not ask when to deploy.
+- **CI is the supervisor's:** "I don't care about CIs. that's for you. do what you need." CI workflow edits need
+  no owner question. (Applied the same day: the backup module added to the Windows PowerShell 5.1 parse step, on
+  the deploy branch.)
+- **Clean-up:** "clean up all of your trash." Stale test folders and scratch copies left by agents are removed
+  by the supervisor without asking, after looking at them (no links, nothing in use).
+- **How the owner is asked.** Two questions came back "not enough context ... I will NEVER read full plans.
+  exec summary isn't here, so no idea" and "in what context? wtf is this?". Every question to the owner stands
+  on its own each time it is put: the page it is about, what the admin sees today, what the choice changes, the
+  recommendation - in plain words, never a label carried over from an earlier message. A question that a
+  standing rule already answers is not asked.
+
 ### 2026-11-16 - Owner ruling: implementation agents run in parallel
 
 Owner, told the remaining work is about 100 machine-hours and that he has three weeks left this year with prod

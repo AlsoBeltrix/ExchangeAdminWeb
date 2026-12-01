@@ -292,30 +292,70 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     }
 
     [Fact]
-    public async Task ATypeWithNoMailTip_OnARoomWhoseMailTipThePreCheckReadDidNotReport_ClearsNothing_AndIsNotASuccess()
+    public async Task ATypeWithNoMailTip_OnARoomOnPremisesExchangeReturnedWithoutAMailTipValue_IsNotChecked_AndIsNotASuccess()
     {
         _onPremRoom.Remove("MailTip");
         var service = new Service(_h);
+        var room = Synced();
 
-        var result = await Apply(service, Synced(), RoomType.Standard);
+        var result = await Apply(service, room, RoomType.Standard);
 
-        // Whose the tip is cannot be told, so none is cleared; and the room may still hold one, so the apply is partial.
-        const string NotReported = "On-premises Exchange did not report whether the room holds a mail tip, so none was cleared: only a mail tip a room type sets is cleared.";
+        // What the room holds on-premises is not known, so nothing is cleared and the mail tip was not checked: the room
+        // may still hold the tip of a type it no longer has, and the apply is partial.
+        var notChecked = NotChecked(NoMailTipValue);
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
-        Assert.Equal(
-            $"Configured as Standard in Exchange Online. The room's mail tip was NOT cleared on-premises: {NotReported} {TagNote} Re-run after fixing the cause.",
-            result.Message);
+        Assert.Equal($"Configured as Standard in Exchange Online. {notChecked} {TagNote}", result.Message);
         Assert.Empty(_h.CallsTo(SetRemote));
         Assert.Equal(1, service.OnPremSessions);
-        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, NotReported, null), result.OnPremMailTip);
-        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipOnPremStage(SetRemote));
-        Assert.False(step.Success);
-        Assert.Equal(NotReported, step.Error);
-        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, OnPremises: true), result.MailTip);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notChecked, null), result.OnPremMailTip);
+        var step = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal(ConferenceRoomService.MailTipOnPremUnusableStage, step.Stage);
+        Assert.Equal(notChecked, step.Error);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true), result.MailTip);
+        Assert.Equal(RoomMailTipOutcome.NotKnown, result.MailTipOutcome);
         // The tag is not held back by the mail tip.
         Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+        // Its row: not read, nothing sent, and whether a change was due not known.
+        var (tip, _) = SideRows(result, room);
+        Assert.Equal("Failed", Field(tip!.Value, "result"));
+        Assert.Equal("NotRead", Field(tip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(tip.Value, "mutationAttempted"));
+        Assert.Equal("NotKnown", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        Assert.Equal(notChecked, Field(tip.Value, "error"));
+    }
+
+    /// <summary>The cause a mail tip is not checked for when on-premises Exchange answered for the room without one.</summary>
+    private const string NoMailTipValue = "on-premises Exchange returned the room without a mail tip value.";
+
+    [Fact]
+    public async Task ATypeWithNoMailTip_OnARoomReturnedWithoutAMailTipValue_WhenTheExchangeOnlineChangesStop_IsToldAsNotAttemptedAndNotRead()
+    {
+        _onPremRoom.Remove("MailTip");
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
+
+        var result = await Apply(new Service(_h), Synced(), RoomType.Standard);
+
+        var notRead = $"The mail tip was not attempted, because the Exchange Online changes did not complete, and was not read on-premises: {NoMailTipValue}";
+        Assert.Equal(
+            $"The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete. {notRead}",
+            result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notRead, null), result.OnPremMailTip);
+    }
+
+    [Fact]
+    public async Task ATypeWithAMailTip_OnARoomReturnedWithoutAMailTipValue_SetsItsOwnOverWhateverIsThere_AndIsDone()
+    {
+        // The type's tip is set whatever the room holds, and read back: what was there before does not decide it.
+        _onPremRoom.Remove("MailTip");
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as Video. {TipWritten} {TagNote}", result.Message);
+        Assert.Equal(VideoTip, Text(_onPremRoom["MailTip"]));
+        Assert.Equal(RoomTypeOnPremState.Written, result.OnPremMailTip!.State);
     }
 
     // ---- rule 1: the cmdlet that fits what on-premises Exchange holds the room as ----
@@ -526,6 +566,76 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     }
 
     [Fact]
+    public async Task AWriteRefused_InTheShapeRecordedFromProduction_IsReadBack_AndIsNotKnown_NeverToldAsNotWritten()
+    {
+        // The refusal above as production has been seen to give one: nothing in it but its words says the write was
+        // refused. The read-back decides: it shows what the room held before, which proves nothing of a write that may
+        // have taken, so the mail tip is not known and the apply is filed Undetermined.
+        _h.Failures[SetRemote] = ExchangeWriteHarness.RecordedRefusal("The mail tip is longer than Exchange allows.");
+        var service = new Service(_h);
+
+        var result = await Apply(service, Synced());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.Equal(RoomTypeOnPremState.Unknown, result.OnPremMailTip!.State);
+        Assert.Equal(RoomMailTipOutcome.NotKnown, result.MailTipOutcome);
+        Assert.Equal(
+            "Configured as Video in Exchange Online. Whether the mail tip was written on-premises is not known: Set-RemoteMailbox failed on on-premises Exchange: "
+            + "||The mail tip is longer than Exchange allows. Read back afterwards, the room holds no mail tip, not 'This is a video conference room.'; "
+            + $"whether the write was made is not known. Check the room's mail tip on-premises before re-running. {TagNote}",
+            result.Message);
+        // A write that may have taken is read back more than once before it is given up.
+        Assert.NotEmpty(service.Pauses);
+        Assert.Null(_onPremRoom["MailTip"]);
+    }
+
+    // ---- a role that has the cmdlet without its DomainController parameter is told as that, and nothing is sent without it ----
+
+    private const string NoControllerParameter = "A parameter cannot be found that matches parameter name 'DomainController'.";
+
+    private static string RoleCannotNameAController(string cmdlet) =>
+        $"The role the module's account holds on on-premises Exchange does not allow naming a domain controller on {cmdlet} (its DomainController parameter): "
+        + $"{NoControllerParameter} Give the account a management role in which {cmdlet} has the DomainController parameter, then re-apply.";
+
+    [Fact]
+    public async Task AWriteRefusedForTheDomainControllerParameter_IsToldAsTheRolesLimit_WithWhatToDo()
+    {
+        // PowerShell's own refusal of a parameter the session's cmdlet does not have: nothing of the command ran.
+        var answer = ExchangeWriteHarness.RefusedOnPrem(NoControllerParameter);
+        answer.CategoryInfo.Reason = nameof(System.Management.Automation.ParameterBindingException);
+        _h.Failures[SetRemote] = answer;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.Equal(
+            $"Configured as Video in Exchange Online. The mail tip was NOT written on-premises: {RoleCannotNameAController(SetRemote)} "
+            + $"Read back afterwards, the room holds no mail tip, as before the write. {TagNote} Re-run after fixing the cause.",
+            result.Message);
+        Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
+        // Sent once, through the controller, and not again without it.
+        var write = Assert.Single(_h.CallsTo(SetRemote));
+        Assert.Equal(RoomController, Text(ExchangeWriteHarness.Bound(write, "DomainController")));
+    }
+
+    [Fact]
+    public async Task AReadRefusedForTheDomainControllerParameter_IsToldAsTheRolesLimit_WithWhatToDo_AndIsNotAskedAgainWithoutTheController()
+    {
+        _h.Failures["Get-RemoteMailbox"] = NoControllerParameter;
+
+        var result = await Apply(new Service(_h), Synced());
+
+        Assert.True(result.Partial);
+        Assert.Contains($"the room's recipient there could not be read: {RoleCannotNameAController("Get-RemoteMailbox")}", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("may not run", result.Message, StringComparison.Ordinal);
+        // Asked once, through the controller: an unpinned read is never sent in its place.
+        var read = Assert.Single(_h.CallsTo("Get-RemoteMailbox"));
+        Assert.Equal(RoomController, Text(ExchangeWriteHarness.Bound(read, "DomainController")));
+        Assert.Empty(_h.CallsTo(SetRemote));
+    }
+
+    [Fact]
     public async Task AWriteWhoseSessionBrokeOnceItWasSent_AndWhoseReadBackCannotBeMade_IsUndetermined()
     {
         _h.OnPremTransportFailures[SetRemote] = "Processing data from the stand-in server failed.";
@@ -539,7 +649,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
             + "Reading the mail tip back afterwards failed too: The on-premises server is not operational.", result.Message, StringComparison.Ordinal);
     }
 
-    // ---- when on-premises Exchange cannot be used, the mail tip is the part that is not done: the rest goes on ----
+    // ---- when on-premises Exchange cannot be read, the mail tip is not checked - never done - and the rest goes on ----
 
     /// <summary>Makes on-premises Exchange unusable for the mail tip in one way, and returns the service to apply with.</summary>
     private Service WithoutOnPremisesExchange(string missing)
@@ -562,37 +672,46 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         return service;
     }
 
-    private const string NotConfigured = "on-premises Exchange is not configured (OnPremExchange:ServerUri is not set).";
+    private const string NotAnAddress = "the server setting cannot be read as an address: OnPremExchange:ServerUri is 'exchange01', which is not an http or https URI.";
+
+    private const string ShowsNone = "Exchange Online currently shows none; it can be behind.";
+
+    /// <summary>
+    /// The one sentence a mail tip that could not be read on-premises is told in: its cause, the copy Exchange Online
+    /// shows - quoted, as a copy - and what to do.
+    /// </summary>
+    private static string NotChecked(string cause, string exchangeOnlineShows = ShowsNone) =>
+        $"The mail tip was not checked - it could not be read on-premises: {cause} {exchangeOnlineShows} Re-apply once on-premises Exchange answers for the room.";
 
     private Hashtable CloudRoom => (Hashtable)_h.Mailboxes[Checked.ToString("D")]!;
 
     [Theory]
-    [InlineData("server not set", NotConfigured)]
-    [InlineData("server not an address", "the server setting cannot be read as an address: OnPremExchange:ServerUri is 'exchange01', which is not an http or https URI.")]
+    [InlineData("server not an address", NotAnAddress)]
     [InlineData("session", "its session could not be opened with the module's credential: The WinRM client cannot process the request.")]
     [InlineData("two recipients", "on-premises Exchange answered 2 recipients (Get-RemoteMailbox) for the Active Directory object " + CheckedObject + ", so the mail tip cannot be bound to one.")]
     [InlineData("another recipient", "on-premises Exchange answered the Active Directory object " + CheckedObject + " with a different recipient (" + Another + "), so the mail tip cannot be bound to it.")]
     [InlineData("read fails", "the room's recipient there could not be read: Get-RemoteMailbox failed on on-premises Exchange: The server is busy.")]
     [InlineData("may not read", "the room's recipient there could not be read: The module's account may not run Get-RemoteMailbox on on-premises Exchange: The term 'Get-RemoteMailbox' is not recognized as a name of a cmdlet, function, script file, or executable program.")]
-    public async Task WhenOnPremisesExchangeCannotBeUsed_ATypesMailTipIsAFailedStep_SayingWhatWasToBeDone_AndTheRestOfTheApplyIsDone(string missing, string reason)
+    public async Task WhenOnPremisesExchangeCannotBeRead_TheMailTipIsNotChecked_InOneSentenceThatNamesItsCause_AndTheRestOfTheApplyIsDone(string missing, string cause)
     {
         var service = WithoutOnPremisesExchange(missing);
 
         var result = await Apply(service, Synced());
 
-        // Partial: the Exchange Online steps and the tag are in place, the mail tip is not, and the result says each.
+        // Partial: the Exchange Online steps and the tag are in place, the mail tip was not checked, and the result says each.
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
         Assert.Null(result.RefusedBeforeWrite);
-        var notDone = $"{reason} The type's mail tip '{VideoTip}' was to be set.";
-        Assert.Equal(
-            $"Configured as Video in Exchange Online. The mail tip could not be read or written on-premises: {notDone} {TagNote} Re-run after fixing the cause.",
-            result.Message);
-        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, notDone, null), result.OnPremMailTip);
+        var notChecked = NotChecked(cause);
+        Assert.Equal($"Configured as Video in Exchange Online. {notChecked} {TagNote}", result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notChecked, null), result.OnPremMailTip);
         var step = Assert.Single(result.Steps, s => !s.Success);
         Assert.Equal(ConferenceRoomService.MailTipOnPremUnusableStage, step.Stage);
-        Assert.Equal($"The mail tip could not be read or written on-premises: {notDone}", step.Error);
+        Assert.Equal(notChecked, step.Error);
+        // Nothing is planned from what Exchange Online shows, and whether a change was due is not known.
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true), result.MailTip);
+        Assert.Equal(RoomMailTipOutcome.NotKnown, result.MailTipOutcome);
 
         // Everything else was written as for any synced room: the Exchange Online steps, and the tag on the AD account.
         Assert.Single(_h.CallsTo("Set-CalendarProcessing"));
@@ -606,74 +725,246 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     }
 
     [Theory]
-    [InlineData("server not set")]
-    [InlineData("session")]
-    [InlineData("read fails")]
-    public async Task WhenOnPremisesExchangeCannotBeUsed_ATypeWithNoMailTip_OnARoomExchangeOnlineShowsHoldingNone_IsDone_AndSaysWhatThatRestsOn(string missing)
+    [InlineData("server not an address", null, false, ShowsNone)]
+    [InlineData("session", null, false, ShowsNone)]
+    [InlineData("read fails", null, false, ShowsNone)]
+    [InlineData("server not an address", VideoTip, false, "Exchange Online currently shows 'This is a video conference room.'; it can be behind.")]
+    [InlineData("server not an address", HandWritten, false, "Exchange Online currently shows '" + HandWritten + "'; it can be behind.")]
+    [InlineData("server not an address", null, true, "Exchange Online did not report the room's mail tip either.")]
+    public async Task WhenOnPremisesExchangeCannotBeRead_ATypeWithNoMailTip_IsNotChecked_WhateverExchangeOnlineShows_WhichIsQuotedAndDecidesNothing(
+        string missing, string? shownInExchangeOnline, bool notReported, string quoted)
     {
-        var service = WithoutOnPremisesExchange(missing);
-
-        var result = await Apply(service, Synced(), RoomType.Standard);
-
-        Assert.True(result.Success, result.Message);
-        Assert.False(result.Partial);
-        Assert.StartsWith("Configured as Standard. The room's mail tip could not be read on-premises: ", result.Message, StringComparison.Ordinal);
-        Assert.EndsWith($" Exchange Online shows none, so there was nothing to clear. {TagNote}", result.Message, StringComparison.Ordinal);
-        Assert.Null(result.OnPremMailTip);
-        Assert.DoesNotContain(result.Steps, s => !s.Success);
-        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
-        Assert.Empty(_h.CallsTo(SetRemote));
-    }
-
-    [Theory]
-    [InlineData(VideoTip, false, "The room's mail tip 'This is a video conference room.', as Exchange Online shows it, was to be cleared.")]
-    [InlineData(null, true, "Whether a mail tip was to be cleared could not be determined: Exchange Online did not report the room's mail tip either.")]
-    public async Task WhenOnPremisesExchangeCannotBeUsed_AMailTipThatWasToBeCleared_OrCouldNotBeDetermined_IsAFailedStep(string? shownInExchangeOnline, bool notReported, string wanted)
-    {
+        // The copy Exchange Online shows holds none, a room type's tip, a tip no room type sets - or was not reported.
+        // None of them makes the mail tip done, cleared or left in place: it was not read where it is written.
         if (notReported)
             CloudRoom.Remove("MailTip");
         else
             CloudRoom["MailTip"] = shownInExchangeOnline;
 
-        var result = await Apply(WithoutOnPremisesExchange("server not set"), Synced(), RoomType.Standard);
+        var result = await Apply(WithoutOnPremisesExchange(missing), Synced(), RoomType.Standard);
 
         Assert.False(result.Success);
         Assert.True(result.Partial);
-        Assert.Equal(
-            $"Configured as Standard in Exchange Online. The mail tip could not be read or written on-premises: {NotConfigured} {wanted} {TagNote} Re-run after fixing the cause.",
-            result.Message);
-        Assert.Equal(RoomTypeOnPremState.Failed, result.OnPremMailTip!.State);
+        Assert.False(result.Undetermined);
+        Assert.StartsWith("Configured as Standard in Exchange Online. The mail tip was not checked - it could not be read on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith($" {quoted} Re-apply once on-premises Exchange answers for the room. {TagNote}", result.Message, StringComparison.Ordinal);
+        if (missing == "server not an address")
+            Assert.Equal($"Configured as Standard in Exchange Online. {NotChecked(NotAnAddress, quoted)} {TagNote}", result.Message);
+        Assert.Equal(RoomTypeOnPremState.NotRead, result.OnPremMailTip!.State);
         Assert.False(result.OnPremMailTip.Sent);
+        var step = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal(ConferenceRoomService.MailTipOnPremUnusableStage, step.Stage);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true), result.MailTip);
+        Assert.Equal(RoomMailTipOutcome.NotKnown, result.MailTipOutcome);
+        // The rest was done as for any synced room, and nothing of the mail tip was sent anywhere.
         Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+        Assert.Empty(_h.CallsTo(SetRemote));
+        Assert.Empty(_h.CallsTo("Set-Mailbox"));
     }
 
     [Fact]
-    public async Task WhenOnPremisesExchangeCannotBeUsed_AMailTipExchangeOnlineShowsThatWouldBeLeft_IsLeft_AndTheApplyIsDone()
+    public async Task WhenOnPremisesExchangeCannotBeRead_AndTheExchangeOnlineChangesStop_TheMailTipIsToldAsNotAttemptedAndNotRead_AndItsRowHoldsNoValueFromExchangeOnline()
     {
+        // Exchange Online shows a tip the type's would have replaced: it is not recorded as what the room holds.
         CloudRoom["MailTip"] = HandWritten;
-
-        var result = await Apply(WithoutOnPremisesExchange("server not set"), Synced(), RoomType.Standard);
-
-        Assert.True(result.Success, result.Message);
-        Assert.Equal(
-            $"Configured as Standard. The room's mail tip could not be read on-premises: {NotConfigured} Exchange Online shows '{HandWritten}', and it does not match a mail tip the current room-type settings produce, so it was left in place. {TagNote}",
-            result.Message);
-        Assert.Null(result.OnPremMailTip);
-    }
-
-    [Fact]
-    public async Task WhenOnPremisesExchangeCannotBeUsed_AndTheExchangeOnlineChangesStop_TheResultSaysTheMailTipCouldNotBeWrittenEitherWay()
-    {
         _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
+        var room = Synced();
 
-        var result = await Apply(WithoutOnPremisesExchange("server not set"), Synced());
+        var result = await Apply(WithoutOnPremisesExchange("server not an address"), room);
 
         Assert.False(result.Success);
+        var notRead = $"The mail tip was not attempted, because the Exchange Online changes did not complete, and was not read on-premises: {NotAnAddress}";
         Assert.Equal(
-            "The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete."
-            + $" The mail tip could not be read or written on-premises: {NotConfigured}",
+            $"The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete. {notRead}",
             result.Message);
-        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, Sent: false, NotConfigured, null), result.OnPremMailTip);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notRead, null), result.OnPremMailTip);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true), result.MailTip);
+
+        var (tip, _) = SideRows(result, room);
+        Assert.Equal("Failed", Field(tip!.Value, "result"));
+        Assert.Equal("NotRead", Field(tip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(tip.Value, "mutationAttempted"));
+        Assert.Equal(notRead, Field(tip.Value, "error"));
+        Assert.Equal("NotKnown", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        Assert.Null(Field(tip.Value, "old_mailTip"));
+        Assert.Null(Field(tip.Value, "new_mailTip"));
+    }
+
+    [Theory]
+    [InlineData(RoomType.Video)]
+    [InlineData(RoomType.Standard)]
+    public async Task TheMailTipsRow_OfATipThatCouldNotBeReadOnPremises_SaysNotRead_NothingSent_AChangeNotKnown_AndHoldsNoValueFromExchangeOnline(RoomType type)
+    {
+        // Exchange Online shows a room type's tip: by that copy a Video apply would have found its tip in place, and a
+        // Standard apply would have cleared it. Neither is recorded: the tip was not read where it is written.
+        CloudRoom["MailTip"] = VideoTip;
+        var room = Synced();
+        var result = await Apply(WithoutOnPremisesExchange("session"), room, type);
+
+        var (tip, tag) = SideRows(result, room);
+
+        Assert.Equal("Failed", Field(tip!.Value, "result"));
+        Assert.Equal("NotRead", Field(tip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("False", Field(tip.Value, "mutationAttempted"));
+        Assert.Equal("NotKnown", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        Assert.Equal(result.OnPremMailTip!.Reason, Field(tip.Value, "error"));
+        Assert.Contains("Exchange Online currently shows 'This is a video conference room.'; it can be behind.", Field(tip.Value, "error"), StringComparison.Ordinal);
+        Assert.Null(Field(tip.Value, "old_mailTip"));
+        Assert.Null(Field(tip.Value, "new_mailTip"));
+        Assert.Null(Field(tip.Value, ValidatedMailbox.DirectoryAuditKey));
+        Assert.Null(Field(tip.Value, ConferenceRoomService.AttemptedDirectoryObjectAuditKey));
+        // The tag's row is the tag's own: written, as for any synced room.
+        Assert.Equal("Success", Field(tag!.Value, "result"));
+        Assert.Null(Field(tag.Value, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    // ---- where no on-premises Exchange server is set at all, the mail tip of a synced room is not managed here ----
+
+    private const string NotManagedHere = "The mail tip is not managed here, because no on-premises Exchange server is set (OnPremExchange:ServerUri)";
+
+    private const string OnlineShowsNone = "Exchange Online currently shows none";
+
+    /// <summary>The one sentence for a type that has no mail tip: not managed here, Exchange Online's copy, and what is left to do by hand.</summary>
+    private static string NotManaged(string exchangeOnlineShows = OnlineShowsNone) =>
+        $"{NotManagedHere}: {exchangeOnlineShows}, and a mail tip left from an earlier room type must be cleared by hand.";
+
+    /// <summary>The one sentence for a type that has a mail tip: not managed here, that the tip cannot be set, and Exchange Online's copy.</summary>
+    private static string NotManagedForATypeWithATip(string exchangeOnlineShows = OnlineShowsNone) =>
+        $"{NotManagedHere}: the type's mail tip '{VideoTip}' cannot be set until a server is set, and {exchangeOnlineShows}.";
+
+    [Theory]
+    [InlineData(null, false, OnlineShowsNone)]
+    [InlineData(VideoTip, false, "Exchange Online currently shows 'This is a video conference room.'")]
+    [InlineData(null, true, "Exchange Online did not report the room's mail tip")]
+    public async Task WithNoOnPremisesExchangeServerSet_ATypeWithNoMailTip_IsDone_AndSaysTheMailTipIsNotManagedHere(
+        string? shownInExchangeOnline, bool notReported, string quoted)
+    {
+        if (notReported)
+            CloudRoom.Remove("MailTip");
+        else
+            CloudRoom["MailTip"] = shownInExchangeOnline;
+        var service = WithoutOnPremisesExchange("server not set");
+        var room = Synced();
+
+        var result = await Apply(service, room, RoomType.Standard);
+
+        // A success: the type sets no mail tip, and this deployment has no on-premises Exchange to read or clear one through.
+        var notManaged = NotManaged(quoted);
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal($"Configured as Standard. {notManaged} {TagNote}", result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, notManaged, null), result.OnPremMailTip);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotManaged, null, null, OnPremises: true), result.MailTip);
+        Assert.Equal(RoomMailTipOutcome.NotManaged, result.MailTipOutcome);
+        Assert.DoesNotContain(result.Steps, s => !s.Success);
+        var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.MailTipOnPremUnusableStage);
+        Assert.Equal(notManaged, step.Error);
+        // On-premises Exchange was not asked, and nothing of the mail tip was sent anywhere.
+        Assert.Equal(0, service.OnPremSessions);
+        Assert.Empty(_h.CallsTo("Get-RemoteMailbox"));
+        Assert.Empty(_h.CallsTo(SetRemote));
+        Assert.Empty(_h.CallsTo("Set-Mailbox"));
+        Assert.Equal("RoomType:Standard", Text(RoomObject[Tag]));
+
+        // Its row: not a failure, not managed, nothing sent, and no value that reads as written or as cleared.
+        var (tip, _) = SideRows(result, room);
+        Assert.Equal("Success", Field(tip!.Value, "result"));
+        Assert.Equal("NotManaged", Field(tip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("NotManaged", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        Assert.Equal("False", Field(tip.Value, "mutationAttempted"));
+        Assert.Equal(notManaged, Field(tip.Value, ConferenceRoomService.MailTipNotManagedAuditKey));
+        Assert.Null(Field(tip.Value, "error"));
+        Assert.Null(Field(tip.Value, "old_mailTip"));
+        Assert.Null(Field(tip.Value, "new_mailTip"));
+    }
+
+    [Fact]
+    public async Task WithNoOnPremisesExchangeServerSet_ATypeWithAMailTip_IsPartial_SayingItsTipCannotBeSetUntilAServerIs()
+    {
+        var service = WithoutOnPremisesExchange("server not set");
+        var room = Synced();
+
+        var result = await Apply(service, room);
+
+        // Partial: the type's mail tip is part of what was asked for, and could not be set.
+        var notManaged = NotManagedForATypeWithATip();
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal($"Configured as Video in Exchange Online. {notManaged} {TagNote}", result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, notManaged, null), result.OnPremMailTip);
+        Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotManaged, null, VideoTip, OnPremises: true), result.MailTip);
+        Assert.Equal(RoomMailTipOutcome.NotManaged, result.MailTipOutcome);
+        var step = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal(ConferenceRoomService.MailTipOnPremUnusableStage, step.Stage);
+        Assert.Equal(notManaged, step.Error);
+        Assert.Equal(0, service.OnPremSessions);
+        Assert.Empty(_h.CallsTo(SetRemote));
+        // The tag is not held back by the mail tip.
+        Assert.Equal("RoomType:Video", Text(RoomObject[Tag]));
+
+        var (tip, _) = SideRows(result, room);
+        Assert.Equal("Failed", Field(tip!.Value, "result"));
+        Assert.Equal("NotManaged", Field(tip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("NotManaged", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+        Assert.Equal("False", Field(tip.Value, "mutationAttempted"));
+        Assert.Equal(notManaged, Field(tip.Value, "error"));
+        Assert.Null(Field(tip.Value, ConferenceRoomService.MailTipNotManagedAuditKey));
+        Assert.Null(Field(tip.Value, "old_mailTip"));
+        Assert.Null(Field(tip.Value, "new_mailTip"));
+    }
+
+    [Theory]
+    [InlineData(RoomType.Standard, "Success")]
+    [InlineData(RoomType.Video, "Failed")]
+    public async Task WithNoOnPremisesExchangeServerSet_AnApplyThatStops_StillSaysTheMailTipIsNotManagedHere(RoomType type, string rowFiled)
+    {
+        _h.Failures["Set-CalendarProcessing"] = ExchangeWriteHarness.Refused("The calendar settings could not be saved.");
+        var room = Synced();
+
+        var result = await Apply(WithoutOnPremisesExchange("server not set"), room, type);
+
+        var notManaged = type == RoomType.Standard ? NotManaged() : NotManagedForATypeWithATip();
+        Assert.False(result.Success);
+        Assert.Equal(
+            $"The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete. {notManaged}",
+            result.Message);
+        Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, notManaged, null), result.OnPremMailTip);
+        var (tip, _) = SideRows(result, room);
+        Assert.Equal(rowFiled, Field(tip!.Value, "result"));
+        Assert.Equal("NotManaged", Field(tip.Value, ConferenceRoomService.SideStateAuditKey));
+        Assert.Equal("NotManaged", Field(tip.Value, ConferenceRoomService.MailTipChangeAuditKey));
+    }
+
+    [Theory]
+    [InlineData(RoomType.Standard, false)]
+    [InlineData(RoomType.Video, true)]
+    public void WithNoOnPremisesExchangeServerSet_ThePreviewOfASyncedRoom_SaysWhatTheApplyWillSay(RoomType type, bool warnsThatTheApplyWillBePartial)
+    {
+        var room = new RoomInfo { Email = "room1@contoso.test", MailTip = null, MailTipReported = true, Synced = true };
+
+        var row = WithoutOnPremisesExchange("server not set").BuildTypePreview("room1@contoso.test", "Room 1", type, "GMT Standard Time", "none", "", false, room);
+
+        Assert.Equal(type == RoomType.Standard ? NotManaged() : NotManagedForATypeWithATip(), row.MailTipAction);
+        Assert.Equal(
+            warnsThatTheApplyWillBePartial,
+            row.Warnings.Contains("No on-premises Exchange server is set (OnPremExchange:ServerUri), so the type's mail tip cannot be set on this synced room: the apply will be Partial."));
+    }
+
+    [Theory]
+    [InlineData(true, "server not an address")]
+    [InlineData(false, "server not set")]
+    public void ThePreviewSaysNotManaged_OnlyOfASyncedRoom_WhereNoServerIsSetAtAll(bool synced, string server)
+    {
+        // A server that is set and cannot be used is decided at the apply, as before; a room that is not synced holds
+        // its mail tip in Exchange Online, whatever is set.
+        var room = new RoomInfo { Email = "room1@contoso.test", MailTip = null, MailTipReported = true, Synced = synced };
+
+        var row = WithoutOnPremisesExchange(server).BuildTypePreview("room1@contoso.test", "Room 1", RoomType.Video, "GMT Standard Time", "none", "", false, room);
+
+        Assert.StartsWith("Set: This is a video conference room.", row.MailTipAction, StringComparison.Ordinal);
+        Assert.DoesNotContain(row.Warnings, warning => warning.Contains("OnPremExchange:ServerUri", StringComparison.Ordinal));
     }
 
     // ---- on-premises Exchange is asked through the controller located for the domain the room's account lives in ----
@@ -689,10 +980,11 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Partial);
         Assert.Equal(
-            "Configured as Video in Exchange Online. The mail tip could not be read or written on-premises: on-premises Exchange found no recipient - neither a remote mailbox nor a mailbox - "
-            + $"under the Active Directory object {CheckedObject}, asked through {RoomController}, a domain controller of the domain the room's account lives in. "
-            + "Either the account is not an Exchange recipient on-premises, or on-premises Exchange does not search the domain it lives in. "
-            + $"The type's mail tip '{VideoTip}' was to be set. {TagNote} Re-run after fixing the cause.",
+            "Configured as Video in Exchange Online. " + NotChecked(
+                "on-premises Exchange found no recipient - neither a remote mailbox nor a mailbox - "
+                + $"under the Active Directory object {CheckedObject}, asked through {RoomController}, a domain controller of the domain the room's account lives in. "
+                + "Either the account is not an Exchange recipient on-premises, or on-premises Exchange does not search the domain it lives in.")
+            + $" {TagNote}",
             result.Message);
         // What is not known is not advised on.
         Assert.DoesNotContain("Enable the account", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -1006,6 +1298,17 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     {
         Assert.Equal(missingRights, ConferenceRoomService.IsMissingRights(new InvalidOperationException(message)));
         Assert.Equal(missingRights, ConferenceRoomService.IsMissingRights(new InvalidOperationException("The remote command failed.", new InvalidOperationException(message))));
+    }
+
+    [Theory]
+    [InlineData("A parameter cannot be found that matches parameter name 'DomainController'.", true)]
+    [InlineData("A parameter cannot be found that matches parameter name 'MailTip'.", false)]
+    [InlineData("The term 'Get-RemoteMailbox' is not recognized as a name of a cmdlet, function, script file, or executable program.", false)]
+    [InlineData("The domain controller dc1.contoso.test could not be reached.", false)]
+    public void ARefusalOfTheDomainControllerParameter_IsToldFromAnyOther(string message, bool refusesTheParameter)
+    {
+        Assert.Equal(refusesTheParameter, ConferenceRoomService.LacksDomainControllerParameter(new InvalidOperationException(message)));
+        Assert.Equal(refusesTheParameter, ConferenceRoomService.LacksDomainControllerParameter(new InvalidOperationException("The remote command failed.", new InvalidOperationException(message))));
     }
 
     [Fact]

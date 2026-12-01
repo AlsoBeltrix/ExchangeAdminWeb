@@ -54,6 +54,9 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // aud-a69: the someone else the grants below name is someone - the directory holds their account. A grantee neither
         // Exchange nor the directory holds is refused as a check that could not be completed.
         _other = _h.Forest.AddUser("other", upn: Other, mail: Other, proxies: [$"SMTP:{Other}"]);
+        // And they hold an entry on the calendar, as Exchange requires of a permission that is set by itself or removed -
+        // under what each side's commands name them by.
+        _h.HoldsACalendarEntry(Other, _other.Guid.ToString("D"));
     }
 
     /// <summary>The directory account of the someone else the grants name.</summary>
@@ -197,6 +200,37 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Empty(_h.Writes);
         Assert.Equal(0, _h.Connects);
         Assert.Empty(_h.Forest.Errors);
+    }
+
+    public static TheoryData<string, string, string> PagesAndSpellingsOfTheOperatorsOwnName => new()
+    {
+        { MailboxPage, @"corp\ jdoe", "is not a well-formed DOMAIN\\name" },
+        { CalendarPage, @"corp\ jdoe", "is not a well-formed DOMAIN\\name" },
+        { MailboxPage, @"contoso.test.\jdoe", "the forest holds no domain named 'contoso.test.'" },
+        { CalendarPage, @"contoso.test.\jdoe", "the forest holds no domain named 'contoso.test.'" },
+    };
+
+    [Theory]
+    [MemberData(nameof(PagesAndSpellingsOfTheOperatorsOwnName))]
+    public async Task ASingleGrant_ToTheOperatorsOwnNameUnderASpellingNoDomainOfTheForestAnswers_IsRefused_AndRecorded_WhateverExchangeMakesOfIt(
+        string page, string typed, string refusal)
+    {
+        // Exchange Online names somebody else under the string, so nothing but the reading of the name itself refuses it.
+        _h.Forest.AddDomainCrossRefs();
+        _h.Forest.DefaultDomainDn = SelfGrantDirectoryStandIn.DomainDn; // the domain the stand-in's root DSE answers for
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+        resolver.ResolveRecipientAsync(typed).Returns(new ResolvedRecipient(Other, "ext-other", "UserMailbox", ExistsOnPrem: true, ExchangeGuid: Guid.NewGuid()));
+
+        var (result, _) = await Submit(page, resolver, _h.Audit, grantee: typed);
+
+        Assert.False(result.Success);
+        Assert.StartsWith($"Access denied: '{typed}' ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(refusal, result.Message, StringComparison.Ordinal);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.EndsWith("_SelfGrantAttempt", Text(record, "action"), StringComparison.Ordinal);
+        Assert.Equal(result.Message, Text(record, "error"));
+        Assert.Empty(_h.Writes);
+        await resolver.DidNotReceive().ResolveRecipientAsync(typed);
     }
 
     // ---- aud-a44: the banner when the refusal's record cannot be written ---------------------------------------
@@ -373,7 +407,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     private async Task<(PermissionResult Result, IReadOnlyList<(string Message, Exception? Exception)> Warnings)> ConfirmOnPrem(
         string page, string grantee, IIdentityResolver resolver, AuditService audit, EmailService? email = null,
         string target = Target, Exception? onPremAuthorization = null, Exception? onPremConnect = null, bool onPremDenied = false,
-        IActivityProgress? progress = null, bool removal = false, PermissionValidator? validator = null)
+        IActivityProgress? progress = null, bool removal = false, PermissionValidator? validator = null, bool loggerThrows = false)
     {
         ComponentBase component;
         Func<IReadOnlyList<(string Message, Exception? Exception)>> warnings;
@@ -381,7 +415,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         {
             var logger = new CapturingLogger<MailboxPermissions>();
             component = new MailboxPermissions();
-            Wire(component, resolver, audit, logger, email, progress, validator);
+            Wire(component, resolver, audit, loggerThrows ? new PermissionWriteSubmissionTests.LoggerThatThrows<MailboxPermissions>() : logger, email, progress, validator);
             Set(component, "MailboxService", new OnPremMailboxService(_h, connectFailure: onPremConnect));
             SetField(component, "onPremFullAccess", true);
             SetField(component, "onPremSendAs", false);
@@ -391,7 +425,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         {
             var logger = new CapturingLogger<CalendarPermissions>();
             component = new CalendarPermissions();
-            Wire(component, resolver, audit, logger, email, progress);
+            Wire(component, resolver, audit, loggerThrows ? new PermissionWriteSubmissionTests.LoggerThatThrows<CalendarPermissions>() : logger, email, progress, validator);
             Set(component, "CalendarService", new OnPremCalendarService(_h, connectFailure: onPremConnect));
             SetField(component, "onPremAccessRight", CalendarAccessRight.Reviewer);
             warnings = () => logger.Warnings;
@@ -446,29 +480,37 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess", Text(record, "action"));
         Assert.Equal("Success", Text(record, "result"));
         Assert.Equal(Other, Text(record, "affectedUser")); // the row's user stays as typed
+        Assert.Equal(_other.Guid, Guid.Parse(Text(record, MailboxPermissionService.GranteeDirectoryAuditKey))); // and the account written is beside it
         Assert.Empty(warnings);
         Assert.Empty(_h.Forest.Errors);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TheOnPremWrite_OfFullAccessAlone_OnASyncedMailbox_ForANameTwoDirectoryObjectsCarry_IsRefused_AndRecorded_BeforeAnythingIsSent(bool removal)
+    [InlineData(MailboxPage, false)]
+    [InlineData(MailboxPage, true)]
+    [InlineData(CalendarPage, false)]
+    [InlineData(CalendarPage, true)]
+    public async Task TheOnPremWrite_ForANameTwoDirectoryObjectsCarry_IsRefused_AndRecorded_BeforeAnythingIsSent(string page, bool removal)
     {
+        // The handler binds the grantee before it writes: a name that binds to no one account ends the change there,
+        // with no session opened and nothing sent - on either page, for a grant and for a removal.
         var (resolver, validator) = ASyncedTarget();
         _h.Forest.AddGroup("other"); // the account's sAMAccountName, and now a group's too
 
-        var (result, warnings) = await ConfirmOnPrem(MailboxPage, "other", resolver, _h.Audit, removal: removal, validator: validator);
+        var (result, warnings) = await ConfirmOnPrem(page, "other", resolver, _h.Audit, removal: removal, validator: validator);
 
         Assert.False(result.Success);
-        Assert.Equal($"Refused: '{Target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-            + "'other' names more than one object in the on-premises directory. Nothing was written.", result.Message);
+        Assert.Equal($"Refused: '{Target}' lives on-premises, where {(page == MailboxPage ? "Full Access" : "a calendar permission")} can be written only for a grantee's on-premises account, and "
+            + "'other' names more than one object in the on-premises directory. Nothing was written."
+            + (removal ? " " + ExchangeServiceBase.RemovalBySidHint : ""), result.Message);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Empty(_h.Writes);
         var record = Assert.Single(_h.AuditRows());
-        Assert.Equal(removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess", Text(record, "action"));
+        Assert.Equal(page == MailboxPage ? (removal ? "OnPrem_RemoveFullAccess" : "OnPrem_AddFullAccess") : (removal ? "OnPrem_RemoveCalendar" : "OnPrem_SetCalendar"),
+            Text(record, "action"));
         Assert.Equal("Failed", Text(record, "result"));
         Assert.Equal(result.Message, Text(record, "error"));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _), "nothing was sent, so the row names nobody as written");
         Assert.Empty(warnings);
     }
 
@@ -513,6 +555,26 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(page == MailboxPage ? "OnPrem_AddFullAccess" : "OnPrem_SetCalendar", Text(record, "action"));
         Assert.Equal("Success", Text(record, "result"));
         Assert.Empty(_h.Forest.Errors);
+
+        // The row names the on-premises account the write was sent for, beside the grantee as typed - and no recipient
+        // of Exchange Online, where nothing was written.
+        Assert.Equal(Other, Text(record, "affectedUser"));
+        Assert.Equal(_other.Guid, Guid.Parse(Text(record, MailboxPermissionService.GranteeDirectoryAuditKey)));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task ASingleChangeInExchangeOnline_RecordsTheRecipientItWasWrittenFor_BesideTheGranteeAsTyped(string page)
+    {
+        var (result, _) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other);
+
+        Assert.True(result.Success, result.Message);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(page == MailboxPage ? "AddFullAccess" : "SetCalendar", Text(record, "action"));
+        Assert.Equal(Other, Text(record, "affectedUser"));
+        Assert.Equal(ExchangeWriteHarness.UndescribedRecipient(Other), Text(record, MailboxPermissionService.GranteeAuditKey));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
     }
 
     [Theory]
@@ -732,22 +794,69 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         var (result, warnings) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, progress: progress);
 
-        var banner = "The change was written, but a step after the write failed: the progress panel is gone. Check the permissions to confirm the result.";
-        Assert.False(result.Success);
+        // The change was made, so it is shown as made: a success that says which step failed after it. Every notice had
+        // been dealt with by then, so none is named as unsent.
+        var banner = $"The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.";
+        Assert.True(result.Success);
         Assert.Equal(banner, result.Message);
         Assert.DoesNotContain("raw-text-a53", result.Message, StringComparison.Ordinal);
-        activity.Received(1).Complete(false, banner);
-        Assert.Same(failure, Assert.Single(warnings).Exception);
+        activity.Received(1).Complete(true, banner);
+        Assert.Equal(2, warnings.Count); // the step that failed, and the completion the catch tries again
+        Assert.All(warnings, warning => Assert.Same(failure, warning.Exception));
         Assert.NotEmpty(_h.Writes);
 
-        // aud-a71: the catch records, as ExecuteOnPrem's does - beside the success row, a failed row that says the change was
-        // written and which step failed after it.
+        // The change's own row is its Success row, and the only row under its action: the later step has a row of its
+        // own, which says the change was written and which step failed after it.
         var rows = _h.AuditRows();
         Assert.Equal(2, rows.Count);
         var written = Assert.Single(rows, row => Text(row, "result") == "Success");
-        var failed = Assert.Single(rows, row => Text(row, "result") == "Failed");
-        Assert.Equal(Text(written, "action"), Text(failed, "action"));
-        Assert.Equal(banner, Text(failed, "error"));
+        var later = Assert.Single(rows, row => Text(row, "result") == "Failed");
+        Assert.Equal(Text(written, "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(later, "action"));
+        Assert.Equal(banner, Text(later, "error"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task AWrittenChange_WhoseAdministratorNotificationAndLoggerBothFail_IsShownAsWritten_AndSaysWhichNoticesWereNotSent(string page)
+    {
+        // Each notice sits in a guard that logs. A logger that throws there is what leaves the guard: the change was
+        // written and recorded, the administrators' notification failed, and the notices after it were never reached.
+        var email = EmailWhere("admin");
+        email.UserNotificationsEnabled.Returns(true);
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+        ComponentBase component = page == MailboxPage ? new MailboxPermissions() : new CalendarPermissions();
+        Wire(component, resolver, _h.Audit, page == MailboxPage
+            ? new PermissionWriteSubmissionTests.LoggerThatThrows<MailboxPermissions>()
+            : new PermissionWriteSubmissionTests.LoggerThatThrows<CalendarPermissions>(), email);
+        if (page == MailboxPage)
+        {
+            Set(component, "MailboxService", new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace));
+            SetField(component, "grantFullAccess", true);
+            SetField(component, "grantSendAs", false);
+        }
+        else
+        {
+            Set(component, "CalendarService", new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace));
+            SetField(component, "accessRight", CalendarAccessRight.Reviewer);
+        }
+        SetField(component, "affectedUser", Other);
+
+        await Call(component, "SubmitSingle");
+
+        var result = Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result"));
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"The change was written, but {PermissionChangeFailure.TellingTheAdministrators} failed: the log sink is gone. "
+            + $"Not sent: {PermissionChangeFailure.TellingTheAdministrators}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message);
+        Assert.False(GetField<bool>(component, "isLoading"));
+        await email.DidNotReceive().SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
+        await email.DidNotReceive().SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
+
+        var rows = _h.AuditRows();
+        Assert.Equal(2, rows.Count);
+        var written = Assert.Single(rows, row => Text(row, "result") == "Success");
+        var later = Assert.Single(rows, row => Text(row, "result") == "Failed");
+        Assert.Equal(Text(written, "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(later, "action"));
+        Assert.Equal(result.Message, Text(later, "error"));
     }
 
     [Theory]
@@ -770,20 +879,21 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.False(result.Success);
         Assert.DoesNotContain("The change was written", result.Message, StringComparison.Ordinal);
         Assert.Contains(refusal.TrimEnd('.'), result.Message, StringComparison.Ordinal);
-        Assert.EndsWith(". A later step also failed: the progress panel is gone.", result.Message, StringComparison.Ordinal);
+        var laterStep = $". A later step also failed, {PermissionChangeFailure.Finishing}: the progress panel is gone.";
+        Assert.EndsWith(laterStep, result.Message, StringComparison.Ordinal);
         activity.Received(1).Complete(false, result.Message);
         Assert.Same(failure, Assert.Single(warnings).Exception);
         Assert.Single(_h.Writes);
 
-        // Two Failed rows under the change's action: the write's own, in Exchange's words, and the later step's, which
-        // says them again - neither says anything was written.
+        // Two Failed rows: the write's own under the change's action, in Exchange's words, and the later step's under
+        // its own, which says them again - neither says anything was written.
         var rows = _h.AuditRows();
         Assert.Equal(2, rows.Count);
         Assert.All(rows, row => Assert.Equal("Failed", Text(row, "result")));
-        Assert.Single(rows.Select(row => Text(row, "action")).Distinct());
+        Assert.Equal(Text(rows[0], "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(rows[1], "action"));
         Assert.All(rows, row => Assert.DoesNotContain("The change was written", Text(row, "error"), StringComparison.Ordinal));
         Assert.Equal(result.Message, Text(rows[1], "error"));
-        Assert.Equal(result.Message, $"{Text(rows[0], "error").TrimEnd('.')}. A later step also failed: the progress panel is gone.");
+        Assert.Equal(result.Message, Text(rows[0], "error").TrimEnd('.') + laterStep);
     }
 
     [Theory]
@@ -802,8 +912,14 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(2, Count(source, "PermissionResult? written = null;"));
         Assert.Equal(2, Count(source, "step = PermissionChangeFailure.AfterTheWrite;"));
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source, @"step = PermissionChangeFailure\.AfterTheWrite;\s+written = opResult;").Count);
-        Assert.Equal(2, Count(source, "PermissionChangeFailure.Banner(step, ex, written)"));
-        Assert.Equal(0, Count(source, "PermissionChangeFailure.Banner(step, ex)"));
+
+        // A throw once the result is in hand goes to a catch of its own, ahead of the one for a write that returned
+        // nothing, and that catch is handed the result and whether the change's own record was written.
+        Assert.Equal(2, Count(source, "catch (Exception ex) when (written is not null)"));
+        Assert.Equal(2, Count(source, "PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,"));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source,
+            @"catch \(Exception ex\) when \(written is not null\)[\s\S]+?catch \(Exception ex\)\s+\{\s+step = PermissionChangeFailure\.StageOf\(step, ex\);").Count);
+        Assert.Equal(2, Count(source, "PermissionChangeFailure.Banner(step, ex)"));
     }
 
     [Theory]
@@ -1678,8 +1794,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         var (result, warnings) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, progress: progress);
 
-        Assert.False(result.Success);
-        Assert.StartsWith("The change was written, but a step after the write failed: the progress panel is gone.", result.Message, StringComparison.Ordinal);
+        Assert.True(result.Success); // the change was made, and is shown so
+        Assert.Equal($"The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.", result.Message);
         activity.Received(2).Complete(Arg.Any<bool>(), Arg.Any<string?>());
         Assert.Equal(2, warnings.Count);
         Assert.All(warnings, warning => Assert.Same(failure, warning.Exception));
@@ -1702,6 +1818,123 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var (message, exception) = Assert.Single(warnings);
         Assert.Same(failure, exception);
         Assert.Contains("could not be completed", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(MailboxPage, true)]
+    [InlineData(MailboxPage, false)]
+    [InlineData(CalendarPage, true)]
+    [InlineData(CalendarPage, false)]
+    public async Task AnOnPremChange_WhoseLaterStepThrows_IsShownAsItsWriteReturned_NeverAsWrittenWhenExchangeRefusedIt(string page, bool written)
+    {
+        // ExecuteOnPrem's banner is the result its write returned, with the step that failed after it. Driven by the one
+        // thing that leaves a notice's guard: a logger that throws once the administrators' notification has failed.
+        const string refusal = "Access is denied for the stand-in.";
+        if (!written)
+            _h.Failures[TheWrite(page)] = ExchangeWriteHarness.RefusedOnPrem(refusal);
+        var email = EmailWhere("admin");
+        email.UserNotificationsEnabled.Returns(true);
+
+        var (result, _) = await ConfirmOnPrem(page, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, email, loggerThrows: true);
+
+        const string admins = PermissionChangeFailure.TellingTheAdministrators;
+        Assert.Equal(written, result.Success);
+        if (written)
+        {
+            Assert.Equal($"The change was written, but {admins} failed: the log sink is gone. "
+                + $"Not sent: {admins}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message);
+        }
+        else
+        {
+            Assert.DoesNotContain("The change was written", result.Message, StringComparison.Ordinal);
+            Assert.Contains(refusal.TrimEnd('.'), result.Message, StringComparison.Ordinal);
+            Assert.EndsWith($". A later step also failed, {admins}: the log sink is gone. Not sent: {admins}.", result.Message, StringComparison.Ordinal);
+        }
+
+        // The change's own row is what its write returned; the later step has the row beside it.
+        var rows = _h.AuditRows();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(written ? "Success" : "Failed", Text(rows[0], "result"));
+        Assert.Equal(Text(rows[0], "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(rows[1], "action"));
+        Assert.Equal("Failed", Text(rows[1], "result"));
+        Assert.Equal(result.Message, Text(rows[1], "error"));
+    }
+
+    // ---- a calendar's built-in entries, Default and Anonymous: no account, so nothing is bound or looked up -----------------
+
+    private void AllowSelfGrants() =>
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+
+    [Theory]
+    [InlineData("Default", "Default", false, false)]
+    [InlineData("anonymous", "Anonymous", true, false)]
+    [InlineData("DEFAULT", "Default", true, true)]
+    public async Task TheOnPremCalendarWrite_ForABuiltInEntry_NamesTheEntryAsItIs_AsItDidBeforeEveryWriteNamedABoundAccount(
+        string typed, string entry, bool removal, bool selfGrantsPrevented)
+    {
+        // A grant with self-grants allowed, and a removal whatever that setting says (a removal is never asked the
+        // check): written on-premises under the entry's own name, with no account bound and no directory asked.
+        if (!selfGrantsPrevented)
+            AllowSelfGrants();
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+
+        var (result, warnings) = await ConfirmOnPrem(CalendarPage, typed, resolver, _h.Audit, removal: removal);
+
+        Assert.True(result.Success, result.Message);
+        var write = Assert.Single(_h.CallsTo(removal ? "Remove-MailboxFolderPermission" : "Set-MailboxFolderPermission"));
+        Assert.Equal(entry, ExchangeWriteHarness.Bound(write, "User")?.ToString());
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(removal ? "OnPrem_RemoveCalendar" : "OnPrem_SetCalendar", Text(record, "action"));
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal(typed, Text(record, "affectedUser"));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+        await resolver.DidNotReceive().ResolveRecipientAsync(typed);
+        Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains($"={entry})", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(warnings);
+    }
+
+    [Fact]
+    public async Task TheOnPremCalendarGrant_ToABuiltInEntry_WhileSelfGrantsArePrevented_IsRefused_BecauseItGrantsToEveryone()
+    {
+        // Refused before this too - as a grantee no directory holds. The refusal now says why.
+        const string refusal = "Access denied: 'Default' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you.";
+
+        var (result, warnings) = await ConfirmOnPrem(CalendarPage, "default", ExchangeNamesTheAliasAsTheOperator(), _h.Audit);
+
+        Assert.False(result.Success);
+        Assert.StartsWith(refusal, result.Message, StringComparison.Ordinal);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal("SetCalendar_SelfGrantAttemptAtWrite", Text(record, "action"));
+        Assert.Equal(refusal, Text(record, "error"));
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.Writes);
+        Assert.Empty(warnings);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ASingleCalendarChange_ToABuiltInEntry_OfAMailboxInExchangeOnline_IsRefused_AndSaysWhatIsTrue(bool selfGrantsPrevented, bool removal)
+    {
+        // Exchange Online is as it was: these entries are not changed there. While self-grants are prevented a grant is
+        // refused by the check, for the reason the on-premises one is; otherwise the refusal says the module does not
+        // change them there - not that Exchange Online "holds no recipient" for the name.
+        if (!selfGrantsPrevented)
+            AllowSelfGrants();
+
+        var (result, _) = await Submit(CalendarPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: "Default", removal: removal);
+
+        Assert.False(result.Success);
+        Assert.Equal(selfGrantsPrevented
+            ? "Access denied: 'Default' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you."
+            : "Refused: 'Default' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. Nothing was written.",
+            result.Message);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(selfGrantsPrevented ? "SetCalendar_SelfGrantAttempt" : removal ? "RemoveCalendar" : "SetCalendar", Text(record, "action"));
+        Assert.Equal("Failed", Text(record, "result"));
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
     }
 
     // ---- aud-a70 (17): a banner is one line, whatever lines its cause spans ----------------------------------------------
@@ -2204,19 +2437,31 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
     [Theory]
     [MemberData(nameof(PagesWithoutTheCredential))]
-    public async Task AnOnPremRemoval_WithoutTheDirectoryReadCredential_IsWritten_TheSelfGrantCheckNotAsked(string page, string shape)
+    public async Task AnOnPremRemoval_WithoutTheDirectoryReadCredential_IsNotAskedTheSelfGrantCheck_AndIsRefusedForItsUnboundGrantee_WhileASidStillRemovesTheEntry(string page, string shape)
     {
-        // aud-a70 (6). Nor does the on-premises write ask it of a removal.
+        // The on-premises write asks the self-grant check of a grant alone. Its command names the grantee's on-premises
+        // account all the same, and that account is bound from the directory: with no credential to read it by, the
+        // removal is refused in the binding's words - and the entry can still be named exactly, by its SID.
+        const string entry = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        _h.FolderPermissionUsers.Add(entry); // the calendar holds the entry the SID names
         _h.WithholdDirectoryReadCredential(shape);
 
-        var (result, _) = await ConfirmOnPrem(page, Other, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);
+        var (byName, _) = await ConfirmOnPrem(page, Other, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);
 
-        Assert.True(result.Success, result.Message);
-        Assert.NotEmpty(_h.CallsTo("Invoke-Command"));
-        Assert.Equal(page == MailboxPage ? "Remove-MailboxPermission" : "Remove-MailboxFolderPermission", Assert.Single(_h.Writes));
-        Assert.Equal(page == MailboxPage ? "OnPrem_RemoveFullAccess" : "OnPrem_RemoveCalendar", Text(Assert.Single(_h.AuditRows()), "action"));
-        Assert.Equal(0, _h.DirectoryReadFetches);
-        Assert.Empty(_h.Forest.Calls);
+        Assert.False(byName.Success);
+        Assert.Equal($"Refused: '{Target}' lives on-premises, where {(page == MailboxPage ? "Full Access" : "a calendar permission")} can be written only for a grantee's on-premises account, and "
+            + $"the on-premises account of '{Other}' could not be read. Nothing was written. {ExchangeServiceBase.RemovalBySidHint}", byName.Message);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Empty(_h.Writes);
+        var refused = Assert.Single(_h.AuditRows());
+        Assert.Equal(page == MailboxPage ? "OnPrem_RemoveFullAccess" : "OnPrem_RemoveCalendar", Text(refused, "action"));
+        Assert.Equal("Failed", Text(refused, "result"));
+
+        var (bySid, _) = await ConfirmOnPrem(page, entry, ExchangeNamesAPersonAndAGroup(), _h.Audit, removal: true);
+
+        Assert.True(bySid.Success, bySid.Message);
+        var write = Assert.Single(_h.CallsTo(page == MailboxPage ? "Remove-MailboxPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Equal(entry, ExchangeWriteHarness.Bound(write, "User")?.ToString());
     }
 
     /// <summary>Keeps every warning a page logs, with its exception.</summary>

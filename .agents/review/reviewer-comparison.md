@@ -737,6 +737,9 @@ triaged by the supervisor from the quoted code:
   `CreationDateTime`, property-set-scoped Deny rows, wildcard or GUID identities, the real not-found text.
 
 Third round (N1-N8) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+N1-N8 merged 7e524c89 (2026-11-17) on the agent's guard proofs. N6 (no create on a session the name read found
+dead) and N8 (Mailbox Permissions' Send As read-back takes Migration's Deny weighing) change behaviour: they are
+in the scope of the blind review that follows the third permissions round's merge; until then unreviewed.
 ## Lost-answer follow-ups, merge 3ab3a7d3 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, with the misreported-outcome lens) of the branch's own commits in
@@ -767,6 +770,7 @@ combinations otherwise say no more than is known. Findings, triaged by the super
   name with a full stop and a space; the language-mode id is unverified from the remote endpoint.
 
 Second round (C1-C7) sent to the agent; it closes on guard proofs. Not part of the like-for-like tally.
+C1-C7 merged 7a87af60 (2026-11-17) on the agent's guard proofs; not re-reviewed (MEDIUM and LOW repairs).
 ## Emergency Disable second repair round, branch tip 1f931ae9, BEFORE merge - same-family only (no agy run)
 
 Two Claude Opus passes (blind, read-only, same-family) over the unmerged branch against its merge-base
@@ -859,3 +863,156 @@ audit fields remains. Findings, triaged by the supervisor from the quoted code:
 Second round sent to the agent (scratchpad `brief-d1b.md`): the servicer grant becomes part of one shared
 "everything this write was allowed on" ask, which the modules of the survey will then use. It adds new shared
 behaviour, so it is reviewed once more after merge. Not part of the like-for-like tally.
+## Session re-check retries another domain controller, merge b312c95e - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed and worse-than-before lens) of the branch's own commits
+in 3e0f11c9..83c08dc3, 2026-11-17.
+
+Result (2026-11-17): no CRITICAL, no HIGH, no fail-open path. Confirmed by reading: every step of a located
+attempt names the located host; a host equal to the failed one is refused; the read by the domain's name runs
+only when no controller was located on either attempt; exactly one failure per read; a timeout is charged once
+and a closing circuit is not; the token reaches every command; a cancelled route lookup caches nothing; every
+changed caller is updated. Its case-by-case answer to "worse than before": no case found where the located
+host fails and the old read by name would have worked (both use the same locator), which settles the
+supervisor's reservation. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM (both rest on real cmdlet behaviour, unconfirmed): the second attempt can lose its whole time budget
+  to session start-up against the stale controller, so a powered-off first controller can still end as a
+  timed-out read; the forced rediscovery, which rewrites the controller Windows remembers for every program on
+  the server, runs after EVERY kind of first failure and is not rate-limited.
+- LOW: a definite answer (no such account, no such domain, an attribute denied) is retried and reported as a
+  controller failure, and a lagging second controller can then answer for a DELETED account and keep the
+  session open (narrow; did not exist before); an attempt that failed at the route lookups rediscovers twice
+  and can re-draw the failed controller; the audit and log texts count controllers differently; a fourth copy
+  of controller discovery; a comment contradicts the code; the stand-in directory is one domain and its
+  failures are instant; new log lines can carry the operator's SID.
+
+Repair round sent to the agent (scratchpad `brief-dc2.md`): a second controller is asked only when the first
+did not ANSWER; rediscovery rate-limited and once per attempt; the first attempt gets its own time bound. It
+changes behaviour on the authorization path, so it is reviewed once more after merge. Not part of the
+like-for-like tally.
+## Deploy pre-mirror backup, branch tip 90674905, BEFORE merge - same-family only (no agy run)
+
+Fifth pair of Claude Opus passes (blind, read-only, same-family; nothing run) over 0c00990f..90674905,
+2026-11-17. BOTH passes: no CRITICAL, no HIGH - the first round of this branch in which the narrow pass
+("can a pool be started on a mix") came back clean; it completed its whole method for the promotion and both
+regions of the dev deploy and wrote out the restart decision's full truth table. Confirmed by one or both: the
+fourth review's Ctrl+C-in-rollback path is closed (every cut point of the promotion's catch gives Interrupted,
+no start); the trap neither swallows nor replaces the error and the tests use the scripts' own trap text; the
+two locks are taken in one order and a run never waits, so no deadlock; the pipeline's release cannot release
+a run still going; the new marker refusal cannot block the ordinary re-run that recovers a folder; nothing is
+refused for ever; a dry run writes nothing; no 7-only syntax and no non-ASCII; the tests' child processes
+write only under TestDrive. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM (both passes): when a run finds a marker it did not write - evidence that something outside the lock
+  began a mirror of the folder after this run read it - it refuses to mirror, then STARTS the pool and says
+  the files are unchanged; the same on the clear path after a completed mirror or a rollback. Needs a writer
+  outside this machine's lock (an older copy of the scripts; a hand-written marker).
+- ASSUMPTION to measure (narrow): that under PowerShell 7 a command started inside a catch that a stop entered
+  is cut. If not, an interrupted run could be read as a rollback that ran to its end and failed, after which
+  the held rule starts prod. Sent to the agent to measure first; a HIGH if it measures the other way.
+- LOW: interrupted notes that misstate the folder on some paths (all leave the pool stopped); the
+  no-rollback verdict contradicts itself; some pre-copy refusals unmarked; no pool note when the held rule's
+  start fails; a stop after the dev deploy's read-back still starts the pool, on a fresh install before its
+  settings file is written; a lock handle can be open and unrecorded in two short windows; a lock can be
+  taken over from a nested prompt of the same session; a dry run's probe can block a real run; stale words in
+  README and a script header; the dev deploy's real regions are never stopped by a test.
+
+Findings sent to the fourth agent on the branch (scratchpad `brief-dep6-review.md`). The condition for merge -
+a review with no HIGH - is met for 90674905; the merge waits for the measurement, the MEDIUM and the open LOW
+list. Not part of the like-for-like tally.
+## Conference Rooms repairs, fourth round, merge 8d0d20c7 - not yet reviewed
+
+Merged 2026-11-17 on the agent's guard proofs and the supervisor's own gates on the merged tree. A fifth,
+small round follows; the fourth and fifth are to be reviewed blind together once the fifth merges. Until that
+review's result is added here, the fourth round's commits (a747f144..5b050219, first-parent, no merges) are
+recorded as unreviewed.
+
+Fifth round merged 40266ab1 (2026-12-01). One blind review (Claude Opus, read-only, with the misreported-outcome
+lens) of both rounds' own commits (a747f144..5b050219 and 8d0d20c7..446c37a1), the same day.
+
+Result (2026-12-01, one Opus pass with the misreported-outcome lens over both rounds): no CRITICAL, no HIGH,
+no MEDIUM. No path was found that reports a step done when the state asked for is absent: the removal's
+re-listing compares one form on both sides and every doubt counts as a failed removal; a refused Add reads
+back in place only at exactly the right asked for; Room Finder's membership is read by the list's GUID and a
+failed or stale read rethrows the failure; a read after a failed write never re-sends it. Verified as claimed:
+the not-checked and not-managed outcomes and their statuses, the audit rows carrying no unread mail tip
+values, the stop wording, the page note (347 characters), the arrange-only changes in other modules' tests
+(ten spot-checked). LOW, triaged by the supervisor from the quoted code:
+
+- an Add answered "already exists" in the recorded shape is counted as written by the apply while the same
+  answer in a recognised shape is "not counted as written" - opposite attributions for one state (status and
+  counts right either way); README says "never as written";
+- Room Finder says "Exchange answered that it is already in place" for any failed add that is not a lost
+  answer, though this row's add most likely made it; the run-wide tracker may also carry an earlier read's
+  lost answer into that wording (unconfirmed);
+- the arbiter's display name is removed from the whole failure text, so a name such as "ON" or "Session"
+  blanks the dead-session words and an Add can go out on a dead session (it then fails and the apply stops
+  Undetermined; no false success);
+- with no on-premises Exchange server set, a no-tip type is a green success even when Exchange Online's copy
+  shows a room-type tip; the clear-by-hand sentence is not in the apply's own audit row or the job's notice;
+- the server setting is read once per circuit or job, not per apply (README's wording).
+
+Both rounds are REVIEWED. The LOW items are queued as one small follow-up with the shared-names repair of the
+permissions round (same recogniser). Not part of the like-for-like tally.
+## Session re-check, second domain controller - review repairs, merge 3d1b5c02 - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
+dispatched 2026-11-17, because the repair changes which failures ask a second controller and abandons a
+first attempt that runs out of time.
+
+Result (2026-11-17): no CRITICAL, no HIGH. Checked without a defect: one failure per failed read; the
+fallback untouched and nothing from an abandoned attempt reaches it; the slot's acquire and release balanced
+on every path; the rediscovery limit's check-and-set under one lock; only three services use the shared
+directory session class and none changes behaviour with the new exception type; the new log lines carry no
+operator detail. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM, fail-open (new): a first controller that is SLOW but answering is given up at 30 seconds and its
+  late true answer ("no such account", disabled, a smaller membership) is thrown away, while a second
+  controller that has not replicated the change answers and resets the failed-read count. Before the slices
+  the read waited up to 60 seconds and saw the change.
+- MEDIUM, worse than before the slices (new): with one reachable controller, or one the locator names again,
+  an attempt that takes 30-60 seconds now FAILS for every operator at once, where it used to succeed.
+  Both come from the 30-second abandonment, which the supervisor's brief asked for; wrong.
+- LOW: reads inside the rediscovery window ask unforced before the forced discovery has run and fail; an
+  abandoned attempt can still write the report and the route cache; a transport marker anywhere in a failure
+  beats an answer type; texts that say more than is known; lost slots are not logged (unchanged from before);
+  the caller's cancel is proven for the first attempt's commands only.
+
+Third round sent to the agent (scratchpad `brief-dc3.md`): at 30 seconds a second controller is asked AS
+WELL, the first is never abandoned before the read's bound, and its answer stands. It changes behaviour on
+the authorization path again, so it is reviewed once more after merge. Not part of the like-for-like tally.
+## Third permissions round, repairs, merge d9b5a43e - same-family only (no agy run)
+
+Two Claude Opus passes (blind, read-only) dispatched 2026-11-17 over the branch's own commits in
+481e1bf0..76e6db7b: a general pass (which also reads the Migration round's f6d3abce and 834d3656) and the
+narrow misreport pass (with 834d3656).
+
+Results (2026-11-17), both passes: no CRITICAL, no HIGH. The general pass found NO path on any of the nine
+write paths where the gates examine one object and the write names another (the forest binding reads with
+the same filter, domain rule and credential as the self-grant check; the Exchange Online binding asks what
+the check asked; the SID path is reached only from removals; the built-in calendar names cannot reach their
+path with the check on; no typed text reaches a filter unescaped). The narrow pass completed all seven of its
+steps: on the main ends the code says what it knows. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM (general): the on-premises Send As read-back ignores a Deny that carries Send As without naming it
+  (full control, all extended rights), so it confirms a grant Windows denies, and disagrees with the listing
+  the Migration round said it shares; an orphaned calendar entry on-premises can no longer be removed and the
+  SID way out the refusal names may not match what the folder shows.
+- MEDIUM (narrow): the half-owed follow-up says "NOT completed", "recorded as failed" and "run the change
+  again" when the other side's outcome is unknown or accepted-but-unconfirmed (older code); an Exchange Online
+  Send As that was ACCEPTED but could not be confirmed is filed Failed, a refusal, and one text says the user
+  "cannot send"; a removal mails the grantee and owner "removed" when an inherited entry still grants it
+  (older code).
+- LOW: well-known principals (SELF, Authenticated Users, Everyone) cannot be removed on-premises any more;
+  "already in place" is decided by a looser question than the confirmation; binding refusals are recorded like
+  a failed write (no refused-before-write mark); the identity written is recorded in two cases where no
+  command named it; the CSV later-step row shares an action name with the pre-write error row and replaces the
+  write's own message; the Migration name check stops creates on words in an error; the "not sent" list is
+  inexact in two places; a SID removal on a synced mailbox writes one side silently; help and README mismatches
+  (page notes grow past the limit with a long address); test gaps.
+
+Fourth round sent to the agent (scratchpad `brief-r4.md`), with the queued repair for commands that send
+GUIDs (the names a bound identity stands for are handed to the shared readings). The Migration round's N6 and
+N8 are covered by these passes: N8's weighing is right for the rows it reads (finding above is about the rows
+it does not read); N6 has one LOW (the word-based stop). Not part of the like-for-like tally.

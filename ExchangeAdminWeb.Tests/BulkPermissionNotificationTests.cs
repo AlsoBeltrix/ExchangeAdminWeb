@@ -196,6 +196,68 @@ public class BulkPermissionNotificationTests
         Assert.DoesNotContain("has been granted", message, StringComparison.Ordinal);
     }
 
+    // ---- a Send As found in place after an error is its own outcome on the row -----------------------------------------
+
+    private const string Box = "box@example.com";
+    private const string Grantee = "jdoe@example.com";
+    private const string ExchangesError = "The stand-in gave up waiting for its answer";
+
+    /// <summary>A cloud-only mailbox's result as the service builds it: the rights beside, and a Send As found as asked after an error.</summary>
+    private static ExchangeAdminWeb.Models.PermissionResult FoundInPlace(bool isAdd, params RightOutcome[] beside)
+    {
+        var note = MailboxPermissionService.InPlaceAfterError(isAdd, ExchangesError);
+        RightOutcome[] outcomes = [.. beside, RightOutcome.Ok("SendAs", unchanged: true) with { Note = note }];
+        var result = isAdd ? MailboxPermissionOutcome.ForGrant(Box, Grantee, outcomes) : MailboxPermissionOutcome.ForRevoke(Box, Grantee, outcomes);
+        return result.WithSendAsSides(
+            [
+                new ExchangeAdminWeb.Models.SendAsSide(ExchangeAdminWeb.Models.SendAsSide.ExchangeOnline, ExchangeAdminWeb.Models.SendAsSideState.Unchanged)
+                {
+                    FoundAfterError = true,
+                    Note = note,
+                },
+            ], result.Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARowWhoseOnlyRightWasFoundInPlaceAfterAnError_SaysThat_NeverThatExchangeReportedNothingToChange(bool isAdd)
+    {
+        var result = FoundInPlace(isAdd);
+
+        var message = MailboxPermissionService.BulkRowMessage(result, Grantee, Box, isAdd);
+
+        Assert.Equal($"SendAs for {Grantee} on {Box}: {MailboxPermissionService.InPlaceAfterError(isAdd, ExchangesError)}.", message);
+        foreach (var untrue in new[] { "No change", "already had", "did not have", "nothing changed", "Exchange reported nothing", "has been granted", "rights removed" })
+            Assert.DoesNotContain(untrue, message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARowWithARightExchangeAnsweredAsNothingToChange_BesideOneFoundInPlaceAfterAnError_SaysEachForWhatItIs(bool isAdd)
+    {
+        var result = FoundInPlace(isAdd, RightOutcome.Ok("FullAccess", unchanged: true));
+
+        var message = MailboxPermissionService.BulkRowMessage(result, Grantee, Box, isAdd);
+
+        Assert.Equal((isAdd
+                ? $"No change: {Grantee} already had FullAccess on {Box} (Exchange reported nothing to grant)."
+                : $"No change: {Grantee} did not have FullAccess on {Box} (Exchange reported nothing to remove).")
+            + $" SendAs for {Grantee} on {Box}: {MailboxPermissionService.InPlaceAfterError(isAdd, ExchangesError)}.", message);
+    }
+
+    [Fact]
+    public void ARowWithARightThatChanged_BesideOneFoundInPlaceAfterAnError_KeepsTheResultsMessage_AndAddsNothingOfTheSendAs()
+    {
+        var result = FoundInPlace(isAdd: true, RightOutcome.Ok("FullAccess"));
+
+        var message = MailboxPermissionService.BulkRowMessage(result, Grantee, Box, isAdd: true);
+
+        Assert.Equal($"{Grantee} has been granted FullAccess rights to {Box}. SendAs for {Grantee} on {Box}: {MailboxPermissionService.InPlaceAfterError(true, ExchangesError)}.", message);
+        Assert.DoesNotContain("already in place, nothing changed", message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ARowThatChangedEverythingKeepsItsOwnMessage()
     {

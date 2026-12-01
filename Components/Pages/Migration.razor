@@ -2180,7 +2180,7 @@
     private const string AutoCompleteTip = "If the batch is created but auto-complete cannot be set, the result says Partial and names the batch, which will not complete by itself.";
 
     // The hover tip of the batch name, single and bulk: the name is read before the create is sent.
-    private const string BatchNameTip = "A name a batch already goes by is refused before anything is sent to Exchange, so choose one no batch has.";
+    private const string BatchNameTip = "If Exchange shows that a batch already goes by this name, the create is refused before anything is sent.";
 
     // A create whose call throws is recorded and mailed too, as a batch or mailbox action's throw is recorded
     // (AuditedIfItThrows). Before anything was sent - the pool that cannot sign in, a protection check or a database
@@ -2224,7 +2224,7 @@
                         ["Batch"] = batchName,
                         [holdsRow] = holds,
                         ["Options requested"] = $"AutoStart:{autoStart} AutoComplete:{autoComplete}",
-                        ["Applied"] = "Nothing: nothing was sent to Exchange",
+                        ["Applied"] = MigrationService.NothingSentApplied,
                     },
                     error);
             }
@@ -2248,19 +2248,19 @@
         return rows;
     }
 
-    // A create that left a batch behind, or whose answer never came back, is a warning, not the red of "nothing was
-    // created": the batch is there to be dealt with.
+    // A create that left a batch behind, or whose answer never came back, is a warning: the batch is there, or may be,
+    // to be dealt with. One Exchange answered with a refusal, and one stopped before anything was sent, is red.
     private static string CreateAlertClass(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
     {
         MigrationService.BatchCreateOutcome.Created => "alert-success",
-        MigrationService.BatchCreateOutcome.Failed => "alert-danger",
+        MigrationService.BatchCreateOutcome.Failed or MigrationService.BatchCreateOutcome.NotSent => "alert-danger",
         _ => "alert-warning",
     };
 
     private static string CreateMark(PermissionResult created) => MigrationService.CreateOutcomeOf(created) switch
     {
         MigrationService.BatchCreateOutcome.Created => "✓",
-        MigrationService.BatchCreateOutcome.Failed => "✗",
+        MigrationService.BatchCreateOutcome.Failed or MigrationService.BatchCreateOutcome.NotSent => "✗",
         _ => "⚠",
     };
 

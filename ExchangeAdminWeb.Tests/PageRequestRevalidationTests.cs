@@ -517,6 +517,276 @@ public class PageRequestRevalidationTests
         Assert.False(revocation.IsRevoked);
     }
 
+    // ------------------------------------------------------------------ a read asks a second domain controller before it fails
+
+    private const string OperatorDn = "CN=Operator,OU=Staff,DC=contoso,DC=test";
+    private const string Dc1 = "dc1.contoso.test";
+    private const string Dc2 = "dc2.contoso.test";
+
+    // The re-check over the real membership read and a stand-in domain of two controllers. Nothing is substituted between
+    // the check and the controllers, so what is counted is what the read itself reports. The read's own clock - its
+    // first attempt's bound and the window between forced rediscoveries - is a stand-in the test moves.
+    private static (Harness Harness, StandInDomain Domain, StandInDomain.Controller Dc1, StandInDomain.Controller Dc2, D7Clock ReadClock)
+        TwoControllers(TimeSpan lookupTimeout)
+    {
+        var domain = new StandInDomain();
+        var dc1 = domain.Add(Dc1);
+        var dc2 = domain.Add(Dc2);
+        domain.WithAccount(OperatorSid, OperatorDn, enabled: true, SectionGroupSid, DomainUsersSid);
+
+        var readClock = new D7Clock();
+        var harness = new Harness(
+            lookupTimeout: lookupTimeout, interval: TimeSpan.FromSeconds(30),
+            directory: new OperatorMembershipDirectory(domain.OpenSession, _ => null) { Clock = readClock });
+        harness.Grant("MailboxPermissions", SectionGroupSid);
+        return (harness, domain, dc1, dc2, readClock);
+    }
+
+    // The server each directory command so far named, in order: the discoveries, which name none, left out.
+    private static IReadOnlyList<string?> Asked(StandInDomain domain) =>
+        domain.Calls.Where(c => c.Command != "Get-ADDomainController").Select(c => c.Server).ToList();
+
+    [Fact]
+    public async Task ARead_TheSecondControllerAnswered_IsAnAnswer_AndChargesNoFailedRead()
+    {
+        var (h, domain, dc1, dc2, readClock) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // Down for maintenance, and still the controller the locator hands out: this check's read is not answered by
+        // it and is answered by the other.
+        StandInDomain.TakeDown(dc1);
+        h.Clock.Advance(h.Options.Interval);
+        var recovered = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+
+        Assert.True(recovered.IsValid);
+        Assert.False(recovered.FromRecordedAnswer, "The recorded answer stood in for a read the second controller had answered.");
+        Assert.Equal(0, h.Revalidator.FallbackCount);
+        Assert.Equal([Dc1, Dc1, Dc1, Dc2, Dc2], domain.AccountReadServers);
+
+        // Nothing was charged for it. The next read is answered by neither controller and is the FIRST failed read in
+        // a row: the session is kept. Had the recovered read been charged, this one would be the second and would end it.
+        dc1.AnswersLocator = true;
+        dc2.Down = true;
+        h.Clock.Advance(h.Options.Interval);
+        readClock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
+
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        Assert.Empty(h.AuditEvents());
+    }
+
+    [Fact]
+    public async Task ARead_NeitherControllerAnswered_IsOneFailedRead_AndTheSecondSuchReadInARowEndsTheSession()
+    {
+        var (h, domain, dc1, dc2, readClock) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+        var before = Asked(domain).Count;
+
+        // The controller the locator hands out is down, and the one a fresh discovery names cannot be contacted either.
+        StandInDomain.TakeDown(dc1);
+        dc2.Down = true;
+        h.Clock.Advance(h.Options.Interval);
+
+        // One read, both controllers asked, neither answered: ONE failed read. The recorded answer stands in, the session is kept.
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        Assert.Empty(h.AuditEvents());
+        Assert.Equal([Dc1, Dc2], Asked(domain).Skip(before));
+
+        // The next read is answered by neither again - the second failed read in a row - and the session ends, as two
+        // failed reads in a row ended it before a second controller was ever asked.
+        dc1.AnswersLocator = true;
+        h.Clock.Advance(h.Options.Interval);
+        readClock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
+
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
+        Assert.Equal([Dc1, Dc2, Dc2, Dc1], Asked(domain).Skip(before));
+
+        // The audit line of the ended session says which controllers the failed read asked, for what, and that
+        // neither answered - with each one's own failure in full.
+        var error = Assert.Single(h.AuditEvents()).RootElement.GetProperty("error").GetString();
+        Assert.Contains("could not be read for 2 access re-checks in a row", error, StringComparison.Ordinal);
+        Assert.Contains(
+            $"Asked: {Dc2} for the route to the account's domain, which did not answer; {Dc1} for the route to the account's domain, which did not answer.",
+            error, StringComparison.Ordinal);
+        Assert.Contains($"{Dc2} did not answer: ", error, StringComparison.Ordinal);
+        Assert.Contains($"{Dc1} did not answer: ", error, StringComparison.Ordinal);
+        Assert.Contains(StandInDomain.Unreachable, error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARead_NeitherControllerAnswered_WithNoAnswerToStandIn_EndsTheSession_NeverAsStillAMember()
+    {
+        var (h, domain, dc1, dc2, _) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        StandInDomain.TakeDown(dc1);
+        dc2.Down = true;
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+
+        Assert.False(await provider.ValidateAsync(Operator(SectionGroupSid, DomainUsersSid), "CircuitOpened", Ct));
+
+        Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
+        Assert.Equal(0, h.Revalidator.FallbackCount);
+        var error = Assert.Single(h.AuditEvents()).RootElement.GetProperty("error").GetString();
+        Assert.Contains(
+            $"Asked: {Dc1} for the route to the account's domain, which did not answer; {Dc2} for the route to the account's domain, which did not answer.",
+            error, StringComparison.Ordinal);
+
+        // Both were asked, each once, and the domain's own name never: a controller that was asked had not answered.
+        Assert.Equal([Dc1, Dc2], domain.Calls.Where(c => c.Command == "Get-ADRootDSE").Select(c => c.Server));
+        Assert.DoesNotContain(domain.Calls, c => c.Command == "Get-ADUser");
+    }
+
+    [Fact]
+    public async Task ADeletedAccount_TheFirstControllerSaysSo_IsAFailedRead_AndASecondThatStillHoldsItNeverKeepsTheSessionOpen()
+    {
+        var (h, domain, dc1, dc2, _) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+        var before = domain.Calls.Count;
+
+        // The account is deleted. The controller the locator hands out knows; the other has not heard yet, and would
+        // still answer for the account with every group it had - and a fresh discovery, were one made, would name it.
+        dc1.Accounts.Remove(OperatorSid);
+        Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
+        domain.Discovers = call => call.Forced ? Dc2 : null;
+
+        // "No such account" is the read's failure, as it always was: the first is forgiven from the recorded answer,
+        // the second in a row ends the session.
+        h.Clock.Advance(h.Options.Interval);
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        h.Clock.Advance(h.Options.Interval);
+
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
+
+        // The second controller was never asked, and nothing was told to discover again.
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.DoesNotContain(calls, c => c.Server == Dc2);
+        Assert.DoesNotContain(calls, c => c.Forced);
+
+        // The audit line says what happened: the controller answered.
+        var error = Assert.Single(h.AuditEvents()).RootElement.GetProperty("error").GetString();
+        Assert.Contains($"{Dc1} answered: ", error, StringComparison.Ordinal);
+        Assert.Contains("Cannot find an object with identity", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("did not answer", error, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task AFirstControllerThatHangs_IsGivenUpHalfTheBoundIn_AndTheSecondControllerAnswersTheCheck()
+    {
+        // The re-check's own bound is far away: what moves the read on is the first attempt's bound.
+        var (h, domain, dc1, _, readClock) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // The controller the locator hands out neither answers nor refuses.
+        dc1.Hangs = true;
+        dc1.AnswersLocator = false;
+        var timers = readClock.TimerCount;
+        h.Clock.Advance(h.Options.Interval);
+
+        var check = provider.ValidateAsync(user, "Interval", Ct);
+        Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the first controller.");
+        while (readClock.TimerCount == timers)
+            await Task.Delay(10, Ct);
+        readClock.Advance(CircuitRevalidationSettings.LookupTimeout / 2);
+
+        // Half the bound in, the second controller is asked and answers: a fresh answer, and nothing is charged.
+        Assert.True(await check.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(0, h.Revalidator.FallbackCount);
+        Assert.Equal([Dc1, Dc1, Dc1, Dc2, Dc2], domain.AccountReadServers);
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task WhenNeitherControllersCommandEverReturns_TheCheckStillEndsAtItsBound_AndTheReadIsCountedOnce()
+    {
+        var (h, domain, dc1, dc2, readClock) = TwoControllers(TimeSpan.FromSeconds(3));
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // Neither controller's command returns, asked to stop or not.
+        dc1.Hangs = dc1.NeverReturns = true;
+        dc1.AnswersLocator = false;
+        dc2.Hangs = dc2.NeverReturns = true;
+        var timers = readClock.TimerCount;
+        h.Clock.Advance(h.Options.Interval);
+
+        var check = provider.ValidateAsync(user, "Interval", Ct);
+        while ((domain.Hanging < 1 || readClock.TimerCount == timers) && !check.IsCompleted)
+            await Task.Delay(10, Ct);
+        readClock.Advance(CircuitRevalidationSettings.LookupTimeout / 2);
+        while (domain.Hanging < 2 && !check.IsCompleted)
+            await Task.Delay(10, Ct);
+
+        // The check's own bound ends it, whatever its read is waiting on: one failed read, forgiven from the recorded
+        // answer and counted once - not once for each attempt.
+        Assert.True(await check.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+
+        // One slot is held for the read's attempts until their commands return; then it is given back and every
+        // session is closed.
+        var directory = Assert.IsType<OperatorMembershipDirectory>(h.Directory);
+        Assert.Equal(OperatorMembershipDirectory.MaxConcurrentLookups - 1, directory.FreeSlots);
+        domain.Release();
+        while (directory.FreeSlots != OperatorMembershipDirectory.MaxConcurrentLookups)
+            await Task.Delay(10, Ct);
+        Assert.All(domain.Sessions, session => Assert.True(session.Disposed, "A session was left open."));
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task TheChecksOneTimeBoundCoversBothAttempts_AndATimedOutCheckSaysWhichControllersItsReadHadAsked()
+    {
+        // The first controller cannot be contacted, and says so at once; the second neither answers nor refuses.
+        var (h, domain, dc1, dc2, _) = TwoControllers(TimeSpan.FromSeconds(2));
+        using var harness = h;
+        StandInDomain.TakeDown(dc1);
+        dc2.Hangs = true;
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+
+        Assert.False(await provider.ValidateAsync(Operator(SectionGroupSid, DomainUsersSid), "CircuitOpened", Ct));
+
+        // The check ended at its one time bound, and says how far its read got in the words a failed read uses.
+        Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
+        Assert.Equal(
+            $"The directory did not answer within 2 seconds. Asked: {Dc1} for the route to the account's domain, which did not answer; "
+            + $"{Dc2} for the route to the account's domain, which had not answered yet.",
+            Assert.Single(h.AuditEvents()).RootElement.GetProperty("error").GetString());
+
+        // The bound stopped the command that was hanging, and nothing was asked after it: no third attempt, and no
+        // session left open.
+        while (!domain.Sessions.All(session => session.Disposed))
+            await Task.Delay(10, Ct);
+        Assert.Equal(2, domain.Sessions.Count);
+        Assert.True(domain.Sessions[1].StopRequested, "The hanging command was not stopped when the check's time ran out.");
+        Assert.DoesNotContain(domain.Calls, c => c.Server == StandInDomain.Dns);
+    }
+
     // ------------------------------------------------------------------ rev-e1: page requests share the session's count
 
     private static Harness ThirtySecondIntervalSixtySecondTimeout() =>
@@ -1096,8 +1366,11 @@ public class PageRequestRevalidationTests
         private readonly TempDir _temp = new();
         private CircuitMembershipRevalidator? _revalidator;
 
-        public Harness(bool enabled = true, TimeSpan? lookupTimeout = null, TimeSpan? interval = null)
+        public Harness(
+            bool enabled = true, TimeSpan? lookupTimeout = null, TimeSpan? interval = null, IOperatorMembershipDirectory? directory = null)
         {
+            Directory = directory ?? Substitute.For<IOperatorMembershipDirectory>();
+
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Audit:LogRoot"] = _temp.Path,
@@ -1122,7 +1395,8 @@ public class PageRequestRevalidationTests
 
         public ModuleAdminService ModuleAdmins { get; }
 
-        public IOperatorMembershipDirectory Directory { get; } = Substitute.For<IOperatorMembershipDirectory>();
+        /// <summary>A substitute unless the test gave the harness a directory of its own.</summary>
+        public IOperatorMembershipDirectory Directory { get; }
 
         public AuditService Audit { get; }
 

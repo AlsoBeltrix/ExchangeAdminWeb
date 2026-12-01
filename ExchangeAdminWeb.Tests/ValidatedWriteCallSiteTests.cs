@@ -42,8 +42,8 @@ public sealed class ValidatedWriteCallSiteTests
     }
 
     [Theory]
-    [InlineData("MailboxPermissions.razor", 5)]
-    [InlineData("CalendarPermissions.razor", 5)]
+    [InlineData("MailboxPermissions.razor", 6)]
+    [InlineData("CalendarPermissions.razor", 6)]
     [InlineData("OutOfOffice.razor", 1)]
     [InlineData("ConferenceRooms.razor", 2)]
     public void EveryPageWriteAudit_RecordsTheIdentityWritten(string page, int expected)
@@ -52,6 +52,7 @@ public sealed class ValidatedWriteCallSiteTests
         // pages the single change's failure row records it too - the cloud success row, that failure row and the
         // on-premises write's rows. aud-a70 (5): and the row of a change refused before its write (SubmitSingle's Refused).
         // kd-81: and the row of a single change the operator's cancel stopped before it was sent (SubmitSingle's cancel catch).
+        // And the row of a step that failed once a single change's write had returned (SubmitSingle's catch for that).
         var source = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", page));
 
         Assert.Equal(expected, Regex.Matches(source, @"ValidatedMailbox\.WithWrittenIdentity\(").Count);

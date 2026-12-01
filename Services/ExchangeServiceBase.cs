@@ -67,6 +67,7 @@ public abstract class ExchangeServiceBase
         Task<PooledOutcome<PermissionResult>> Run(PooledRunspace pooled) => Task.Run(() =>
         {
             var tracker = new ConnectionErrorTracker();
+            var attempt = CurrentAttempt.Value = new Attempt();
             var ps = pooled.PowerShell;
             PermissionResult result;
             try
@@ -114,13 +115,28 @@ public abstract class ExchangeServiceBase
                 _logger.LogError(ex, "Exchange operation failed: {Message}", primary);
                 result = PermissionResult.Fail(primary, detail);
             }
+            finally
+            {
+                CurrentAttempt.Value = null;
+            }
 
             // RunAsync never re-throws - a connection failure is reported via the tracker so the
             // pool can discard and (if eligible) retry. The base helper already cleared the
             // pipeline in Invoke, so a non-connection failure leaves the connection returnable.
-            return new PooledOutcome<PermissionResult>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError);
+            return new PooledOutcome<PermissionResult>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError && !attempt.FailedOtherwise);
         });
     }
+
+    // What the commands of one pooled attempt came to, whichever tracker each was invoked on. The pre-flight flag is summed
+    // over every command of an attempt; this says whether any of them failed otherwise - a command that may have been
+    // sent. An attempt that may carry a write is run again only when it met the pre-flight error and nothing else: the
+    // app never re-sends a write whose outcome it calls unknown. A read's attempt is run again whatever it met.
+    private sealed class Attempt
+    {
+        public bool FailedOtherwise;
+    }
+
+    private static readonly AsyncLocal<Attempt?> CurrentAttempt = new();
 
     // The pooled run of a call that has a last check to make: the check with the connection held, then the operation only
     // when it allowed it. A refusal is an ordinary failed result and not a connection failure - nothing was sent on the
@@ -166,10 +182,11 @@ public abstract class ExchangeServiceBase
         return _exoPool.RunWithRetryAsync(pooled => Task.Run(() =>
         {
             var tracker = endsBetweenCommands ? new ConnectionErrorTracker(cancellationToken) : new ConnectionErrorTracker();
+            var attempt = CurrentAttempt.Value = new Attempt();
             try
             {
                 var result = query(pooled.PowerShell, tracker);
-                return new PooledOutcome<T>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError);
+                return new PooledOutcome<T>(result, tracker.HasConnectionError, tracker.HasRetriablePrecheckError && !attempt.FailedOtherwise);
             }
             catch (Exception ex) when (tracker.HasConnectionError)
             {
@@ -180,7 +197,11 @@ public abstract class ExchangeServiceBase
                 // precheck signature still counts, as on the thrown path. With no tracker
                 // evidence the exception propagates unchanged and its message is classified.
                 return PooledOutcome<T>.ConnectionFault(ExceptionDispatchInfo.Capture(ex),
-                    tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex));
+                    (tracker.HasRetriablePrecheckError || ExoConnectionPool.IsRetriablePrecheckError(ex)) && !attempt.FailedOtherwise);
+            }
+            finally
+            {
+                CurrentAttempt.Value = null;
             }
         }), allowRetry, PoolFailurePolicy.Return, cancellationToken);
     }
@@ -279,6 +300,15 @@ public abstract class ExchangeServiceBase
             if (reading > Reading)
                 Reading = reading;
         }
+
+        /// <summary>
+        /// What the command that last failed on this tracker was itself given - its parameter values, as the invoke
+        /// helpers collected them before the pipeline was cleared. Empty while no command on it has failed.
+        /// </summary>
+        internal IReadOnlyCollection<string> Sent { get; private set; } = [];
+
+        /// <summary>Records what the failed command was given.</summary>
+        internal void NoteSent(IReadOnlyCollection<string> sent) => Sent = sent;
     }
 
     /// <summary>
@@ -653,6 +683,17 @@ public abstract class ExchangeServiceBase
         return SaysNotFound(record, identity);
     }
 
+    /// <summary>
+    /// <see cref="IsNotFound"/>, for a caller that acts on the object being absent: Exchange's "no such object" counts
+    /// only when it is about the object asked - what the error names, its target and every name it quotes, includes
+    /// <paramref name="identity"/>, or it names nothing (<see cref="IsAboutTheCommand"/>, the one reading of what an
+    /// error is about). A not-found that names only something else says nothing of the object asked about.
+    /// </summary>
+    internal static bool IsNotFoundOf(Exception ex, string identity) =>
+        IsNotFound(ex, identity)
+        && (ex as IContainsErrorRecord ?? ex.InnerException as IContainsErrorRecord)?.ErrorRecord is { } record
+        && IsAboutTheCommand([identity.Trim()], record.CategoryInfo.TargetName, record.ErrorDetails?.Message, record.Exception?.Message);
+
     /// <summary>Exchange's own words for "no such object".</summary>
     internal const string NotFoundSentence = "couldn't be found";
 
@@ -747,15 +788,83 @@ public abstract class ExchangeServiceBase
         return found[0];
     }
 
-    protected static void ValidateRecipient(PowerShell ps, string identity)
+    /// <summary>
+    /// The one recipient Exchange Online answers a typed grantee with - the question the checks put to it,
+    /// <c>Get-Recipient -Identity</c> - by Exchange's own GUID for it: what every command of the change names in place
+    /// of the string typed, so no command resolves that string again by rules of its own. Read on the write's own
+    /// connection, immediately before the write.
+    /// </summary>
+    /// <remarks>
+    /// No recipient, more than one, one with no GUID, and a read that could not be made each throw the refusal, before
+    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named.
+    /// </remarks>
+    protected static string BindGranteeByName(PowerShell ps, ConnectionErrorTracker tracker, string identity, bool removal)
     {
         ps.AddCommand("Get-Recipient")
           .AddParameter("Identity", identity)
           .AddParameter("ErrorAction", "Stop");
-        var result = Invoke(ps);
-        if (result.Count == 0)
-            throw new InvalidOperationException($"Recipient '{identity}' not found.");
+
+        Collection<PSObject> found;
+        try
+        {
+            found = ReadUnlessNotFound(ps, tracker);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Refused: Exchange Online could not be asked who '{identity}' is: {ResolveFailure(ex).primary.Trim().TrimEnd('.')}. {NothingWritten}", ex);
+        }
+
+        var bound = found.Count == 1 ? ExchangeIdentityResolver.ReadGuid(found[0], "Guid") : null;
+        if (bound is { } recipient)
+            return recipient.ToString("D");
+
+        var problem = found.Count == 0 ? $"Exchange Online holds no recipient for '{identity}'"
+            : found.Count > 1 ? $"'{identity}' matches {found.Count} recipients in Exchange Online, so none was taken"
+            : $"Exchange Online gave no object GUID for '{identity}' to write for";
+        throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}");
     }
+
+    /// <summary>
+    /// The SID a removal's grantee was typed as, in canonical form, or null when it was not typed as an account's SID.
+    /// A removal may name an entry by it: it is exact, not a name to be resolved, so it is passed as it is - which is
+    /// how an entry whose holder no directory can find (a deleted account, an account of another forest) is removed.
+    /// Only a SID a domain issues to its accounts (<c>S-1-5-21-</c>, Windows' constant) is read as one: the system's
+    /// own principals are never named this way.
+    /// </summary>
+    internal static string? TypedSid(string? grantee) =>
+        ProtectedPrincipalIdEntry.CanonicalSid(grantee) is { } sid && sid.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase) ? sid : null;
+
+    /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
+    internal const string RemovalBySidHint =
+        "To remove an entry whose holder cannot be found - a deleted account, an account of another forest - type the entry's SID, as the mailbox shows it.";
+
+    /// <summary>Why no account was bound, for an on-premises change handed no binding of its grantee at all.</summary>
+    internal const string GranteeNotBoundForThisChange = "none was bound for this change";
+
+    /// <summary>
+    /// What an on-premises command names a grantee by, or the refusal when there is nothing to name them by: the
+    /// objectGUID of the account bound for the change (<see cref="PermissionValidator.BindGranteeInForestAsync"/>) - or,
+    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>). Never the name typed. Asked before a credential
+    /// is fetched or a session opened.
+    /// </summary>
+    /// <param name="rights">What is being written, as the refusal says it: "Full Access", "a calendar permission".</param>
+    internal static (string? Identity, string? Refusal) OnPremGranteeIdentity(string target, string user, string rights, OnPremGrantee? bound, bool removal)
+    {
+        if (removal && TypedSid(user) is { } sid)
+            return (sid, null);
+        if (!string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid))
+            return (bound.DirectoryObjectGuid, null);
+
+        var problem = bound is null ? GranteeNotBoundForThisChange
+            : bound.Problem ?? $"'{user}' has none (Exchange Online reports it as not directory-synced)";
+        return (null, OnPremGranteeNotBound(target, rights, problem, removal));
+    }
+
+    /// <summary>The refusal of an on-premises change whose grantee was bound to no one on-premises account. Nothing is written.</summary>
+    internal static string OnPremGranteeNotBound(string target, string rights, string problem, bool removal = false) =>
+        $"Refused: '{target}' lives on-premises, where {rights} can be written only for a grantee's on-premises account, and "
+        + $"{problem.Trim().TrimEnd('.')}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}";
 
     // -------------------------------------------------------------------------
     // On-Prem connection
@@ -1547,13 +1656,19 @@ public abstract class ExchangeServiceBase
             return true;
 
         var named = words.Where(text => !string.IsNullOrEmpty(text))
-            .SelectMany(text => QuotedName.Matches(text!).Select(match => match.Groups[1].Value))
+            .SelectMany(text => QuotedName.Matches(StraightQuotes(text!)).Select(match => match.Groups[1].Value))
             .Append(target ?? "")
             .Select(name => name.Trim())
             .Where(name => name.Length > 0)
             .ToList();
         return named.Count == 0 || named.Any(name => sent.Contains(name, StringComparer.OrdinalIgnoreCase));
     }
+
+    // Typographic quotes as the plain ones, so a name quoted either way is read as quoted. Nothing else about a name is
+    // made alike: an alias is not an address, and a refusal that names the object otherwise than the command did
+    // decides nothing.
+    private static string StraightQuotes(string text) =>
+        text.Replace((char)0x2018, '\'').Replace((char)0x2019, '\'').Replace((char)0x201C, '"').Replace((char)0x201D, '"');
 
     // A name in quotes: 'X' or "X", the opening quote not inside a word - the apostrophe of "couldn't" opens nothing.
     private static readonly Regex QuotedName =
@@ -1746,6 +1861,7 @@ public abstract class ExchangeServiceBase
         // what they were given, for a refusal that names an object.
         var invoked = ps.Commands.Commands.Select(command => command.CommandText).ToArray();
         var sent = SentValues(ps);
+        tracker.NoteSent(sent);
         var reading = thrown is null ? FailureReading.None : ReadingOf(thrown, tracker.ReadCancellation, invoked, sent);
         foreach (var record in ps.Streams.Error)
         {
@@ -1763,6 +1879,15 @@ public abstract class ExchangeServiceBase
         if (conn || precheck) tracker.HasConnectionError = true;
         if (precheck) tracker.HasRetriablePrecheckError = true;
 
+        // A command that may write and failed otherwise than on the pre-flight error may have been sent: its attempt is not
+        // run again, whatever another command of it met. Noted on the attempt, not the tracker - a write is often given
+        // its own. A pipeline of Get- commands alone wrote nothing, and its failure holds no retry back.
+        if (!precheck && !tracker.IsRead && CurrentAttempt.Value is { } attempt
+            && invoked.Any(command => !command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase)))
+        {
+            attempt.FailedOtherwise = true;
+        }
+
         if (reading == FailureReading.None && flagged)
             reading = FailureReading.Undecided;
         tracker.Note(reading);
@@ -1774,17 +1899,53 @@ public abstract class ExchangeServiceBase
     private static string[] SentValues(PowerShell ps) =>
         ps.Commands.Commands
             .SelectMany(command => command.Parameters)
-            .SelectMany(parameter => TextsOf(parameter.Value))
+            .SelectMany(parameter => TextsOf(parameter.Value, depth: 0))
             .Where(text => !string.IsNullOrWhiteSpace(text))
             .Select(text => text!.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxSentValues)
             .ToArray();
 
-    private static IEnumerable<string?> TextsOf(object? value) => (value is PSObject wrapped ? wrapped.BaseObject : value) switch
+    // How deep a value is looked into, and how many values one command is taken to have sent: an argument list holds a
+    // list or a table of values at most a few levels down, and the bound keeps a value that holds itself from looping.
+    private const int MaxSentDepth = 4;
+    private const int MaxSentValues = 256;
+
+    // A value as the texts it holds: a string as itself; a list's or a table's items each, tables by key and by value,
+    // lists and tables inside them too, down to the bound; anything else by its text. Never a script, and never a
+    // secret - a secure string or a credential is left out, not turned to text.
+    private static IEnumerable<string?> TextsOf(object? value, int depth)
     {
-        null or ScriptBlock => Enumerable.Empty<string?>(),
-        string text => new[] { text },
-        System.Collections.IEnumerable items => items.Cast<object?>().Select(AsText),
-        var single => new[] { AsText(single) },
-    };
+        switch (value is PSObject wrapped ? wrapped.BaseObject : value)
+        {
+            case null or ScriptBlock or System.Security.SecureString or PSCredential or System.Net.NetworkCredential:
+                yield break;
+            case string text:
+                yield return text;
+                yield break;
+            case System.Collections.IDictionary table:
+                if (depth >= MaxSentDepth)
+                    yield break;
+                foreach (System.Collections.DictionaryEntry entry in table)
+                {
+                    foreach (var text in TextsOf(entry.Key, depth + 1).Concat(TextsOf(entry.Value, depth + 1)))
+                        yield return text;
+                }
+
+                yield break;
+            case System.Collections.IEnumerable items:
+                if (depth >= MaxSentDepth)
+                    yield break;
+                foreach (var item in items.Cast<object?>().Take(MaxSentValues))
+                {
+                    foreach (var text in TextsOf(item, depth + 1))
+                        yield return text;
+                }
+
+                yield break;
+            case var single:
+                yield return AsText(single);
+                yield break;
+        }
+    }
 }

@@ -103,9 +103,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         new(grantee ?? BoundGrantee, reauthorize ?? (() => Task.FromResult<string?>(null)), mailbox ?? BoundMailbox);
 
     private static Task<PermissionResult> Change(Service service, bool grant, ValidatedMailbox? mailbox, SendAsOnPrem? sides, bool fullAccess = false,
-        string user = Trustee, bool autoMapping = true) => grant
-        ? service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess, sendAs: true, TestContext.Current.CancellationToken, sides, autoMapping)
-        : service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess, sendAs: true, TestContext.Current.CancellationToken, sides);
+        string user = Trustee, bool autoMapping = true, OnPremGrantee? onPremGrantee = null) => grant
+        ? service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess, sendAs: true, TestContext.Current.CancellationToken, sides, autoMapping, onPremGrantee)
+        : service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess, sendAs: true, TestContext.Current.CancellationToken, sides, onPremGrantee);
 
     private static SendAsSide Side(PermissionResult result, string side) => Assert.Single(result.SendAsSides!, s => s.Side == side);
 
@@ -201,12 +201,12 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task AnOnPremisesMailboxThatIsNotSynced_IsWrittenOnPremisesAlone_AsBefore_AndExchangeOnlineIsNeverCalled(bool grant, bool handedBothSides)
+    public async Task AnOnPremisesMailboxThatIsNotSynced_IsWrittenOnPremisesAlone_ForTheAccountBoundForTheGrantee_AndExchangeOnlineIsNeverCalled(bool grant, bool handedBothSides)
     {
         _h.AddMailbox(Primary, Mailbox); // what the on-premises Get-Mailbox answers for the mailbox's GUID
         var service = new Service(_h);
 
-        var result = await Change(service, grant, NotSynced(), handedBothSides ? Bound() : null);
+        var result = await Change(service, grant, NotSynced(), handedBothSides ? Bound() : null, user: TypedTrustee, onPremGrantee: OnPremGrantee.Bound(GranteeAccount));
 
         Assert.True(result.Success, result.Message);
         Assert.Null(result.SendAsSides);
@@ -214,28 +214,111 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(0, _h.Connects);
         var remote = Assert.Single(_h.CallsTo("Invoke-Command"));
         Assert.Equal(Mailbox.ToString("D"), ExchangeWriteHarness.Argument(remote, 0));
-        Assert.Equal(Trustee, ExchangeWriteHarness.Argument(remote, 1));
+
+        // The account bound for the grantee: the name typed is not handed to on-premises Exchange to resolve.
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Argument(remote, 1));
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(grant, cloud: false))), "User")?.ToString());
         Assert.Equal(Mailbox.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Mailbox")), "Identity")?.ToString());
         Assert.Empty(_h.CallsTo("Get-User"));
         Assert.Empty(_h.CallsTo("Get-ADPermission"));
-        Assert.Equal(grant ? $"{Trustee} has been granted SendAs on {Typed} (on-premises)." : $"SendAs removed for {Trustee} on {Typed} (on-premises).", result.Message);
+        Assert.Equal(grant ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises)." : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises).", result.Message);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task SendAsOnAnOnPremisesMailboxThatIsNotSynced_WhoseGranteeBindsToNoOneAccount_IsRefused_BeforeAnythingIsSent(bool grant, bool fullAccess)
+    {
+        var service = new Service(_h);
+        var rights = fullAccess ? "Full Access and Send As" : "Send As";
+        var hint = grant ? "" : " " + ExchangeServiceBase.RemovalBySidHint;
+
+        var nothingHanded = await Change(service, grant, NotSynced(), sides: null, fullAccess);
+        var noSuchAccount = await Change(service, grant, NotSynced(), sides: null, fullAccess,
+            onPremGrantee: OnPremGrantee.Unbound($"no account or group of this forest is named '{Trustee}'"));
+
+        Assert.Equal($"Refused: '{Typed}' lives on-premises, where {rights} can be written only for a grantee's on-premises account, and "
+            + $"none was bound for this change. Nothing was written.{hint}", nothingHanded.Message);
+        Assert.Equal($"Refused: '{Typed}' lives on-premises, where {rights} can be written only for a grantee's on-premises account, and "
+            + $"no account or group of this forest is named '{Trustee}'. Nothing was written.{hint}", noSuchAccount.Message);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+        Assert.Equal(0, service.Connects);
+    }
+
+    // ---- a removal typed as a SID names that entry exactly ----------------------------------------------------------------
+
+    private const string EntrySid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, null)]
+    public async Task ARemovalTypedAsASid_NamesThatEntryExactly_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(bool fullAccess, bool sendAs, bool? synced)
+    {
+        // The entry of a holder no directory finds - a deleted account, an account of another forest - is on the mailbox
+        // under its SID, and the SID is all a removal needs to name it: no binding is handed, on either side.
+        _h.AddMailbox(Primary, Mailbox); // what the on-premises Get-Mailbox answers for the mailbox's GUID
+        var service = new Service(_h);
+
+        var result = await service.RemoveMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), $" {EntrySid.ToLowerInvariant()} ",
+            fullAccess, sendAs, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.SendAsSides);
+        Assert.Empty(SentToExchangeOnline());
+        Assert.Equal(0, _h.Connects);
+        var writes = _h.CallsTo("Remove-MailboxPermission").Concat(_h.CallsTo("Remove-ADPermission")).ToList();
+        Assert.Equal((fullAccess ? 1 : 0) + (sendAs ? 1 : 0), writes.Count);
+        Assert.All(writes, write => Assert.Equal(EntrySid, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
+        Assert.Empty(_h.CallsTo("Get-User"));
+    }
+
+    [Theory]
+    [InlineData("S-1-5-10")]
+    [InlineData("S-1-1-0")]
+    [InlineData("S-1-5-32-544")]
+    [InlineData("BA")]
+    [InlineData("S-1-5-21-notasid")]
+    public async Task OnlyAnAccountsSid_IsReadAsOne_AndAGrantTypedAsASidIsBoundLikeAnyOtherName(string typed)
+    {
+        // The system's own principals are never named this way, and neither is a string that only looks like a SID: such
+        // a removal is held to the binding, as a grant typed as a SID always is.
+        var service = new Service(_h);
+
+        var removal = await service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), typed, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+        var grant = await service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), EntrySid, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+
+        Assert.Null(ExchangeServiceBase.TypedSid(typed));
+        Assert.Equal(EntrySid, ExchangeServiceBase.TypedSid(EntrySid.ToLowerInvariant()));
+        Assert.False(removal.Success);
+        Assert.False(grant.Success);
+        Assert.StartsWith(FullAccessOnlyForAnAccount + "none was bound for this change.", removal.Message, StringComparison.Ordinal);
+        Assert.Equal(FullAccessOnlyForAnAccount + "none was bound for this change. Nothing was written.", grant.Message);
+        Assert.Empty(_h.Calls);
     }
 
     // ---- Full Access with no Send As beside it: on-premises alone, and for the account bound for the grantee -------------
 
     private static Task<PermissionResult> FullAccessAlone(Service service, bool grant, ValidatedMailbox mailbox, OnPremGrantee? grantee, string user = Trustee) => grant
-        ? service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken, fullAccessGrantee: grantee)
-        : service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken, fullAccessGrantee: grantee);
+        ? service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken, onPremGrantee: grantee)
+        : service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken, onPremGrantee: grantee);
 
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, null)]
     [InlineData(false, null)]
-    public async Task FullAccessAlone_OnASyncedOnPremisesMailbox_NamesTheAccountBoundForTheGrantee_NeverTheNameTyped_AndExchangeOnlineIsNotCalled(bool grant, bool? synced)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task FullAccessAlone_OnAnOnPremisesMailbox_SyncedOrNot_NamesTheAccountBoundForTheGrantee_NeverTheNameTyped_AndExchangeOnlineIsNotCalled(bool grant, bool? synced)
     {
-        // The command names the account bound for the grantee, so on-premises Exchange never resolves the name typed. A
-        // sync state that was not read is not "not synced": it is held to the same binding.
+        // The command names the account bound for the grantee, so on-premises Exchange never resolves the name typed -
+        // whether the mailbox is directory-synced, is not, or its sync state was not read.
         var service = new Service(_h);
 
         var result = await FullAccessAlone(service, grant, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), OnPremGrantee.Bound(GranteeAccount), user: TypedTrustee);
@@ -262,20 +345,20 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     public static TheoryData<string, string> FullAccessGranteesThatBindToNoOneAccount => new()
     {
         { "nothing handed", FullAccessOnlyForAnAccount + "none was bound for this change. Nothing was written." },
-        { "no account", FullAccessOnlyForAnAccount + $"the on-premises directory holds no account or group named '{Trustee}'. Nothing was written." },
+        { "no account", FullAccessOnlyForAnAccount + $"no account or group of this forest is named '{Trustee}'. Nothing was written." },
         { "several", FullAccessOnlyForAnAccount + $"'{Trustee}' names more than one object in the on-premises directory. Nothing was written." },
         { "not read", FullAccessOnlyForAnAccount + $"the on-premises account of '{Trustee}' could not be read. Nothing was written." },
-        { "no on-premises account", MailboxPermissionService.FullAccessNeedsAnOnPremAccount(Typed, Trustee) },
+        { "no on-premises account", FullAccessOnlyForAnAccount + $"'{Trustee}' has none (Exchange Online reports it as not directory-synced). Nothing was written." },
     };
 
     [Theory]
     [MemberData(nameof(FullAccessGranteesThatBindToNoOneAccount))]
-    public async Task FullAccessAlone_OnASyncedOnPremisesMailbox_WhoseGranteeBindsToNoOneAccount_IsRefused_InTheCombinedRefusalsWords_BeforeAnythingIsSent(string what, string refusal)
+    public async Task FullAccessAlone_OnAnOnPremisesMailbox_WhoseGranteeBindsToNoOneAccount_IsRefused_InTheCombinedRefusalsWords_BeforeAnythingIsSent(string what, string refusal)
     {
         var grantee = what switch
         {
             "nothing handed" => null,
-            "no account" => OnPremGrantee.Unbound($"the on-premises directory holds no account or group named '{Trustee}'"),
+            "no account" => OnPremGrantee.Unbound($"no account or group of this forest is named '{Trustee}'"),
             "several" => OnPremGrantee.Unbound($"'{Trustee}' names more than one object in the on-premises directory"),
             "not read" => OnPremGrantee.Unbound($"the on-premises account of '{Trustee}' could not be read."),
             _ => OnPremGrantee.NoOnPremAccount,
@@ -284,12 +367,13 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
         foreach (var grant in new[] { true, false })
         {
-            foreach (var mailbox in new[] { Synced(), ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced: null) })
+            foreach (var mailbox in new[] { Synced(), NotSynced(), ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced: null) })
             {
                 var result = await FullAccessAlone(service, grant, mailbox, grantee);
 
+                // A removal's refusal says how an entry whose holder is not found can still be named: by its SID.
                 Assert.False(result.Success);
-                Assert.Equal(refusal, result.Message);
+                Assert.Equal(grant ? refusal : refusal + " " + ExchangeServiceBase.RemovalBySidHint, result.Message);
                 Assert.Empty(result.AppliedRights ?? []);
                 Assert.Null(result.SendAsSides);
             }
@@ -303,25 +387,6 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.StartsWith(FullAccessOnlyForAnAccount, MailboxPermissionService.FullAccessNeedsAnOnPremAccount(Typed, Trustee), StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task FullAccessAlone_OnAnOnPremisesMailboxThatIsNotSynced_NamesTheGranteeAsTyped_AsBefore_WhateverItIsHanded(bool grant)
-    {
-        var service = new Service(_h);
-
-        foreach (var handed in new[] { null, OnPremGrantee.Bound(GranteeAccount), OnPremGrantee.Unbound("nothing was looked up") })
-        {
-            var result = await FullAccessAlone(service, grant, NotSynced(), handed, user: TypedTrustee);
-
-            Assert.True(result.Success, result.Message);
-        }
-
-        Assert.All(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"),
-            write => Assert.Equal(TypedTrustee, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
-        Assert.Equal(3, _h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission").Count);
-        Assert.Empty(SentToExchangeOnline());
-    }
 
     // ---- everything knowable is checked before the first write ---------------------------------------------------------
 
@@ -955,7 +1020,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var service = new Service(_h);
 
         var result = await service.AddMailboxPermissionsOnPremAsync(Typed, synced ? Synced() : NotSynced(), Trustee, fullAccess: true, sendAs: false,
-            TestContext.Current.CancellationToken, autoMapping: autoMapping, fullAccessGrantee: OnPremGrantee.Bound(GranteeAccount));
+            TestContext.Current.CancellationToken, autoMapping: autoMapping, onPremGrantee: OnPremGrantee.Bound(GranteeAccount));
 
         Assert.True(result.Success, result.Message);
         var remote = Assert.Single(_h.CallsTo("Invoke-Command"));
@@ -964,8 +1029,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var grantCall = Assert.Single(_h.CallsTo("Add-MailboxPermission"));
         Assert.Equal(autoMapping, ExchangeWriteHarness.Bound(grantCall, "AutoMapping"));
 
-        // On a synced mailbox the grant is for the account bound for the grantee; on one that is not, for the name typed.
-        Assert.Equal(synced ? GranteeAccount : Trustee, ExchangeWriteHarness.Bound(grantCall, "User")?.ToString());
+        // Synced or not, the grant is for the account bound for the grantee.
+        Assert.Equal(GranteeAccount, ExchangeWriteHarness.Bound(grantCall, "User")?.ToString());
     }
 
     [Fact]
@@ -977,7 +1042,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var confirm = page.IndexOf("onPremConfirmPending = true;", StringComparison.Ordinal);
         Assert.True(staged > 0 && staged < confirm, "the choice is staged with the rest of the change, before the confirmation is shown");
         Assert.Contains("var autoMap = onPremAutoMapping;", page, StringComparison.Ordinal);
-        Assert.Contains("fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, fullAccessGrantee)", page, StringComparison.Ordinal);
+        Assert.Contains("fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee)", page, StringComparison.Ordinal);
         Assert.Contains("autoMap, opResult, onPremValidation.Mailbox, onPremValidation.ServicedNote);", page, StringComparison.Ordinal);
         // The box is shown for a grant of Full Access wherever the mailbox lives, and both writes take it.
         Assert.Contains("@if (tabIndex == 0 && grantFullAccess)", page, StringComparison.Ordinal);
@@ -1024,22 +1089,88 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(result.Message, rows[1].GetProperty("error").GetString());
         Assert.True(Unset(rows[1], "autoMapping"));
         Assert.Equal(Mailbox.ToString("D"), rows[1].GetProperty(ValidatedMailbox.AuditKey).GetString());
+
+        // The outcome as built names nobody as written - only a change whose commands were sent does - so neither row does.
+        Assert.All(rows, row => Assert.True(Unset(row, MailboxPermissionService.GranteeDirectoryAuditKey)));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task EachRightsRowOfAnOnPremisesChange_NamesTheAccountItsCommandWasSentFor_BesideTheGranteeAsTyped(bool isAdd, bool synced)
+    {
+        // Full Access alone on a synced mailbox, and Full Access with Send As on one that is not: every row is a right
+        // written on-premises alone, for the account bound in the forest.
+        _h.AddMailbox(Primary, Mailbox); // what the on-premises Get-Mailbox answers for the mailbox's GUID
+        var service = new Service(_h);
+        var mailbox = synced ? Synced() : NotSynced();
+        var result = isAdd
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, TypedTrustee, fullAccess: true, sendAs: !synced, TestContext.Current.CancellationToken, onPremGrantee: OnPremGrantee.Bound(GranteeAccount))
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, TypedTrustee, fullAccess: true, sendAs: !synced, TestContext.Current.CancellationToken, onPremGrantee: OnPremGrantee.Bound(GranteeAccount));
+        Assert.True(result.Success, result.Message);
+
+        MailboxPermissionService.RecordOnPremChange(_h.Audit, NullLogger.Instance, SelfGrantRefusalRecord.OnPremChangeRecord, MailboxPermissionService.OnPremChangeActions.Single(isAdd),
+            ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, TypedTrustee, "INC100", isAdd, fullAccess: true, sendAs: !synced, autoMap: true, result, mailbox, servicedNote: null);
+
+        var rows = _h.AuditRows();
+        Assert.Equal(synced ? 1 : 2, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(TypedTrustee, row.GetProperty("affectedUser").GetString());
+            Assert.Equal(GranteeAccount, row.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+            Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _)); // nothing was written in Exchange Online
+        });
     }
 
     [Fact]
     public void TheConfirmationNote_SaysSendAsIsWrittenWhereTheGranteeExists_AndKeepsToTheNoteLimits()
     {
         var page = Page();
-        var start = page.IndexOf("<strong>@onPremTarget</strong>", StringComparison.Ordinal);
-        var note = page[start..page.IndexOf("<div class=\"mt-2\">", start, StringComparison.Ordinal)].Trim();
+        var note = ConfirmationNote(page);
 
-        Assert.Equal("<strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. "
-            + "If it is directory-synced, Full Access is written for the one on-premises account or group the User box names, or refused. "
-            + "Send As is then written on each side where the grantee exists, on-premises and in Exchange Online, or reported as failed.", note);
+        Assert.Equal(TargetShown + " is an on-premises mailbox; this runs on the on-prem Exchange server. "
+            + "Each right is written only for the one on-premises account or group the User box names. "
+            + "On a synced mailbox Send As is instead written on each side that holds the grantee.", note);
         // A grantee Exchange Online does not hold is written on-premises alone: the note may not promise Exchange Online.
         Assert.DoesNotContain("is also written in Exchange Online", page, StringComparison.Ordinal);
-        Assert.True(note.Length < 350, "a page note is under 350 characters");
-        Assert.Equal(3, note.Count(c => c == '.'));
+    }
+
+    /// <summary>How a confirmation note names the mailbox: the staged target, in bold.</summary>
+    private const string TargetShown = "<strong>@onPremTarget</strong>";
+
+    /// <summary>
+    /// The longest target a note is held to its limit for. The note shows the target as it was typed - an address, an
+    /// alias or an account name - and one of a hundred characters is already far past any in use; an SMTP address may
+    /// run to 254, and at that length no three sentences fit beside it.
+    /// </summary>
+    private const int LongestTargetHeldTo = 100;
+
+    /// <summary>The on-premises confirmation note of <paramref name="page"/>'s source, as written there.</summary>
+    private static string ConfirmationNote(string page)
+    {
+        var start = page.IndexOf(TargetShown, StringComparison.Ordinal);
+        return page[start..page.IndexOf("<div class=\"mt-2\">", start, StringComparison.Ordinal)].Trim();
+    }
+
+    [Theory]
+    [InlineData("MailboxPermissions.razor", 3)]
+    [InlineData("CalendarPermissions.razor", 2)]
+    public void TheConfirmationNote_AsTheOperatorReadsIt_StaysWithinTheNoteLimits_ForTheLongestTargetItIsHeldTo(string file, int sentences)
+    {
+        // What counts is the note as shown: its fixed text and the target in place of the markup that names it.
+        var note = ConfirmationNote(File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file)));
+        Assert.StartsWith(TargetShown + " ", note, StringComparison.Ordinal);
+        var fixedText = note[TargetShown.Length..];
+        Assert.DoesNotContain('<', fixedText); // nothing else in it is markup, or another value
+        Assert.DoesNotContain('@', fixedText);
+
+        var shown = new string('m', LongestTargetHeldTo) + fixedText;
+
+        Assert.True(shown.Length < 350, $"the note is {shown.Length} characters as shown for a target of {LongestTargetHeldTo}; a page note is under 350");
+        Assert.Equal(sentences, fixedText.Count(c => c == '.'));
+        Assert.True(sentences <= 3, "a page note is at most three short sentences");
     }
 
     // ---- who is mailed (owner ruling 2026-11-12), with the sides swapped ------------------------------------------------
@@ -2099,7 +2230,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         _h.Forest.Failures["Get-ADObject"] = "The server is not operational.";
         var notRead = await validator.BindGranteeInForestAsync(ServiceAccount);
 
-        Assert.Equal("the on-premises directory holds no account or group named 'ghost@contoso.test'", none.Problem);
+        Assert.Equal("no account or group of this forest is named 'ghost@contoso.test'", none.Problem);
         Assert.Equal("'shared-name' names more than one object in the on-premises directory", several.Problem);
         Assert.Equal($"the on-premises account of '{ServiceAccount}' could not be read", notRead.Problem); // never "no such account"
         Assert.All(new[] { none, several, notRead }, unbound =>
@@ -2141,7 +2272,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         // it is written, on-premises alone, for the one account its name finds.
         Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
         Assert.Equal($"Refused: '{OnPremBox}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-            + "'twin' names more than one object in the on-premises directory. Nothing was written.", bulk.Entries[0].Message);
+            + "'twin' names more than one object in the on-premises directory. Nothing was written."
+            + (isAdd ? "" : " " + ExchangeServiceBase.RemovalBySidHint), bulk.Entries[0].Message);
         var write = Assert.Single(_h.CallsTo(isAdd ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
         Assert.Equal(OnPremBoxGuid.ToString("D"), ExchangeWriteHarness.Bound(write, "Identity")?.ToString());
         Assert.Equal(granteeAccount, Guid.Parse(ExchangeWriteHarness.Bound(write, "User")!.ToString()!));
@@ -2644,15 +2776,15 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var onPrem = page[page.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)..];
 
         var bind = onPrem.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))", StringComparison.Ordinal);
-        var write = onPrem.IndexOf("await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, fullAccessGrantee)", StringComparison.Ordinal);
+        var write = onPrem.IndexOf("await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee)", StringComparison.Ordinal);
         Assert.True(bind > 0 && write > bind, "both objects of the mailbox and the grantee are bound before the grant is written");
         Assert.Contains("sendAs && onPremValidation.Mailbox?.Synced == true", onPrem, StringComparison.Ordinal);
-        Assert.Contains("await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, fullAccessGrantee)", onPrem, StringComparison.Ordinal);
+        Assert.Contains("await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee)", onPrem, StringComparison.Ordinal);
 
-        // Full Access with no Send As beside it has its grantee bound too, from the forest, before the write: the page
+        // A change that is not bound on both sides has its grantee bound too, from the forest, before the write: the page
         // asks the service's own rule whether the change is one, and hands the binding to the grant and the removal.
-        var bindInForest = onPrem.IndexOf("var fullAccessGrantee = MailboxPermissionService.FullAccessAloneIsBound(onPremValidation.Mailbox, fullAccess, sendAs)", StringComparison.Ordinal);
-        Assert.True(bindInForest > bind && bindInForest < write, "the grantee of Full Access alone is bound before the write");
+        var bindInForest = onPrem.IndexOf("var onPremGrantee = MailboxPermissionService.GranteeIsBoundInTheForest(onPremValidation.Mailbox, sendAs)", StringComparison.Ordinal);
+        Assert.True(bindInForest > bind && bindInForest < write, "the grantee of a change written on-premises alone is bound before the write");
         Assert.Contains("? await Validator.BindGranteeInForestAsync(user)", onPrem[bindInForest..write], StringComparison.Ordinal);
 
         // The protection check and the on-premises permission are asked before the bindings, where they were.

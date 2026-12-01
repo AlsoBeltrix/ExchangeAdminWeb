@@ -72,10 +72,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
 
-        // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
-        // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
-        // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
-        // Full Access in the same change names the same recipient, so one change is never for two.
+        // Who Exchange Online is told the right is for: one recipient, by Exchange's own GUID for it, in every command of
+        // the change - never the typed string, which a command would resolve again by rules of its own. On a synced
+        // mailbox it is the recipient the on-premises half was bound from, read back by that GUID below; otherwise the
+        // one recipient Exchange Online answers the name with, read below on the write's own connection.
         var trustee = user;
 
         // Each right is granted in its own try/catch and the successes/failures are
@@ -97,10 +97,9 @@ public class MailboxPermissionService : ExchangeServiceBase
                 try
                 {
                     BindValidatedMailbox(ps, tracker, mailbox);
-                    if (bothSides)
-                        trustee = BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value);
-                    else
-                        ValidateRecipient(ps, user);
+                    trustee = bothSides
+                        ? BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value)
+                        : BindGranteeByName(ps, tracker, user, removal: false);
                 }
                 catch (Exception ex)
                 {
@@ -149,10 +148,19 @@ public class MailboxPermissionService : ExchangeServiceBase
             }, cancellationToken: cancellationToken); // kd-58 A6 (E4): the wait for a connection takes the token, the call does not
         });
 
-        return bothSides && written is not null
+        var result = bothSides && written is not null
             ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
-            : WithSendAsNote(cloud, written);
+            : WithFoundSide(cloud, written);
+        return NamingTheGranteeWritten(result, written, trustee);
     }
+
+    /// <summary>
+    /// <paramref name="result"/> naming who the change's commands were written for (<see cref="PermissionResult.WrittenGrantee"/>),
+    /// once they were sent: <paramref name="written"/> is what the commands answered, null while none was sent - a
+    /// refusal names nobody as written.
+    /// </summary>
+    private static PermissionResult NamingTheGranteeWritten(PermissionResult result, List<RightOutcome>? written, string grantee) =>
+        written is null ? result : result.WithWrittenGrantee(grantee);
 
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
     /// <param name="cancellationToken">kd-81. As on <see cref="AddMailboxPermissionsAsync"/>: looked at as the change starts, by the pool's wait for a connection (kd-58 A6) and immediately before its first write command, nothing after.</param>
@@ -162,12 +170,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
+
+        // A removal typed as a SID names one entry exactly, on the side the mailbox lives on: nothing is resolved or
+        // bound for it, and it is made there alone - the entry of a holder no directory finds has no other side.
+        var entry = TypedSid(user);
+        if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
             return PermissionResult.Fail(refusal);
 
         // As the grant: on a synced mailbox the removal is made on both sides, counts only when both are confirmed, and
         // is not started when its on-premises half could not be.
-        var bothSides = sendAs && mailbox.Synced == true;
+        var bothSides = entry is null && sendAs && mailbox.Synced == true;
         OnPremHalf? onPremHalf = null;
         if (bothSides)
         {
@@ -180,11 +192,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
 
-        // Who Exchange Online is told the right is for. On a synced mailbox it is the recipient the on-premises half was
-        // bound from, by its own GUID and read back by it below - never the typed string, which Exchange could resolve to
-        // someone else by the time it is written. A cloud-only mailbox has one side and names the grantee as typed.
-        // Full Access in the same change names the same recipient, so one change is never for two.
-        var trustee = user;
+        // Who Exchange Online is told the right is taken from, as the grant names its grantee: one recipient by its own
+        // GUID in every command - or the SID typed for the entry. Never a name a command would resolve for itself.
+        var trustee = entry ?? user;
 
         // Per-right try/catch with aggregation - see AddMailboxPermissionsAsync for why
         // the previous single-Fail RunAsync shape lost partial-success information, and for
@@ -200,8 +210,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                     BindValidatedMailbox(ps, tracker, mailbox);
                     if (bothSides)
                         trustee = BindGrantee(ps, tracker, user, onPrem!.Grantee.ExchangeRecipient!.Value);
-                    else
-                        ValidateRecipient(ps, user);
+                    else if (entry is null)
+                        trustee = BindGranteeByName(ps, tracker, user, removal: true);
                 }
                 catch (Exception ex)
                 {
@@ -244,13 +254,13 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         if (bothSides && written is not null)
-            return await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault());
+            return NamingTheGranteeWritten(await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault()), written, trustee);
 
         // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
-        cloud = WithSendAsNote(cloud, written);
-        return cloud.Success && notes.Count > 0
+        cloud = WithFoundSide(cloud, written);
+        return NamingTheGranteeWritten(cloud.Success && notes.Count > 0
             ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
-            : cloud;
+            : cloud, written, trustee);
     }
 
     // ---- Send As on a directory-synced mailbox: both sides ---------------------------------------------------------
@@ -530,6 +540,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             {
                 return RightOutcome.Unanswered("SendAs", !granted
                     ? $"{undecided}, and reading it back still shows the entry.{otherSide}"
+                    : last.Doubt is { } inDoubt
+                        ? $"{undecided}, and reading it back leaves Send As in doubt: {inDoubt}.{otherSide}"
                     : last.Denies
                         ? $"{undecided}, and reading it back shows a Deny entry for the grantee, which overrides a grant.{otherSide}"
                         : $"{undecided}, and reading it back does not show Send As in place.{otherSide}");
@@ -541,6 +553,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
             return RightOutcome.Failed("SendAs", !granted
                 ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online"
+                : last.Doubt is { } doubt
+                    ? $"Exchange Online accepted the grant, but reading it back leaves it in doubt ({doubt}), so Send As is NOT confirmed in Exchange Online"
                 : last.Denies
                     ? "Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online"
                     : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online");
@@ -569,52 +583,109 @@ public class MailboxPermissionService : ExchangeServiceBase
         $"Exchange Online returned an error for the {(granted ? "grant" : "removal")} ({error}); read back, Send As is "
         + $"{(granted ? "in place" : "not there")} in Exchange Online, and whether this change made it so is not known";
 
-    /// <summary>A cloud-only mailbox has no sides to say a Send As's note in: it is said in the change's message.</summary>
-    private static PermissionResult WithSendAsNote(PermissionResult result, List<RightOutcome>? outcomes) =>
-        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs")?.Note is { } note
-            ? result.WithMessage($"{result.Message.TrimEnd('.')}. Note: {note}.")
+    /// <summary>
+    /// A cloud-only mailbox whose Send As was found as asked after an error carries that one side, so its record, its
+    /// mails and its bulk row tell it by the one shape a synced mailbox's side is told by. The message already says it
+    /// (<see cref="MailboxPermissionOutcome.FoundAfterError"/>).
+    /// </summary>
+    private static PermissionResult WithFoundSide(PermissionResult result, List<RightOutcome>? outcomes) =>
+        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { Note: not null } found
+            ? result.WithSendAsSides([ExchangeOnlineSide(found, null)], result.Message)
             : result;
 
     /// <summary>What an unknown Exchange Online outcome says of the on-premises side of a synced cloud mailbox.</summary>
     private const string NothingWrittenOnPremises = " Nothing was written on-premises.";
 
     /// <summary>
-    /// What one read of a side's Send As entries for the grantee shows: an allowing entry of the grantee's own, an
-    /// inherited allowing entry, a Deny entry. A Deny overrides every allow, so a grant is in effect only without one.
+    /// What one read of a side's Send As entries for the grantee shows, weighed as every trustee's entries are
+    /// (<see cref="SendAsWeighing"/>, which the listing of a mailbox's holders reads too): a grant is in effect when an
+    /// allowing entry names the grantee, no Deny written on the object does, and nothing puts it in doubt.
     /// </summary>
-    internal readonly record struct SendAsReading(bool Allows, bool InheritedAllows, bool Denies)
+    internal readonly record struct SendAsReading(SendAsWeighing Weighed)
     {
-        /// <summary>Whether the grantee can send as the mailbox on this side: an allowing entry, and no Deny.</summary>
-        public bool Grants => (Allows || InheritedAllows) && !Denies;
+        /// <summary>An allowing entry of the grantee's own: written on the object, or one whose row does not say it is inherited.</summary>
+        public bool Allows => Weighed.OwnAllow || Weighed.UnplacedAllow;
 
-        /// <summary>The reading of the rows that name Send As (<paramref name="namesSendAs"/>), each judged allow or deny.</summary>
-        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs)
-        {
-            bool allows = false, inherited = false, denies = false;
-            foreach (var row in rows.Where(namesSendAs))
-            {
-                switch (KindOf(row, isDeny))
-                {
-                    case SendAsEntryKind.Deny: denies = true; break;
-                    case SendAsEntryKind.InheritedAllow: inherited = true; break;
-                    default: allows = true; break;
-                }
-            }
-            return new SendAsReading(allows, inherited, denies);
-        }
+        /// <summary>An allowing entry the object inherits.</summary>
+        public bool InheritedAllows => Weighed.InheritedAllow;
+
+        /// <summary>
+        /// A Deny for the grantee that no allow is known to beat: written on the object itself, or one whose row does
+        /// not say it is inherited. Neither goes away by waiting. An inherited Deny is not one: an allow written on
+        /// the object comes before it.
+        /// </summary>
+        public bool Denies => Weighed.OwnDeny || Weighed.UnplacedDeny;
+
+        /// <summary>Whether the grantee can send as the mailbox on this side (<see cref="SendAsWeighing.Holds"/>).</summary>
+        public bool Grants => Weighed.Holds;
+
+        /// <summary>Why a grant the entries allow is not known to be in effect (<see cref="SendAsWeighing.Doubt"/>), or null.</summary>
+        public string? Doubt => Weighed.Doubt;
+
+        /// <summary>The reading of the rows that name Send As (<paramref name="namesSendAs"/>), each weighed as an allow or a Deny and by where it is written.</summary>
+        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs) =>
+            new(rows.Where(namesSendAs).Aggregate(default(SendAsWeighing), (weighed, row) => weighed.With(isDeny(row), InheritanceOf(row))));
     }
 
-    /// <summary>What one Send As entry is: an allow written on the object itself, an allow it inherits, or a Deny.</summary>
-    internal enum SendAsEntryKind { OwnAllow, InheritedAllow, Deny }
+    /// <summary>
+    /// Where one entry, an allow or a Deny, is written, as the row's own <c>IsInherited</c> says: true - inherited from a
+    /// container above; false - on the object itself; null - the row carries no such value, or one that says neither.
+    /// An entry whose inheritance is not reported is not taken for either.
+    /// </summary>
+    private static bool? InheritanceOf(PSObject row) => Unwrap(row.Properties["IsInherited"]?.Value) switch
+    {
+        bool reported => reported,
+        string text when bool.TryParse(text, out var parsed) => parsed,
+        _ => null,
+    };
 
-    /// <summary>One Send As entry judged, by the row's own Deny mark and its own <c>IsInherited</c>: the one judgement every reading here makes.</summary>
-    internal static SendAsEntryKind KindOf(PSObject row, Func<PSObject, bool> isDeny) =>
-        isDeny(row) ? SendAsEntryKind.Deny
-        : IsInherited(row) ? SendAsEntryKind.InheritedAllow
-        : SendAsEntryKind.OwnAllow;
+    /// <summary>
+    /// What the entries one side reports for one trustee come to, weighed in the order Windows weighs an object's
+    /// entries: a Deny written on the object, then an allow written on it, then an inherited Deny, then an inherited
+    /// allow. Each entry is added by what it is and where it is written (<see cref="With"/>); an entry whose
+    /// inheritance is not reported is kept apart, and weighed so that nobody who may hold the right is said not to,
+    /// and no doubt is left unsaid.
+    /// </summary>
+    internal readonly record struct SendAsWeighing(bool OwnAllow, bool InheritedAllow, bool UnplacedAllow, bool OwnDeny, bool InheritedDeny, bool UnplacedDeny)
+    {
+        /// <summary>This weighing with one more entry: a Deny or an allow, inherited, written on the object, or of unreported inheritance (null).</summary>
+        public SendAsWeighing With(bool deny, bool? inherited) => (deny, inherited) switch
+        {
+            (true, false) => this with { OwnDeny = true },
+            (true, true) => this with { InheritedDeny = true },
+            (true, null) => this with { UnplacedDeny = true },
+            (false, false) => this with { OwnAllow = true },
+            (false, true) => this with { InheritedAllow = true },
+            _ => this with { UnplacedAllow = true },
+        };
 
-    /// <summary>Whether one entry, an allow or a Deny, is one the object inherits: the row's own <c>IsInherited</c>.</summary>
-    private static bool IsInherited(PSObject row) => IsTrue(row.Properties["IsInherited"]?.Value);
+        /// <summary>Whether any allowing entry names the trustee.</summary>
+        public bool Allowed => OwnAllow || InheritedAllow || UnplacedAllow;
+
+        /// <summary>A Deny written on the object itself names the trustee: it comes before every allow, and they cannot send.</summary>
+        public bool Denied => OwnDeny;
+
+        /// <summary>
+        /// Why a trustee an allow names may still not be able to send, or null when nothing puts it in doubt. A Deny
+        /// whose inheritance is not reported may be written on the object, where it beats every allow. An inherited
+        /// Deny beats inherited allows from a nearer container - the rows do not say which is nearer - and loses to
+        /// an allow written on the object, which an allow of unreported inheritance is not known to be.
+        /// </summary>
+        public string? Doubt =>
+            !Allowed || OwnDeny ? null
+            : UnplacedDeny ? DenyOfUnreportedInheritance
+            : InheritedDeny && !OwnAllow ? InheritedDenyMayOverride
+            : null;
+
+        /// <summary>The trustee can send: an allow names them, no Deny written on the object does, and nothing puts it in doubt.</summary>
+        public bool Holds => Allowed && !OwnDeny && Doubt is null;
+    }
+
+    /// <summary>The doubt an inherited Deny leaves over a trustee with no allow known to be written on the object.</summary>
+    internal const string InheritedDenyMayOverride = "an inherited Deny may override it";
+
+    /// <summary>The doubt a Deny leaves when its row does not say whether it is inherited.</summary>
+    internal const string DenyOfUnreportedInheritance = "a Deny whose inheritance was not reported may override it";
 
     /// <summary>
     /// Who holds Send As on a mailbox, from every Send As entry one side reports for it: the trustee of each allowing
@@ -634,7 +705,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// removes its trustee. An inherited Deny loses to an allow written on the mailbox - "deny on the container, allow
     /// the exception on the mailbox" - whose trustee is a holder like any other. Against a trustee whose every allow is
     /// inherited too, an inherited Deny wins or loses by which container is nearer, which the rows do not say: that
-    /// trustee is listed, marked that an inherited Deny may override them, never dropped on a guess.
+    /// trustee is listed, marked that an inherited Deny may override them, never dropped on a guess. An entry whose
+    /// row does not say whether it is inherited is taken for neither (<see cref="SendAsWeighing"/>): such a Deny
+    /// removes nobody and leaves its trustee listed with the doubt, and such an allow does not clear the doubt an
+    /// inherited Deny leaves.
     /// </para>
     /// <para>
     /// An entry need not name Send As to carry it (<paramref name="routeOf"/>): full control of the account, or every
@@ -652,27 +726,20 @@ public class MailboxPermissionService : ExchangeServiceBase
         var entries = rows
             .Select(row => (Row: row, Route: routeOf(row)))
             .Where(entry => entry.Route is not null)
-            .Select(entry => (Kind: KindOf(entry.Row, isDeny), Inherited: IsInherited(entry.Row), Trustee: trusteeOf(entry.Row), Route: entry.Route!.Value))
+            .Select(entry => (Deny: isDeny(entry.Row), Inherited: InheritanceOf(entry.Row), Trustee: trusteeOf(entry.Row), Route: entry.Route!.Value))
             .ToList();
 
-        // The trustees a Deny names, by where the Deny is written: on the mailbox itself, or inherited.
-        HashSet<string> DeniedBy(bool inheritedDeny) => entries
-            .Where(entry => entry.Kind == SendAsEntryKind.Deny && entry.Inherited == inheritedDeny && entry.Trustee.Shown != UnnamedSendAsHolder)
-            .Select(entry => entry.Trustee.Shown)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var deniedOnTheMailbox = DeniedBy(inheritedDeny: false);
-        var deniedByInheritance = DeniedBy(inheritedDeny: true);
-
-        // The trustees with an allow written on the mailbox, by whichever route: an inherited Deny does not stop them.
-        var allowedOnTheMailbox = entries
-            .Where(entry => entry.Kind == SendAsEntryKind.OwnAllow)
-            .Select(entry => entry.Trustee.Shown)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Each trustee's entries weighed together, by whichever route: a Deny of either kind counts against both ways,
+        // and an allow written on the mailbox by either way beats an inherited Deny. A Deny that names nobody is
+        // weighed against nobody.
+        var weighed = new Dictionary<string, SendAsWeighing>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries.Where(entry => !(entry.Deny && entry.Trustee.Shown == UnnamedSendAsHolder)))
+            weighed[entry.Trustee.Shown] = weighed.GetValueOrDefault(entry.Trustee.Shown).With(entry.Deny, entry.Inherited);
 
         var holders = new List<SendAsHolder>();
-        foreach (var (kind, _, trustee, route) in entries)
+        foreach (var (deny, inherited, trustee, route) in entries)
         {
-            if (kind == SendAsEntryKind.Deny || deniedOnTheMailbox.Contains(trustee.Shown))
+            if (deny || weighed[trustee.Shown].Denied)
                 continue;
 
             if (trustee.IsTheMailboxItself(selfName))
@@ -681,13 +748,10 @@ public class MailboxPermissionService : ExchangeServiceBase
             // One listing per trustee and way of holding it - by name, or through the account - in the order first
             // reported, each marked by its own entries: a trustee's inherited Send As entry stays "inherited" whatever
             // they hold through the account, and the reverse. Within one way, an entry written on the mailbox outranks
-            // an inherited one, and full control outranks every extended right. An inherited Deny is a doubt only for a
-            // trustee whose every allow, by either way, is inherited too.
-            var inherited = kind == SendAsEntryKind.InheritedAllow;
-            var listing = new SendAsHolder(trustee.Shown, inherited, route)
-            {
-                InheritedDenyMayOverride = inherited && deniedByInheritance.Contains(trustee.Shown) && !allowedOnTheMailbox.Contains(trustee.Shown),
-            };
+            // an inherited one, and full control outranks every extended right. A doubt the weighing leaves - an
+            // inherited Deny over a trustee with no allow known to be written on the mailbox, a Deny whose own
+            // inheritance is not reported - is on every listing of that trustee, who is listed all the same.
+            var listing = new SendAsHolder(trustee.Shown, inherited, route) { Doubt = weighed[trustee.Shown].Doubt };
             var at = holders.FindIndex(holder => holder.ByName == listing.ByName && string.Equals(holder.Name, listing.Name, StringComparison.OrdinalIgnoreCase));
             if (at < 0)
                 holders.Add(listing);
@@ -710,45 +774,53 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     /// <param name="Name">The trustee as listed (<see cref="SendAsTrustee.Shown"/>).</param>
     /// <param name="Inherited">
-    /// Every entry that lets them send this way is one the mailbox inherits from a container above it; none is written
-    /// on the mailbox itself. The rows do not say which container.
+    /// True: every entry that lets them send this way is one the mailbox inherits from a container above it; none is
+    /// written on the mailbox itself. The rows do not say which container. False: one is written on the mailbox.
+    /// Null: the best of them does not say whether it is inherited.
     /// </param>
     /// <param name="Route">How they hold it: by an entry that names Send As, or through a right over the whole account.</param>
-    internal sealed record SendAsHolder(string Name, bool Inherited, SendAsRoute Route = SendAsRoute.ByName)
+    internal sealed record SendAsHolder(string Name, bool? Inherited, SendAsRoute Route = SendAsRoute.ByName)
     {
         /// <summary>Whether this is a holder by an entry that names Send As, and not through a right over the whole account.</summary>
         public bool ByName => Route == SendAsRoute.ByName;
 
-        /// <summary>Whether this listing replaces <paramref name="other"/>, of the same trustee and way: written on the mailbox before inherited, then the wider right.</summary>
+        /// <summary>
+        /// Whether this listing replaces <paramref name="other"/>, of the same trustee and way: written on the mailbox
+        /// before one whose inheritance is not reported, that before inherited, then the wider right.
+        /// </summary>
         public bool Outranks(SendAsHolder other) => Rank < other.Rank;
 
-        private int Rank => (Inherited ? 2 : 0) + (Route == SendAsRoute.AllExtendedRights ? 1 : 0);
+        private int Rank => (Inherited switch { false => 0, null => 2, true => 4 }) + (Route == SendAsRoute.AllExtendedRights ? 1 : 0);
 
         /// <summary>
-        /// An inherited Deny names this holder, and every allow of theirs is inherited too: which of the two wins is
-        /// decided by which container is nearer the mailbox, which the rows do not say. They are listed, with the doubt.
+        /// Why this holder may not be able to send after all (<see cref="SendAsWeighing.Doubt"/>), or null: an inherited
+        /// Deny names them and no allow of theirs is known to be written on the mailbox - which of the two wins is
+        /// decided by which container is nearer, which the rows do not say - or a Deny names them whose own inheritance
+        /// is not reported. They are listed, with the doubt, never dropped on a guess.
         /// </summary>
-        public bool InheritedDenyMayOverride { get; init; }
+        public string? Doubt { get; init; }
 
         /// <summary>
         /// The holder as the warning lists them: an inherited one marked, one whose route is every extended right
-        /// marked as that, and one an inherited Deny may override marked with that doubt. Full control is not marked
-        /// here; the sentence that lists such holders says it.
+        /// marked as that, and one in doubt marked with the doubt - and, there, with its inheritance not being
+        /// reported when it is not, since that is part of the doubt. Full control is not marked here; the sentence
+        /// that lists such holders says it.
         /// </summary>
         public string Shown
         {
             get
             {
-                var marks = (Route == SendAsRoute.AllExtendedRights, Inherited) switch
-                {
-                    (true, true) => "all extended rights, inherited",
-                    (true, false) => "all extended rights",
-                    (false, true) => "inherited",
-                    _ => "",
-                };
-                if (InheritedDenyMayOverride)
-                    marks += "; an inherited Deny may override it";
-                return marks.Length == 0 ? Name : $"{Name} ({marks})";
+                var marks = new List<string>();
+                if (Route == SendAsRoute.AllExtendedRights)
+                    marks.Add("all extended rights");
+                if (Inherited == true)
+                    marks.Add("inherited");
+                else if (Inherited is null && Doubt is not null)
+                    marks.Add("inheritance not reported");
+                var said = string.Join(", ", marks);
+                if (Doubt is not null)
+                    said = said.Length == 0 ? Doubt : $"{said}; {Doubt}";
+                return said.Length == 0 ? Name : $"{Name} ({said})";
             }
         }
     }
@@ -888,6 +960,22 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string GranteeDirectoryAuditKey = "writtenGranteeDirectoryObject";
 
     /// <summary>
+    /// <paramref name="extra"/> carrying who the change's commands were written for
+    /// (<see cref="PermissionResult.WrittenGrantee"/>), under the key of the side the row is for; created when absent.
+    /// Unchanged for a change that sent nothing: its row names nobody as written. Calendar Permissions' rows carry it
+    /// the same way.
+    /// </summary>
+    internal static Dictionary<string, object?>? WithWrittenGrantee(Dictionary<string, object?>? extra, PermissionResult result, bool onPrem)
+    {
+        if (string.IsNullOrWhiteSpace(result.WrittenGrantee))
+            return extra;
+
+        extra ??= new Dictionary<string, object?>();
+        extra[onPrem ? GranteeDirectoryAuditKey : GranteeAuditKey] = result.WrittenGrantee;
+        return extra;
+    }
+
+    /// <summary>
     /// The <c>extra</c> key for the Exchange Online recipient a write was bound to when it is not the mailbox itself: the
     /// recipient that stands for a mailbox that lives on-premises.
     /// </summary>
@@ -952,6 +1040,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string PeopleNotToldNotificationsOff = "user notifications are switched off";
 
     /// <summary>
+    /// Why the people are not told when the half that is in order was found so after its write returned an error: said
+    /// as that, never as a half that was already there and never as one this change made.
+    /// </summary>
+    internal const string PeopleNotToldFoundAfterError =
+        "the half that is in order was found so after Exchange returned an error, and whether this change made it so is not known";
+
+    /// <summary>
     /// Why the people are not mailed when the settled side changed nothing: it was already as the change wants it - in
     /// place for a grant, absent for a removal - on the side that is not owed.
     /// </summary>
@@ -962,6 +1057,16 @@ public class MailboxPermissionService : ExchangeServiceBase
         (false, true) => PeopleNotToldOnPremAlreadyAbsent,
         (false, false) => PeopleNotToldAlreadyAbsent,
     };
+
+    /// <summary>
+    /// The side of a Send As on a synced mailbox that is still owed when the other side has it - confirmed by this
+    /// change, or already in place: the side <see cref="NotifyHalfOwedAsync"/> sends its mails for. Null for every
+    /// other result.
+    /// </summary>
+    internal static SendAsSide? HalfOwed(PermissionResult result) =>
+        result.SendAsSides is { } sides && sides.Any(side => side.State is SendAsSideState.Confirmed or SendAsSideState.Unchanged)
+            ? sides.FirstOrDefault(side => !side.Settled)
+            : null;
 
     /// <summary>
     /// The mails owed for a Send As that one side of a synced mailbox has and the other does not (owner ruling
@@ -979,17 +1084,15 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal static async Task NotifyHalfOwedAsync(EmailService email, PermissionResult result, string performedBy, string ipAddress,
         string target, string user, bool grant, string ticket, ILogger logger)
     {
-        if (result.SendAsSides is not { } sides
-            || sides.FirstOrDefault(side => side.State is SendAsSideState.Confirmed or SendAsSideState.Unchanged) is null
-            || sides.FirstOrDefault(side => !side.Settled) is not { } owed)
-        {
+        if (HalfOwed(result) is not { } owed)
             return;
-        }
+        var sides = result.SendAsSides!;
 
         // Whether the grantee and the owner are mailed is decided first, so the follow-up can say what is true of them.
         var exchangeOnlineOwed = owed.Side == SendAsSide.ExchangeOnline;
+        var foundAfterError = sides.Any(side => side.FoundAfterError); // the side in order: in place, not known whether this change made it so
         var peopleNotTold = owed.State == SendAsSideState.Unknown ? (exchangeOnlineOwed ? PeopleNotToldExchangeOnlineOutcomeUnknown : PeopleNotToldOutcomeUnknown)
-            : result.HalfAppliedRights.Count == 0 ? PeopleNotToldNothingChanged(grant, exchangeOnlineOwed)
+            : result.HalfAppliedRights.Count == 0 ? (foundAfterError ? PeopleNotToldFoundAfterError : PeopleNotToldNothingChanged(grant, exchangeOnlineOwed))
             : !email.UserNotificationsEnabled ? PeopleNotToldNotificationsOff
             : null;
 
@@ -997,7 +1100,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             await email.SendHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
                 owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed,
-                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed));
+                settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed),
+                settledSideFoundAfterError: foundAfterError);
         }
         catch (Exception ex)
         {
@@ -1044,6 +1148,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             if (right != "SendAs" || (changed is not null && already is null))
                 told.Add(right);
+            else if (changed is not null && already!.FoundAfterError)
+                told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; {(grant ? "in place" : "absent")} {SendAsSide.In(already.Side)})"); // found so: not said to have been so before
             else if (changed is not null)
                 told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; already {(grant ? "in place" : "absent")} {SendAsSide.In(already!.Side)})");
         }
@@ -1055,7 +1161,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// became of each side.
     /// </summary>
     internal static string RightsWithSendAsSides(string rights, PermissionResult result, bool grant) =>
-        result.SendAsSides is { Count: > 0 } sides ? $"{rights} ({SendAsSide.Summary(sides, grant)})" : rights;
+        result.SendAsSides is { Count: > 0 } sides
+            ? $"{rights} ({SendAsSide.Summary(sides, grant)}{(sides.Any(side => side.FoundAfterError) ? $" {PeopleNotToldOfAFoundSide}" : "")})"
+            : rights;
+
+    /// <summary>
+    /// What the administrators' mail says of a side found as asked after an error: the grantee and the owner are told
+    /// nothing of it, and why.
+    /// </summary>
+    internal const string PeopleNotToldOfAFoundSide =
+        "The grantee and the mailbox owner were not told of the side found so after an error: whether this change made it so is not known.";
 
     /// <summary>
     /// The on-premises half of a Send As on a synced mailbox, once Exchange Online has answered, and the change's result
@@ -1311,7 +1426,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
             return ReadBackShows(true, Granted, pause, hopeless: () => last.Denies)
                 ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed)
-                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed, last.Denies
+                : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed, last.Doubt is { } doubt
+                    ? $"on-premises Exchange accepted the write, but reading the account's Send As entries back leaves it in doubt: {doubt}"
+                    : last.Denies
                     ? "on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it"
                     : "on-premises Exchange accepted the write, but reading the account's Send As entries back does not show it");
         }
@@ -1864,16 +1981,16 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
 
-                    // Full Access with no Send As beside it is written on-premises alone, and still for the grantee's
+                    // A change that is not bound on both sides is written on-premises alone, and still for the grantee's
                     // on-premises account, bound here from the forest: the name in the row is never handed to
                     // on-premises Exchange to resolve.
-                    var fullAccessGrantee = FullAccessAloneIsBound(targetValidation.Mailbox, fullAccess, sendAs)
+                    var onPremGrantee = GranteeIsBoundInTheForest(targetValidation.Mailbox, sendAs)
                         ? await validator.BindGranteeInForestAsync(row.User)
                         : null;
                     step = PermissionChangeFailure.TheWrite;
                     result = isAdd
-                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap, fullAccessGrantee: fullAccessGrantee)
-                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, fullAccessGrantee: fullAccessGrantee);
+                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap, onPremGrantee: onPremGrantee)
+                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, onPremGrantee: onPremGrantee);
                     (written, writtenRights, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
@@ -1903,7 +2020,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         currentUser, ipAddress, action, row.Target, row.User, permType,
                         result.Success, ticketNumber, isAdd && fullAccess ? autoMap : null,
                         errorDetail: result.Success ? null : result.Message,
-                        extra: WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result),
+                        extra: WithWrittenGrantee(WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result), result, onPrem: false),
                         filedAs: PermissionChangeFailure.FiledAs(result)), _logger, row.Target, BulkRowRecord); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
 
                     // The on-premises side of a Send As row on a synced mailbox has a row of its own.
@@ -1915,11 +2032,14 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
                 // changing nothing (sweep item 21). Recorded here and sent once per person after the loop.
+                step = PermissionChangeFailure.TellingTheGrantee;
                 digest.Record(RightsToTellPeopleOf(result.ChangedRights, result, isAdd), row.Target, row.Target, row.User);
 
                 // A Send As row that Exchange Online has and the on-premises side does not is still a failed row; its own
                 // mails are owed all the same, and are sent after the loop with the digest.
+                step = PermissionChangeFailure.TheFollowUp;
                 halfApplied.Add((result, row.Target, row.User));
+                step = PermissionChangeFailure.Finishing;
 
                 // The row is counted once its entry is in the report, so a throw while the entry is made leaves it
                 // uncounted for the catch below, which counts it then.
@@ -1954,12 +2074,37 @@ public class MailboxPermissionService : ExchangeServiceBase
                     errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
                 }
             }
+            catch (Exception ex) when (written is not null)
+            {
+                // The write has returned, so its result is the row's: a throw after it changes nothing of what the row
+                // says about the write - a row that was written stays a success, one that was refused or failed stays
+                // that - and the entry adds the step that failed and whose notices the run's mails will lack.
+                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
+                    people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && RightsToTellPeopleOf(written.ChangedRights, written, isAdd).Count > 0),
+                    followUp: PermissionChangeFailure.Owed(() => HalfOwed(written) is not null),
+                    (said, filedAs) => audit.LogMailboxPermission(currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}{PermissionChangeFailure.LaterStepRecordSuffix}",
+                        row.Target, row.User, "Mailbox", false, ticketNumber, errorDetail: said, filedAs: filedAs),
+                    _logger, row.Target);
+                entries.Add(new BulkOperationEntry
+                {
+                    Target = row.Target,
+                    User = row.User,
+                    Permission = writtenRights,
+                    Status = later.Status,
+                    Message = later.Said,
+                    Unconfirmed = later.Unconfirmed,
+                    AuditRowNotWritten = later.AuditRowNotWritten, // a row that was written, whose own record is not in the audit log
+                });
+                if (written.Success)
+                    successCount++;
+                else
+                    errors.Add($"{row.Target}/{row.User}: {later.Said}");
+            }
             catch (Exception ex)
             {
-                // Once the write has returned, its result is the row's: a throw after it changes nothing of what the row
-                // says about the write - a row that was written stays a success, one that was refused or failed stays that,
-                // and the entry adds the step that failed after it. Only a throw during the write leaves a row unconfirmed.
-                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex, written);
+                // Nothing came back from the write: a throw before it, or for a write never sent, wrote nothing, and one
+                // during the write leaves the row unconfirmed.
+                var thrown = PermissionChangeFailure.BulkRowThrow(step, ex);
                 var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                     currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_Error",
                     row.Target, row.User, "Mailbox", false, ticketNumber,
@@ -1968,17 +2113,12 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     Target = row.Target,
                     User = row.User,
-                    Permission = written is null ? "Mailbox" : writtenRights,
+                    Permission = "Mailbox",
                     Status = thrown.Status,
                     Message = thrown.Said + unrecorded,
                     Unconfirmed = thrown.Unconfirmed,
-                    // A row that was written, with neither its own record nor this one in the audit log.
-                    AuditRowNotWritten = written is { Success: true } && !recorded && unrecorded.Length > 0,
                 });
-                if (written is { Success: true })
-                    successCount++;
-                else
-                    errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
+                errors.Add($"{row.Target}/{row.User}: {thrown.Said}{unrecorded}");
             }
         }
 
@@ -2031,7 +2171,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         var applied = result.AppliedRights ?? []; // never read from Detail: on a cloud grant that is the OWA link
         var recorded = true;
-        Dictionary<string, object?>? Extra() => ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox);
+
+        // A right's own row names the account its command was written for, beside the grantee as typed.
+        Dictionary<string, object?>? Extra() =>
+            WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox), result, onPrem: true);
 
         if (fullAccess)
         {
@@ -2072,15 +2215,29 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (!result.Success || result.UnchangedRights is not { Count: > 0 } unchanged)
             return result.Message;
 
-        var rights = string.Join(" and ", unchanged);
-        if (result.ChangedRights.Count > 0)
+        // A Send As found as asked after its write returned an error is not one Exchange answered as nothing to change:
+        // the result's own message says what is known of it - the state, the error, and that nothing shows whether this
+        // change made it so - and the row adds nothing to that. Only the rights Exchange really answered so are said
+        // "already in place" or "already absent".
+        var found = result.SendAsSides?.FirstOrDefault(side => side.FoundAfterError);
+        var answered = found is null ? unchanged : unchanged.Where(right => right != "SendAs").ToList();
+        if (answered.Count == 0)
+            return result.Message;
+
+        // The result's message stands, with what Exchange answered added: where another right changed, and where the
+        // Send As has more than one side to tell (a synced mailbox's message says each).
+        var rights = string.Join(" and ", answered);
+        if (result.ChangedRights.Count > 0 || result.SendAsSides is { Count: > 1 })
             return isAdd
                 ? $"{result.Message} ({rights}: already in place, nothing changed.)"
                 : $"{result.Message} ({rights}: already absent, nothing changed.)";
 
-        return isAdd
+        var noChange = isAdd
             ? $"No change: {user} already had {rights} on {target} (Exchange reported nothing to grant)."
             : $"No change: {user} did not have {rights} on {target} (Exchange reported nothing to remove).";
+        return found is null
+            ? noChange
+            : $"{noChange} {MailboxPermissionOutcome.FoundAfterError("SendAs", user, target, found.Note ?? "")}";
     }
 
     // ---- a mailbox that lives on-premises ------------------------------------------------------------------------
@@ -2236,45 +2393,27 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// The refusal for Full Access on a synced mailbox that lives on-premises when no on-premises account was bound for
-    /// the grantee. Full Access lives in the mailbox, on-premises, where only an on-premises account can hold it - and
-    /// with none bound the command would name the grantee as typed and on-premises Exchange would decide who that is.
-    /// Nothing is written on either side, Send As included.
+    /// The refusal for Full Access, in a change bound on both sides, for a grantee with no on-premises account. Full
+    /// Access lives in the mailbox, on-premises, where only an on-premises account can hold it - and none was bound, so
+    /// the command would name the grantee as typed and on-premises Exchange would decide who that is. Nothing is
+    /// written on either side, Send As included.
     /// </summary>
-    /// <param name="problem">
-    /// Why none was bound, for Full Access with no Send As beside it, whose grantee is bound in the forest
-    /// (<see cref="PermissionValidator.BindGranteeInForestAsync"/>): no such account, more than one, or a lookup that
-    /// could not be made. Null for a change bound on both sides whose grantee Exchange Online reports as not
-    /// directory-synced, which is said as that.
-    /// </param>
-    internal static string FullAccessNeedsAnOnPremAccount(string target, string user, string? problem = null) =>
-        $"Refused: '{target}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-        + (string.IsNullOrWhiteSpace(problem)
-            ? $"'{user}' has none (Exchange Online reports it as not directory-synced). Nothing was written. "
-              + "Send As can be changed on its own for such a grantee: it is written in Exchange Online only."
-            : $"{problem.Trim().TrimEnd('.')}. Nothing was written.");
-
-    /// <summary>Why no account was bound, for a Full Access change handed no binding of its grantee at all.</summary>
-    internal const string FullAccessGranteeNotBound = "none was bound for this change";
+    internal static string FullAccessNeedsAnOnPremAccount(string target, string user) =>
+        OnPremGranteeNotBound(target, "Full Access", $"'{user}' has none (Exchange Online reports it as not directory-synced)")
+        + " Send As can be changed on its own for such a grantee: it is written in Exchange Online only.";
 
     /// <summary>
-    /// Whether an on-premises change is Full Access with no Send As beside it on a mailbox Exchange Online did not
-    /// answer is not synced. Such a change binds nothing in Exchange Online, and its command still names the grantee by
-    /// an on-premises account bound for it (<see cref="PermissionValidator.BindGranteeInForestAsync"/>), never by the
-    /// name typed. A mailbox that is not synced names the grantee as typed; a sync state that was not read is not
-    /// "not synced".
+    /// Whether an on-premises change has its grantee bound in the forest
+    /// (<see cref="PermissionValidator.BindGranteeInForestAsync"/>): every one but a Send As on a mailbox Exchange Online
+    /// did not answer is not synced, whose grantee is bound on both sides. Either way no on-premises command names
+    /// the grantee as typed.
     /// </summary>
-    internal static bool FullAccessAloneIsBound(ValidatedMailbox? mailbox, bool fullAccess, bool sendAs) =>
-        fullAccess && !sendAs && mailbox is { Synced: not false };
+    internal static bool GranteeIsBoundInTheForest(ValidatedMailbox? mailbox, bool sendAs) =>
+        mailbox is not null && !(sendAs && mailbox.Synced != false);
 
-    /// <summary>
-    /// The account such a change (<see cref="FullAccessAloneIsBound"/>) names its grantee by, or the refusal when
-    /// <paramref name="bound"/> carries none: asked before a credential is fetched or a session opened.
-    /// </summary>
-    private static (string? Account, string? Refusal) FullAccessGrantee(string target, string user, OnPremGrantee? bound) =>
-        !string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid)
-            ? (bound.DirectoryObjectGuid, null)
-            : (null, FullAccessNeedsAnOnPremAccount(target, user, bound is null ? FullAccessGranteeNotBound : bound.Problem));
+    /// <summary>The rights of a change as a refusal names them.</summary>
+    private static string RightsSaid(bool fullAccess, bool sendAs) =>
+        fullAccess && sendAs ? "Full Access and Send As" : sendAs ? "Send As" : "Full Access";
 
     /// <summary>The right when the side written first is not settled: failed, or unknown, with that side's reason, and the other side never written.</summary>
     private static RightOutcome FirstSideOutcome(SendAsSide first, SendAsSide second)
@@ -2330,14 +2469,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// refused before anything is written. A mailbox that is not synced has one side and is written as before.
     /// </param>
     /// <param name="autoMapping">Whether Outlook opens the mailbox for the grantee by itself; Exchange's own default when not said.</param>
-    /// <param name="fullAccessGrantee">
-    /// The grantee's on-premises account as <see cref="PermissionValidator.BindGranteeInForestAsync"/> bound it. Read only
-    /// for Full Access with no Send As beside it on a mailbox Exchange Online did not answer is not synced
-    /// (<see cref="FullAccessAloneIsBound"/>): the command names that account, and such a change given none, or one that
-    /// bound nothing, is refused before anything is sent.
+    /// <param name="onPremGrantee">
+    /// The grantee's on-premises account as <see cref="PermissionValidator.BindGranteeInForestAsync"/> bound it. Read for
+    /// every change but a Send As bound on both sides (<see cref="GranteeIsBoundInTheForest"/>): each command names that
+    /// account, and such a change given none, or one that bound nothing, is refused before anything is sent.
     /// </param>
     public async Task<PermissionResult> AddMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
-        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, bool autoMapping = true, OnPremGrantee? fullAccessGrantee = null)
+        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, bool autoMapping = true, OnPremGrantee? onPremGrantee = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
@@ -2354,12 +2492,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
             return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
-        // Full Access with no Send As beside it binds nothing in Exchange Online, and still names an account bound for
-        // the change: one with none is refused here, before a credential is asked for.
-        string? boundForFullAccess = null;
-        if (FullAccessAloneIsBound(mailbox, fullAccess, sendAs))
+        // A change that is not bound on both sides binds nothing in Exchange Online, and still names an account bound
+        // for it in the forest: one with none is refused here, before a credential is asked for.
+        string? boundInTheForest = null;
+        if (both is null)
         {
-            (boundForFullAccess, var unbound) = FullAccessGrantee(targetMailbox, user, fullAccessGrantee);
+            (boundInTheForest, var unbound) = OnPremGranteeIdentity(targetMailbox, user, RightsSaid(fullAccess, sendAs), onPremGrantee, removal: false);
             if (unbound is not null)
                 return PermissionResult.Fail(unbound);
         }
@@ -2381,11 +2519,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        // A change on a synced mailbox names the grantee, in every on-premises command, by the account bound for it -
-        // bound on both sides when Send As is in the change, so one change is never for two, and in the forest when
-        // Full Access is the whole of it - and one whose grantee has no such account was refused above, never written
-        // for the name typed. A mailbox that is not synced names the grantee as typed.
-        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundForFullAccess ?? user;
+        // Every on-premises command of the change names the grantee by the account bound for it - bound on both sides
+        // when the change is a Send As on a synced mailbox, so one change is never for two, and in the forest otherwise.
+        // A change whose grantee has no such account was refused above: no command names the grantee as typed.
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundInTheForest!;
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
@@ -2431,7 +2568,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ps.AddCommand("Invoke-Command")
                           .AddParameter("Session", session)
                           .AddParameter("ScriptBlock", script)
-                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, user });
+                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, grantee });
                         Invoke(ps, sent);
                     }));
                 }
@@ -2451,34 +2588,41 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
-        return both is { } second && written is not null && onPremSide is not null
+        return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises;
+            : onPremises, written, grantee);
     }
 
     /// <summary>The on-premises revoke; bound exactly as <see cref="AddMailboxPermissionsOnPremAsync"/>, its token too (kd-59, kd-58 A6), and its Exchange Online half.</summary>
-    /// <param name="fullAccessGrantee">As on <see cref="AddMailboxPermissionsOnPremAsync"/>: the account a Full Access removal with no Send As beside it names.</param>
+    /// <param name="onPremGrantee">
+    /// As on <see cref="AddMailboxPermissionsOnPremAsync"/>: the account the removal's commands name. A removal typed as
+    /// a SID needs none: it names that entry exactly, on-premises alone (<see cref="ExchangeServiceBase.TypedSid"/>).
+    /// </param>
     public async Task<PermissionResult> RemoveMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
-        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, OnPremGrantee? fullAccessGrantee = null)
+        CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, OnPremGrantee? onPremGrantee = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
+
+        // A removal typed as a SID names one entry exactly, on the mailbox's own account: nothing is bound for it, on
+        // either side, and nothing is asked of Exchange Online.
+        var entry = TypedSid(user);
+        if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
             return PermissionResult.Fail(refusal);
 
         // aud-a76: marked as AddMailboxPermissionsOnPremAsync is; kd-58 A6 (E7): and takes the cancel as it does.
         var submission = new PermissionWriteSubmission();
 
         // As the grant: a synced mailbox's Exchange Online recipients are read back before anything is written.
-        var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        var both = entry is null ? BothSidesOf(mailbox, sendAs, exchangeOnline) : null;
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
             return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
-        // As the grant: Full Access with no Send As beside it still names an account bound for the change, or is refused.
-        string? boundForFullAccess = null;
-        if (FullAccessAloneIsBound(mailbox, fullAccess, sendAs))
+        // As the grant: a removal that is not bound on both sides names an account bound in the forest, or is refused.
+        string? boundInTheForest = null;
+        if (both is null)
         {
-            (boundForFullAccess, var unbound) = FullAccessGrantee(targetMailbox, user, fullAccessGrantee);
+            (boundInTheForest, var unbound) = OnPremGranteeIdentity(targetMailbox, user, RightsSaid(fullAccess, sendAs), onPremGrantee, removal: true);
             if (unbound is not null)
                 return PermissionResult.Fail(unbound);
         }
@@ -2498,7 +2642,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (creds is null)
             return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
 
-        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundForFullAccess ?? user; // as the grant: the account bound for the change, never the name typed beside one
+        var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundInTheForest!; // as the grant: the account bound for the change - or the SID typed for the entry - never the name typed
         var pause = ReadBackPause;
         SendAsSide? onPremSide = null;
         List<RightOutcome>? written = null;
@@ -2545,7 +2689,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ps.AddCommand("Invoke-Command")
                           .AddParameter("Session", session)
                           .AddParameter("ScriptBlock", script)
-                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, user });
+                          .AddParameter("ArgumentList", new object[] { mailbox.Identity, grantee });
                         Invoke(ps, sent);
                     }));
                 }
@@ -2565,8 +2709,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
-        return both is { } second && written is not null && onPremSide is not null
+        return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises;
+            : onPremises, written, grantee);
     }
 }

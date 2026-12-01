@@ -45,7 +45,7 @@ public sealed class PowerShellDirectoryCommands : ICancellableDirectoryCommands
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var ps = PowerShell.Create();
-        ps.Runspace = _runspace.Value;
+        ps.Runspace = OpenedRunspace();
 
         var cmd = ps.AddCommand(command);
         foreach (var (name, value) in parameters)
@@ -164,13 +164,46 @@ public sealed class PowerShellDirectoryCommands : ICancellableDirectoryCommands
         return new DirectoryObject(properties);
     }
 
-    private static Runspace CreateRunspace()
+    // The session's runspace, opened on first use. A runspace that cannot be opened is the session failing, not a
+    // directory server: said as that, with the cause's own words, so a caller can tell the two apart.
+    private Runspace OpenedRunspace()
     {
+        try
+        {
+            return _runspace.Value;
+        }
+        catch (Exception ex)
+        {
+            throw new DirectorySessionException(ex);
+        }
+    }
+
+    /// <summary>The environment variable the ActiveDirectory module reads, as it is imported, for whether to mount its drive.</summary>
+    internal const string DefaultDriveSwitch = "ADPS_LoadDefaultDrive";
+
+    /// <summary>
+    /// The state every directory session opens with: the ActiveDirectory module, and no provider drive.
+    /// </summary>
+    /// <remarks>
+    /// As it is imported the module mounts a drive on a domain controller of the host's own domain - the one the
+    /// locator remembers, which is the very controller a read is getting away from when that controller is down, so
+    /// each new session would first wait on it. Nothing in this app uses the drive: every command names its server
+    /// or leaves the choice to the locator. The switch is an environment variable, so it is the process's and holds
+    /// for every session the app opens from here on, whichever service opens it.
+    /// </remarks>
+    internal static InitialSessionState SessionState()
+    {
+        Environment.SetEnvironmentVariable(DefaultDriveSwitch, "0");
+
         var iss = InitialSessionState.CreateDefault();
         iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
         iss.ImportPSModule("ActiveDirectory");
+        return iss;
+    }
 
-        var runspace = RunspaceFactory.CreateRunspace(iss);
+    private static Runspace CreateRunspace()
+    {
+        var runspace = RunspaceFactory.CreateRunspace(SessionState());
         try
         {
             runspace.Open();
