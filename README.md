@@ -1040,7 +1040,8 @@ Room mailbox metadata configuration and booking policy management.
     (`old_mailTip`, beside `new_mailTip` and `mailTipChange`; see *Audit* below): on the apply's own row for a room that
     is not synced, on the on-premises mail tip row for a synced one. The Type CSV preview's MailTip column says for each row what will happen - Set, Replaced,
     Cleared, Left in place or None - from the tip Exchange Online shows; a synced room's is decided at apply from the
-    one on-premises, and the column says that. A room whose sync state Exchange Online did not report has nothing
+    one on-premises, and the column says that - or, where no on-premises Exchange server is set, that the mail tip is
+    not managed here (below). A room whose sync state Exchange Online did not report has nothing
     planned: the column says so and the row carries a warning that the apply will refuse it.
   - *A room synchronized from on-premises:* Exchange Online cannot write the tag, so it is written on the room's Active
     Directory account - `extensionAttribute9`, with `Set-ADUser` under the module's AD credential, on the object the room
@@ -1097,18 +1098,33 @@ Room mailbox metadata configuration and booking policy management.
     domain: the tag is the label of the configuration the Exchange Online steps write, so where it will be written is
     proven before any of them is sent. The mail tip refuses nothing. It needs on-premises Exchange -
     `OnPremExchange:ServerUri` set to an http or https address, a session that opens with the module's credential, and
-    exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. When any of that is
-    wanting, the room's mail tip there could not be read, so the mail tip is **not checked**: nothing of it is read or
+    exactly one recipient (a remote mailbox or a mailbox) under the room's validated AD object. Where a server is set and
+    any of that is wanting, the room's mail tip there could not be read, so the mail tip is **not checked**: nothing of it is read or
     written, and whether one was to be set, replaced or cleared is not known. The Exchange Online steps and the tag
     are written as for any synced room, and the result is Partial - never a success and never "nothing to clear",
     whatever Exchange Online shows - with a failed step "Mail tip on-premises": "The mail tip was not checked - it
     could not be read on-premises: <cause> Exchange Online currently shows '<text>'; it can be behind. Re-apply once
     on-premises Exchange answers for the room." The sentence is the same whatever the cause, and names it: the server
-    not configured, the session not opened, the recipient not found, ambiguous or not readable. The copy of the mail
+    setting not an address, the session not opened, the recipient not found, ambiguous or not readable - or, for a type with no
+    mail tip of its own, on-premises Exchange returning the room without a mail tip value ("on-premises Exchange
+    returned the room without a mail tip value."); a type that has a mail tip sets it over whatever is there and reads
+    it back, so it needs no value to have been returned. The copy of the mail
     tip Exchange Online shows ("shows none" when it holds none, "did not report the room's mail tip either" when it
     did not say) is quoted as information only: it is a synced copy, can be behind what the room holds on-premises,
     and decides nothing. When the apply stops at an Exchange Online step instead, the result says "The mail tip was
     not attempted, because the Exchange Online changes did not complete, and was not read on-premises: <cause>".
+  - *Where no on-premises Exchange server is set at all* - `OnPremExchange:ServerUri` is empty; it is a deployment
+    setting in the instance's `appsettings.json` (`deploy.ps1 -OnPremServerUri`), and Admin Settings has no field for
+    it - the mail tip of a synced room is **not managed here**: on-premises Exchange is not asked, and nothing of the
+    tip is read or written. That is decided from the setting alone, when the apply runs, and is not "not checked". A
+    room type that has no mail tip is then a success, and the result, the step "Mail tip on-premises" and the
+    on-premises mail tip row say in one sentence: "The mail tip is not managed here, because no on-premises Exchange
+    server is set (OnPremExchange:ServerUri): Exchange Online currently shows <its copy>, and a mail tip left from an
+    earlier room type must be cleared by hand." A room type that has a mail tip is Partial - its tip is part of what
+    was asked for and could not be set - with a failed step saying "...: the type's mail tip '<text>' cannot be set
+    until a server is set, and Exchange Online currently shows <its copy>." The Type preview's MailTip column says the
+    same sentence before the apply, and warns that the apply will be Partial for a type that has a mail tip. A server
+    that is set and cannot be used for the room stays "not checked", as above.
   - *What the result says.* Success only when the read-back shows the tag. A write the read-back does not show: "Configured
     as <type> in Exchange Online. The room type was NOT written on-premises: <reason>". A write whose read-back could not
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
@@ -1119,10 +1135,25 @@ Room mailbox metadata configuration and booking policy management.
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
     under "Not written". The apply stops there and sends nothing more; the result is filed `Undetermined`, not Failed,
-    and ends "Check the room in Exchange Online before re-running." Only a failure the rule reads as a refusal - an
+    and ends "Check the room in Exchange Online before re-running." The stop says which of the two it was, as the
+    step does: "... stopped at <step>: Exchange's answer to the command was not received (<the failure's words>)." or
+    "... stopped at <step>: the command failed with an error that does not show whether it took effect (<the
+    failure's words>)."; a stop at a refusal keeps the refusal's own words. Only a failure the rule reads as a refusal - an
     error from Exchange Online that names one, which the one refusal recorded from production does not - and the
     pre-flight error that proves no cmdlet ran stay "Not written"; a refusal the rule cannot recognise is listed
     "Outcome not known" too.
+  - *What Exchange Online answers is already in place* is listed apart - "Exchange answered that it is already in
+    place: ..." - never under "Not written", and never as written by the apply. The Exchange Online module sends a
+    request again by itself on some server errors, so such an answer can follow a change its own first try made; and
+    the state asked for is there either way. The read decides each. A removal of an existing calendar permission that
+    Exchange Online answers with "no existing permission entry" is followed by listing the folder again: an entry the
+    folder no longer holds is listed apart ("no calendar permission of <user> (<Exchange's words>)"), its step is not
+    failed by it and the apply goes on; one the folder still holds is a removal that failed ("... Listed again, the
+    folder still holds the entry.") - a room is never told as rid of an earlier holder's entry on that answer alone.
+    An `Add-MailboxFolderPermission` that Exchange Online refuses is read back: with the rights asked for in place the
+    permission is listed apart ("the calendar permission of <user> (<Exchange's words>)") and its step, done, says
+    "Add-MailboxFolderPermission was refused: ... Read back, the permission is in place: it is not counted as written
+    by this apply."; with anything else read back the refusal stands as before.
   - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
     that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
     one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry
@@ -1133,7 +1164,10 @@ Room mailbox metadata configuration and booking policy management.
     no Add is sent and nothing more is written: the step says "Whether the permission was set is not known: ..." with
     what reading the permission back showed, the apply stops there and is filed `Undetermined`, and the grant has to
     be made in Exchange itself. One case is known to read so today: a grantee whose display name holds a full stop
-    and a space followed by a word a dead session is told by ("Dr. Session Host"). Exchange Online's exact error for
+    and a space followed by a word a dead session is told by ("Dr. Session Host") - for every group but the arbiter
+    group. The apply reads the arbiter group from Exchange Online, holds its display name from that read and hands it
+    to the recogniser, which leaves it out exactly; the other groups are sent by their configured address with no
+    lookup, so no display name is held for them. Exchange Online's exact error for
     a Set on a user with no entry has not been recorded from production: it is a check to make on dev. Any other
     refusal of the Set is the permission's answer ("Set-MailboxFolderPermission was refused: ...") and no Add follows
     it; an Add that is refused keeps both commands' words. A Set or an Add that was sent and whose outcome is not known
@@ -1162,16 +1196,19 @@ Room mailbox metadata configuration and booking policy management.
   - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
-    sent. An apply with no mail tip to write or clear on-premises has no mail tip row; one whose mail tip on-premises
-    Exchange did not report has a row saying none was cleared, with `mutationAttempted` false. An apply that could not
-    read the room's mail tip on-premises has a mail tip row with `sideState` = `NotRead`, `mutationAttempted` false,
+    sent. An apply with no mail tip to write or clear on-premises has no mail tip row. An apply that could not
+    read the room's mail tip on-premises - on-premises Exchange could not be used for the room, or returned it without
+    a mail tip value - has a mail tip row with `sideState` = `NotRead`, `mutationAttempted` false,
     `mailTipChange` = `NotKnown` and its reason in `error`, and no mail tip values: none was read there, and the copy
     Exchange Online shows is never recorded as the room's old value. The apply's own row carries the result's message,
-    which says the same. The mail tip values
+    which says the same. Where no on-premises Exchange server is set, the mail tip row has `sideState` = `NotManaged`,
+    `mailTipChange` = `NotManaged`, `mutationAttempted` false and no mail tip values: for a type with no mail tip it is
+    not a failed row and carries the sentence as `mailTipNotManaged`; for a type that has one it is a failed row with
+    the sentence in `error`. The mail tip values
     (`old_mailTip`, `new_mailTip`) are the change as the apply planned it - a tip set on a room that held none records
     `new_mailTip` too - on whichever row the mail tip is written on, whatever became of it; `mailTipChange` beside them
-    says what did: `Made`, `NotMade` (refused, withheld or never sent) or `NotKnown` (sent with its outcome not known,
-    or not read on-premises). On the apply's own row
+    says what did: `Made`, `NotMade` (refused, withheld or never sent), `NotKnown` (sent with its outcome not known,
+    or not read on-premises) or `NotManaged` (no on-premises Exchange server is set). On the apply's own row
     `writtenDirectoryObject` is the tag's alone, so it is absent beside a tag withheld, not written or only confirmed
     in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
@@ -1180,7 +1217,15 @@ Room mailbox metadata configuration and booking policy management.
   the add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
-  nothing on-prem.
+  nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
+  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and says "Exchange
+  answered that it is already in place: Add-DistributionGroupMember failed (<Exchange's words>), and read back the
+  room is on the list. It is not recorded as added by this row." - or, when the failure shows that no answer came
+  back, "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (<the
+  failure's words>). Read back, the room is on the list. It is not recorded as added by this row." - and one that
+  does not show the room leaves the failure as it was. The on-premises add reads the group's membership back after
+  a refused or failing write in the
+  same way ("Membership confirmed present after Active Directory refused the add as a value already there").
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is

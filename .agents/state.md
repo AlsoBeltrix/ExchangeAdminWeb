@@ -769,8 +769,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `git log --first-parent --no-merges a747f144..5b050219` (7). A FIFTH, small round sent (worktree `cr5`,
   branch `fix/conference-rooms-repairs-5`; scratchpad `brief-cr5.md`): the not-configured refinement below, the
   "Not written" wording for a step refused because the state already holds, the stop summary's cause, a
-  grantee whose display name holds a full stop. The fourth and fifth rounds are reviewed blind together after
-  the fifth merges; until then 4bf069c0..8d0d20c7's fourth-round commits are recorded as unreviewed. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
+  grantee whose display name holds a full stop. FIFTH ROUND MERGED 40266ab1, app 2.37.30 at 23abd966 by the
+  supervisor (2026-12-01; Conference Rooms 2.22.3). The branch contained master's head and passed there: 11209
+  xUnit (11183 + 26), 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master's code after the merge is
+  identical to that tree (verified by diff); the guard-proof mutation the spend-limit cut left in its tree was
+  restored by the agent and is not in the merge (searched); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges 8d0d20c7..446c37a1` (9). With no on-premises Exchange server set
+  (`OnPremExchange:ServerUri`, an appsettings key - Admin Settings has no field for it) a synced room's mail tip
+  is "not managed here": a type with no tip is a success that says so, a type with a tip is Partial; a recipient
+  returned without a mail tip value is "not checked"; a step refused because the state already holds is READ
+  BACK and listed apart - a removal whose entry is gone, a refused Add whose rights are in place, a room-list
+  add whose room is on the list are done steps, not counted as written; a stop names its cause; the arbiter
+  group's display name is handed to the no-entry recogniser (a new overload of
+  `CalendarPermissionService.AnsweredNoPermissionEntry`). KNOWN GAP, agent-reported: an Add answered "already
+  exists" in the recorded shape still takes the unanswered path and, read back in place, is counted as written
+  by the apply; closing it needs a shared recogniser for that answer (queued with the permissions round's
+  shared names repair). The "Dr. Session Host" limit stays for every group but the arbiter (the apply holds no
+  display name for the others). ONE blind review of rounds 4 and 5 together, with the misreported-outcome
+  lens (Opus, 2026-12-01): no CRITICAL, HIGH or MEDIUM - no step is reported done when the state asked for is
+  absent; five LOW (.agents/review/reviewer-comparison.md), queued as one small follow-up with the permissions
+  round's shared-names repair. HYBRID SLICE 4 (Conference Rooms) is reviewed through its fifth round. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
   (55 cases in seven other modules' test files had their ARRANGE changed, no assertion); a first grant is
   proven under the recorded shape for names and addresses holding the three words and for the CEO apply; a
   mail tip that could not be read on-premises is "not checked" and the apply Partial. SUPERVISOR'S REFINEMENT
@@ -972,9 +990,71 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `fix/deploy-premirror-backup-a`, `brief-dep-a.md`) - `deploy.ps1` starts its pool only when everything it
   owes the folder is done (the settings file included, written by the one-step replace), tested under a stop
   on its own lifted regions; packet B (`dep-b`, `fix/deploy-premirror-backup-b`, `brief-dep-b.md`) - the locks
-  (never open and unrecorded; never taken from a live run; a probe never blocks a real run). Packets C (verdict
-  and note wording: W3, Y2, X3, X4+Y3, X5, X6, X9, V6, V7, V10, V11, W4, Q8) and D (V9, Q12, Q15, Q16, V12, Y5,
-  Y6's remainder, V8, the cluster sentence, then the merge of master) follow.
+  (never open and unrecorded; never taken from a live run; a probe never blocks a real run). PACKET A DONE and merged into
+  the branch by fast-forward (92698827, 962 Pester = 916 + 46, agent-reported; `dep-a` removed): in both regions
+  of `deploy.ps1` the pool is started only on a proof set by the try's last statement, a failure or a stop
+  after the mirror leaves it stopped with a verdict that says what the folder and its settings file hold, the
+  catch begins with a command, and `appsettings.json` is put in place by the one-step replace with the bytes
+  each edition wrote before. TOLD TO THE OWNER: on an UPGRADE a failure after the mirror (an unreadable
+  settings file at the reconciliation) now leaves the pool stopped where it used to start on the new build
+  with the old settings. Packet A's notes for later packets: a stop-entered catch during the mirror now gives
+  the mid-mirror note (untested); `Get-ApplicationChangeNote` can misstate its reason when the run created the
+  application and the settings were already written; the plan record's exec-summary counts are stale.
+  PACKET C started 2026-12-01 (`dep-c`, `fix/deploy-premirror-backup-c`, new scratchpad `brief-dep-c.md`): the
+  PROMOTION's verdicts and notes (Y2's promotion half, X3, X4+Y3, X5, X6, X9, V6, W3, W4). Still to cut:
+  packet D (`deploy.ps1`'s notes and the offer: Y2's deploy half, V7, V10, V11, Q8, the application note) and
+  packet E (V9, Q12, Q15, Q16, V12, Y5, Y6's remainder, V8, the cluster sentence, the plan record's summary,
+  then the merge of master). Two more stale test folders in `%TEMP%` since 2026-11-17 (`Pester_wfzg`, one lock
+  file, probably packet B's guard proof; `Pester_wood`), not deleted.
+- PAUSE 2026-11-17 07:27 to 2026-12-01 09:05: every agent in flight was cut off by the owner's individual
+  spend limit (HTTP 429), mid-work, with uncommitted edits left in `d1b`, `dc3`, `dep-b`, `cr5`. The owner
+  reset the limit 2026-12-01 ("continue. limits have been reset.") and all six were resumed from their
+  transcripts, told to inspect their uncommitted edits for a leftover guard-proof mutation first. During the
+  pause the owner PUSHED: `origin` and `github` both hold master 7adfe674 (verified with `git ls-remote`
+  2026-12-01). Nothing was deployed by the session. Commit trailer from 2026-12-01:
+  `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`. The session scratchpad moved to
+  `...\claude\a3b5ad4477e11f11\<session>\scratchpad`; the older briefs and `gated.ps1` stay at the old path,
+  which still exists.
+- OWNER RULINGS 2026-12-01 (`.agents/decisions.md`, top entry) and what they changed in flight:
+  (a) PROD IS ALWAYS STARTED. The deploy branch's "leave prod stopped" outcomes are wrong by that rule and
+  must be reworked before it can merge; master's promotion script already restarts prod on every path.
+  DEPLOY BRANCH PAUSED at b8c05a8f (packet B, the locks, done and merged into the branch by fast-forward: 974
+  Pester, agent-reported; `dep-b` removed; its four departures from the brief are in its hand-back and are
+  for the review: a stop CAN cut a running `finally`'s next command, so "never open and unrecorded" rests on
+  one statement and one window remains between the second open and the caller's assignment; the under-way
+  test is the taking script being on the call stack; `-Except` became `-TakenAfter`; a holder now locks the
+  lock file's first byte and the probe reads that byte). Packet C was STOPPED by the supervisor with two
+  commits in `dep-c` (d1ced1d5 on 3800f43e: the restore's pre-copy marks; the promotion's interrupted notes) -
+  its subject, the wording of verdicts that leave prod stopped, changes with the rule. NEXT for that branch
+  waits on the owner's answer to the staged-swap proposal; whichever way, the always-start rule goes in
+  first. The CI parse step now lists the backup module (commit on the branch).
+  (b) Emergency Disable: unreadable cloud = on-premises steps run, INCOMPLETE; name-only match = offered by a
+  tick. Both sent to the agent in `h7`.
+  (c) Out of Office stays one permission (closed). (d) STILL WITH THE OWNER, re-asked with context: the
+  Migration Send As list (named grants only, or also full-control holders); whether Calendar Permissions should
+  change the built-in Default and Anonymous rows on cloud mailboxes as it does on-premises.
+  SECOND MESSAGE the same day (`.agents/decisions.md`, top entry): (f) PROMOTION BY FOLDER SWAP APPROVED
+  ("yes swap"): a fresh Fable agent builds it from MASTER's promotion script in worktree `swap`, branch
+  `feat/promotion-swap` (new scratchpad `brief-swap.md`), plan record `docs/PromotionSwap-Plan.md` first; two
+  blind reviews before merge. The paused deploy branch is not continued for the promotion. (g) MIGRATION'S SEND
+  AS LISTING WITHDRAWN (its premise is untrue per the owner): the Migration agent resumed in worktree `mig4`,
+  branch `fix/migration-no-sendas-listing`, to remove it whole (Migration 1.27.18); question (d)'s first half is
+  closed; the listing-only pieces in `MailboxPermissionService.cs` are deleted by the permissions agent after
+  that merge. (h) Calendar's Default and Anonymous become changeable on cloud mailboxes (added to the
+  permissions round, `r4`), and, by the owner's ruling the same day ("prevent self grant does not
+  apply to default or anonymous"), exempt from Prevent Self-Grant on both sides - sent to the agent; closed.
+  THIRD MESSAGE the same day: (i) MODELS - coding agents on Opus 5.5, only planning on Fable 5.2 xhigh
+  (`.agents/decisions.md`, top entry; `.agents/repo-guidance.md` Token Budget). The Fable coders in `d1b`, `dc3`,
+  `r4`, `mig4` were told to stop at a clean point and hand over with a note; `swap` keeps only the plan record;
+  fresh Opus agents continue each branch. (j) The Emergency Disable agent was stopped by a stray stop from the
+  owner's terminal and could not be resumed; a fresh OPUS agent finishes `h7` from bc1eebcd (new scratchpad
+  `brief-h7-finish.md`): T6's guard proofs, T7, the two owner rulings, the merge and gates. (k) NEW MODULE
+  asked for by the owner - managing delegate settings for white-glove support (protected principals protected
+  as targets, with a permission for staff who may service them); three clarifying questions put to him; a
+  Fable xhigh planning agent starts when he answers.
+  (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
+  sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
+  logs are kept while agents run and go in a last sweep.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
@@ -1038,7 +1118,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.29). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.30). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
