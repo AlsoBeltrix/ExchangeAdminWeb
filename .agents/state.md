@@ -1077,8 +1077,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the plan record is Implemented. The first controller asked is never abandoned before the read's 60 s; at 30 s
   a second is asked AS WELL; the first's answer stands whenever it answers; the second decides only when the
   first did not answer or stayed silent to the bound (its held answer is then taken). The two MEDIUM defects
-  the last review found on master are closed by it. One blind review dispatched (Opus; a Sonnet pass on the one
-  Opus-written commit is owed). (r) THE SWAP: an Opus agent built slices 1-3 on `feat/promotion-swap` to
+  the last review found on master are closed by it. One blind review (Opus, 2026-12-01): ONE HIGH, ON MASTER (not
+  deployed) - the second attempt started on a timer forces a rediscovery with no evidence the first controller
+  is down, which moves every later re-check onto a controller that may not have heard of a removal: a REMOVED
+  OPERATOR CAN STAY SIGNED IN for as long as replication takes; and the second's held answer is taken at the
+  bound. Cause: the supervisor's briefs asked for more than the owner's request (a retry when a call FAILS).
+  FOURTH ROUND started (Opus, worktree `dc4`, branch `fix/session-recheck-dc-retry-4`; scratchpad
+  `brief-dc4.md`): the timer-started second attempt and the held answer are removed; a second controller is
+  asked only when a call to the first fails to be answered. TOLD TO THE OWNER: do not deploy master's session
+  re-check until this round is merged. (r) THE SWAP: an Opus agent built slices 1-3 on `feat/promotion-swap` to
   d49c46d1 (814 Pester = 703 - 1 + 112, agent-reported): the plan amended for the owner's ruling (everything
   under `-BackupRoot`, on prod's volume, refused if IIS publishes it - checked at run time), a module
   `tools/PromotionSwap.psm1`, the promotion rewritten (stage, verify, stop, swap by renames, two levels of

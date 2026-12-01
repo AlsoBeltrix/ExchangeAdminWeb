@@ -1034,5 +1034,32 @@ count of the check is no longer asserted (queued as a two-test follow-up). REVIE
 ## Session re-check, third round, merge 35b8bcec - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the round's code commits (da4880ab, d8635038,
-2ca11b7a, b3189798 written by Fable; 9c3f7317 written by Opus) dispatched 2026-12-01. Until its result is added
-here the range is recorded as unreviewed; 9c3f7317 also owes a pass on a model other than Opus.
+2ca11b7a, b3189798 written by Fable; 9c3f7317 written by Opus), 2026-12-01.
+
+Result (2026-12-01): no CRITICAL; ONE HIGH, on master (not deployed); one MEDIUM; four LOW. Checked sound:
+the report is per read; one charge per check; the slot counting on every path; the loop; the gate; the
+classifier's precedence; a single reachable controller behaves as before the work. Findings, triaged by the
+supervisor from the quoted code:
+
+- HIGH, fail-open: at 30 seconds the second attempt starts on the timer alone - no evidence the first is down
+  - and FORCES a rediscovery, which replaces the controller Windows remembers for the whole server. From then
+  on every re-check asks the second controller first; if it has not yet heard of a deletion, a disable or a
+  group removal it answers "member" each time, nothing is charged, and a removed operator stays signed in for
+  as long as replication takes (seconds in one site; hours across sites; without limit if that controller's
+  replication is broken). Also at the 60-second bound the second's held "member" is taken as the read's answer
+  while the first, which would say "no such account", is still working. Before any of this work the remembered
+  controller did not change and the session ended at the second failed check. A test masked it by resetting
+  the stand-in's remembered controller before its assertion.
+- MEDIUM: README claims "a controller that has not heard of a deletion never answers for a deleted account
+  while the first can still say so"; untrue in both cases above.
+- LOW: a held answer can be taken an instant after the first contradicted it; with no `Domain` in the locator's
+  answer a discovery for one domain is handed to a read of another; a forced discovery whose command never
+  returns blocks second-controller asks for that domain for good; a controller that answered one command and
+  times out on the next is treated as not answering.
+
+CAUSE, the supervisor's own: the owner asked for a retry on another controller "if one call fails"; the
+supervisor's briefs twice asked for more - a time limit on a slow first controller, then a second controller
+asked beside it - and each time the result let a removed operator keep a session. Fourth round sent (scratchpad
+`brief-dc4.md`): the timer-started second attempt and the held answer are REMOVED; a second controller is asked
+only when a call to the first fails to be answered; slowness and silence are a failed read as before the work.
+Reviewed again after merge. Not part of the like-for-like tally.
