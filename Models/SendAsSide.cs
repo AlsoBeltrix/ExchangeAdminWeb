@@ -26,6 +26,18 @@ public enum SendAsSideState
 }
 
 /// <summary>
+/// What an inherited allowing entry - one no removal takes away - still does on a side whose removal is settled.
+/// </summary>
+public enum SendAsInherited
+{
+    /// <summary>None is left, or none that counts: nothing more to say.</summary>
+    None,
+
+    /// <summary>One is left and grants the right: the grantee can still send as the mailbox from this side.</summary>
+    StillGrants,
+}
+
+/// <summary>
 /// What is known of a side that is not as the change wants it, for everyone who is told the other side has the right:
 /// three states, said in three ways, never one for another.
 /// </summary>
@@ -69,6 +81,12 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     /// that still grants the right. Said after the side's state; it does not change it.
     /// </summary>
     public string? Note { get; init; }
+
+    /// <summary>
+    /// For a removal settled on this side: what an inherited allowing entry left behind still does. <see cref="Note"/>
+    /// carries the words; this is what everyone told of the removal is told by, so nobody reads it out of a sentence.
+    /// </summary>
+    public SendAsInherited Inherited { get; init; }
 
     public const string ExchangeOnline = "Exchange Online";
     public const string OnPremises = "on-premises";

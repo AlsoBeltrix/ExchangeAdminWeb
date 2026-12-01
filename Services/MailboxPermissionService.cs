@@ -256,8 +256,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (bothSides && written is not null)
             return NamingTheGranteeWritten(await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault()), written, trustee);
 
-        // A cloud-only mailbox has no sides to say it in: a removal that leaves an inherited entry says so in its message.
-        cloud = WithFoundSide(cloud, written);
+        // A cloud-only mailbox has the one side: a removal that leaves an inherited entry says so in its message, and
+        // carries that side, so its row, the administrators' mail and what the people are told say it too.
+        cloud = WithFoundSide(cloud, written, notes.FirstOrDefault());
         return NamingTheGranteeWritten(cloud.Success && notes.Count > 0
             ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
             : cloud, written, trustee);
@@ -596,9 +597,11 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// side is told by. The message already says it (<see cref="MailboxPermissionOutcome.FoundAfterError"/>, or the
     /// right's own words).
     /// </summary>
-    private static PermissionResult WithFoundSide(PermissionResult result, List<RightOutcome>? outcomes) =>
-        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { } sendAs && (sendAs.Note is not null || sendAs.AcceptedNotConfirmed)
-            ? result.WithSendAsSides([ExchangeOnlineSide(sendAs, null)], result.Message)
+    /// <param name="note">What a settled removal still has to say of an inherited entry it leaves; such a side is carried too.</param>
+    private static PermissionResult WithFoundSide(PermissionResult result, List<RightOutcome>? outcomes, string? note = null) =>
+        outcomes?.FirstOrDefault(outcome => outcome.Right == "SendAs") is { } sendAs
+            && (sendAs.Note is not null || sendAs.AcceptedNotConfirmed || (sendAs.Succeeded && note is not null))
+            ? result.WithSendAsSides([ExchangeOnlineSide(sendAs, sendAs.Succeeded ? note : null)], result.Message)
             : result;
 
     /// <summary>What an unknown Exchange Online outcome says of the on-premises side of a synced cloud mailbox.</summary>
@@ -903,6 +906,32 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal const string InheritedEntryStillGrants = "an inherited entry still grants Send As";
 
+    /// <summary>What a settled removal's note says an inherited entry still does: nothing when there is no note.</summary>
+    private static SendAsInherited InheritedSaidBy(string? note) =>
+        note is null ? SendAsInherited.None : SendAsInherited.StillGrants;
+
+    /// <summary>A removal's settled on-premises side, with what the read that settled it shows of an inherited entry left behind.</summary>
+    private static SendAsSide WithInheritedLeft(SendAsSide side, SendAsReading read)
+    {
+        var note = read.Grants ? InheritedEntryStillGrants : null;
+        return side with { Note = note, Inherited = InheritedSaidBy(note) };
+    }
+
+    /// <summary>
+    /// What the grantee and the mailbox owner are told beside a removal that leaves an inherited entry: the entry on
+    /// the mailbox was removed, and they can still send as it - on the one side that has such an entry when the other
+    /// has none. Null when no side has one.
+    /// </summary>
+    internal static string? InheritedLeftSaidToPeople(IReadOnlyList<SendAsSide> sides)
+    {
+        var left = sides.Where(side => side.Settled && side.Inherited != SendAsInherited.None).ToList();
+        if (left.Count == 0)
+            return null;
+
+        var where = left.Count == sides.Count ? "" : $" ({string.Join(" and ", left.Select(side => SendAsSide.In(side.Side)))})";
+        return $"the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox{where}";
+    }
+
     // AccessControlType by its name or, where only the number arrives, by its number: Allow is 0, Deny is 1.
     private static bool IsDeny(PSObject row) =>
         Text(row.Properties["AccessControlType"]?.Value) is { } type
@@ -1157,15 +1186,20 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var changed = sides.FirstOrDefault(side => side.State == SendAsSideState.Confirmed);
         var already = sides.FirstOrDefault(side => side.State == SendAsSideState.Unchanged);
+
+        // A removal that leaves an inherited entry took the mailbox's own entry away and not the right: the people are
+        // told both, never only "removed".
+        var inheritedLeft = grant ? null : InheritedLeftSaidToPeople(sides);
         var told = new List<string>();
         foreach (var right in rights)
         {
-            if (right != "SendAs" || (changed is not null && already is null))
-                told.Add(right);
-            else if (changed is not null && already!.FoundAfterError)
-                told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; {(grant ? "in place" : "absent")} {SendAsSide.In(already.Side)})"); // found so: not said to have been so before
-            else if (changed is not null)
-                told.Add($"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; already {(grant ? "in place" : "absent")} {SendAsSide.In(already!.Side)})");
+            var said = right != "SendAs" || (changed is not null && already is null) ? right
+                : changed is null ? null
+                : already!.FoundAfterError
+                    ? $"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; {(grant ? "in place" : "absent")} {SendAsSide.In(already.Side)})" // found so: not said to have been so before
+                    : $"SendAs ({(grant ? "completed" : "removed")} {SendAsSide.In(changed.Side)}; already {(grant ? "in place" : "absent")} {SendAsSide.In(already.Side)})";
+            if (said is not null)
+                told.Add(right == "SendAs" && inheritedLeft is not null ? $"{said} - {inheritedLeft}" : said);
         }
         return told;
     }
@@ -1250,6 +1284,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             // What the write's own outcome has to say - a side found in place after an error - before any other note.
             Note = cloud.Note is null ? note : note is null ? cloud.Note : $"{cloud.Note}; {note}",
+            Inherited = InheritedSaidBy(note),
             AnsweredByTheWrite = cloud.Unchanged,
             FoundAfterError = cloud.Note is not null,
         }
@@ -1476,7 +1511,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
             if (!before.Allows)
-                return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged) { Note = before.Grants ? InheritedEntryStillGrants : null };
+                return WithInheritedLeft(new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged), before);
         }
         catch (Exception ex)
         {
@@ -1491,7 +1526,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             var last = default(SendAsReading);
             return ReadBackShows(false, () => (last = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid)).Allows, pause)
-                ? new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed) { Note = last.Grants ? InheritedEntryStillGrants : null }
+                ? WithInheritedLeft(new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed), last)
                 : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
                     "on-premises Exchange accepted the removal, but reading the account's Send As entries back still shows it");
         }

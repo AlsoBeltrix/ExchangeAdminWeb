@@ -565,7 +565,10 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
   failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
   away: when one still grants Send As on a side after the removal, the message says so for that side, and the
-  removal is not failed for it.
+  removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
+  "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
+  with the side when only one has such an entry - never only "removed"; the administrators' email and the row
+  carry the side's note, on a cloud-only mailbox too.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
   from the cloud, so only Exchange Online is written and the right is not failed for it. The on-premises side is
   "not needed" whatever becomes of Exchange Online: if that write fails or cannot be confirmed, the message, the

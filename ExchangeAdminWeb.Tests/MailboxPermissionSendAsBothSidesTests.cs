@@ -953,6 +953,53 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             result.Message);
     }
 
+    // The grantee and the owner are told what is true of a removal that leaves an inherited entry: the entry on the
+    // mailbox went, and the right did not. The administrators' mail and the row say the same.
+    [Theory]
+    [InlineData("both sides", "")]
+    [InlineData("on-premises only", " (on-premises)")]
+    [InlineData("a cloud-only mailbox", "")]
+    public async Task ARemoval_ThatLeavesAnInheritedEntry_TellsThePeopleTheEntryWasRemoved_AndThatTheyCanStillSend_NeverOnlyRemoved(string where, string side)
+    {
+        var cloudOnly = where == "a cloud-only mailbox";
+        _h.SendAsEntries[ExoEntry] = true;
+        if (where != "on-premises only")
+            _h.SendAsInherited[ExoEntry] = true;
+        if (!cloudOnly)
+        {
+            _h.SendAsEntries[OnPremEntry] = true;
+            _h.SendAsInherited[OnPremEntry] = true;
+        }
+
+        var result = await Change(new Service(_h), grant: false, cloudOnly ? CloudOnly() : Synced(), cloudOnly ? null : Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal([$"SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox{side}"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+
+        // The administrators' mail, and the change's own row, say it of the side.
+        Assert.Contains("but an inherited entry still grants Send As", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: false), StringComparison.Ordinal);
+        if (where != "on-premises only")
+        {
+            var row = Assert.Single(Record(result, cloudOnly ? CloudOnly() : Synced()), r => r.GetProperty("action").GetString() == "AddSendAs");
+            Assert.Equal(MailboxPermissionService.InheritedEntryStillGrants, row.GetProperty(MailboxPermissionService.SendAsSideNoteAuditKey).GetString());
+        }
+    }
+
+    [Fact]
+    public async Task ARemoval_ThatLeavesNoInheritedEntry_TellsThePeopleOfTheRightAsBefore()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        var both = await Change(new Service(_h), grant: false, Synced(), Bound());
+        Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(both.ChangedRights, both, grant: false));
+
+        _h.SendAsEntries[ExoEntry] = true;
+        var cloudOnly = await Change(new Service(_h), grant: false, CloudOnly(), onPrem: null);
+        Assert.Null(cloudOnly.SendAsSides);
+        Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(cloudOnly.ChangedRights, cloudOnly, grant: false));
+    }
+
     [Fact]
     public async Task ARemoval_ThatLeavesNoInheritedEntry_SaysNothingOfOne_AndAnInheritedEntryUnderADenyIsNotOne()
     {
