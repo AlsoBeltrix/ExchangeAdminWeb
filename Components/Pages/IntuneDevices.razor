@@ -1362,7 +1362,7 @@
     /// Whether the Entra ID removal beside an Intune action gets its own administrator notice: it ran, and was not
     /// refused before its request for anything but its protected primary user.
     /// </summary>
-    internal static bool EntraRemovalAnnounced(IntuneDeviceActionResult? entraResult) =>
+    internal static bool EntraRemovalAnnounced([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] IntuneDeviceActionResult? entraResult) =>
         entraResult is not null && entraResult.RecheckRefusal is not { OfTheTarget: false };
 
     /// <summary>What the screen and the Intune action's row say of an Entra ID removal selected and not sent.</summary>
