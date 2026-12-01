@@ -1080,11 +1080,15 @@
             //    on only while the operator may service it, and every later ask decides that again
             //    from the servicer entry as it stands then.
             TargetProtection primaryUser;
+            // The same user, for the Entra ID removal: a second write, refused in its own words - by the time it is
+            // asked, the Intune action has been accepted.
+            TargetProtection entraPrimaryUser;
             try
             {
                 if (EntraIds.IsUnset(device.UserId) && string.IsNullOrWhiteSpace(upn))
                 {
                     primaryUser = TargetProtection.NotAPrincipal("the device has no primary user");
+                    entraPrimaryUser = primaryUser;
 
                     // A device with no primary user (shared, kiosk, or Autopilot pre-provisioned) is
                     // a DETERMINATE answer - there is no principal to protect, so the action
@@ -1105,6 +1109,13 @@
                         return;
                     }
 
+                    // The servicer entry could not be read: a check that could not be made, never a protected-user refusal.
+                    if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.ServicerUnreadable)
+                    {
+                        RefuseAs(ProtectedPrincipalServicing.ServicerUnreadableRefusal);
+                        return;
+                    }
+
                     if (!protection.Allowed)
                     {
                         var reason = protection.Refusal switch
@@ -1118,6 +1129,9 @@
                     }
 
                     primaryUser = protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused);
+                    entraPrimaryUser = protection.ForRecheck(Servicers, ServicerModuleId, EntraProtectedRefused(action),
+                        $"Entra ID device removal refused before its request was sent; the {ActionLabel(action).ToLowerInvariant()} "
+                        + $"was accepted by Intune - {protection.ProtectedAuditDetail}");
                 }
             }
             catch (Exception ex)
@@ -1161,9 +1175,13 @@
             //    RemoveEntraObjectAsync), so the audit writes below stay reachable. It is a second
             //    write with its own permission, of the same device: it asks that permission, and
             //    the primary user's servicer grant, for itself - the Intune write above took time.
-            var entraAuthority = EntraRemovalPermission().ForTarget(primaryUser);
+            var entraAuthority = EntraRemovalPermission().ForTarget(entraPrimaryUser);
             if (removeEntraObject && applied.Success)
                 entraResult = await RemoveEntraObjectAsync(entraDeviceId, entraAuthority);
+
+            // Selected, and not sent because whether the Intune action was applied is not known: said on the screen and
+            // in the Intune action's row.
+            var entraNotSent = removeEntraObject && applied.OutcomeUnknown ? EntraRemovalNotSent : null;
 
             // 7. The affected-user notification (S6 / D2), attempted BEFORE the audit write so the
             //    audit event records what actually happened - "was the user told?" is an audit
@@ -1184,7 +1202,7 @@
                 applied.Success ? wipeOptions?.MacOsUnlockCode : null,
                 // Separate fields, never text merged into the Intune message: two acts against two
                 // objects report two verdicts (Known Failure Class 2).
-                entraResult?.Message, entraResult?.Success,
+                entraResult?.Message ?? entraNotSent, entraResult?.Success ?? (entraNotSent is null ? null : false),
                 // AC19: a suppressed send is stated on screen, never reported as a send.
                 notification.Note, notification.Sent);
 
@@ -1196,7 +1214,7 @@
             // anyone will ask about afterwards (AC21).
             SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "IntuneDevices", target, applied.Success, ticket,
                 errorDetail: applied.Success ? null : applied.Message,
-                extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note)));
+                extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)));
 
             // The Entra half's OWN audit event, under its own action name and against a target naming
             // the deviceId the DELETE actually used (S5 / AC23). Two events, never one merged
@@ -1208,12 +1226,15 @@
                 SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress,
                     AuditActionFor(IntuneDeviceAction.EntraDelete), "IntuneDevices",
                     EntraAuditTarget(deviceName, entraDeviceId), entraOutcome.Success, ticket,
-                    errorDetail: entraOutcome.Success ? null : entraOutcome.Message,
+                    // A protected primary user's refusal keeps the rules that matched, as every protected refusal's row does.
+                    errorDetail: entraOutcome.Success ? null
+                        : entraOutcome.RecheckRefusal is { OfTheTarget: true } targetRefusal ? targetRefusal.Recorded : entraOutcome.Message,
                     // The servicer note of the ask that let the removal go. A removal that was refused carries none:
                     // its row says where it was refused and that nothing was attempted, as every refusal's does.
                     extra: entraOutcome.RecheckRefusal is { } entraRefusal
                         ? entraRefusal.Extra()
-                        : ActionAuditExtra(IntuneDeviceAction.EntraDelete, null, entraAuthority.ServicedNote)));
+                        : ActionAuditExtra(IntuneDeviceAction.EntraDelete, null, entraAuthority.ServicedNote,
+                            outcomeUnknown: entraOutcome.OutcomeUnknown)));
             }
 
             Logger.LogInformation("User {Admin} ran {Action} against Intune device {Target} (ticket {Ticket}): {Result}",
@@ -1331,6 +1352,18 @@
                 $"The Entra ID device object could not be removed: {ex.Message}", null);
         }
     }
+
+    /// <summary>What the screen and the Intune action's row say of an Entra ID removal selected and not sent.</summary>
+    internal const string EntraRemovalNotSent =
+        "The Entra ID device object removal was not sent: whether the Intune action was applied could not be confirmed.";
+
+    /// <summary>
+    /// What an operator who may not service the device's protected primary user is shown when the Entra ID removal is
+    /// refused: both facts, since it is asked only once the Intune action was accepted.
+    /// </summary>
+    internal static string EntraProtectedRefused(IntuneDeviceAction action) =>
+        $"{ActionLabel(action)} was accepted by Intune. The Entra ID device object was not removed: its removal was refused "
+        + "before its request was sent, because the device's primary user is a protected principal.";
 
     /// <summary>
     /// What the Entra ID removal run beside an Intune action needs of the operator: its own grant,
@@ -1486,9 +1519,16 @@
     /// </remarks>
     internal static Dictionary<string, object?>? ActionAuditExtra(
         IntuneDeviceAction action, IntuneWipeOptions? wipeOptions, string? servicedNote,
-        string? userNotificationNote = null)
+        string? userNotificationNote = null, bool outcomeUnknown = false, string? entraRemovalNotSent = null)
     {
         var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? [];
+
+        // A request sent whose answer does not say whether it was applied is filed Undetermined, not Failed, so the
+        // event log's filter finds it; a second step selected beside it, and not sent, says so.
+        if (outcomeUnknown)
+            extra["result"] = nameof(AuditResult.Undetermined);
+        if (entraRemovalNotSent is not null)
+            extra["entraRemoval"] = entraRemovalNotSent;
 
         if (action == IntuneDeviceAction.Wipe && wipeOptions != null)
             extra["wipeFlags"] = SummarizeWipeFlags(wipeOptions);

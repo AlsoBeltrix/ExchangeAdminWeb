@@ -193,7 +193,17 @@ public class ADAttributeEditorUndoService : IUndoableModule
             return new UndoResult(false, noTarget, null);
         }
 
-        if (!_moduleEnablement.IsModuleEnabled("ADAttributeEditor"))
+        // One read says whether the module is on and whether that could be read: a store that cannot be read is a
+        // check that could not be made, not a module switched off.
+        if (!_moduleEnablement.TryGetModuleEnabled("ADAttributeEditor", out var moduleEnabled))
+        {
+            var notMade = WriteRefusal.NotMade(atRecheck: false);
+            LogUndoAudit(performedBy, ip, target, [], auditEvent, originalOperationId, ticket, false, notMade.Recorded,
+                servicedNote: null, recheckRefusal: notMade);
+            return new UndoResult(false, notMade.Message, null);
+        }
+
+        if (!moduleEnabled)
         {
             LogUndoAudit(performedBy, ip, target, [], auditEvent, originalOperationId, ticket, false, ModuleDisabled, servicedNote: null, refusedAt: "ModuleEnablement");
             return new UndoResult(false, ModuleDisabled, null);
@@ -249,8 +259,18 @@ public class ADAttributeEditorUndoService : IUndoableModule
             // without the grant that permitted it) - never this one, which may be gone by then.
             if (protCheck.IsProtected)
             {
-                var servicedWhenTheUndoBegan = ProtectedPrincipalServicing.NoteFor(
+                var (servicedWhenTheUndoBegan, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                     _servicers, actingUser, ServicerModuleId, protCheck.MatchedRules);
+
+                // An entry that could not be read says nothing of the grant: a check that could not be made.
+                if (servicerUnreadable)
+                {
+                    var notMade = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                    LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, notMade.Recorded,
+                        servicedNote: null, recheckRefusal: notMade);
+                    scope.Complete(false, notMade.Message);
+                    return new UndoResult(false, notMade.Message, null);
+                }
 
                 if (servicedWhenTheUndoBegan is null)
                 {
@@ -315,8 +335,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 ticket,
                 actingUser,
                 // The event log's policies are not this module's, so its kill switch is not inside them: asked here.
+                // A store that cannot be read throws: the ask is then one that could not be made, and says so.
                 permission?.Also(_ => Task.FromResult(
-                    _moduleEnablement.IsModuleEnabled("ADAttributeEditor") ? null : new WriteRefusal(ModuleDisabled, "ModuleEnablement"))),
+                    !_moduleEnablement.TryGetModuleEnabled("ADAttributeEditor", out var enabledNow)
+                        ? throw new InvalidOperationException("Whether the AD Attribute Editor module is enabled could not be read.")
+                        : enabledNow ? null : new WriteRefusal(ModuleDisabled, "ModuleEnablement"))),
                 maxLevel,
                 reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
 

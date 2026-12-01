@@ -156,6 +156,32 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(entra, "result"));
     }
 
+    // The retire was sent and its answer was lost: whether the device is queued is not known. Filed Undetermined with
+    // the grant that held at the last ask, said as could not be confirmed, and the Entra ID removal selected beside it
+    // is not sent - which the screen and the row both say.
+    [Fact]
+    public async Task ARetireSentWhoseAnswerWasLost_IsUndetermined_CarriesTheGrant_AndSaysTheEntraRemovalWasNotSent()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.Faults[Retire] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(ServicedBy(ServicerGroup), Text(row, "protectedPrincipalServiced"));
+        Assert.Equal(Page.EntraRemovalNotSent, Text(row, "entraRemoval"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Contains("could not be confirmed", message, StringComparison.Ordinal);
+        Assert.Equal(Page.EntraRemovalNotSent, EntraShown(page));
+    }
+
     /// <summary>What the page shows for the Entra half of the device's action.</summary>
     private static string? EntraShown(Page page)
     {
@@ -411,9 +437,11 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
     }
 
     // The Entra ID removal is a second write of the same device: it needs the primary user's servicer grant as the
-    // retire did, asked for itself. Removed once the retire has gone, the object stays and the retire keeps its verdict.
+    // retire did, asked for itself. Removed once the retire has gone, the object stays and the retire keeps its verdict;
+    // the refusal says both facts - the retire was accepted, the removal was refused before its request was sent - and
+    // never that the retire was not permitted.
     [Fact]
-    public async Task TheServicerEntryRemovedAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysSo()
+    public async Task TheServicerEntryRemovedAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysBothFacts()
     {
         var device = Laptop();
         _h.UserIsProtected = true;
@@ -435,10 +463,18 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(ServicedBy(ServicerGroup), Text(retire, "protectedPrincipalServiced"));
         var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
-        Assert.Equal(ProtectedRefused, Text(entra, "error"));
+        Assert.Equal(
+            "Entra ID device removal refused before its request was sent; the retire was accepted by Intune - "
+            + $"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}",
+            Text(entra, "error"));
         Assert.Null(Text(entra, "protectedPrincipalServiced"));
         AssertRefusalRow(entra, "ProtectedPrincipalCheck", foundAtRecheck: true);
-        Assert.Equal(ProtectedRefused, EntraShown(page));
+
+        const string shown = "Retire was accepted by Intune. The Entra ID device object was not removed: its removal was "
+            + "refused before its request was sent, because the device's primary user is a protected principal.";
+        Assert.Equal(shown, EntraShown(page));
+        Assert.DoesNotContain("not permitted", EntraShown(page), StringComparison.Ordinal);
+        Assert.True(Shown(page).Success);
     }
 
     /// <summary>The verdict the page shows for the device.</summary>

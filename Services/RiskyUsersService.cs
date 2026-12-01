@@ -288,16 +288,40 @@ public sealed class RiskyUsersService
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Risky Users Graph credentials not available.");
         var token = await client.TakeTokenAsync();
 
-        if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "a risk remediation") is { } refusal)
+        // Sent with the token taken before the ask: nothing is fetched between the ask and the request.
+        SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
+        try
+        {
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a risk remediation",
+                () => client.PostNoContentWithStatusAsync(ActionEndpoint(action), new { userIds = new[] { userId } }, token));
+        }
+        catch (Exception ex)
+        {
+            // Sent with the token in hand, so what throws is the request itself: it may have reached Graph.
+            _logger.LogError(ex, "No answer came back to {Action} for risky user {UserId}", action, userId);
+            return new RiskyUserActionResult(userId, false, UnconfirmedMessage(action, $"no answer came back from Graph ({ex.Message.TrimEnd('.')})"),
+                OutcomeUnknown: true);
+        }
+
+        if (sent.Refusal is { } refusal)
             return new RiskyUserActionResult(userId, false, refusal.Message, RecheckRefusal: refusal);
 
-        // Sent with the token taken before the ask: nothing is fetched between the ask and the request.
-        var (ok, _, _) = await client.PostNoContentWithStatusAsync(ActionEndpoint(action), new { userIds = new[] { userId } }, token);
+        var (ok, status, _) = sent.Result;
 
-        return ok
-            ? new RiskyUserActionResult(userId, true, $"{ActionDisplayName(action)} succeeded.")
-            : new RiskyUserActionResult(userId, false, $"{ActionDisplayName(action)} failed. Graph rejected the request for this user - check the user's current riskState.");
+        if (ok)
+            return new RiskyUserActionResult(userId, true, $"{ActionDisplayName(action)} succeeded.");
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
+        {
+            return new RiskyUserActionResult(userId, false,
+                UnconfirmedMessage(action, $"Graph answered {(int)status} {status}, which does not say whether it was applied"), OutcomeUnknown: true);
+        }
+
+        return new RiskyUserActionResult(userId, false, $"{ActionDisplayName(action)} failed. Graph rejected the request for this user - check the user's current riskState.");
     }
+
+    /// <summary>What an action sent whose outcome is not known says: that, why, and to check before trying again.</summary>
+    internal static string UnconfirmedMessage(RiskyUserAction action, string why) =>
+        $"Whether {ActionDisplayName(action)} was applied could not be confirmed: {why}. Check the user's current riskState before trying again.";
 
     private static string ActionEndpoint(RiskyUserAction action) => action switch
     {
@@ -479,7 +503,11 @@ public sealed record RiskyUserFilter(string? RiskLevel, string? RiskState, strin
 /// Set when the authorization re-check asked immediately before the write refused: nothing was sent, and this is the
 /// refusal. Null for every outcome of a request that was sent.
 /// </param>
-public sealed record RiskyUserActionResult(string UserId, bool Success, string Message, WriteRefusal? RecheckRefusal = null);
+/// <param name="OutcomeUnknown">
+/// The request was sent and nothing came back that says whether it was applied: no answer, or one that does not say
+/// (<see cref="GraphTokenClient.LeavesTheOutcomeUnknown"/>). Not a success, and not a failure either.
+/// </param>
+public sealed record RiskyUserActionResult(string UserId, bool Success, string Message, WriteRefusal? RecheckRefusal = null, bool OutcomeUnknown = false);
 
 /// <summary>The three v1.0 remediation actions this module supports (S5). No riskState-based
 /// eligibility allowlist is derived from this - Graph decides what it will accept.</summary>

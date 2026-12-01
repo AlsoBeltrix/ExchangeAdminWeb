@@ -447,6 +447,116 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
+    public async Task AReadThatSucceedsAfterTheChecksBoundSettledIt_RecordsNothing_AndTheNextPageRequestReadsAgain()
+    {
+        // No answer recorded yet. The check's read is slow, and its bound settles the check as failed; the directory's
+        // "member" then arrives, its continuation running on as the answer is delivered.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromMilliseconds(300));
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var late = new TaskCompletionSource<OperatorDirectoryMembership>();
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => late.Task,
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+
+        var refused = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, refused.Reason);
+
+        late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
+
+        // The settled check published nothing, so the next page request is not confirmed from it: it reads, and the
+        // directory's failure refuses it.
+        Assert.Empty(h.Revalidator.RecordedAccountSids);
+        var next = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, next.Reason);
+        _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+    }
+
+    [Theory]
+    [InlineData("the answer takes the lock first")]
+    [InlineData("the timeout takes the lock first")]
+    public async Task AnAnswerAtTheChecksBound_WithItsTimeoutPendingToo_IsOneFailedRead_ChargedOnce(string order)
+    {
+        // A check with an answer recorded by the previous one. The next check's answer comes at its bound, while its
+        // timeout is waiting to settle it as well: whichever takes the lock first, the check is one failed read - the
+        // late answer is not recorded and does not start the count again - so the check after it, failing too, is the
+        // second in a row and ends the session.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromMilliseconds(300));
+        var timeoutWaiting = new ManualResetEventSlim();
+        var releaseTimeout = new ManualResetEventSlim();
+        var publicationWaiting = new ManualResetEventSlim();
+        var releasePublication = new ManualResetEventSlim();
+        var armed = false;
+        h.BeforeSettling = path =>
+        {
+            if (!Volatile.Read(ref armed))
+                return;
+
+            if (order == "the answer takes the lock first" && path == CircuitMembershipRevalidator.SettlingPath.Timeout)
+            {
+                timeoutWaiting.Set();
+                releaseTimeout.Wait(TimeSpan.FromSeconds(15));
+            }
+            else if (order == "the timeout takes the lock first" && path == CircuitMembershipRevalidator.SettlingPath.Publication)
+            {
+                publicationWaiting.Set();
+                releasePublication.Wait(TimeSpan.FromSeconds(15));
+            }
+        };
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var late = new TaskCompletionSource<OperatorDirectoryMembership>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)),
+            _ => late.Task,
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var captured = new HashSet<AuthorizationGrant>();
+
+        Assert.True((await h.Revalidator.RevalidateAsync(user, captured, Ct)).IsValid);
+
+        Volatile.Write(ref armed, true);
+        var racing = h.Revalidator.RevalidateAsync(user, captured, Ct);
+        await WaitForReadsAsync(h, 2);
+        if (order == "the answer takes the lock first")
+        {
+            // The wait has expired and its settlement is held; the check's time is up when the answer comes.
+            Assert.True(timeoutWaiting.Wait(TimeSpan.FromSeconds(15), Ct), "The check's timeout did not come.");
+            h.Clock.Advance(h.Options.LookupTimeout);
+            late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
+
+            // The publication settles the check as failed, from the recorded answer; then the timeout is let go.
+            var settled = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            while (h.Revalidator.FallbackCount == 0)
+            {
+                Assert.True(DateTime.UtcNow < settled, "The late answer did not settle the check.");
+                await Task.Delay(10, Ct);
+            }
+
+            releaseTimeout.Set();
+        }
+        else
+        {
+            // The answer arrives and its publication is held; the check's time runs out, and its timeout settles it.
+            late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
+            Assert.True(publicationWaiting.Wait(TimeSpan.FromSeconds(15), Ct), "The answer's publication did not come.");
+            h.Clock.Advance(h.Options.LookupTimeout);
+        }
+
+        var verdict = await racing.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        releasePublication.Set();
+        releaseTimeout.Set();
+        Volatile.Write(ref armed, false);
+
+        Assert.True(verdict.IsValid);
+        Assert.True(verdict.FromRecordedAnswer);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+
+        var next = await h.Revalidator.RevalidateAsync(user, captured, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, next.Reason);
+        Assert.Equal(2, h.Revalidator.FallbackCount);
+    }
+
+    [Fact]
     public async Task TwoFailedChecksInARow_EndTheSession()
     {
         // The window holds the previous check's answer, never one two checks old: a directory that stays down ends the
@@ -686,6 +796,99 @@ public class PageRequestRevalidationTests
         Assert.Contains($"{Dc1} answered: ", error, StringComparison.Ordinal);
         Assert.Contains("Cannot find an object with identity", error, StringComparison.Ordinal);
         Assert.DoesNotContain("did not answer", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADisabledAccount_TheFirstControllerSaysSoAndThenCannotBeContacted_EndsTheSession_AfterAFailedReadAsWell()
+    {
+        var (h, domain, dc1, dc2, _) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // One failed read is already charged: forgiven from the recorded answer.
+        dc1.AnswersWith = "A local error has occurred.";
+        h.Clock.Advance(h.Options.Interval);
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        dc1.AnswersWith = null;
+        var before = domain.Calls.Count;
+
+        // The account is disabled. The first controller says so to the lookup by SID and then cannot be contacted for the
+        // group read; the second has not heard, and would answer enabled and a member.
+        dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: false, [SectionGroupSid, DomainUsersSid]);
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADUser" && call.Server == Dc1 && call.Parameters.ContainsKey("SearchBase"))
+                StandInDomain.TakeDown(dc1);
+        };
+        h.Clock.Advance(h.Options.Interval);
+
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, revocation.Reason);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.DoesNotContain(calls, c => c.Server == Dc2);
+        Assert.DoesNotContain(calls, c => c.Forced);
+        Assert.True(dc2.Accounts[OperatorSid].Enabled);
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData("a membership")]
+    [InlineData("no such account")]
+    public async Task TheAccountsGroupReadHeldPastTheChecksBound_ChangesNothingWhenItReturns(string lateAnswer)
+    {
+        var (h, domain, dc1, _, _) = TwoControllers(TimeSpan.FromSeconds(2));
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // The final account command - the group read - is held past the check's bound.
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADUser" && call.Parameters.ContainsKey("SearchBase"))
+            {
+                held.Set();
+                release.Wait(TimeSpan.FromSeconds(20), CancellationToken.None);
+            }
+        };
+        h.Clock.Advance(h.Options.Interval);
+
+        var check = provider.ValidateAsync(user, "Interval", Ct);
+        Assert.True(held.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the group read.");
+
+        // The bound settles the check: one failed read, forgiven from the recorded answer.
+        Assert.True(await check.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+
+        // Then the held command returns, with the account as it was or with no such account.
+        domain.OnCommand = null;
+        if (lateAnswer == "no such account")
+            dc1.Accounts.Remove(OperatorSid);
+        release.Set();
+        var directory = Assert.IsType<OperatorMembershipDirectory>(h.Directory);
+        while (directory.FreeSlots != OperatorMembershipDirectory.MaxConcurrentLookups)
+            await Task.Delay(10, Ct);
+
+        // Nothing changed: no further charge, and no fresh answer to confirm a page with. (A moment is given for a late
+        // answer that did get through to show itself.) The next page request reads, and a failed read there is the
+        // second in a row.
+        for (var i = 0; i < 50 && h.Revalidator.FallbackCount == 1; i++)
+            await Task.Delay(10, Ct);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        dc1.AnswersWith = "A local error has occurred.";
+        var before = domain.Calls.Count;
+        var page = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+
+        Assert.Equal(CircuitRevocationReason.LookupFailed, page.Reason);
+        Assert.Contains("could not be read for 2 access re-checks in a row", page.Detail, StringComparison.Ordinal);
+        Assert.True(domain.Calls.Count > before, "The page request was confirmed without a read.");
     }
 
     [Fact(Timeout = 30000)]
@@ -1532,7 +1735,10 @@ public class PageRequestRevalidationTests
         public CircuitMembershipRevalidator Revalidator =>
             _revalidator ??= new CircuitMembershipRevalidator(
                 Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options)
-            { Clock = Clock };
+            { Clock = Clock, BeforeSettling = BeforeSettling };
+
+        /// <summary>Set before the revalidator is first used, to hold one settling path while the other settles.</summary>
+        public Action<CircuitMembershipRevalidator.SettlingPath>? BeforeSettling { get; set; }
 
         public MembershipRevalidatingAuthenticationStateProvider Provider(CircuitRevocation revocation) =>
             new(NullLoggerFactory.Instance, Revalidator, revocation, Options, Audit, new ClientInfoService { IpAddress = "192.0.2.10" });

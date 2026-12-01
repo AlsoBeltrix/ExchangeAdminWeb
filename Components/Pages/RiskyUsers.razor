@@ -557,6 +557,19 @@
     private static Dictionary<string, object?>? ServicedExtra(string? note) =>
         ProtectedPrincipalServicing.Extra(note);
 
+    // The row of a remediation that was sent: the grant that held at the last ask, and - when nothing came back that
+    // says whether Graph applied it - filed Undetermined, not Failed, so the event log's filter finds it.
+    private static Dictionary<string, object?>? OutcomeExtra(string? note, bool outcomeUnknown)
+    {
+        var extra = ServicedExtra(note);
+        if (!outcomeUnknown)
+            return extra;
+
+        extra ??= new Dictionary<string, object?>();
+        extra["result"] = nameof(AuditResult.Undetermined);
+        return extra;
+    }
+
     protected override async Task OnInitializedAsync()
     {
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
@@ -926,6 +939,13 @@
                     return;
                 }
 
+                // The servicer entry could not be read: a check that could not be made, never a protected-user refusal.
+                if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.ServicerUnreadable)
+                {
+                    RefuseAs(ProtectedPrincipalServicing.ServicerUnreadableRefusal);
+                    return;
+                }
+
                 if (!protection.Allowed)
                 {
                     var reason = protection.Refusal switch
@@ -981,7 +1001,7 @@
             // success path that needs it (pps-3).
             SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "RiskyUsers", upn, applied.Success, ticket,
                 errorDetail: applied.Success ? null : applied.Message,
-                extra: ServicedExtra(servicedAuditDetail)));
+                extra: OutcomeExtra(servicedAuditDetail, applied.OutcomeUnknown)));
 
             Logger.LogInformation("User {Admin} applied {Action} to risky user {Target} (ticket {Ticket}): {Result}",
                 currentUser, auditAction, upn, ticket, applied.Message);

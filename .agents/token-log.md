@@ -598,3 +598,13 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 session re-check fourth round: Opus 358K tokens; merged d0c85e40, app 2.37.35; one Codex pass dispatched. Emergency Disable Codex passes: 3.47M input (3.3M cached) 14.3K output; 1.82M input (1.7M cached) 14K output; an Opus repair agent started. Delegate Settings plan revision 2: Fable xhigh 472K tokens; Codex review dispatched. Promotion swap dropped by the owner (the Fable planning agent stopped part-way).
 - 2026-12-01 Codex review of the session re-check fourth round: 2.34M input (2.22M cached), 11.7K output; five findings; a fifth round started on Opus (`dc5`).
 - 2026-12-01 Codex review of the Delegate Settings plan revision 2: 3.55M in (3.39M cached), 15.7K out. Not ready; the third revision waits for the owner's decisions.
+- 2026-12-01 permissions round, second part: Opus 343K tokens; merged 019a0854, app 2.37.36; Codex two passes dispatched; an Opus agent (`r6`) on the OnPrem removal, Codex's P1-P12 and the remainder.
+- 2026-12-01 Codex on the second permissions merge: general 3.8M input (3.64M cached) 11.7K output; writes 3.28M input (3.15M cached) 11.1K output; one fail-open HIGH on master, sent to the agent in `r6`. Delegate Settings plan revision 3: Fable xhigh 525K tokens; Codex review dispatched.
+- 2026-12-01 session re-check fifth round: Opus 342K tokens; merged 91343c79, app 2.37.37; one Codex pass dispatched.
+- 2026-12-01 Codex review of the session re-check fifth round: 2.06M in (1.94M cached), 12.1K out; four findings; a small sixth round started on Opus (`dc6`).
+- 2026-12-01 Codex review of the Delegate Settings plan revision 3: 3.23M input (3.08M cached), 15.7K output; not ready; revision 4 is a delta (Fable xhigh).
+- 2026-12-01 re-check repairs: Opus 555K tokens, 495 tool calls; merged 802d745e, app 2.37.38; supervisor-gated on the trial merge; Codex two passes dispatched.
+- 2026-12-01 Delegate Settings plan revision 4 (delta): Fable xhigh 445K tokens; Codex closure review dispatched.
+- 2026-12-01 Codex on the re-check repairs merge: general 4.48M in (4.32M cached), 12.9K out; writes 2.37M in (2.24M cached), 9.8K out; twelve findings; a second repair round on Opus (`d1d`).
+- 2026-12-01 Codex closure review of the Delegate Settings plan revision 4: 3M in (2.86M cached), 17.5K out; not ready; revision 5 removes unasked machinery (Fable xhigh).
+- 2026-12-01 session re-check sixth round: Opus 213K tokens; merged 94cdeca4, app 2.37.39; supervisor-gated; one Codex pass dispatched.

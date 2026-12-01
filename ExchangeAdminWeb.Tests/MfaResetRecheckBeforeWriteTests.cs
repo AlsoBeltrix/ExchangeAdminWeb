@@ -163,7 +163,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
         const string stopped =
             "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed (Authorization denied). "
-            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+            + $"Confirmed removals: 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
     }
 
@@ -179,7 +179,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
         const string stopped =
             "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed (Authorization could not be re-checked). "
-            + $"Removed 2 of 3 method(s): {Phone}, {Authenticator}. Never attempted: {Email}.";
+            + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Authenticator}. Never attempted: {Email}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [Phone, Authenticator], notAttempted: [Email]);
     }
 
@@ -200,7 +200,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator], _h.Graph.Requests);
         const string stopped =
             "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed (Authorization denied). "
-            + $"Removed 0 of 4 method(s): none. Never attempted: {Email}. Refused by Graph: {Phone} (403 Forbidden). "
+            + $"Confirmed removals: 0 of 4 method(s): none. Never attempted: {Email}. Refused by Graph: {Phone} (403 Forbidden). "
             + $"Already gone when its delete was sent (Graph answered 404 Not Found): {Authenticator}. "
             + $"Cannot be deleted here (no delete endpoint for this kind of method): {Undeletable}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [], notAttempted: [Email], refusedByGraph: [$"{Phone} (403 Forbidden)"],
@@ -253,6 +253,33 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         AssertTheProtectedRefusalWasShownAndAnnounced(page, row);
     }
 
+    // The servicer entry cannot be read, when the reset begins or at a later ask: nothing is known of the operator's
+    // grant. Refused as a check that could not be made - not as a protected user the operator may not service - and
+    // no administrator is told of an attempt on a protected account.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AServicerEntryThatCannotBeRead_RemovesNothing_AndIsACheckThatCouldNotBeMade(bool atTheRecheck)
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Policy, ServicerGroup);
+        var page = PageWithMethodsListed();
+        if (atTheRecheck)
+            WhenGraphIsSent(ListMethods, () => _h.SectionStore.ReadsFail = true);
+        else
+            _h.SectionStore.ReadsFail = true;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.DoesNotContain(_h.Graph.Requests, request => request.StartsWith("DELETE", StringComparison.Ordinal));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: atTheRecheck);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Shown(page).Message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     /// <summary>
     /// What a protected user's refusal carries wherever it was found: the kinds of method the user had, the sentence
     /// the operator is shown, and one administrator notice, of a failure.
@@ -282,7 +309,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         const string stopped =
             "MFA reset stopped part-way: the operator's permission to reset could no longer be confirmed "
             + "(This user is a protected principal. MFA reset is not permitted). "
-            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+            + $"Confirmed removals: 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
         Assert.Equal(ServicedBy(ServicerGroup), Text(Assert.Single(_h.AuditRows()), "protectedPrincipalServiced"));
     }
@@ -320,7 +347,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         const string stopped =
             $"MFA reset stopped part-way: no answer came back to the delete of {Authenticator} (The connection was reset). "
             + $"{MfaResetService.CouldNotBeConfirmed} "
-            + $"Removed 1 of 3 method(s): {Phone}. "
+            + $"Confirmed removals: 1 of 3 method(s): {Phone}. "
             + $"Outcome unknown - no answer came back to its delete, so it may or may not have been removed: {Authenticator}. "
             + $"Never attempted: {Email}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Email], outcomeUnknown: [Authenticator]);
@@ -340,7 +367,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
             $"MFA reset stopped part-way: no answer came back to the delete of {Phone} "
             + "(The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing). "
             + $"{MfaResetService.CouldNotBeConfirmed} "
-            + "Removed 0 of 3 method(s): none. "
+            + "Confirmed removals: 0 of 3 method(s): none. "
             + $"Outcome unknown - no answer came back to its delete, so it may or may not have been removed: {Phone}. "
             + $"Never attempted: {Authenticator}, {Email}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [], notAttempted: [Authenticator, Email], outcomeUnknown: [Phone]);
@@ -365,7 +392,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         const string stopped =
             $"MFA reset stopped part-way: the Graph sign-in could not be renewed before the delete of {Authenticator} "
             + "(login.microsoftonline.com could not be reached). "
-            + $"Removed 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
+            + $"Confirmed removals: 1 of 3 method(s): {Phone}. Never attempted: {Authenticator}, {Email}.";
         AssertNotEveryMethodRemoved(page, stopped, removed: [Phone], notAttempted: [Authenticator, Email]);
     }
 
@@ -416,7 +443,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         var stopped =
             $"MFA reset stopped part-way: the Graph sign-in could not be renewed before the delete of {renewedFor} "
             + "(login.microsoftonline.com could not be reached). "
-            + $"Removed {removed.Length} of 3 method(s): {string.Join(", ", removed)}. Never attempted: {string.Join(", ", notAttempted)}.";
+            + $"Confirmed removals: {removed.Length} of 3 method(s): {string.Join(", ", removed)}. Never attempted: {string.Join(", ", notAttempted)}.";
         AssertNotEveryMethodRemoved(page, stopped, removed, notAttempted);
     }
 
@@ -474,16 +501,27 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
         Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
         var finished =
-            $"MFA reset finished without removing every method. {MfaResetService.CouldNotBeConfirmed} "
-            + $"Removed 2 of 3 method(s): {Phone}, {Email}. "
+            $"MFA reset could not be confirmed. {MfaResetService.CouldNotBeConfirmed} "
+            + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
             + "Outcome unknown - Graph answered its delete with an error that does not say whether it was applied, "
             + $"so it may or may not have been removed: {Authenticator} ({answer}).";
         AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], outcomeUnknown: [$"{Authenticator} ({answer})"]);
 
-        // The mail has no third state, so it is sent as not a success and says what it is in a row of its own.
-        var details = (IReadOnlyDictionary<string, string>)_h.Email.ReceivedCalls()
-            .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        // Never "finished without removing every method": the method whose answer did not say may be gone.
+        Assert.Equal(MfaResetOutcome.CouldNotBeConfirmed, Shown(page).Outcome);
+        Assert.DoesNotContain("without removing", Shown(page).Message, StringComparison.Ordinal);
+
+        // The mail is told the same outcome, and as it is rendered its subject and its status say NOT CONFIRMED, not FAILED.
+        var mail = _h.Email.ReceivedCalls()
+            .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments();
+        var details = (IReadOnlyDictionary<string, string>)mail[5]!;
         Assert.Equal("Could not be confirmed - a method may or may not have been removed", details["Outcome"]);
+        Assert.Equal(true, mail[7]);
+        var (subject, body) = EmailService.ModuleNotificationMail(
+            (string)mail[0]!, (string)mail[1]!, (string)mail[2]!, (bool)mail[3]!, (string)mail[4]!, details, (string?)mail[6], (bool)mail[7]!);
+        Assert.Equal($"[Admin] MfaReset_Execute - NOT CONFIRMED - Ticket #{mail[4]}", subject);
+        Assert.Contains("<tr><td>Status</td><td>NOT CONFIRMED</td></tr>", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", body, StringComparison.Ordinal);
     }
 
     // An answer that does say - Graph refusing, for whatever reason, throttling included - is still a refusal, and the
@@ -500,7 +538,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         await Call(page, "ExecuteReset");
 
         var finished =
-            $"MFA reset finished without removing every method. Removed 2 of 3 method(s): {Phone}, {Email}. "
+            $"MFA reset finished without removing every method. Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
             + $"Refused by Graph: {Authenticator} ({answer}).";
         AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], refusedByGraph: [$"{Authenticator} ({answer})"]);
         var details = (IReadOnlyDictionary<string, string>)_h.Email.ReceivedCalls()
@@ -564,7 +602,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
 
         Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
         const string finished =
-            $"MFA reset finished without removing every method. Removed 2 of 3 method(s): {Phone}, {Email}. "
+            $"MFA reset finished without removing every method. Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
             + $"Refused by Graph: {Authenticator} (400 BadRequest).";
         AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], refusedByGraph: [$"{Authenticator} (400 BadRequest)"]);
     }

@@ -380,7 +380,13 @@ internal sealed class D7Clock : TimeProvider
 
     /// <summary>kd-93. Every timer's due time, in the order they were made: the hunting deadline's, then the site read's.</summary>
     internal List<TimeSpan> Dues { get; } = [];
-    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + _elapsed;
+    private TimeSpan _wallStep;
+    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + _elapsed + _wallStep;
+    // Elapsed time, moved by Advance only: a step of the wall clock does not move it.
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() { lock (_gate) return _elapsed.Ticks; }
+    /// <summary>A correction of the system clock: the wall clock steps, elapsed time and timers do not move.</summary>
+    internal void StepWallClock(TimeSpan by) { lock (_gate) _wallStep += by; }
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         lock (_gate)

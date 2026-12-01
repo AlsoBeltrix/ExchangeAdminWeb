@@ -54,11 +54,11 @@ public class OperatorMembershipDirectoryTests
         var reads = commands.Calls.Where(c => c.Command == "Get-ADUser").Select(c => c.Parameters).ToList();
         Assert.Equal(2, reads.Count);
 
-        // First the account by its SID, asking for nothing beyond the cmdlet's defaults - so no
+        // First the account by its SID, asking for its enabled state by name and nothing constructed - so no
         // tokenGroups, which AD refuses in a search that is not base-scope (kd-87).
         var lookup = reads[0];
         Assert.Equal(OperatorSid, lookup["Identity"]);
-        Assert.False(lookup.ContainsKey("Properties"));
+        Assert.Equal(["Enabled"], Assert.IsType<string[]>(lookup["Properties"]));
         Assert.Equal(LocatedController, lookup["Server"]);
         Assert.Equal("Stop", lookup["ErrorAction"]);
 

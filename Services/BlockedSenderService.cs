@@ -106,8 +106,8 @@ public class BlockedSenderService : ExchangeServiceBase
 
         var submission = new UnblockSubmission(cancellationToken);
 
-        // Set by the re-check when it refuses: the run then ends as a failed result with nothing sent.
-        WriteRefusal? refused = null;
+        // Its refusal is set when it refuses: the run then ends as a failed result with nothing sent.
+        var recheck = new CommandRecheck(authority, _logger, "an unblock");
         var run = RunAsync((ps, tracker) =>
         {
             // Checked BEFORE the command is built, so a call its caller has given up on - or whose caller's
@@ -123,7 +123,7 @@ public class BlockedSenderService : ExchangeServiceBase
 
             Invoke(ps, tracker);
         }, () => ($"Unblocked sender {address}.", null), allowRetry: true,
-            beforeFirstCommand: async () => (refused = await AuthorizationRecheck.RefusalAsync(authority, _logger, "an unblock"))?.Message);
+            beforeFirstCommand: recheck);
 
         try
         {
@@ -168,7 +168,7 @@ public class BlockedSenderService : ExchangeServiceBase
         var outcome = await run;
 
         // The re-check refused with the connection held: the command was never built, so nothing was sent.
-        if (Volatile.Read(ref refused) is { } refusal)
+        if (recheck.Refusal is { } refusal)
             throw new BlockedSenderUnblockRefusedException(address, refusal);
 
         return outcome;

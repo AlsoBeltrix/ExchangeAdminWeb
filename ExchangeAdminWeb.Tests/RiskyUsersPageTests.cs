@@ -530,10 +530,10 @@ public class RiskyUsersPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
-        // Six: the grant, the ticket, a protected user, a protection check refused otherwise, the fail-closed catch for
-        // a throwing check, and everything again before the write.
+        // Seven: the grant, the ticket, a protected user, a servicer entry that could not be read, a protection check
+        // refused otherwise, the fail-closed catch for a throwing check, and everything again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(6, returns.Count);
+        Assert.Equal(7, returns.Count);
 
         // Each exit must have its OWN refusal between it and the previous exit - not merely one
         // somewhere nearby, which a neighbouring gate's refusal would satisfy. The local function
@@ -580,7 +580,8 @@ public class RiskyUsersPageTests
         var body = MethodBody("ExecuteActionAsync");
         var successAudit = body[WriteIndex(body)..];
 
-        Assert.Contains("extra: ServicedExtra(servicedAuditDetail)", successAudit);
+        Assert.Contains("extra: OutcomeExtra(servicedAuditDetail, applied.OutcomeUnknown)", successAudit);
+        Assert.Contains("var extra = ServicedExtra(note);", MethodBody("OutcomeExtra"));
         Assert.DoesNotContain("errorDetail: ServicedExtra", successAudit);
         Assert.DoesNotContain("errorDetail: servicedAuditDetail", successAudit);
     }

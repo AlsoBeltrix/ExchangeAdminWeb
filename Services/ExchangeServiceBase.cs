@@ -53,19 +53,24 @@ public abstract class ExchangeServiceBase
     /// nothing after that point does. None, the default - every caller before kd-58 - changes nothing.
     /// </param>
     /// <param name="beforeFirstCommand">
-    /// A caller's last check before its write. Awaited with the connection held and before <paramref name="operation"/>
-    /// runs, on every attempt - so a retry on a fresh connection asks again. Null lets the operation run; anything else
-    /// is a refusal, and the call ends as a failed result carrying it: nothing ran on the connection, which goes back to
-    /// the pool as it came. It must not throw. None, the default, changes nothing.
+    /// A caller's last check before its write. Its ask is awaited with the connection held and before
+    /// <paramref name="operation"/> runs, and the circuit's revocation mark is read once more on the thread that runs
+    /// the operation, immediately before it - on every attempt, so a retry on a fresh connection asks again. A refusal
+    /// at either ends the call as a failed result carrying it: nothing ran on the connection, which goes back to the
+    /// pool as it came. None, the default, changes nothing.
     /// </param>
-    protected Task<PermissionResult> RunAsync(Action<PowerShell, ConnectionErrorTracker> operation, Func<(string message, string? detail)>? successFormatter = null, bool allowRetry = false, CancellationToken cancellationToken = default, Func<Task<string?>>? beforeFirstCommand = null)
+    protected Task<PermissionResult> RunAsync(Action<PowerShell, ConnectionErrorTracker> operation, Func<(string message, string? detail)>? successFormatter = null, bool allowRetry = false, CancellationToken cancellationToken = default, CommandRecheck? beforeFirstCommand = null)
     {
         Func<PooledRunspace, Task<PooledOutcome<PermissionResult>>> run =
-            beforeFirstCommand is null ? Run : pooled => AfterTheCheckAsync(beforeFirstCommand, pooled, Run);
+            beforeFirstCommand is null ? Run : pooled => AfterTheCheckAsync(beforeFirstCommand.AskAsync, pooled, Run);
         return _exoPool.RunWithRetryAsync(run, allowRetry, PoolFailurePolicy.Return, cancellationToken);
 
         Task<PooledOutcome<PermissionResult>> Run(PooledRunspace pooled) => Task.Run(() =>
         {
+            // Read here, on the thread that runs the operation, with nothing between it and the operation's commands.
+            if (beforeFirstCommand?.AtTheCommand() is { } refusedAtTheCommand)
+                return new PooledOutcome<PermissionResult>(PermissionResult.Fail(refusedAtTheCommand), ConnectionFailure: false);
+
             var tracker = new ConnectionErrorTracker();
             var attempt = CurrentAttempt.Value = new Attempt();
             var ps = pooled.PowerShell;

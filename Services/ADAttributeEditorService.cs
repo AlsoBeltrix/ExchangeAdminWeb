@@ -99,14 +99,22 @@ public sealed record AttributeEditReversal(string Target, string[] RevertedAttri
 {
     public const string NoticeAction = "ADAttributeEditor_Undo";
 
-    public Dictionary<string, string> NoticeDetails(bool success, string? error)
+    /// <param name="success">Whether the reversal was written and confirmed.</param>
+    /// <param name="error">Why it was not, when it was not.</param>
+    /// <param name="confirmedReverted">
+    /// The attributes read back as put back. Not given, a successful reversal put back every attribute it was asked to,
+    /// and one that was not successful put back none.
+    /// </param>
+    public Dictionary<string, string> NoticeDetails(bool success, string? error, IReadOnlyCollection<string>? confirmedReverted = null)
     {
-        var details = new Dictionary<string, string>
-        {
-            ["Target"] = Target,
-            ["Reverted"] = string.Join(", ", RevertedAttributes),
-            ["Original operation"] = OriginalOperationId ?? "(unknown)",
-        };
+        // "Reverted" names only what was confirmed put back: an undo refused before its write, or one whose write
+        // failed, reverted nothing that anyone knows of, and the attributes it was asked to put back are "Requested".
+        var reverted = confirmedReverted ?? (success ? RevertedAttributes : []);
+        var details = new Dictionary<string, string> { ["Target"] = Target };
+        if (!success)
+            details["Requested"] = string.Join(", ", RevertedAttributes);
+        details["Reverted"] = reverted.Count > 0 ? string.Join(", ", reverted) : "None - no attribute was confirmed put back";
+        details["Original operation"] = OriginalOperationId ?? "(unknown)";
 
         if (!success)
             details["Error"] = error ?? "Unknown";
@@ -1131,22 +1139,41 @@ public class ADAttributeEditorService
 
     private static string NotInTheAllowlist(string attribute) => $"Attribute '{attribute}' is not in the allowlist.";
 
-    // The level question, asked at the re-check of the operator as read for that ask: the level they hold then,
-    // against the attributes the write is about to change, by the levels the store gives those attributes then -
-    // read afresh, past the cache, and not the ones this save read when it began. An allowlist that can no longer be
-    // read, or that no longer holds an attribute, refuses as it would have when the save began.
-    private async Task<WriteRefusal?> LevelRefusalAsync(WriteAsk ask, IReadOnlyCollection<string> changing)
+    // The allowlist's question, asked at the re-check of the operator as read for that ask, of the changes the write
+    // is about to make - the names and the values it will write - by the rows the store gives those attributes then:
+    // read afresh, past the cache, and not the ones this save read when it began. Where the save is held to a level,
+    // the level the operator holds then, against those rows' levels; then every rule the save's first check applies
+    // (a value that may not be cleared, its length, its pattern, its choices), by the same rows, of the rows the
+    // operator may edit. An allowlist that can no longer be read, or that no longer holds an attribute, refuses as it
+    // would have when the save began. Allowed, the rows are handed to decided: the write is made by them.
+    private async Task<WriteRefusal?> AllowlistRefusalAsync(
+        WriteAsk ask, IReadOnlyCollection<AttributeChange> changing, bool levelled, Action<List<EditableAttribute>> decided)
     {
-        var levelsNow = LoadAllowlistFromDisk();
-        if (levelsNow is null)
+        var rowsNow = LoadAllowlistFromDisk();
+        if (rowsNow is null)
             return new WriteRefusal(AllowlistCorrupt, AllowlistStep);
 
-        var gone = changing.FirstOrDefault(name => !levelsNow.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)));
+        var names = changing.Select(change => change.Name).ToList();
+        var gone = names.FirstOrDefault(name => !rowsNow.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)));
         if (gone is not null)
             return new WriteRefusal(NotInTheAllowlist(gone), ValidationStep);
 
-        var aboveLevelNow = AboveLevel(changing, levelsNow, await MaxLevelAsync(ask.Holds));
-        return aboveLevelNow.Count > 0 ? new WriteRefusal(LevelRefusal(aboveLevelNow), LevelStep) : null;
+        if (levelled)
+        {
+            var levelNow = await MaxLevelAsync(ask.Holds);
+            var aboveLevelNow = AboveLevel(names, rowsNow, levelNow);
+            if (aboveLevelNow.Count > 0)
+                return new WriteRefusal(LevelRefusal(aboveLevelNow), LevelStep);
+
+            rowsNow = rowsNow.Where(a => a.Level <= levelNow).ToList();
+        }
+
+        var written = changing.ToDictionary(change => change.Name, change => change.NewValue, StringComparer.OrdinalIgnoreCase);
+        if (ValidateProposedValues(written, rowsNow) is { } invalid)
+            return new WriteRefusal(invalid, ValidationStep);
+
+        decided(rowsNow);
+        return null;
     }
 
     // What this save refuses itself - an attribute above the operator's level or no longer editable, a protected
@@ -1222,8 +1249,21 @@ public class ADAttributeEditorService
         string? servicedNote = null;
         if (protectionResult.IsProtected)
         {
-            servicedNote = ProtectedPrincipalServicing.NoteFor(
+            (servicedNote, var servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                 _servicers, actingUser, ServicerModuleId, protectionResult.MatchedRules);
+
+            // A servicer entry that could not be read says nothing of the operator's grant: a check that could not be
+            // made, recorded as every such check is and announced to nobody - an undo's is its own record to write.
+            if (servicerUnreadable)
+            {
+                var notMade = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                if (!isReversal)
+                {
+                    LogRefusal(target, performedBy, ip, ticket, notMade);
+                }
+
+                return new(false, notMade.Message, null, RecheckRefusal: notMade);
+            }
 
             if (servicedNote is null)
             {
@@ -1261,19 +1301,22 @@ public class ADAttributeEditorService
             using (prepared)
             {
                 // Everything this write was allowed on, asked again of the operator as they are now, as one call:
-                // what the caller needs of them, the level of the attributes actually being changed - by the levels
-                // the allowlist gives them now - and, for a protected account, the servicer grant, from the servicer
-                // entry as it stands now.
-                var changing = prepared.Changes.Select(change => change.Name).ToList();
-                var needed = permission is not null && maxLevel.HasValue
-                    ? permission.Also(ask => LevelRefusalAsync(ask, changing))
-                    : permission;
+                // what the caller needs of them, the changes actually being made - by the rows the allowlist gives
+                // those attributes now, their levels and their rules - and, for a protected account, the servicer
+                // grant, from the servicer entry as it stands now. The rows that allowed the write are the ones it is
+                // made by.
+                var rowsForTheWrite = allowlist;
+                var needed = permission?.Also(ask => AllowlistRefusalAsync(ask, prepared.Changes, maxLevel.HasValue,
+                    rows => rowsForTheWrite = rows));
                 var authority = needed?.ForTarget(protectionResult.IsProtected
                     ? TargetProtection.Protected(_servicers, ServicerModuleId, protectionResult.MatchedRules, qualifier: null,
                         new WriteRefusal(ProtectedTargetRefusal, WriteRefusal.ProtectedPrincipalStep))
                     : TargetProtection.NotProtected);
 
-                if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an attribute write") is { } refusal)
+                // The write is issued on the pool, by the same thread that reads the circuit's revocation mark last.
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "an attribute write",
+                    () => WritePrepared(prepared, target, rowsForTheWrite, performedBy, ip, ticket, authority?.ServicedNote));
+                if (sent.Refusal is { } refusal)
                 {
                     // Recorded by what refused, as the same refusal is wherever it is found. What this save refuses
                     // itself is its own record, as its first check's is - for a reversal too. What the caller's
@@ -1287,10 +1330,8 @@ public class ADAttributeEditorService
                     return new(false, refusal.Message, null, RecheckRefusal: refusal);
                 }
 
-                // The note of the ask that just let the write go: who may service a protected account now.
-                var noteForTheWrite = authority?.ServicedNote;
-                var written = await Task.Run(() => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, noteForTheWrite));
-                return written with { ServicedNote = noteForTheWrite };
+                // The note of the ask that let the write go: who may service a protected account now.
+                return sent.Result! with { ServicedNote = authority?.ServicedNote };
             }
         }
         finally
@@ -2567,7 +2608,8 @@ public class ADAttributeEditorService
             {
                 await _email.SendAdminNotificationAsync(
                     performedBy, ip, AttributeEditReversal.NoticeAction, result.Success, ticket,
-                    reversal.NoticeDetails(result.Success, error), error);
+                    reversal.NoticeDetails(result.Success, error,
+                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : null), error);
                 return;
             }
 

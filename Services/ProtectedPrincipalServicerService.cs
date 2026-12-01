@@ -8,10 +8,15 @@ namespace ExchangeAdminWeb.Services;
 /// </summary>
 /// <param name="Allowed">True when the operation may proceed despite the target being protected.</param>
 /// <param name="ServicerGroup">The group that authorised it, for the audit record. Null when not allowed.</param>
-public readonly record struct ServicerDecision(bool Allowed, string? ServicerGroup)
+/// <param name="CouldNotBeRead">
+/// Not allowed because the servicer entry could not be read: nothing is known of the operator's grant. Never allowed;
+/// a caller that tells it from a denial says the check could not be made.
+/// </param>
+public readonly record struct ServicerDecision(bool Allowed, string? ServicerGroup, bool CouldNotBeRead = false)
 {
     public static ServicerDecision Deny() => new(false, null);
     public static ServicerDecision Allow(string group) => new(true, group);
+    public static ServicerDecision Unreadable() => new(false, null, CouldNotBeRead: true);
 }
 
 /// <summary>
@@ -102,7 +107,11 @@ public class ProtectedPrincipalServicerService
         try
         {
             var key = SectionKeyFor(moduleId);
-            var groups = _sectionAccess.GetGroupsForSection(key);
+            if (!_sectionAccess.TryGetGroupsForSection(key, out var groups))
+            {
+                _logger.LogWarning("Servicer entry for {Module} could not be read - denying", moduleId);
+                return ServicerDecision.Unreadable();
+            }
 
             // Absence is not permission. A module with no servicer group configured has no bypass,
             // which is also what makes rollout safe: the capability does not exist until granted.
@@ -142,7 +151,7 @@ public class ProtectedPrincipalServicerService
         {
             // Fail closed: an unreadable section-access store says nothing about membership.
             _logger.LogWarning(ex, "Servicer check failed for {Module} - denying", moduleId);
-            return ServicerDecision.Deny();
+            return ServicerDecision.Unreadable();
         }
     }
 
