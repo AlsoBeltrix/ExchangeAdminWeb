@@ -1100,3 +1100,45 @@ Reviewer's eight owner questions: two are answered by standing rulings and are n
 Anonymous; test mailboxes are a dev-check matter); one is stated in the summary rather than asked (the Full
 Access and Send As list stands on its own, as on Mailbox Permissions); the rest are put to the owner with the
 plan's own three decisions. Not part of the like-for-like tally (no Claude reviewer ran on this range).
+## Re-check before write, second half of the first batch, merge 3cdb1f88 - cross-family (Codex), two passes
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base 76bc5df4 .. head f2b2103c; 2026-12-01T17:14Z and 17:21Z; capability proof passed in both. Verbatim:
+`.agents/review/recheck-b-codex-2026-12-01.md`. Commits written by Fable (earlier rounds) and Opus (finish).
+
+Result: no CRITICAL. General pass: 2 HIGH, 6 MEDIUM. Narrow pass on writes: 1 HIGH, 3 MEDIUM, 1 LOW (two of
+them the general pass's 3 and 4 again). Triage by the supervisor (2026-12-01): the quoted lines of every
+finding read in the code; each is as quoted; all ADMITTED, none declined. Severities as the supervisor holds
+them, with the reason where they differ from the reviewer's:
+
+- G1 (reviewer HIGH, supervisor MEDIUM, must fix - fail-open direction): the ask runs on a pool thread and reads
+  the revocation mark last; the caller's continuation then sends. A revocation landing between the answer and
+  the send is not seen. The gap is one scheduling hop, and a gap between the last check and the request leaving
+  exists in any design; this branch widened it by moving the ask to the pool. Repair: the mark is read
+  synchronously as the last thing before the call that issues the write, in the shared piece.
+- G2 (reviewer HIGH, supervisor MEDIUM): AD Attribute Editor's last ask re-reads the attributes' levels, not
+  their clear and value rules; a rule changed while the save prepares is not applied. The case where the merge
+  is worse than before needs two changes at once (the operator's level and the row).
+- G3 = W2 MEDIUM: Intune's Entra removal refused after the retire was accepted says "Retire is not permitted";
+  a test requires the sentence.
+- G4 = W1 (MEDIUM / HIGH in the narrow pass): an MFA reset whose delete's answer was lost opens with "finished
+  without removing every method", counts "Removed 0 of 1", and its mail says FAILED - while the audit row is
+  Undetermined. A misreport; a test requires the opening.
+- G5 MEDIUM: `GroupAuthorizationHandler` reads each store twice; a read that fails once and then answers gives
+  a definite "disabled" / "no groups" for a check that could not be made. Access stays closed.
+- G6 MEDIUM: an unreadable servicer entry is a plain deny, recorded and mailed as an attempt on a protected
+  account.
+- G7 MEDIUM: the editor's and the undo's first level checks, and the undo's module check, still lose "could
+  not be read".
+- G8 MEDIUM (hardening; no present caller is exposed): `ForTarget` takes null; a failed cloud-user resolution
+  converts to "not protected".
+- W3 MEDIUM: a refused undo's notice lists the attributes under "Reverted".
+- W4 MEDIUM: Risky Users and Intune record a reply lost after the request was sent as a plain failure with no
+  grant; README now promises the grant on a sent write.
+- W5 LOW: README says a mid-reset refusal attempted nothing.
+
+Checked sound by the reviewer: the token taken before the ask and used to send; Blocked Senders asking again
+with the connection held and on an eligible retry; MFA's order, per-delete ask and per-method outcomes; the AD
+editor's single write after the last ask with read-back. Repairs: an Opus agent, worktree `d1c`, branch
+`fix/recheck-codex-repairs` (scratchpad `brief-d1c.md`), one finding per commit. First review of this range by
+any reviewer; not part of the like-for-like tally.

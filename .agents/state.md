@@ -1120,8 +1120,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   refused, MFA Reset's could-not-be-confirmed outcome, AD Attribute Editor and the Event Log's undo on the shared
   ask; module patch bumps). SUPERVISOR-GATED on the trial merge 3072996b, whose tree differs from the merge only
   by master's record files: build 19 warnings 0 errors; 11282 xUnit (master 11193 + 89); format; diff-check;
-  ASCII. Codex review of 76bc5df4..f2b2103c running (general pass, then the narrow pass on writes). NEXT on this
-  line: the second re-check batch from `.agents/review/recheck-survey-2026-11-17.md`.
+  ASCII. REVIEWED BY CODEX, two passes (`.agents/review/recheck-b-codex-2026-12-01.md`; triage in
+  `reviewer-comparison.md`): no CRITICAL; eleven distinct findings, all admitted - a write can go out on a grant
+  decided just before the circuit was revoked (the ask now runs on a pool thread); the AD editor's last ask
+  re-reads levels but not the clear and value rules; an unknown MFA delete announced as FAILED; a refused Entra
+  removal worded as the retire; a refused undo mailed as "Reverted"; a lost Graph reply recorded as a plain
+  failure with no grant; reasons lost for an unreadable store in four places; two README sentences. REPAIRS: an
+  Opus agent in worktree `d1c`, branch `fix/recheck-codex-repairs` (scratchpad `brief-d1c.md`). The second
+  re-check batch (`.agents/review/recheck-survey-2026-11-17.md`) waits for these repairs: it builds on the same
+  shared piece. (w) EMERGENCY DISABLE HANDED BACK at 14e776f0 (branch `fix/hybrid-7-emergency-disable`; 11397
+  xUnit on a tree merged with master 7e84a0ab, agent-run): the owner's ruling built (cloud state unreadable ->
+  the on-premises steps run, nothing is written in the cloud, the run is INCOMPLETE with a sign-out owed at
+  once), T6's guard proofs made (19 mutations, each caught). The agent listed T7 as not done; the supervisor
+  read the code: T7's defect (Sign out again with the on-premises state unread filed as a completed sign-out)
+  no longer exists - since ad92585b that shape sends nothing and is filed as a refusal
+  (`OnPremisesStateUnreadable`), and the synced account with no on-premises half is refused beside it; the
+  remaining Done branch is a cloud-only account, where Done is right. T7 CLOSED, no commit owed. Trial merge
+  with master bbaeca70 at 6fb39731 in `trial`, supervisor gate running (`sup-gate-h7-trial.log`); then Codex
+  BEFORE merge. (x) PROMOTION SWAP BUILT, slices 4-6 at 722a9c41 on `feat/promotion-swap` (857 Pester = 814 +
+  24 + 19, agent-run; analyzer counts unchanged per file): `-SwapBack`, the pipeline's `-ProdSwapBack` and
+  `-ProdRepair`, the plan record with a 13-step hand rehearsal for a throwaway IIS application. Agent slips,
+  self-reported: one `sed -i` rename and an `rm` of its backup file; an edit made while a suite ran. ONE
+  UNEXPLAINED FAILURE: "T5: a failure after rename 4 finishes the swap" failed once in a full run at 6f6bc363 and
+  passed alone - to be explained before any merge. Both Codex reviews of bfb64380..722a9c41 running (general;
+  narrow on prod left stopped, a misreported state, anything left beside prod). NOT merged: the owner's word,
+  after the reviews and the rehearsal.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
