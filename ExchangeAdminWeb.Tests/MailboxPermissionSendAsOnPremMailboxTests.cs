@@ -298,6 +298,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.StartsWith(FullAccessOnlyForAnAccount + "none was bound for this change.", removal.Message, StringComparison.Ordinal);
         Assert.Equal(FullAccessOnlyForAnAccount + "none was bound for this change. Nothing was written.", grant.Message);
         Assert.Empty(_h.Calls);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, removal.RefusedBeforeWrite); // refused before anything was sent
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, grant.RefusedBeforeWrite);
     }
 
     // ---- a well-known principal is named by its own name, and nothing is bound for it ---------------------------------------

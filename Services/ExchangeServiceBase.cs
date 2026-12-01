@@ -1285,6 +1285,40 @@ public abstract class ExchangeServiceBase
         return extra;
     }
 
+    /// <summary>
+    /// The <c>extra</c> of a change's own record: as <paramref name="extra"/> is, and, when the change was refused before
+    /// anything was sent (<see cref="PermissionResult.RefusedBeforeWrite"/>), the step that refused and
+    /// <c>mutationAttempted</c> false beside it - single change and CSV row alike.
+    /// </summary>
+    internal static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, PermissionResult result) =>
+        result.RefusedBeforeWrite is { } step ? CsvRowRefusalExtra(extra, step) : extra;
+
+    /// <summary>
+    /// The <c>refusedAt</c> of a change refused because its grantee, or its mailbox, was bound to no one identity its
+    /// commands can name - none, several, none with a GUID, a lookup that could not be made, a name not of the forest.
+    /// </summary>
+    internal const string IdentityBindingRefusalStep = "IdentityBinding";
+
+    /// <summary>The <c>refusedAt</c> of an on-premises change refused because the module's on-premises credential could not be had.</summary>
+    internal const string OnPremCredentialRefusalStep = "OnPremCredential";
+
+    /// <summary>A change refused at <paramref name="step"/>, before anything was sent: failed, and marked so.</summary>
+    internal static PermissionResult RefusedAt(string step, string message) =>
+        new() { Success = false, Message = message, RefusedBeforeWrite = step };
+
+    /// <summary>What an on-premises change whose credential could not be had is refused with.</summary>
+    internal static PermissionResult OnPremWriteCredentialRefused() =>
+        RefusedAt(OnPremCredentialRefusalStep, "Cannot connect to on-prem Exchange: credentials unavailable.");
+
+    /// <summary>
+    /// <paramref name="result"/>, marked refused at the binding when <paramref name="refusedAtBinding"/> says the write's
+    /// one failure was a binding of its identities (<see cref="BindGranteeByName"/>), before any command was sent.
+    /// </summary>
+    internal static PermissionResult RefusedAtBindingIf(bool refusedAtBinding, PermissionResult result) =>
+        refusedAtBinding && !result.Success && !result.Unconfirmed && result.RefusedBeforeWrite is null
+            ? RefusedAt(IdentityBindingRefusalStep, result.Message)
+            : result;
+
     // kd-58 A2. The caller's cancel ends the read while it waits for a pool connection, or before Get-Mailbox is sent - never
     // during it (E3, E5) - and leaves as a cancellation. None, the default, reads as before.
     protected async Task<bool> HasCloudMailboxAsync(string identity, CancellationToken cancellationToken = default)

@@ -358,6 +358,29 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task ARowRefusedAtItsGranteesBinding_OnEitherSide_IsRecordedAsRefusedBeforeAnythingWasSent(bool mailbox)
+    {
+        // Exchange Online cannot be asked who the cloud row's grantee is; the forest holds nobody under the on-premises row's.
+        _h.Failures["Get-Recipient"] = ExchangeWriteHarness.ServiceError("The stand-in could not look the recipient up.");
+
+        var bulk = await RunRows(mailbox, grant: false, Held, (CloudBox, Trustee), (OnPremBox, "ghost@contoso.test"));
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.StartsWith("Refused: Exchange Online could not be asked who", bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Contains("no account or group of this forest is named 'ghost@contoso.test'", bulk.Entries[1].Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo(Write(mailbox, grant: false)));
+        foreach (var row in Rows(Action(mailbox, grant: false)).Concat(Rows(Action(mailbox, grant: false, onPrem: true))))
+        {
+            Assert.Equal("Failed", row.GetProperty("result").GetString());
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, row.GetProperty("refusedAt").GetString());
+            Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        }
+        Assert.Equal(2, Rows(Action(mailbox, grant: false)).Count + Rows(Action(mailbox, grant: false, onPrem: true)).Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task WhileSelfGrantsArePrevented_AGrantToAWellKnownPrincipal_IsRefusedSayingWhy(bool mailbox)
     {
         _rowUser = "S-1-1-0";

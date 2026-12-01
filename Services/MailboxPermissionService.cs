@@ -53,7 +53,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
         if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
-            return PermissionResult.Fail(refusal);
+            return RefusedAt(IdentityBindingRefusalStep, refusal);
 
         // Directory sync does not carry Send As: on a synced mailbox the right is written in Exchange Online, below, and
         // then on the mailbox's on-premises account, and counts as granted only when both are confirmed. Everything the
@@ -65,9 +65,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             (onPremHalf, var notReady) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
             if (notReady is not null)
-                return PermissionResult.Fail(notReady);
+                return RefusedAt(IdentityBindingRefusalStep, notReady);
             if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
-                return PermissionResult.Fail(denied);
+                return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, denied);
         }
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
@@ -103,7 +103,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 }
                 catch (Exception ex)
                 {
-                    return PermissionResult.Fail(ex.Message);
+                    return RefusedAt(IdentityBindingRefusalStep, ex.Message); // nothing was sent
                 }
 
                 var outcomes = new List<RightOutcome>();
@@ -175,7 +175,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // bound for it, and it is made there alone - the entry of a holder no directory finds has no other side.
         var entry = TypedSid(user);
         if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
-            return PermissionResult.Fail(refusal);
+            return RefusedAt(IdentityBindingRefusalStep, refusal);
 
         // As the grant: on a synced mailbox the removal is made on both sides, counts only when both are confirmed, and
         // is not started when its on-premises half could not be.
@@ -185,9 +185,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             (onPremHalf, var notReady) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
             if (notReady is not null)
-                return PermissionResult.Fail(notReady);
+                return RefusedAt(IdentityBindingRefusalStep, notReady);
             if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
-                return PermissionResult.Fail(denied);
+                return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, denied);
         }
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
@@ -215,7 +215,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 }
                 catch (Exception ex)
                 {
-                    return PermissionResult.Fail(ex.Message);
+                    return RefusedAt(IdentityBindingRefusalStep, ex.Message); // nothing was sent
                 }
 
                 var outcomes = new List<RightOutcome>();
@@ -1896,7 +1896,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         currentUser, ipAddress, action, row.Target, row.User, permType,
                         result.Success, ticketNumber, isAdd && fullAccess ? autoMap : null,
                         errorDetail: result.Success ? null : result.Message,
-                        extra: WithWrittenGrantee(WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result), result, onPrem: false),
+                        extra: WithRefusal(WithWrittenGrantee(WithExchangeOnlineSendAsSide(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result), result, onPrem: false), result),
                         filedAs: PermissionChangeFailure.FiledAs(result)), _logger, row.Target, BulkRowRecord); // aud-a70 (14): a right whose outcome is unknown files the row Undetermined
 
                     // The on-premises side of a Send As row on a synced mailbox has a row of its own.
@@ -2049,9 +2049,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         var applied = result.AppliedRights ?? []; // never read from Detail: on a cloud grant that is the OWA link
         var recorded = true;
 
-        // A right's own row names the account its command was written for, beside the grantee as typed.
+        // A right's own row names the account its command was written for, beside the grantee as typed - or, for a change
+        // refused before anything was sent, the step that refused it.
         Dictionary<string, object?>? Extra() =>
-            WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox), result, onPrem: true);
+            WithRefusal(WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), mailbox), result, onPrem: true), result);
 
         if (fullAccess)
         {
@@ -2374,9 +2375,9 @@ public class MailboxPermissionService : ExchangeServiceBase
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
         var wellKnown = WellKnown(user); // no account: named as it is, on-premises alone, and nothing is bound for it
         if (sendAs && wellKnown is not null && mailbox.Synced == true)
-            return PermissionResult.Fail(WellKnownSendAsNotOnBothSides(targetMailbox, wellKnown));
+            return RefusedAt(IdentityBindingRefusalStep, WellKnownSendAsNotOnBothSides(targetMailbox, wellKnown));
         if (sendAs && wellKnown is null && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
-            return PermissionResult.Fail(refusal);
+            return RefusedAt(IdentityBindingRefusalStep, refusal);
 
         // aud-a76: the credentials, the throttle, the runspace, the connect and the session read come before the mark, so a
         // throw from any of them leaves as a PermissionWriteNotSubmittedException: nothing was sent. Each right's own
@@ -2386,7 +2387,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // A synced mailbox: the Exchange Online half's two recipients are read back first, before the mark as well.
         var both = wellKnown is null ? BothSidesOf(mailbox, sendAs, exchangeOnline) : null;
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
-            return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
+            return RefusedAt(IdentityBindingRefusalStep, FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
         // A change that is not bound on both sides binds nothing in Exchange Online, and still names an account bound
         // for it in the forest (or a well-known principal by its own name): one with none is refused here, before a
@@ -2396,12 +2397,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             (boundInTheForest, var unbound) = OnPremGranteeIdentity(targetMailbox, user, RightsSaid(fullAccess, sendAs), onPremGrantee, removal: false);
             if (unbound is not null)
-                return PermissionResult.Fail(unbound);
+                return RefusedAt(IdentityBindingRefusalStep, unbound);
         }
         if (both is { Cloud: { } checkedFirst }
             && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
-            return PermissionResult.Fail(notReady);
+            return RefusedAt(IdentityBindingRefusalStep, notReady);
         }
 
         // Send As alone, for a grantee with no on-premises account: no on-premises entry can name them, so no session is
@@ -2414,7 +2415,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var creds = await submission.TrackAsync(() => GetModuleCredentialsAsync("on-prem mailbox permission operation", cancellationToken)); // kd-59
         if (creds is null)
-            return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
+            return OnPremWriteCredentialRefused();
 
         // Every on-premises command of the change names the grantee by the account bound for it - bound on both sides
         // when the change is a Send As on a synced mailbox, so one change is never for two, and in the forest otherwise.
@@ -2506,7 +2507,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         var wellKnown = WellKnown(user);
         var entry = wellKnown?.Name ?? TypedSid(user);
         if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
-            return PermissionResult.Fail(refusal);
+            return RefusedAt(IdentityBindingRefusalStep, refusal);
 
         // aud-a76: marked as AddMailboxPermissionsOnPremAsync is; kd-58 A6 (E7): and takes the cancel as it does.
         var submission = new PermissionWriteSubmission();
@@ -2514,7 +2515,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         // As the grant: a synced mailbox's Exchange Online recipients are read back before anything is written.
         var both = entry is null ? BothSidesOf(mailbox, sendAs, exchangeOnline) : null;
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
-            return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
+            return RefusedAt(IdentityBindingRefusalStep, FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
         // As the grant: a removal that is not bound on both sides names an account bound in the forest, or is refused.
         string? boundInTheForest = null;
@@ -2522,12 +2523,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         {
             (boundInTheForest, var unbound) = OnPremGranteeIdentity(targetMailbox, user, RightsSaid(fullAccess, sendAs), onPremGrantee, removal: true);
             if (unbound is not null)
-                return PermissionResult.Fail(unbound);
+                return RefusedAt(IdentityBindingRefusalStep, unbound);
         }
         if (both is { Cloud: { } checkedFirst }
             && await submission.TrackAsync(() => ExchangeOnlineHalfRefusalAsync(targetMailbox, user, mailbox, checkedFirst, cancellationToken)) is { } notReady)
         {
-            return PermissionResult.Fail(notReady);
+            return RefusedAt(IdentityBindingRefusalStep, notReady);
         }
 
         if (both is { OnPrem.GranteeAccount: null } cloudOnly && !fullAccess)
@@ -2538,7 +2539,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var creds = await submission.TrackAsync(() => GetModuleCredentialsAsync("on-prem mailbox permission operation", cancellationToken)); // kd-59
         if (creds is null)
-            return PermissionResult.Fail("Cannot connect to on-prem Exchange: credentials unavailable.");
+            return OnPremWriteCredentialRefused();
 
         var grantee = both is { } bound ? bound.OnPrem.GranteeAccount! : boundInTheForest!; // as the grant: the account bound for the change - or the SID typed for the entry - never the name typed
         var pause = ReadBackPause;

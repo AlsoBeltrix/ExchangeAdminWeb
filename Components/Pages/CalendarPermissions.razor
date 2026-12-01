@@ -518,8 +518,8 @@
                     currentUser, ipAddress, action, target, user, level,
                     opResult.Success, ticket,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
-                        validation.Mailbox), opResult, onPrem: false)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
+                    extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox), opResult, onPrem: false), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
                 ownRecordWritten = rowWritten;
 
                 // Send admin notification
@@ -847,7 +847,7 @@
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,
-                extra: MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
+                extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), opResult), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
             ownRecordWritten = rowWritten;
 
             step = PermissionChangeFailure.TellingTheAdministrators;
