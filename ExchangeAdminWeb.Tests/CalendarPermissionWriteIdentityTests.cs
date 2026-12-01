@@ -287,17 +287,27 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [InlineData("NT User:" + EntrySid, true, false)] // a grant is never typed as a SID
     [InlineData("Default", true, true)]
     [InlineData("jdoe@contoso.test", false, false)]
-    [InlineData("Everyone", true, true)]
+    [InlineData("S-1-1-0", true, true)]
+    [InlineData("Everyone", true, false)] // a bare word names an account to be bound, whatever it spells
     [InlineData(@"NT AUTHORITY\SELF", false, true)]
     public void ACalendarChangeNamesNoAccount_ForABuiltInEntryOrARemovalTypedAsASid(string typed, bool grant, bool namesNoAccount) =>
         Assert.Equal(namesNoAccount, CalendarPermissionService.NamesNoAccount(typed, removal: !grant));
 
     [Theory]
-    [InlineData("Everyone", "Everyone")]
-    [InlineData(" everyone ", "Everyone")]
+    [InlineData("Everyone", null)] // a group may carry the name: Everyone is selected by its SID alone
+    [InlineData(" everyone ", null)]
+    [InlineData("CREATOR OWNER", null)]
     [InlineData("S-1-1-0", "Everyone")]
+    [InlineData(" s-1-3-0 ", "CREATOR OWNER")]
     [InlineData(@"NT AUTHORITY\SELF", @"NT AUTHORITY\SELF")]
-    [InlineData("self", @"NT AUTHORITY\SELF")]
+    [InlineData(@" nt authority\network ", @"NT AUTHORITY\NETWORK")]
+    [InlineData("self", null)] // a bare word is bound as any grantee is, never taken for the principal
+    [InlineData("network", null)]
+    [InlineData("system", null)]
+    [InlineData("Users", null)]
+    [InlineData("administrators", null)]
+    [InlineData("interactive", null)]
+    [InlineData("authenticated users", null)]
     [InlineData("S-1-5-10", @"NT AUTHORITY\SELF")]
     [InlineData(@"nt authority\authenticated users", @"NT AUTHORITY\Authenticated Users")]
     [InlineData("S-1-5-11", @"NT AUTHORITY\Authenticated Users")]

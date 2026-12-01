@@ -822,7 +822,8 @@ public abstract class ExchangeServiceBase
         var problem = found.Count == 0 ? $"Exchange Online holds no recipient for '{identity}'"
             : found.Count > 1 ? $"'{identity}' matches {found.Count} recipients in Exchange Online, so none was taken"
             : $"Exchange Online gave no object GUID for '{identity}' to write for";
-        throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}");
+        throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}"
+            + (found.Count == 0 ? WellKnownSpellingHint(identity) : ""));
     }
 
     /// <summary>
@@ -864,9 +865,11 @@ public abstract class ExchangeServiceBase
     ];
 
     /// <summary>
-    /// The well-known principal <paramref name="grantee"/> names - by its SID, its full name, or its name without the
-    /// <c>NT AUTHORITY\</c> / <c>BUILTIN\</c> half, in any letter case, white space round it aside - or null. Such a
-    /// principal is no account of the forest: nothing is bound or looked up for it, an on-premises command names it by
+    /// The well-known principal <paramref name="grantee"/> names - by its SID, or by its full name with its
+    /// <c>NT AUTHORITY\</c> / <c>BUILTIN\</c> half, in any letter case, white space round it aside - or null. A bare word
+    /// is never taken for one, since an account or a group may carry it as its name: it is bound as any grantee is. A
+    /// principal whose name has no authority half (Everyone, CREATOR OWNER) is named by its SID alone. Such a principal
+    /// is no account of the forest: nothing is bound or looked up for it, an on-premises command names it by
     /// <see cref="WellKnownPrincipal.Name"/>, and no directory object is recorded for it.
     /// </summary>
     internal static WellKnownPrincipal? WellKnown(string? grantee)
@@ -876,8 +879,24 @@ public abstract class ExchangeServiceBase
             return null;
         return WellKnownPrincipals.FirstOrDefault(p =>
             string.Equals(p.Sid, typed, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(p.Name, typed, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(p.Name[(p.Name.IndexOf('\\') + 1)..], typed, StringComparison.OrdinalIgnoreCase));
+            || (p.Name.Contains('\\') && string.Equals(p.Name, typed, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>
+    /// What a refusal of a grantee that was bound to no one adds when the text typed is a well-known principal's name
+    /// without its authority half (or its whole name, for one that has none): how to type the principal instead.
+    /// Empty for any other text.
+    /// </summary>
+    internal static string WellKnownSpellingHint(string? grantee)
+    {
+        var typed = grantee?.Trim();
+        if (string.IsNullOrEmpty(typed))
+            return "";
+        var principal = WellKnownPrincipals.FirstOrDefault(p =>
+            string.Equals(p.Name[(p.Name.IndexOf('\\') + 1)..], typed, StringComparison.OrdinalIgnoreCase));
+        return principal is null ? ""
+            : $" To name the Windows principal {principal.Name} rather than an account, type its SID ({principal.Sid})"
+              + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})." : ".");
     }
 
     /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
@@ -905,7 +924,7 @@ public abstract class ExchangeServiceBase
 
         var problem = bound is null ? GranteeNotBoundForThisChange
             : bound.Problem ?? $"'{user}' has none (Exchange Online reports it as not directory-synced)";
-        return (null, OnPremGranteeNotBound(target, rights, problem, removal));
+        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + WellKnownSpellingHint(user));
     }
 
     /// <summary>The refusal of an on-premises change whose grantee was bound to no one on-premises account. Nothing is written.</summary>

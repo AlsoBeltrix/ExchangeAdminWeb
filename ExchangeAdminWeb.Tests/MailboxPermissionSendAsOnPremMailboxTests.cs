@@ -306,7 +306,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
     [Theory]
     [InlineData("S-1-5-10", @"NT AUTHORITY\SELF", true, false, true)]
-    [InlineData("Everyone", "Everyone", true, true, true)]
+    [InlineData("S-1-1-0", "Everyone", true, true, true)]
     [InlineData(@"nt authority\authenticated users", @"NT AUTHORITY\Authenticated Users", false, true, true)]
     [InlineData("S-1-5-32-544", @"BUILTIN\Administrators", true, true, false)]
     public async Task ARemovalOfAWellKnownPrincipal_NamesItByItsOwnName_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(
@@ -336,7 +336,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         _h.AddMailbox(Primary, Mailbox);
         var service = new Service(_h);
 
-        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), "self",
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), @"NT AUTHORITY\SELF",
             fullAccess, sendAs, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
@@ -351,7 +351,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     {
         var service = new Service(_h);
 
-        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), "Everyone", fullAccess: true, sendAs: true, TestContext.Current.CancellationToken);
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), "S-1-1-0", fullAccess: true, sendAs: true, TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Equal($"Refused: 'Everyone' is a well-known principal, which Exchange Online holds no recipient for, and Send As on '{Typed}' is written in "

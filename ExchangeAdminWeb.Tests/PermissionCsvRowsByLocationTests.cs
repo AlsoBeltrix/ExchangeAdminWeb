@@ -332,11 +332,57 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "network", false, false)]
+    [InlineData(false, "network", true, false)]
+    [InlineData(true, "system", true, false)]
+    [InlineData(false, "self", false, false)]
+    [InlineData(true, "Users", false, true)]
+    [InlineData(false, "Users", true, true)]
+    [InlineData(true, "Everyone", true, true)]
+    [InlineData(false, "Everyone", false, true)]
+    public async Task AnAccountOrGroupNamedLikeAWindowsPrincipal_IsBoundAndWrittenAsItself_OnPremises_WhateverPreventSelfGrantSays(
+        bool mailbox, string name, bool selfGrantsPrevented, bool group)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = selfGrantsPrevented ? "true" : "false" });
+        var account = group
+            ? _h.Forest.AddGroup(name, mail: $"{name.ToLowerInvariant()}@contoso.test")
+            : _h.Forest.AddUser(name, upn: $"{name}@contoso.test", mail: $"{name}@contoso.test", proxies: [$"SMTP:{name}@contoso.test"]);
+        _h.HoldsACalendarEntry(name, account.Guid.ToString("D"));
+        _rowUser = name;
+
+        var bulk = await Run(mailbox, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.True(entry.Status == "SUCCESS", entry.Message);
+        var writes = OnPremWrites();
+        Assert.NotEmpty(writes);
+        Assert.All(writes, write => Assert.Equal(account.Guid, Guid.Parse(ExchangeWriteHarness.Argument(write, 1)!)));
+        Assert.Equal(account.Guid.ToString("D"),
+            Assert.Single(Rows(Action(mailbox, grant: true, onPrem: true))).GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ABareWindowsPrincipalNameThatBindsNoAccount_IsRefused_SayingHowToTypeThePrincipal(bool mailbox, bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = "network";
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK).",
+            entry.Message, StringComparison.Ordinal);
+        Assert.Empty(OnPremWrites());
+    }
+
+    [Theory]
     [MemberData(nameof(EveryModuleAndDirection))]
     public async Task AnOnPremisesRowForAWellKnownPrincipal_IsWrittenByItsOwnName_WithNothingBoundOrLookedUp_AndNoGranteeTold(bool mailbox, bool grant)
     {
         _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
-        _rowUser = "authenticated users";
+        _rowUser = @"nt authority\authenticated users";
         _h.FolderPermissionUsers.Add(@"NT AUTHORITY\Authenticated Users");
 
         var bulk = await Run(mailbox, grant, Held, OnPremBox);
@@ -348,7 +394,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains("authenticated", StringComparison.OrdinalIgnoreCase));
         var row = Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
         Assert.Equal("Success", row.GetProperty("result").GetString());
-        Assert.Equal("authenticated users", row.GetProperty("affectedUser").GetString());
+        Assert.Equal(@"nt authority\authenticated users", row.GetProperty("affectedUser").GetString());
         Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
         await _email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
         await _email.DidNotReceiveWithAnyArgs().SendUserDigestNotificationAsync(default!, default!, default!, default);

@@ -435,7 +435,10 @@ is refused with nothing written.
   how an orphaned entry is shown. Which form Exchange accepts is a dev check.
 - **Well-known principals** - `Everyone`, `NT AUTHORITY\SELF`, `NT AUTHORITY\Authenticated Users`, `NT AUTHORITY\SYSTEM`
   and the other `NT AUTHORITY\` principals, the `BUILTIN\` groups, `CREATOR OWNER` - are recognised from a fixed list,
-  typed by their full name, their name without the `NT AUTHORITY\` / `BUILTIN\` half, or their SID (`S-1-5-11`). They
+  typed by their SID (`S-1-5-11`) or their full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
+  and `CREATOR OWNER` (`S-1-3-0`), which have no such half, by their SID alone. A bare word such as `network`, `Users`
+  or `Everyone` is bound as any grantee is, since an account or a group may carry that name; when it binds no one, the
+  refusal says how to type the principal. They
   are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
   full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
