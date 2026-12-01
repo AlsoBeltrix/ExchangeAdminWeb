@@ -1270,6 +1270,13 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
+  REVISION 4 HANDED BACK at 29456a0e (575 lines added, 235 removed in the plan; all 18 findings confirmed and
+  answered, none disputed; "nothing left to decide; one fact is being asked of you separately"). Codex is doing a
+  CLOSURE review of the diff c171dc3f..29456a0e (each finding closed or not; defects the changes introduced; what
+  blocks approval and what can wait for the slice). Slice 8 (Send on Behalf) waits for the owner's fact. Noted by
+  the planner, outside the plan: `BulkJobService.InitializeAsync` marks every unfinished job Interrupted at
+  start-up without checking that its worker is gone (an overlapped recycle) - a repair candidate; and with
+  `Authentication:RevalidationEnabled` false nothing ends a removed servicer's session.
   (an) SESSION RE-CHECK FIFTH ROUND MERGED 91343c79, app 2.37.37 at b4de05e1 (2026-12-01): branch
   `fix/session-recheck-dc-retry-5` at b4dbe856 - all five findings of the fourth round's review repaired, one
   commit each with a guard proof: a first lookup that says "disabled" is the read's result at once (the lookup
