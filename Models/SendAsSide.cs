@@ -35,6 +35,9 @@ public enum SendAsInherited
 
     /// <summary>One is left and grants the right: the grantee can still send as the mailbox from this side.</summary>
     StillGrants,
+
+    /// <summary>One is left beside a Deny that may override it: whether the grantee can still send from this side is in doubt.</summary>
+    MayStillGrant,
 }
 
 /// <summary>

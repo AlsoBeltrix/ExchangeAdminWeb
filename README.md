@@ -570,7 +570,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
   "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
   with the side when only one has such an entry - never only "removed"; the administrators' email and the row
-  carry the side's note, on a cloud-only mailbox too.
+  carry the side's note, on a cloud-only mailbox too. An inherited entry beside a Deny that may override it - an
+  inherited Deny, or one whose inheritance is not reported - is said as the doubt it is: "an inherited entry may
+  still grant Send As (an inherited Deny may override it)", and the people are told it "may still allow" sending.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
   from the cloud, so only Exchange Online is written and the right is not failed for it. The on-premises side is
   "not needed" whatever becomes of Exchange Online: if that write fails or cannot be confirmed, the message, the

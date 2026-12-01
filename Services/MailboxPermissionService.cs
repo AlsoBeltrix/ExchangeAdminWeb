@@ -260,7 +260,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         // carries that side, so its row, the administrators' mail and what the people are told say it too.
         cloud = WithFoundSide(cloud, written, notes.FirstOrDefault());
         return NamingTheGranteeWritten(cloud.Success && notes.Count > 0
-            ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} can still send as this mailbox.")
+            ? cloud.WithMessage($"{cloud.Message.TrimEnd('.')}. Note: {notes[0]} in Exchange Online, so {user} "
+                + $"{(InheritedSaidBy(notes[0]) == SendAsInherited.StillGrants ? "can still" : "may still be able to")} send as this mailbox.")
             : cloud, written, trustee);
     }
 
@@ -526,9 +527,10 @@ public class MailboxPermissionService : ExchangeServiceBase
             // A Deny entry does not go away by waiting: it ends the read-back at once.
             if (ReadBackShows(granted, Shown, pause, hopeless: () => granted && last.Denies))
             {
-                // The read that settled a removal also shows what the removal cannot take away.
-                if (!granted && last.Grants)
-                    notes.Add(InheritedEntryStillGrants);
+                // The read that settled a removal also shows what the removal cannot take away - an inherited entry
+                // that still grants the right, or one that may.
+                if (!granted && InheritedLeftNote(last) is { } left)
+                    notes.Add(left);
 
                 // After an error the side is as asked, and nothing says this change made it so: it is said as it was
                 // found - in place, not granted - with Exchange's error kept, as a side that had nothing to change is.
@@ -906,14 +908,34 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal const string InheritedEntryStillGrants = "an inherited entry still grants Send As";
 
+    /// <summary>
+    /// What a side says when a removal is settled and an inherited allowing entry is left beside a Deny that may
+    /// override it: whether the grantee can still send from that side is not known, and the doubt is said.
+    /// </summary>
+    internal static string InheritedEntryMayStillGrant(string doubt) => $"{InheritedEntryMayStillGrantOpening} ({doubt})";
+
+    private const string InheritedEntryMayStillGrantOpening = "an inherited entry may still grant Send As";
+
+    /// <summary>
+    /// What the read that settled a removal has to say of an inherited allowing entry left behind, or null when there
+    /// is none that counts: it still grants the right, or - beside an inherited Deny, or one whose inheritance is not
+    /// reported - it may. One beside a Deny written on the object grants nothing, and nothing is said.
+    /// </summary>
+    private static string? InheritedLeftNote(SendAsReading read) =>
+        read.Grants ? InheritedEntryStillGrants
+        : read.InheritedAllows && read.Doubt is { } doubt ? InheritedEntryMayStillGrant(doubt)
+        : null;
+
     /// <summary>What a settled removal's note says an inherited entry still does: nothing when there is no note.</summary>
     private static SendAsInherited InheritedSaidBy(string? note) =>
-        note is null ? SendAsInherited.None : SendAsInherited.StillGrants;
+        note is null ? SendAsInherited.None
+        : note.StartsWith(InheritedEntryMayStillGrantOpening, StringComparison.Ordinal) ? SendAsInherited.MayStillGrant
+        : SendAsInherited.StillGrants;
 
     /// <summary>A removal's settled on-premises side, with what the read that settled it shows of an inherited entry left behind.</summary>
     private static SendAsSide WithInheritedLeft(SendAsSide side, SendAsReading read)
     {
-        var note = read.Grants ? InheritedEntryStillGrants : null;
+        var note = InheritedLeftNote(read);
         return side with { Note = note, Inherited = InheritedSaidBy(note) };
     }
 
@@ -929,7 +951,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             return null;
 
         var where = left.Count == sides.Count ? "" : $" ({string.Join(" and ", left.Select(side => SendAsSide.In(side.Side)))})";
-        return $"the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox{where}";
+        var allows = left.Any(side => side.Inherited == SendAsInherited.StillGrants) ? "still allows" : "may still allow";
+        return $"the entry on the mailbox was removed, but an inherited entry {allows} sending as this mailbox{where}";
     }
 
     // AccessControlType by its name or, where only the number arrives, by its number: Allow is 0, Deny is 1.

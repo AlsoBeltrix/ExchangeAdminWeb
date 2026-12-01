@@ -1007,6 +1007,45 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         }
     }
 
+    // An inherited allow beside an inherited Deny may still let the grantee send: which of the two wins the rows do not
+    // say. A removal that leaves that says the doubt - on the side, to the people, and on a cloud-only mailbox.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ARemoval_ThatLeavesAnInheritedEntryInDoubt_SaysTheDoubt_OnTheSide_AndToThePeople(bool synced, bool entryWasThere)
+    {
+        const string doubt = "an inherited entry may still grant Send As (an inherited Deny may override it)";
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsDenies[ExoEntry] = ExchangeWriteHarness.InheritedDeny;
+        if (synced)
+        {
+            if (entryWasThere)
+                _h.SendAsEntries[OnPremEntry] = true;
+            _h.SendAsInherited[OnPremEntry] = true;
+            _h.SendAsDenies[OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+        }
+
+        var result = await Change(new Service(_h), grant: false, synced ? Synced() : CloudOnly(), synced ? Bound() : null);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(doubt, Side(result, SendAsSide.ExchangeOnline).Note);
+        Assert.Equal(SendAsInherited.MayStillGrant, Side(result, SendAsSide.ExchangeOnline).Inherited);
+        Assert.Equal([$"SendAs{(synced && !entryWasThere ? " (removed in Exchange Online; already absent on-premises)" : "")} - "
+            + "the entry on the mailbox was removed, but an inherited entry may still allow sending as this mailbox"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+        if (synced)
+        {
+            Assert.Contains($"on-premises: {(entryWasThere ? "removed and confirmed" : "was not there, nothing changed")}, but {doubt}", result.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.EndsWith($"Note: {doubt} in Exchange Online, so {Trustee} may still be able to send as this mailbox.", result.Message, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("still grants", result.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ARemoval_ThatLeavesNoInheritedEntry_TellsThePeopleOfTheRightAsBefore()
     {
