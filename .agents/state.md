@@ -1222,6 +1222,14 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (`plan/delegate-settings-2`, 2138728e; master still holds revision 1). No third revision is started: the
   owner's five decisions come first, three of which decide whether the parts most findings sit in are built.
   The supervisor now recommends a smaller first version (no Graph app, no web-services account).
+  (aj) DELEGATE SETTINGS, OWNER'S ANSWERS 2026-12-01 (`.agents/decisions.md`, top entry): the module is built
+  WHOLE (standing rule: nothing is cut or deferred for difficulty); the meeting-request setting on cloud
+  mailboxes is built through Graph; the Outlook-only options on on-premises mailboxes are built; Send on Behalf
+  is written on both sides always; room booking approvers are on the page too; the per-person view across
+  mailboxes is REMOVED (he rejected both forms); the module has its own vault secret field and he will enter the
+  existing on-premises account's secret id. NO owner decision is open on the plan. REVISION 3 under way: a Fable
+  xhigh planning agent in worktree `plan-ds2` (scratchpad `brief-plan-delegates-3.md`, plus a relayed message
+  with the last two answers); then Codex again; then the exec summary to the owner for approval.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

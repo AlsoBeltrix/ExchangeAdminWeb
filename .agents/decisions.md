@@ -37,7 +37,26 @@ both. / 5. here too."
 - Decision 5: who approves a room's bookings is shown and changed on this page TOO (Conference Rooms keeps its
   own handling).
 - Decision 1 (how far "what this person can act on" goes) was not understood as asked ("what") and was put
-  again in plain terms the same day; not yet answered.
+  again in plain terms the same day. ANSWERED: "why did you offer this as an additional, unasked-for, out of band
+  improvement if you cannot make it actually useful 100% of the time without massive resource hogging? neither
+  option is acceptable." So the view "what this person can act on" (the second direction, which came from the
+  supervisor's clarifying question and his "yes both ways") is REMOVED from the plan entirely: the module is one
+  view - pick a mailbox, see and change everyone who can act for it. Told to him in the same reply, with "say so
+  if I've read you wrong". This is not a cut for difficulty under the rule above: Exchange cannot answer the
+  question completely without asking every mailbox, which he ruled out (2026-09-22), and he rejected both forms.
+  Lesson for the supervisor: a clarifying question must not carry a new feature in it.
+- The on-premises account, ANSWERED: "this gets its own delinea secret field. if I want to reuse the account,
+  which I will, I will give it the same delinea secret ID." and "so I can reuse the existing account rather than
+  make another attack vector?" (yes). So: every module keeps its OWN vault secret-id field; entering the same
+  secret id in two modules is the owner's choice and is ALLOWED - it is not a breach of the credential-isolation
+  rule, which is about each module reading only its own field and never falling back to another's. A reviewer's
+  finding that a shared secret id "breaks credential isolation" is answered by this ruling. For Delegate
+  Settings the existing on-premises Exchange account is reused and gets the rights the module needs (the right
+  to act as a mailbox, ApplicationImpersonation, among them); the plan lists them.
+- What he provides for the meeting-request setting, told to him (Microsoft's documentation fetched the same
+  day: application permission `MailboxSettings.ReadWrite`, `PATCH /users/{id}/mailboxSettings`): an app
+  registration, which may be an existing one, with that permission and admin consent; a vault secret with
+  Tenant ID, Application ID and Client Secret; its id in the module's Graph secret field.
 
 ### 2026-12-01 - Owner ruling: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions is removed
 
