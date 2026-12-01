@@ -1192,9 +1192,9 @@
                 action, upn, deviceName, ticket, notifyRequested, notifyDefault, applied);
 
             SetOutcome(deviceId, deviceName, applied.Success,
-                // AC11's conditional half: a delete that removed the Entra ID object too must stop
+                // AC11's conditional half: a delete with the Entra ID removal sent beside it must stop
                 // claiming that object survives.
-                IntuneMessageFor(action, applied.Message, entraResult?.Success == true),
+                IntuneMessageFor(action, applied.Message, entraResult),
                 applied.Success ? servicedAuditDetail : null,
                 // The macOS recovery PIN is shown back exactly once, where the wipe was queued or may
                 // have been - the operator must hand it to the device owner and Intune will not return
@@ -1465,13 +1465,18 @@
 
     /// <summary>
     /// AC11's conditional half: the delete result must stop claiming the device's Entra ID object
-    /// survives once the Entra removal ran alongside it and succeeded. Retire and wipe never make
-    /// that claim, and the standalone Entra action reports its own message, so both pass through.
+    /// survives once the Entra removal was sent alongside it. Removed, it says so; sent and not
+    /// confirmed or refused by Graph, it says only what is known of the Intune record and leaves the
+    /// object's state to the removal's own result. Not run, or refused before its request was sent,
+    /// the object is still there and the claim stands. Retire and wipe never make that claim, and the
+    /// standalone Entra action reports its own message, so both pass through.
     /// </summary>
-    internal static string IntuneMessageFor(IntuneDeviceAction action, string intuneMessage, bool entraRemoved) =>
-        action == IntuneDeviceAction.Delete && entraRemoved
-            ? IntuneDeviceService.DeleteSuccessMessageEntraRemoved
-            : intuneMessage;
+    internal static string IntuneMessageFor(IntuneDeviceAction action, string intuneMessage, IntuneDeviceActionResult? entraResult) =>
+        action != IntuneDeviceAction.Delete || entraResult is null || entraResult.RecheckRefusal is not null
+            ? intuneMessage
+            : entraResult.Success
+                ? IntuneDeviceService.DeleteSuccessMessageEntraRemoved
+                : IntuneDeviceService.DeleteSuccessMessageEntraReportedSeparately;
 
     /// <summary>Audit target for the Entra half: the device name plus the deviceId the DELETE
     /// actually addressed (S5), so the record names the exact alternate key used.</summary>

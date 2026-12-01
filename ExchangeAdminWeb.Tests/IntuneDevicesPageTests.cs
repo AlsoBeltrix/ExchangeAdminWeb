@@ -910,18 +910,38 @@ public class IntuneDevicesPageTests
     {
         // AC11's conditional half: the standing claim is false once the Entra removal succeeded, and
         // a result that kept making it would tell the operator the opposite of what happened.
+        var removed = new IntuneDeviceActionResult(true, IntuneDeviceService.EntraDeleteSuccessMessage, null);
         var withEntra = IntuneDevices.IntuneMessageFor(
-            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, entraRemoved: true);
+            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, removed);
         var withoutEntra = IntuneDevices.IntuneMessageFor(
-            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, entraRemoved: false);
+            IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, null);
 
         Assert.DoesNotContain("Entra ID object still exists", withEntra);
         Assert.Contains("Entra ID object was removed as well", withEntra);
         Assert.Equal(IntuneDeviceService.DeleteSuccessMessage, withoutEntra);
 
         // Retire and wipe never make that claim, so their messages pass through untouched.
-        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Retire, "queued", entraRemoved: true));
-        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Wipe, "queued", entraRemoved: true));
+        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Retire, "queued", removed));
+        Assert.Equal("queued", IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Wipe, "queued", removed));
+    }
+
+    [Fact]
+    public void IntuneMessageFor_DeleteWithTheEntraRemovalSentAndNotConfirmed_SaysOnlyWhatIsKnownOfTheIntuneRecord()
+    {
+        // The removal was sent and its answer lost: whether the object survives is the removal's own result to say,
+        // and the delete's result says nothing of it either way.
+        var unknown = new IntuneDeviceActionResult(false, "could not be confirmed", null, OutcomeUnknown: true);
+        var shown = IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, unknown);
+
+        Assert.Equal(IntuneDeviceService.DeleteSuccessMessageEntraReportedSeparately, shown);
+        Assert.DoesNotContain("still exists", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("was removed", shown, StringComparison.Ordinal);
+
+        // Refused before its request was sent, the object is still there and the delete's own claim stands.
+        var refusedBeforeSending = new IntuneDeviceActionResult(false, "refused", null,
+            RecheckRefusal: new WriteRefusal("refused", "ProtectedPrincipalCheck", AtRecheck: true));
+        Assert.Equal(IntuneDeviceService.DeleteSuccessMessage,
+            IntuneDevices.IntuneMessageFor(IntuneDeviceAction.Delete, IntuneDeviceService.DeleteSuccessMessage, refusedBeforeSending));
     }
 
     [Fact]

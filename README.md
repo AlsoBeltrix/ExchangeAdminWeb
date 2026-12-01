@@ -1378,7 +1378,9 @@ wipe a device via Microsoft Graph API.
   into by the operator confirming the action. Addressed by its alternate key
   (`azureADDeviceId`), captured before the Intune action runs since a deleted Intune
   record cannot be read afterward; the Intune and Entra outcomes are reported and
-  audited independently, so a half-finished result is never shown as a plain success
+  audited independently, so a half-finished result is never shown as a plain success;
+  once the removal was sent, the Intune result says nothing of the Entra ID object, whose
+  state the removal's own result gives
 - Per-action "email the affected user" checkbox, decided by the operator running the
   action rather than by a deployment-wide setting -- neither this nor the Entra
   removal is a Module Config field. The box starts from a fixed state per action (off

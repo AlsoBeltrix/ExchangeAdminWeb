@@ -288,6 +288,14 @@ public sealed class IntuneDeviceService
         "Deleted the Intune record, and the device's Entra ID object was removed as well - "
         + "company data still stays on the device.";
 
+    /// <summary>
+    /// The delete result when the Entra ID removal was sent alongside it and did not succeed: what is known of the Intune
+    /// record only. Whether the Entra ID object survives is said by the removal's own result, beside this one.
+    /// </summary>
+    internal const string DeleteSuccessMessageEntraReportedSeparately =
+        "Deleted the Intune record. This removes the Intune record only - company data stays on the device. "
+        + "The Entra ID device object's removal is reported separately.";
+
     // ---- write path (S4) ----------------------------------------------------------------------
 
     private const string PrivilegedPermission = "DeviceManagementManagedDevices.PrivilegedOperations.All";
