@@ -4366,7 +4366,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(whole.Length < 350, $"The page note is {whole.Length} characters.");
         Assert.Equal(3, whole.Split(". ").Length);
         Assert.Contains($"audited. {WhenToSignOutAgain}. ", whole, StringComparison.Ordinal);
-        Assert.Contains("and, if Entra ID answers, revokes its sessions", whole, StringComparison.Ordinal);
+        // A revoke is promised only for a cloud account the run includes - one left out, or unread, is not signed out.
+        Assert.Contains("and revokes an included cloud account's sessions", whole, StringComparison.Ordinal);
+        Assert.DoesNotContain("revokes its sessions", whole, StringComparison.Ordinal);
         Assert.EndsWith(ending, whole, StringComparison.Ordinal);
     }
 
