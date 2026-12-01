@@ -2,13 +2,15 @@
 
 Status: Implemented
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-2` at its hand-back, master merged / 2026-11-17
+Last verified against code: the branch `fix/session-recheck-dc-retry-3` with master `7e84a0ab` merged / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
-`Services/SectionAccessGroupDirectory.cs`, `Authorization/CircuitMembershipRevalidator.cs`.
+`Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
+`Authorization/CircuitMembershipRevalidator.cs`.
 Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: owner ruling 2026-11-13,
 "go" (`.agents/decisions.md`, "session re-check retries another domain controller"). The first slice merged at
-`b312c95e`; this record now also covers the repairs its review asked for ("The review's repairs", below).
+`b312c95e` and the first review's repairs at `3d1b5c02`; this record now also covers the repairs the second
+review asked for ("The second review's repairs", below).
 
 ## Exec summary
 
@@ -19,31 +21,41 @@ failed. The app did not try another controller. Two failed reads in a row end th
 dozens of other controllers are up.
 
 **What this does.** Before each read the app asks Windows for a domain controller and asks that controller by
-name. If it does not answer - it cannot be contacted, the connection fails, or 30 seconds pass - the app asks a
-different controller, at once, one time. Only if that one does not answer either does the read count as one
-failed read. A controller that does answer is believed, whatever it says: "no such account" is a failed read, as
-it always was, and is never taken to a second controller that might not have heard of the deletion yet. The rule
-that two failed reads in a row end a session, the re-check interval and what ends a session all stay exactly as
-they are. The app never names a controller: it asks Windows to find one.
+name. That controller is the one the app believes: whatever it answers within the read's 60 seconds is the
+answer, including "no such account", which is a failed read as it always was. A second controller is asked in
+two cases. If the first cannot be contacted, a different one is asked at once and its answer is used. If the
+first has simply said nothing after 30 seconds, a different one is asked as well, but the first is still waited
+for: the second's answer is kept back, and used only if the first then turns out not to be reachable or is still
+silent when the 60 seconds are up. The rule that two failed reads in a row end a session, the re-check interval
+and what ends a session all stay exactly as they are. The app never names a controller: it asks Windows to find
+one.
 
-**What you get.** A controller being rebooted, or one that hangs, no longer signs operators out. The log names
+**What you get.** A controller being rebooted, or one that hangs, no longer signs operators out. A controller
+that is merely slow is never overruled by another that might not have heard of a deletion or a removal yet, and
+a slow read against the only controller that can be reached succeeds, as it did before this work. The log names
 each controller and the kind of failure. When a session is ended for failed reads, its audit line says which
 controllers were asked, for what, and which answered.
 
 **What it costs.** Shared code only, no module changes, no new setting, no new credential or permission. A read
-still has the same 60 seconds in total; the first controller gets 30 of them. Telling Windows to find another
-controller changes the controller Windows remembers for every program on the server, not just this app. So the
-app does it only when a controller did not answer, and at most once a minute for a domain.
+still has the same 60 seconds in total. While a controller hangs, a read takes those full 60 seconds before it
+is answered from the second controller; a read the first controller answers is as fast as ever. Telling Windows
+to find another controller changes the controller Windows remembers for every program on the server, not just
+this app. So the session re-check does it only when a controller did not answer or stayed silent for 30 seconds,
+and at most once a minute for a domain, shared by every read that needs it at that moment.
 
 **Biggest risk.** The app tells "did not answer" from "answered" by the kind of error the Active Directory
 tools raise, and Microsoft does not publish a list of those kinds. An outage the app does not recognise is
-treated exactly as before this work - one failed read, no second controller - so the worst case is that the
-second controller is not asked when it could have been, never that a session is kept that should have ended. The
-dev check has to show a real outage being recognised. The off switch for the whole re-check is unchanged.
+treated exactly as before this work - one failed read, no second controller - and the audit line says that the
+failure's kind was not recognised and names it. So the worst case is that the second controller is not asked
+when it could have been, never that a session is kept that should have ended. The dev check has to show a real
+outage being recognised. The off switch for the whole re-check is unchanged.
 
-**What is not covered.** A directory command that never returns keeps one of the four read slots busy until it
-does, as it did before; the read itself no longer waits for it. Two controllers that disagree because a change
-has not replicated are not reconciled: the answer of the read that succeeded is used.
+**What is not covered.** A directory command that never returns keeps one of the four read slots busy until the
+app pool is recycled, as it did before; the read itself does not wait for it, and when all four are held the log
+and the audit line say so. Two controllers that disagree because a change has not replicated are not
+reconciled: the one asked first is believed. Where the first stays silent for the whole 60 seconds, the second's
+answer is used although the first might have said something different later. After Windows has been told to find
+another controller, later reads ask the one it found, as every program on the server does.
 
 **What approving it authorises.** The change described here in the session re-check and its directory read,
 the wording in README, and the tests. Nothing else.
@@ -77,92 +89,175 @@ the wording in README, and the tests. Nothing else.
 - No controller, site or domain is named in source; the domain is the one the forest's partitions name for the
   account, or the host's own.
 
-### 2. When a second controller is asked (D1)
+### 2. Who is believed, and when a second controller is asked
 
-- Only on positive evidence that the first could not be reached or did not answer, read from the failure's
-  structure by `Services/DirectoryFailure.cs` - exception types through the inner-exception chain and through
-  PowerShell's error records, and the error record's category - never from words in a message:
+- **The controller asked first is the one believed.** Whatever the first attempt ends with while the caller is
+  still waiting is the read's result: a membership, or the controller's own failure, or a failure taken as its
+  answer (below), or the session failing. A second controller's answer never takes its place, even where the
+  second answered sooner. Two answers are never merged or compared.
+- **A second controller is asked in two cases, and there are never more than two attempts to a read.**
+  - At once, where the first attempt ends with its controller not having answered. The second's result is then
+    the read's.
+  - As well as the first, where the first attempt has not ended `SecondControllerAfter` (30 seconds, half of the
+    re-check's bound) into the read. The first goes on. What the second answers is held in the read's report
+    (`MembershipReadReport.HeldAnswer`), not returned. It becomes the read's answer only if the first then ends
+    as not having answered - at once, not at the bound - or if the caller takes it because its time is up with
+    the first still silent (section 4). The moment the first ends with anything else, the held answer is dropped.
+  - A second attempt that can ask no other controller, or whose controller does not answer or answers with a
+    failure, concludes nothing while the first is running: the first goes on, and the report says what the
+    second met.
+- Why 30 seconds and not sooner or later: a read that answers takes a second or two, so an attempt still running
+  at 30 is out of the ordinary; the second has the same work to do with a discovery before it, which Microsoft
+  says can take "from a few seconds up to one minute", and gets the other half; sooner would replace the
+  controller Windows remembers, for every program on the server, on account of a read that is merely slow. The
+  first is not ended by it, so the choice costs no correctness.
+- **Did not answer** is read only from the failure's structure by `Services/DirectoryFailure.cs` - exception
+  types through the inner-exception chain and through PowerShell's error records, and the error record's
+  category - never from words in a message:
   - `Microsoft.ActiveDirectory.Management.ADServerDownException` (by full type name, through base types);
   - `System.TimeoutException`;
   - `System.ServiceModel.CommunicationException` and types derived from it (by name), except
     `System.ServiceModel.FaultException`;
-  - an error record of category `ConnectionError`;
-  - the first attempt running out of its own time (section 4).
-- Everything else is the controller's answer, or undecided, and is the read's failure exactly as before the
-  first slice: one failed read, no second controller, no rediscovery. That covers "Cannot find an object with
-  identity" (a deleted account), no crossRef for the NetBIOS domain, empty `tokenGroups`, an unreadable
-  `Enabled`, and any failure the reading does not recognise. It is said as `<controller> answered: ...`.
-- Why this matters: a second controller that has not yet heard of a deletion would answer for the deleted
-  account, the read would succeed and the failed-read count would start again.
+  - an error record of category `ConnectionError`.
+- **An answer wins.** A failure that carries a mark only a server's answer carries is an answer, whatever else
+  it carries and whichever is outermost: `Microsoft.ActiveDirectory.Management.ADIdentityNotFoundException`,
+  `System.ServiceModel.FaultException`, an error record of category `ObjectNotFound` or `PermissionDenied`. So
+  "no such account" wrapped in, or wrapping, a timeout is one failed read and no second controller. A failure
+  made of nothing but the app's own `DirectoryUnavailableException` is an answer too: the read raises it over
+  what a command returned (no account, no groups, an unreadable `Enabled`, no crossRef for the NetBIOS domain).
+- **Everything else is not recognised** (`DirectoryFailureKind.Unrecognised`). It is not evidence that a server
+  is down, so nothing is asked of another server for it: it is taken as the controller's answer, and said as
+  that (section 6), with the exception type and category that name the shape to add. An error that crossed the
+  command seam as words alone is of this kind; every command of the read passes `-ErrorAction Stop`, so in
+  production a cmdlet's failure is thrown with its structure.
 - A failure of the session itself - the runspace cannot be opened (`DirectorySessionException`, thrown by
   `PowerShellDirectoryCommands`, with the cause's own words) or the session does not have the command
   (`CommandNotFoundException`) - is said as that, is no controller's failure, and ends the read: neither another
-  controller nor the domain's own name is tried, since each would need the same session.
+  controller nor the domain's own name is tried, since each would need the same session. It is checked before
+  the answer marks, because PowerShell files a command it does not have under `ObjectNotFound` too.
 - A locator that names no controller is no evidence about any controller. The step is then asked by the domain's
-  own name, where Windows picks the controller - the read as it was before the first slice - with a warning, and
-  that step's failure is the read's. This happens only while no controller has failed to answer: the domain's
-  name is never used to go round one that did not, since Windows would pick it again.
-- A failure the cmdlet reports without throwing crosses the seam as text only and is therefore undecided. Every
-  command of the read passes `-ErrorAction Stop`, so in production a cmdlet's failure is thrown with its
-  structure.
+  own name, where Windows picks the controller, with a warning, and that step's failure is the read's. In a
+  second attempt this is done only for a domain known to be another than that of the controller gone round - the
+  locator said which domain that controller is of, or it was located for a named domain - because by the same
+  domain's name Windows could pick that controller again.
 
-### 3. Rediscovery (D2)
+### 3. The second attempt, and rediscovery
 
-- The second attempt asks the locator again only for the domain of the controller that did not answer, once.
-  A domain whose controller answered is not rediscovered, and a controller found healthy in the attempt is kept
-  (section 1).
-- The locator is told to discard what it remembers (`-ForceDiscover`) unless that was done for the same domain
-  less than `OperatorMembershipDirectory.RediscoveryWindow` ago by any read of the process
-  (`ForcedRediscoveryLimit`). The window is 60 seconds - a read's whole bound, so every read that was under way
-  when a controller was replaced ends inside it and is handed the replacement. Inside the window the locator is
-  asked without forcing. The domain is counted under the name the locator gave for the controller's domain, or,
-  where it gave none, the name it was asked with.
-- Either way a locator that names the controller that did not answer, or none, gets no second read.
+- The second attempt first replaces what the first was asking, once, before any other step:
+  - a controller the locator named: the locator is asked again for the same request through
+    `ForcedRediscoveryLimit.Rediscover`. A locator that names that controller again, or none, ends the attempt
+    with no other controller asked;
+  - a domain's own name (the locator had named none): the locator is asked again as it was, never forced - it
+    had named no controller to discard. If it still names none the attempt ends: the name is not asked a second
+    time;
+  - nothing (the first attempt was waiting for the locator, or between two steps): the second attempt runs as a
+    first one does.
+- Every later step of the second attempt that needs a controller for the same request uses the replacement; a
+  step for another request asks the locator as a first attempt does, never forced, and a locator that names the
+  controller gone round ends the attempt. A domain whose controller has answered is not rediscovered.
+- `ForcedRediscoveryLimit` (one per directory, so one per process: the directory is a singleton):
+  - forces (`-ForceDiscover`) when no forced discovery of the domain has named a controller within
+    `RediscoveryWindow` (60 seconds, a read's whole bound) and none is under way;
+  - a caller that comes while one is under way waits for it, inside its own time, and is handed what it named.
+    It asks the locator nothing meanwhile: asked unforced before the discovery ends it would be handed the
+    controller that is being replaced;
+  - inside the window of one that named a controller, the locator is asked without forcing;
+  - a forced discovery that named no controller, or whose command was stopped by its caller giving it up,
+    starts no window: the next caller forces its own. One its caller gave up is under way until its command has
+    returned, since a command asked to stop may still complete and replace what Windows remembers; if it then
+    names a controller it starts the window and is handed to whoever waited. So two forced discoveries of a
+    domain never fall inside one window. A discovery command that never returns costs each read that waits for
+    it its second controller, inside that read's own time - the read is then as it was before this work.
+- The domain is counted under the name the locator gave for the controller's domain. Where the locator gives
+  none, every domain is counted as one: the host's own domain and the same domain asked by its name cannot be
+  told apart, and would otherwise be counted twice. The cost, in that case only, is that a forest of several
+  domains shares one window.
 
-### 4. Time (D3)
+### 4. Time, and who knows when it is up
 
-- The caller's token bounds the whole read, as before: worst case 60 seconds, unchanged.
-- The first attempt has `FirstAttemptBound`, half of the re-check's bound (30 seconds), on its own. Why half: a
-  read that answers takes a second or two and a refused connection fails at once, so a controller silent for
-  half the bound is not answering; the second attempt has the same work to do plus a discovery, which
-  Microsoft says can take "from a few seconds up to one minute", and gets the other half.
-- When the bound runs out the first attempt is asked to stop and is not waited for; whatever controller it was
-  asking is counted as not having answered; the second attempt starts at once.
+- The caller's token bounds the whole read and both attempts: worst case 60 seconds, unchanged. Nothing in the
+  read ends the first attempt sooner.
+- The read does not know when its caller's time is up: a cancel of the token is the bound, or the circuit going
+  away, and the read cannot tell which. So the read ends a cancelled read as the caller's cancel, and leaves a
+  held answer in the report. `CircuitMembershipRevalidator`, which owns the bound, takes it there
+  (`FromHeldAnswer`): where its time is up and the report holds an answer, that answer is the read's - recorded
+  for the account and compared as any answer is, with no failed read charged - and the verdict's detail and one
+  warning say that it came from the second controller because the first had not answered in the time. It is
+  settled under the same lock as a fallback, so one check has one verdict. With no held answer the check falls
+  back or fails as before.
 - Each attempt runs on a worker of its own, in a session of its own that its worker closes when its command
-  returns. A read holds one of the four slots from its admission until the read and every attempt it started
-  have really ended. So a command that never returns holds its read's slot, as it did before, and there are
-  never more than two workers to a slot.
+  returns, under a token of its own linked to the caller's.
 - Each new session imports the ActiveDirectory module. The module is told not to mount its `AD:` drive
   (`ADPS_LoadDefaultDrive=0`, set by `PowerShellDirectoryCommands.SessionState`), because mounting it contacts
-  the controller the locator remembers - the one a second attempt is getting away from. The variable is the
-  process's, so it holds for every session the app opens from then on. Nothing in the app uses the drive: the
-  only use in the repository is `tools/Discover-GroupMembershipDelegation.ps1`, a hand-run script in a process
-  of its own (`Get-Acl -Path ("AD:\" + ...)`), which an environment variable set inside the app's process does
-  not reach. Self-Service Groups used the drive once and no longer does (its own remark says so).
+  the controller the locator remembers. The variable is the process's, so it holds for every session the app
+  opens from then on. Nothing in the app uses the drive: the only use in the repository is
+  `tools/Discover-GroupMembershipDelegation.ps1`, a hand-run script in a process of its own.
 
-### 5. What is said (D4, D5)
+### 5. When the read ends
+
+- With a result, a failure or the caller's cancel, whichever attempt is still running is asked to stop and is
+  not waited for: a directory command that has been asked to stop is not known to return.
+- From that moment an attempt writes nothing. Every write an attempt makes - an ask in the report, how an ask
+  ended, the route mapping, a log line - goes through the read's gate (`Read` in
+  `OperatorMembershipDirectory`), which is closed, under one lock, before the route is forgotten and before the
+  attempts are asked to stop, and which also refuses an attempt whose own token is cancelled. So an answer a
+  command returns after the read has ended reaches nothing; and before it gets that far the command's answer is
+  already refused by the shared `InvokeCancellable`, which looks at the token after the command.
+- The route mapping a read has once had stands for both its attempts, whatever another read's failure does to
+  the shared mapping meanwhile.
+
+### 6. What is said
 
 - One vocabulary for a failed read and for a check whose time ran out, built by `MembershipReadReport.Describe`:
   `Asked: <host> for the route to the account's domain, which answered; <host> for the account, which did not
-  answer; <host> for the account, which had not answered yet.` Other states: `which answered with a failure`.
-  Where no controller could be named: `the domain's own name, where Windows picks the domain controller, for
-  ...`. Nothing asked: `No domain controller had been asked.`
-- A failed read's text is that line, then each attempt's own account in full:
-  `<host> answered: <the failure>`, `<host> did not answer: <the failure>`,
-  `<host> had not answered after 30 seconds, the time the first domain controller is given.`,
-  `The locator, asked again, named <host> once more, so no second domain controller was asked.`,
-  `The directory session could not be used: <the failure>`,
+  answer; ...`. States: `which answered`, `which answered with a failure`, `whose failure is taken as its
+  answer`, `which did not answer`, `which had not answered yet`. Where no controller could be named: `the
+  domain's own name, where Windows picks the domain controller, for ...`. Nothing asked: `No domain controller
+  had been asked.`
+- After that line, what else the read did, in whole sentences:
+  `30 seconds into the read <host>, asked for the account, had not answered (<host> had answered for the route
+  to the account's domain by then), so a second domain controller was sought as well.` - or `... the locator had
+  not yet named a domain controller of <domain> ...`, or `... the domain's own name (<domain>), where Windows
+  picks the domain controller, asked for ..., had not answered ...`. The 30 seconds are the read's, not a
+  controller's: the sentence says what the first attempt was doing then and what had answered before. Then, for
+  a second attempt that ended while the first was running, how it ended.
+- Each attempt's own account in full:
+  `<host> answered: <the failure>`;
+  `<host> did not answer: <the failure>`;
+  `<host> failed in a way that is not recognised as a domain controller not answering (<type>, <category>), so
+  the failure is taken as its answer: <the failure>`;
+  `The locator, told to discover again for <domain>, named <host> once more, so no second domain controller was
+  asked.` (or `asked again for <domain> without discarding what it remembers`, or `The discovery another read
+  had under way for <domain> named ...`; or `named no domain controller (<why>)`);
+  `The locator, asked for a domain controller of <domain>, named <host>, which had not answered, so it was not
+  asked a second time.`;
+  `The locator named no domain controller of <domain> (<why>), and <domain> is not known to be another domain
+  than that of <host>, which had not answered: its own name, where Windows could pick the same domain
+  controller, was not asked.`;
+  `The directory session could not be used: <the failure>`;
   `No domain controller of <domain> could be located: <why>. Asked by the domain's own name, where Windows picks
-  the domain controller, the read failed: <the failure>`.
-- A timed-out check: `The directory did not answer within 60 seconds. ` followed by the same line.
-- The log lines this work added carry the controller and the kind of failure only - the type of the exception
-  and the category of its error record, for example `ADServerDownException` or
-  `InvalidOperationException, ObjectNotFound` - never the command's message, which for "not found" names the
-  account. The full text goes where a failed read's text went before the first slice: the re-check's own warning
-  and the audit line.
-- A forced rediscovery is logged at Information, saying that it affects every program on the server.
+  the domain controller, the read failed: <the failure>`;
+  `What <host> answered is not used: the domain controller asked first is the one believed.`
+- A timed-out check: `The directory did not answer within 60 seconds. ` followed by the report's line and
+  sentences. A check answered from a held answer: the verdict's own detail, then `(From the second domain
+  controller asked: the first had not answered within 60 seconds. <the report>)`.
+- The read's log lines carry the controller and the kind of failure only - the type of the exception and the
+  category of its error record - never the command's message, which for "not found" names the account. The full
+  text goes where a failed read's text went before the first slice: the re-check's own warning and the audit
+  line.
 
-### 6. The route lookups (first slice, unchanged)
+### 7. Slots
+
+- A read holds one of the four slots from its admission until the read and every attempt it started have really
+  ended; there are never more than two workers to a slot. A command that never returns keeps its slot until the
+  app pool is recycled. The limit is not changed.
+- A read that has to wait for a slot says so in its report from the moment it waits (`MembershipReadReport.
+  Waiting`), in words made when they are read: `No domain controller had been asked, because the read was still
+  waiting for one of the 4 membership-read slots: 4 were held by earlier reads, the oldest for <n> seconds.` So
+  a check whose time runs out during the wait says that, whichever of its two timers fires first. A read given
+  up while it waits logs one warning with the same words.
+
+### 8. The route lookups (first slice, unchanged)
 
 `ResolveDomainServer` takes the caller's token and an optional server and runs both commands through the
 stoppable overload. Running a command under a token, and having a cancel stop the running command, are shared
@@ -171,7 +266,7 @@ choice is unchanged, and its failure ends no session.
 
 ## Facts taken from Microsoft's documentation
 
-Nothing here was probed on this host. Each fact the repairs rest on is quoted with its source.
+Nothing here was probed on this host. Each fact the work rests on is quoted with its source.
 
 - **What forcing a rediscovery does, and when it is meant to be used.**
   `Get-ADDomainController`, `-ForceDiscover`: "Indicates that the cmdlet to clears any cached domain controller
@@ -189,17 +284,18 @@ Nothing here was probed on this host. Each fact the repairs rest on is quoted wi
   Instead, the caller should attempt to use the returned domain controller. If the domain controller is not
   available, the caller should call the DsGetDcName function again, specifying the DS_FORCE_REDISCOVERY flag."
   <https://learn.microsoft.com/en-us/windows/win32/api/dsgetdc/nf-dsgetdc-dsgetdcnamew>
-  So: forcing is for a controller found not accessible (D1's rule), and what it replaces is shared by "all
-  applications" on the computer (D2's limit).
+  So: forcing is for a controller found not accessible, and what it replaces is shared by "all applications" on
+  the computer. A controller silent for 30 seconds is the app's own reading of "not accessible"; it is why the
+  limit is there.
 - **How long a discovery can take.** Same page, Response Time: "DsGetDcName makes network calls and can take
   from a few seconds up to one minute, depending on network traffic, topology, DC load, and so on." This is why
-  the second attempt is given half the bound and not less.
+  the second controller is sought at half the bound and not later.
 - **How long the directory web service may hold a request.** ADWS configuration, `OperationTimeout`, default
   "2 minutes": "Specifies the timeout limit for any ADWS service-based query request." That is longer than the
-  re-check's 60 seconds, so a controller can stay silent for the whole of a read: the reason the first attempt
-  has a bound of its own. The same page: "If the ADWS service on a Windows Server 2008 R2 server is stopped or
-  disabled, client applications, such as the Active Directory module for Windows PowerShell ... will not be able
-  to access or manage any directory service instances that are running on this server."
+  re-check's 60 seconds, so a controller can stay silent for the whole of a read. The same page: "If the ADWS
+  service on a Windows Server 2008 R2 server is stopped or disabled, client applications, such as the Active
+  Directory module for Windows PowerShell ... will not be able to access or manage any directory service
+  instances that are running on this server."
   <https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd391908(v=ws.10)>
 - **Importing the module contacts a controller, and how that is turned off.** The Active Directory PowerShell
   team: "during the import-module phase, the AD provider tries to mount a new drive with the name 'AD' targeting
@@ -218,41 +314,87 @@ Nothing here was probed on this host. Each fact the repairs rest on is quoted wi
   `EndpointNotFoundException`: "The exception that is thrown when a remote endpoint could not be found or
   reached." <https://learn.microsoft.com/en-us/dotnet/api/system.servicemodel.endpointnotfoundexception>
   `FaultException`: "Represents a SOAP fault." and "Because FaultException extends CommunicationException" -
-  a fault is the server's answer, which is why it is left out.
+  a fault is the server's answer, which is why it is not read as "did not answer" and is an answer mark.
   <https://learn.microsoft.com/en-us/dotnet/api/system.servicemodel.faultexception>
-  `ErrorCategory.ConnectionError`: "The operation depends on a network connection that cannot be established or
-  maintained." <https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.errorcategory>
+- **The error categories.** `ErrorCategory`, fetched 2026-12-01: `ConnectionError` = 27, "The operation depends
+  on a network connection that cannot be established or maintained."; `ObjectNotFound` = 13, "Object can not be
+  found (file, directory, computer, system resource, etc.)"; `PermissionDenied` = 18, "Operation not permitted."
+  `ResourceUnavailable` and `OperationTimeout` have no description on the page and are not relied on.
+  <https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.errorcategory>
+  `ObjectNotFound` can be said of a computer as well as of an account. Read as an answer, the worst it can do is
+  keep a second controller from being asked: one failed read, as before this work.
 - **What the documentation does not settle.** Microsoft publishes no reference for the ActiveDirectory module's
   exception types. `ADServerDownException` is evidenced by this repository instead:
   `ExchangeAdminWeb.Tests/AdManagementExceptionDoubles.cs` ("verified against the live assembly, it derives
   directly from System.Exception") and `Comms10kReplaceWriter`, which already matches the module's types by full
-  name for the same reason. That the module raises it for an unreachable server - its message is "Unable to
-  contact the server. This may be because this server does not exist, it is currently down, or it does not have
-  the Active Directory Web Services running." - and that the module's client is a WCF one are not documented.
-  The cautious behaviour is built: anything not recognised is not retried. Both are dev checks.
-  `ErrorCategory.ResourceUnavailable` and `OperationTimeout` have no documented meaning and are not relied on.
+  name for the same reason. `ADIdentityNotFoundException` under the `ObjectNotFound` category is recorded in
+  `ExchangeAdminWeb.Tests/ExchangeWriteHarness.cs` and named in `Comms10kReplaceWriterTests`. That the module
+  raises `ADServerDownException` for an unreachable server - its message is "Unable to contact the server. This
+  may be because this server does not exist, it is currently down, or it does not have the Active Directory Web
+  Services running." - under which category, and that the module's client is a WCF one, are not documented. The
+  cautious behaviour is built: anything not recognised is not asked of another controller, and is said as not
+  recognised. All are dev checks.
 
-## The review's repairs (this round)
+## The first review's repairs (D1-D6, merged at `3d1b5c02`)
 
 One blind review of `b312c95e` found no CRITICAL, no HIGH and no fail-open path except the narrow one in D1.
 
-- **D1** - a second controller only when the first did not answer: sections 2 and 5. Real as described: the
-  first slice retried every failed first attempt.
-- **D2** - forced rediscovery bounded and said: section 3; README's sentence.
-- **D3** - the second attempt has time: section 4 (the drive switch; the first attempt's bound; the abandoned
-  attempt is not waited for).
-- **D4** - one vocabulary: section 5. The first slice counted only the controllers that failed in one text and
-  listed every controller in the other.
-- **D5** - no more of the operator in the log: section 5.
-- **D6** - the remark that a cancelled read "caches nothing" was untrue: a route read to its end before the
-  cancel is kept, and the class remark now says so. `StandInDomain` gained a second domain, a controller that
-  does not answer as distinct from one that answers with a failure, a command that never returns, and a
-  scripted locator; time is `D7Clock`, the stand-in clock the Defender tests already had. The wiring test stays
-  as it is: the app's container is built only inside `Program`, whose registrations run with the rest of
-  start-up, so it cannot be resolved without starting the app; the test says so.
+- **D1** - a second controller only when the first did not answer: section 2.
+- **D2** - forced rediscovery bounded and said: section 3; README.
+- **D3** - the second attempt has time: the drive switch (section 4). The other half of D3 as it was built -
+  the first attempt given 30 seconds and then abandoned - was what the brief asked for and was wrong; the second
+  review found it, and E1 replaces it.
+- **D4** - one vocabulary: section 6.
+- **D5** - no more of the operator in the log: section 6.
+- **D6** - the remark that a cancelled read "caches nothing" corrected; `StandInDomain` gained a second domain,
+  a controller that does not answer as distinct from one that answers with a failure, a command that never
+  returns, and a scripted locator; time is `D7Clock`. The wiring test stays as it is: the app's container is
+  built only inside `Program`, whose registrations run with the rest of start-up, so it cannot be resolved
+  without starting the app; the test says so.
+
+## The second review's repairs (this round)
+
+One blind review of `3d1b5c02`: no CRITICAL, no HIGH; the slot's acquire and release balance on every path. Its
+two MEDIUM findings both come from the abandonment in D3.
+
+- **E1** - at 30 seconds a second controller is asked as well; the first is never abandoned before the read's
+  bound, and its answer stands: sections 2, 4 and 5. Real as described. `GiveUp` returned "did not answer" for a
+  first attempt that was only slow and nothing read its worker's result afterwards. So a slow first controller's
+  true answer ("no such account", disabled, removed from a group) was thrown away for a second controller that
+  might not have heard yet; and a read of 30 to 60 seconds against the only reachable controller failed where it
+  used to succeed.
+- **E2** - one forced rediscovery per window is shared by the reads that need it: section 3. Real as described,
+  all four parts: reads inside the window asked unforced before the forced discovery had ended; a failed or
+  cancelled discovery used up the window; another read's `Forget` made a second attempt skip the rediscovery
+  (the second attempt now replaces what the first was asking before anything else, and the read keeps the route
+  it has once had); and the key counted the host's domain twice where the locator gave no `Domain`.
+- **E3** - the classifier is cautious when a failure carries both marks: section 2, "An answer wins".
+- **E4** - texts say what is known: section 6. The 30 seconds are said of the read, with what the first attempt
+  was doing and what had answered; the domain's own name is named where it was what was being asked; a failure
+  of no recognised kind is said as that; a domain located for the first time in a second attempt is not said to
+  have been "asked again", and its own name is refused only where Windows could pick the controller gone round;
+  README says the limit is the session re-check's.
+- **E5** - slots that are never returned are said: section 7.
+- **E6** - tests: an attempt that outlives its read and then returns an answer, at each stage; the drive-switch
+  test no longer compares a constant with a literal - it sets the variable to what a process might have started
+  with and reads it back by the name the module documents.
 
 Not in this round: moving Conference Rooms, AD Attribute Editor and DHCP Authorization onto
 `DomainControllerLocator`.
+
+Guard proofs, each made by hand and undone, each seen to fail the tests named for it: the first attempt
+abandoned at 30 seconds; the second's answer returned while the first runs; a later answer of the first ignored
+where the second holds one; the second attempt never started beside the first; the re-check not taking a held
+answer at its bound; a held answer not dropped when the first answers; a silent read by the domain's own name
+asked by that name a second time; an attempt writing the report after its read closed; a failed forced discovery
+using up the window; a read asking unforced while a discovery is under way; a discovery given up by its caller
+no longer counted as under way; a mixed failure read as "did not answer"; the drive switch not set, or set under
+another name. An attempt's token not linked to the caller's fails nothing on its own: the read's end cancels
+every attempt as well, and the caller's cancel always ends the read. Without both, every token test fails.
+
+The re-check test whose bound is real time (`AFirstControllerThatStaysSilent_TheCheckIsAnswered...`, 8 seconds)
+stays on real time: the re-check's bound is not on its clock, and putting it there would move every re-check
+test's bound.
 
 ## Callers of the shared pieces to move later (not edited here)
 
@@ -264,28 +406,23 @@ Not in this round: moving Conference Rooms, AD Attribute Editor and DHCP Authori
 
 Each runs the discovery on a PowerShell session of its own, so moving them means either running it through the
 command seam or taking `DomainControllerLocator.DiscoveryParameters` and the host-name reading onto their
-session. Conference Rooms forces a rediscovery of its own; when it moves it should share one
-`ForcedRediscoveryLimit` with the membership read.
+session. Conference Rooms forces a rediscovery of its own, outside the limit; when it moves it should share one
+`ForcedRediscoveryLimit` with the membership read. Until then README says the limit is the session re-check's.
 
 ## Tests (fakes only; no directory is contacted)
 
-- `ExchangeAdminWeb.Tests/StandInDomain.cs`: the stand-in forest.
+- `ExchangeAdminWeb.Tests/StandInDomain.cs`: the stand-in forest. A controller can be slow: it holds a command
+  until the test lets it go, whatever its session is told, and then answers.
 - `MembershipReadSecondControllerTests.cs`: the read's own rules, the report, the locator, the limit.
-- `DirectoryFailureTests.cs`: how a failure is read, and the session's part.
+- `DirectoryFailureTests.cs`: how a failure is read, a failure that carries both marks, and the session's part.
 - `PageRequestRevalidationTests.cs`, section "a read asks a second domain controller before it fails": the
-  re-check over the real read - what is counted, what ends a session, what the audit line says.
+  re-check over the real read - what is counted, what ends a session, what the audit line says, the held answer
+  taken at the bound.
 - `OperatorMembershipDirectoryTests.cs`: the read over a domain of one controller.
 - `SectionAccessGroupDirectoryTests.cs` (Cancellation): the group lookup.
 
-Each rule's tests were seen to fail with the rule taken out of the code, the change made and undone by hand: a
-"not found" answer taken to a second controller; a forced rediscovery inside the window; two in one attempt; a
-healthy route controller drawn again; a first attempt given the whole bound; the abandoned attempt waited for; a
-did-not-answer text for a definite answer; the account's SID in a new log line; and, beside those, the session
-failure, the drive switch, the report's first word, the limit's edge, the locator's domain and cause, the
-controller named a second time, the forgotten route and the cancel that ends a command in an error.
-
-Not proven by a test: an attempt that ends in the instant its time runs out is taken at its own word
-(`AttemptAsync`). The stand-in clock cannot stage that instant.
+Time in the read is `D7Clock`, moved by the test. The re-check's own bound is real time in its harness, so the
+tests that need it use a bound of a few seconds.
 
 ## What tests cannot prove (dev check)
 
@@ -293,15 +430,19 @@ Not proven by a test: an attempt that ends in the instant its time runs out is t
    `-DomainName`, and its `HostName` is accepted as `-Server` by `Get-ADRootDSE`, `Get-ADObject` and
    `Get-ADUser`.
 2. Its answer carries a `Domain` property naming the controller's domain. Without it the app asks the locator a
-   second time for the account's domain (never forced), and counts the host's own domain and the same domain
-   asked by name apart for the rediscovery limit.
+   second time for the account's domain (never forced), counts every domain as one for the rediscovery limit,
+   and in a second attempt does not ask a domain's own name.
 3. A read against a controller that cannot be contacted fails as `ADServerDownException` (or carries a WCF
-   communication exception, a `TimeoutException`, or the `ConnectionError` category). If it fails in a shape the
-   app does not recognise, the second controller is not asked and the read is one failed read; the log line then
-   reads `answered ... with a failure (<type>, <category>)` and names the shape to add.
-4. `-ForceDiscover` names a different controller when the first is down.
+   communication exception, a `TimeoutException`, or the `ConnectionError` category), and does not also carry
+   the `ObjectNotFound` or `PermissionDenied` category. If it fails in a shape the app does not recognise, or
+   one read as an answer, the second controller is not asked and the read is one failed read; the audit line
+   then reads `failed in a way that is not recognised as a domain controller not answering (<type>, <category>)`
+   or `answered: ...`, and names the shape to add.
+4. `-ForceDiscover` names a different controller when the first is down or silent.
 5. With `ADPS_LoadDefaultDrive=0` a new session's first command does not wait on the remembered controller.
-6. A hung directory command asked to stop: whether it returns. The read no longer depends on it; a command that
-   never returns keeps one of the four slots.
+6. A hung directory command asked to stop: whether it returns. The read does not depend on it; a command that
+   never returns keeps one of the four slots, and the log says so once all four are held.
 7. A controller that still answers the locator while its directory web service fails every read can be named
    again; then no second controller is asked.
+8. A controller that hangs: the check takes its full 60 seconds, is answered from the second controller, and
+   its audit trail shows no failed read; the log has the "sought as well" and "held" lines.

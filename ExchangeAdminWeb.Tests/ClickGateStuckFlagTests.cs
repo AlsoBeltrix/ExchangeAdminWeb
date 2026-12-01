@@ -61,11 +61,13 @@ public sealed class ClickGateStuckFlagTests
 
         var tryBlock = body.Substring(tryStart, tryLength);
 
-        // Each of these can throw, and each used to sit outside every try.
+        // Each of these is awaited before the write, and each used to sit outside every try. The two permission asks
+        // are now the shared ask's, which reads the authentication state and the policy itself and does not throw;
+        // they stay inside the try with the gate and the trace scope, which can.
         foreach (var call in new[]
                  {
-                     "AuthStateProvider.GetAuthenticationStateAsync()",
-                     "AuthorizationService.AuthorizeAsync(authState.User, \"BlockedSendersUnblock\")",
+                     "permission.AskOperatorAsync()",
+                     "authority.AskAsync()",
                      "ProtectionGate.EvaluateAsync(address, unblockingOperator)",
                      "OperationTrace.BeginOperation(",
                  })

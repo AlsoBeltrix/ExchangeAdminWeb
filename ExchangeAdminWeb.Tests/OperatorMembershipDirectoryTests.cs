@@ -324,29 +324,41 @@ public class OperatorMembershipDirectoryTests
     {
         var directory = new BaseSearchOnlyDirectory(refuseByThrowing: true)
             .WithAccount(OperatorSid, OperatorDn, enabled: true, GroupA);
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        await new OperatorMembershipDirectory(() => directory, _ => null).GetMembershipAsync(OperatorSid, "CONTOSO", cancel.Token);
+        await new OperatorMembershipDirectory(() => directory, _ => null).GetMembershipAsync(OperatorSid, "CONTOSO", Ct);
 
-        var reads = directory.Calls.Where(c => c.Command == "Get-ADUser").ToList();
-        Assert.Equal(2, reads.Count);
-        // Each attempt runs under a token of its own, which the caller's cancel cancels - that it does, command by
-        // command, is MembershipReadSecondControllerTests' - so what is seen here is a token that can be cancelled.
-        Assert.All(reads, read =>
-        {
-            Assert.True(read.Cancellable, "A read went through the overload that cannot be stopped.");
-            Assert.True(read.Token.CanBeCanceled, "A read ran under a token that cannot be cancelled.");
-        });
-
-        // So do the commands before them: the two discoveries and the two route lookups.
-        var before = directory.Calls.Where(c => c.Command != "Get-ADUser").ToList();
+        // Every command of the read - the two discoveries, the two route lookups and the two reads of the account -
+        // goes through the overload that can be stopped.
         Assert.Equal(
-            ["Get-ADDomainController", "Get-ADRootDSE", "Get-ADObject", "Get-ADDomainController"], before.Select(c => c.Command));
-        Assert.All(before, call =>
+            ["Get-ADDomainController", "Get-ADRootDSE", "Get-ADObject", "Get-ADDomainController", "Get-ADUser", "Get-ADUser"],
+            directory.Calls.Select(c => c.Command));
+        Assert.All(directory.Calls, call => Assert.True(call.Cancellable, $"{call.Command} went through the overload that cannot be stopped."));
+
+        // And under a token the caller's cancel cancels: with the read held inside its first read of the account,
+        // cancelling the caller's source cancels the token of every command made so far. Command by command - the
+        // last one and a second attempt's included - that is MembershipReadSecondControllerTests'.
+        var held = new BaseSearchOnlyDirectory(refuseByThrowing: true)
+            .WithAccount(OperatorSid, OperatorDn, enabled: true, GroupA);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        using var arrived = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        held.AfterAccountLookup = () =>
         {
-            Assert.True(call.Cancellable, $"{call.Command} went through the overload that cannot be stopped.");
-            Assert.True(call.Token.CanBeCanceled, $"{call.Command} ran under a token that cannot be cancelled.");
-        });
+            arrived.Set();
+            proceed.Wait(TimeSpan.FromSeconds(10), CancellationToken.None);
+        };
+
+        var read = new OperatorMembershipDirectory(() => held, _ => null).GetMembershipAsync(OperatorSid, "CONTOSO", caller.Token);
+        Assert.True(arrived.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the account.");
+        var made = held.Calls.ToList();
+        Assert.Equal(5, made.Count);
+        Assert.All(made, call => Assert.False(call.Token.IsCancellationRequested));
+
+        await caller.CancelAsync();
+
+        Assert.All(made, call => Assert.True(call.Token.IsCancellationRequested, $"{call.Command} ran under a token the caller's cancel does not cancel."));
+        proceed.Set();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
     }
 
     [Fact(Timeout = 20000)]

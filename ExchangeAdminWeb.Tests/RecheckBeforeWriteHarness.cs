@@ -32,6 +32,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     private readonly GraphVaultHarness _vault = new();
     private readonly ActivityProgressService _progress = new();
     private readonly ScriptedProtection _protection;
+    private readonly SectionAccessRepository _sections;
     private readonly ProtectedPrincipalServicerService _servicers;
     private readonly AuthenticationStateProvider _authState = Substitute.For<AuthenticationStateProvider>();
     private readonly IAuthorizationService _authorization = Substitute.For<IAuthorizationService>();
@@ -45,10 +46,10 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             Asked.Add(ProtectionCheck);
             Sequence.Add(ProtectionCheck);
             DuringTheProtectionCheck?.Invoke();
-        });
+        }, () => UserIsProtected);
+        _sections = new SectionAccessRepository(TestConfigStore.Create(_vault.Root));
         _servicers = new ProtectedPrincipalServicerService(
-            new SectionAccessService(_vault.Config, NullLogger<SectionAccessService>.Instance, _vault.Environment, new ModuleCatalog(),
-                new SectionAccessRepository(TestConfigStore.Create(_vault.Root))),
+            new SectionAccessService(_vault.Config, NullLogger<SectionAccessService>.Instance, _vault.Environment, new ModuleCatalog(), _sections),
             NullLogger<ProtectedPrincipalServicerService>.Instance);
 
         // The circuit's operator as it stands at each read, and an authorization service that answers for the principal
@@ -63,21 +64,65 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
                 Sequence.Add($"ask {policy}");
                 if (PermissionUnreadable is { } unreadable)
                     throw new InvalidOperationException(unreadable);
+                if (PermissionStoreUnreadable)
+                {
+                    return Task.FromResult(AuthorizationResult.Failed(AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<IAuthorizationHandler>(), $"The groups allowed for {policy} could not be read.")])));
+                }
                 var holds = Permitted && asked.Identity?.IsAuthenticated == true;
                 return Task.FromResult(holds ? AuthorizationResult.Success() : AuthorizationResult.Failed());
             });
         Graph.Seen += Sequence.Add;
     }
 
-    /// <summary>The operator the circuit holds now: the signed-in operator, until <see cref="RevokeTheCircuit"/>.</summary>
-    public ClaimsPrincipal CurrentOperator { get; private set; } =
-        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"));
+    public const string ServicerGroup = "S-1-5-21-1000-2000-3000-2222";
+    public const string OtherServicerGroup = "S-1-5-21-1000-2000-3000-3333";
+
+    /// <summary>
+    /// The operator the circuit holds now: the signed-in operator, a member of both servicer groups, until
+    /// <see cref="RevokeTheCircuit"/>.
+    /// </summary>
+    public ClaimsPrincipal CurrentOperator { get; private set; } = new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.Role, ServicerGroup), new Claim(ClaimTypes.Role, OtherServicerGroup)],
+        "Negotiate"));
 
     /// <summary>
     /// The circuit is revoked, as the membership revalidation does it: the authentication state is replaced with an
     /// anonymous principal. The permission itself is untouched, so only a check that reads the operator afresh refuses.
     /// </summary>
     public void RevokeTheCircuit() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity());
+
+    /// <summary>The circuit's revocation mark, as each page is handed it.</summary>
+    public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
+
+    /// <summary>
+    /// The revalidation has marked the circuit revoked and has not yet replaced its principal - it writes its audit
+    /// line in between. The operator the circuit holds is still the one who signed in, and still passes every policy.
+    /// </summary>
+    public void MarkTheCircuitRevoked() =>
+        Revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+
+    /// <summary>Whether the protection rules protect the user the write names.</summary>
+    public bool UserIsProtected { get; set; }
+
+    /// <summary>The rule a protected user is reported to match.</summary>
+    public const string ProtectionRule = "User: protected for the test";
+
+    /// <summary>
+    /// Sets <paramref name="moduleId"/>'s servicer entry in the section-access store, as an administrator editing it
+    /// does: the groups that may service a protected user from now on, none when none is given.
+    /// </summary>
+    public void SetServicers(string moduleId, params string[] groups) =>
+        _sections.SaveAll(new Dictionary<string, string[]>
+        {
+            [moduleId] = ["S-1-5-21-1000-2000-3000-1111"],
+            [ProtectedPrincipalServicerService.SectionKeyFor(moduleId)] = groups,
+        });
+
+    /// <summary>The servicer note a write of the protected user carries when <paramref name="group"/> authorises it.</summary>
+    public static string ServicedBy(string group) =>
+        $"Protected principal (directory-unresolved) serviced by an authorised operator - matched rules: {ProtectionRule}; authorised by {group}";
 
     /// <summary>
     /// The operator stops being allowed, one of the two ways it happens: the permission is taken away, or the circuit
@@ -109,6 +154,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// <summary>When set, the permission cannot be read: every ask from then on throws with this message.</summary>
     public string? PermissionUnreadable { get; set; }
 
+    /// <summary>
+    /// When set, the store that decides the permission cannot be read, and the authorization service answers as the
+    /// application's handler does then: a failure whose reason is that, not a refusal of the operator.
+    /// </summary>
+    public bool PermissionStoreUnreadable { get; set; }
+
     /// <summary>Run while the protected-principal check resolves the user: where a test withdraws the permission.</summary>
     public Action? DuringTheProtectionCheck { get; set; }
 
@@ -137,6 +188,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         SetProperty(page, "Audit", Audit);
         SetProperty(page, "AuthStateProvider", _authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", Revocation);
         SetProperty(page, "Email", Email);
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "ProtectedPrincipalService", _protection);
@@ -187,6 +239,18 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     public static string? Text(JsonElement row, string name) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    /// <summary>
+    /// What every refusal's row says of itself: what refused, that nothing was attempted, and - only for one found
+    /// after the write's first check had passed - that it was found at the re-check.
+    /// </summary>
+    public static void AssertRefusalRow(JsonElement row, string refusedAt, bool foundAtRecheck)
+    {
+        Assert.Equal(refusedAt, Text(row, "refusedAt"));
+        Assert.True(row.TryGetProperty("mutationAttempted", out var attempted) && attempted.ValueKind == JsonValueKind.False,
+            "the refusal's row does not say that nothing was attempted");
+        Assert.Equal(foundAtRecheck, row.TryGetProperty("foundAtRecheck", out var found) && found.ValueKind == JsonValueKind.True);
+    }
+
     public void Dispose()
     {
         _progress.Dispose();
@@ -194,8 +258,8 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         _vault.Dispose();
     }
 
-    /// <summary>Resolves every user and protects nobody, and says when it was asked.</summary>
-    private sealed class ScriptedProtection(GraphVaultHarness vault, Action asked)
+    /// <summary>Resolves every user, says when it was asked, and protects the user when <paramref name="protects"/> says so.</summary>
+    private sealed class ScriptedProtection(GraphVaultHarness vault, Action asked, Func<bool> protects)
         : ProtectedPrincipalService(vault.Environment, vault.Config, vault.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(vault.Root),
             vault.Delinea, NullLogger<ProtectedPrincipalService>.Instance)
     {
@@ -209,7 +273,9 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         }
 
         public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) =>
-            Task.FromResult(ProtectedPrincipalResult.NotProtected());
+            Task.FromResult(protects()
+                ? ProtectedPrincipalResult.Protected("protected for the test", ProtectionRule)
+                : ProtectedPrincipalResult.NotProtected());
     }
 
     /// <summary>A Graph that answers the requests it is given and 404 to every other; it records each request as "METHOD path".</summary>

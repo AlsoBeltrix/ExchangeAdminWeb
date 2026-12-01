@@ -772,18 +772,37 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - Lists all registered authentication methods for a user (phone, FIDO2, authenticator app, etc.)
 - Confirmation step before deletion
 - One reset deletes the user's non-password authentication methods one at a time, each with its own request to
-  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which
+  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which. Phones
+  go first, the alternate mobile before the mobile: a user cannot have an alternate mobile number without a mobile
+  one
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
-  last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
-  is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
-  removed and the refusal is recorded. If it goes between deletes the reset stops part-way
+  last step before each method's delete is sent: each delete goes out under a Graph sign-in the reset took before that
+  delete's check, renewing it then if it had run out, so nothing is fetched between a check and its delete - and a
+  sign-in that cannot be had leaves its method never attempted, not outcome unknown. An operator who lost it before
+  the first delete is refused, nothing is
+  removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
+  made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
+  recorded as "Authorization could not be re-checked", never as a denial. The audit record of such a refusal says what
+  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a check after the first
+  found it, `foundAtRecheck: true`
+- For a protected user, who may service them is decided again at each of those checks after the first, from the
+  module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
+  reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
+  stops the reset part-way. The audit record names the
+  grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
-  deletes, stops the reset part-way the same way, with the cause. The page, the audit record and the administrators'
+  deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408) is not a refusal - the answer does not say whether the delete was
+  applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
+  is not known could not be confirmed, and is not a failed one: it says so, with the advice to list the methods
+  again, its audit record is filed Undetermined, and the administrators' mail carries an Outcome row saying so (the
+  mail's subject line has only SUCCESS and FAILED). The page, the audit record and the administrators'
   mail say what became of every method, each group apart: removed, outcome unknown (no answer came back to its
-  delete, so it may or may not be gone), never attempted, refused by Graph (with Graph's status), already gone (Graph
+  delete, or the answer does not say whether it was applied, so it may or may not be gone), never attempted, refused
+  by Graph (with Graph's status), already gone (Graph
   answered 404), and not deletable here. The audit record carries one field per group (`removedMethods`,
   `outcomeUnknownMethods`, `notAttemptedMethods`, `refusedByGraphMethods`, `alreadyGoneMethods`,
   `undeletableMethods`). Each method is named by its type, for a phone
@@ -927,11 +946,20 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   and judges by the values' own types, as before (a warning is logged)
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
-  permission, the level of the attributes actually being changed, and - for a protected account - the servicer grant.
-  An operator who lost any of them meanwhile is refused: nothing is written, the refusal is recorded and nobody is
-  mailed. An undo from the Event Log is checked the same way, on everything it was allowed on: the Event Log's own
-  two permissions, the module still being enabled, the operator's level for the attributes being restored, and the
-  servicer grant of a protected account
+  permission, the level of the attributes actually being changed - by the levels the Editable Attributes table gives
+  them at that moment, so an attribute raised above the operator's level, or taken off the table, while the save was
+  under way is not written - and, for a protected account, the servicer grant.
+  An operator who lost any of them meanwhile is refused and nothing is written. The refusal is recorded and announced
+  by what refused, the same way whether the first check or the last found it: the module permission as the page's own
+  authorization refusal, which mails nobody; an attribute above the operator's level, or a protected account, as the
+  save records and announces them when it begins. A refusal the last check found says so in its record
+  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read, or it did not
+  answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
+  filed as a failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the
+  Event Log's own two permissions, the module still being enabled, the operator's level for the attributes being
+  restored, and the servicer grant of a protected account. Its refused record says which of them refused. The record
+  of an undo of a protected account names the servicer grant that held at that last check, and a refused undo's names
+  none
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
 
 ### Licensing Updates (`/licensing-updates`)
@@ -1249,8 +1277,19 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   override applies
 - The remediate permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
-  the final step before the request is sent; an operator who lost it meanwhile is
-  refused, nothing is sent and the refusal is recorded
+  the final step before the request is sent under that sign-in - nothing is fetched in
+  between; an operator who lost it meanwhile is
+  refused, nothing is sent and the refusal is recorded. A check that could not be made -
+  the access settings could not be read, or it did not answer in time - refuses the same
+  way and is told and recorded as "Authorization could not be re-checked", never as a
+  denial. The audit record of such a refusal says what refused (`refusedAt`), that
+  nothing was attempted (`mutationAttempted: false`) and, when a check after the first
+  found it, `foundAtRecheck: true`
+- For a protected user, who may service them is decided again at each of those checks
+  after the first, from the module's servicer group as it is configured at that moment:
+  a grant withdrawn meanwhile refuses the action as a protected user's is, recorded and
+  announced to administrators the same way, and the audit record of an action that was
+  sent names the grant that held at the last check
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1326,9 +1365,22 @@ wipe a device via Microsoft Graph API.
   user, with the `ProtectedServicer:IntuneDevices` override
 - The action's permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
-  the final step before the request is sent; an operator who lost it meanwhile is
+  the final step before the request is sent under that sign-in - nothing is fetched in
+  between; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
-  own permission the same way, as the final step before its own request
+  own permission the same way, as the final step before its own request. A check that
+  could not be made - the access settings could not be read, or it did not answer in
+  time - refuses the same way and is told and recorded as "Authorization could not be
+  re-checked", never as a denial. The audit record of such a refusal - the Entra ID
+  removal's too - says what refused (`refusedAt`), that nothing was attempted
+  (`mutationAttempted: false`) and, when a check after the first found it,
+  `foundAtRecheck: true`
+- Where the device's primary user is protected, who may service them is decided again
+  at each of those checks after the first - the Entra ID removal's included - from the
+  module's servicer group as it is configured at that moment: a grant withdrawn
+  meanwhile refuses that request as a protected user's is, recorded and announced to
+  administrators the same way, and the audit record of a request that was sent names the
+  grant that held at its last check
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and
@@ -1439,9 +1491,18 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   protected-principal check, and a last time once the app holds its Exchange Online
   connection - waiting for one can take minutes - as the final step before the unblock
   command is sent, and again if that connection proves dead and a fresh one is used; an
-  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded
+  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded.
+  A check that could not be made - the access settings could not be read, or it did not
+  answer in time - refuses the same way and is told and recorded as "Authorization could
+  not be re-checked", never as a denial. The audit record of such a refusal says what
+  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and,
+  when a check after the first found it, `foundAtRecheck: true`
 - A configurable protected-principal servicer group can be granted access to unblock
-  otherwise-protected senders for this module only (see Protected Users / Excluded Users)
+  otherwise-protected senders for this module only (see Protected Users / Excluded Users).
+  Who may service a protected sender is decided again at each permission check after the
+  first, from that group as it is configured at that moment: a grant withdrawn meanwhile
+  refuses the unblock as a protected sender's is, recorded the same way, and the audit
+  record of an unblock that was sent names the grant that held at the last check
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
 - **Requires:** Exchange Online connection (no module-specific Delinea secret)
 - Section access key: `BlockedSenders` (granular: `BlockedSendersUnblock`)
@@ -2003,28 +2064,42 @@ rendered (aud-a29g).
   keeps another, the session ends at its next check, although nothing changed in Active
   Directory. A grant added later is remembered from the first check after it appears. If the
   access settings cannot be read, the check fails closed and the session ends.
-- **A lookup asks a second domain controller when the first does not answer.** The app asks
-  Windows to locate a domain controller of the account's domain and asks that controller by its
-  host name. If it does not answer - it cannot be contacted, the connection fails, the request
-  times out, or it has said nothing after 30 seconds, half of the lookup's 60 - the app at once
-  asks Windows to locate another and asks that one, never the one that did not answer. A read the
-  second controller answers is an ordinary answer and counts nothing; only when that one does not
-  answer either, or Windows names no other controller, is the lookup one failed lookup under the
-  rule below. A controller that does answer is believed, whatever it answers: "no such account",
-  or an account whose groups cannot be read, is one failed lookup at once and is never asked of a
-  second controller, which might not have heard of a deletion yet. So is any failure the app
-  cannot tell from an answer. To find another controller the app tells Windows to discard the one
-  it remembers for the domain (`Get-ADDomainController -Discover -ForceDiscover`); that changes
-  the controller every program on the server is handed for that domain, so the app does it only
-  after a controller did not answer and at most once in 60 seconds for a domain, asking without
-  discarding in between. If two controllers disagree because a change has not replicated yet, the
-  answer is the one of the read that succeeded. When Windows can name no controller, the read is
-  made by the domain's name, as it was before, and the log says so; a directory session that
-  cannot be opened at all is one failed lookup. No controller, site or domain is named in any
-  setting. The log names each controller with the kind of failure, and says when a second one
-  answered; the audit line of a session ended for failed lookups says which controllers the
-  failed lookup asked, what each was asked for (the route to the account's domain, or the
-  account), and which answered, which answered with a failure and which did not answer.
+- **A lookup asks a second domain controller when the first does not answer, and believes the
+  first.** The app asks Windows to locate a domain controller of the account's domain and asks
+  that controller by its host name. Whatever that controller answers within the lookup's 60
+  seconds is the lookup's result: a membership, or its own failure - "no such account", an
+  account whose groups cannot be read - which is one failed lookup under the rule below. A second
+  controller is asked in two cases. If the first does not answer - it cannot be contacted, the
+  connection fails, the request times out - the app at once asks Windows to locate another and
+  asks that one, never the one that did not answer; what it answers is the lookup's result, and
+  only when it does not answer either, or Windows names no other controller, is the lookup one
+  failed lookup. And if the first has simply said nothing 30 seconds in, half of the lookup's 60,
+  a second controller is asked as well while the first is still waited for: the second's answer
+  is held, and is used only if the first then fails without answering or is still silent when
+  the 60 seconds are up. If both answer and disagree because a change has not replicated yet, the
+  one asked first stands, even where the second answered sooner: a controller that has not heard
+  of a deletion never answers for a deleted account while the first can still say so. The cost:
+  while a controller hangs, a lookup takes its full 60 seconds before it is answered from the
+  second; a lookup the first controller answers is as fast as ever. A failure the app does not
+  recognise as a controller not answering is taken as that controller's answer, and the audit
+  line says so and names its kind. To find another controller the app tells Windows to discard
+  the one it remembers for the domain (`Get-ADDomainController -Discover -ForceDiscover`); that
+  changes the controller every program on the server is handed for that domain, so the session
+  re-check does it only after a controller did not answer or stayed silent for 30 seconds, and at
+  most once in 60 seconds for a domain: lookups that need it at the same moment share the one
+  discovery, and later ones inside the 60 seconds ask without discarding. (Conference Rooms
+  discovers again on its own, outside this limit.) When Windows can name no controller, the read
+  is made by the domain's name, where Windows picks the controller, and the log says so; a
+  directory session that cannot be opened at all is one failed lookup. No controller, site or
+  domain is named in any setting. At most four lookups run at once, and a directory command that
+  never returns keeps its lookup's place until the app pool is recycled; a lookup that gets no
+  place within its 60 seconds says so in its failure and in the log, with how long the oldest
+  place has been held. The log names each controller with the kind of failure, and says when a
+  second one answered and when its answer was not used; the audit line of a session ended for
+  failed lookups says which controllers the failed lookup asked, what each was asked for (the
+  route to the account's domain, or the account), and which answered, which answered with a
+  failure, whose failure was taken as its answer, and which did not answer or had not answered
+  yet.
 - **One failed lookup does not end a session** (sweep-c item 15). When the directory read fails or
   does not answer within 60 seconds, the account's last answer is used instead if it was read
   within one interval plus two minutes - so the answer of the tab's previous check, or of a recent

@@ -14,6 +14,7 @@
 @inject ILogger<MfaReset> Logger
 @inject ProtectedPrincipalService ProtectedPrincipalService
 @inject ProtectedPrincipalServicerService Servicers
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 
 <PageTitle>MFA Reset</PageTitle>
 
@@ -86,7 +87,7 @@
     {
         <div class="row mt-3">
             <div class="col-md-6">
-                <div class="alert @(result.Success ? "alert-success" : "alert-danger") alert-dismissible">
+                <div class="alert @(result.Success ? "alert-success" : result.OutcomeUnknown ? "alert-warning" : "alert-danger") alert-dismissible">
                     @result.Message
                     <button type="button" class="btn-close" @onclick="() => result = null"></button>
                 </div>
@@ -299,6 +300,12 @@
             return extra;
 
         extra ??= new Dictionary<string, object?>();
+
+        // A reset with a method whose delete was sent and whose outcome is not known did not fail: whether it removed
+        // that method could not be confirmed. Filed as that, so the event log's Undetermined filter finds it.
+        if (outcome.OutcomeUnknown)
+            extra["result"] = nameof(AuditResult.Undetermined);
+
         extra["removedMethods"] = outcome.MethodsThat(MfaMethodFate.Removed);
         extra["outcomeUnknownMethods"] = outcome.MethodsThat(MfaMethodFate.OutcomeUnknown);
         extra["notAttemptedMethods"] = outcome.MethodsThat(MfaMethodFate.NotAttempted);
@@ -376,36 +383,30 @@
                 return;
             }
 
-            // The operator's permission to reset, read afresh each time it is asked: the operator while it holds, null
-            // when it does not.
-            async Task<System.Security.Claims.ClaimsPrincipal?> ResettingOperatorAsync()
+            // What the reset is allowed on, stated once. Every ask of it reads the operator afresh, and one that throws or
+            // does not answer is a refusal - nothing was written - not an exception for the catch below to file as a
+            // failed reset.
+            const string protectedRefused = "This user is a protected principal. MFA reset is not permitted.";
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an MFA reset")
+                .Requiring("MfaReset", "Authorization denied.", "Authorization denied");
+
+            // A refusal with nothing removed, by what refused and the same way wherever it was found. Its row says where
+            // it was refused and that nothing was attempted. A protected user's is an attempt against that user and is
+            // announced to administrators; a refused permission, or one that could not be checked - which says so, in
+            // the shared piece's words - is announced to nobody.
+            void RefusePermission(WriteRefusal refusal)
             {
-                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "MfaReset");
-                return authCheck.Succeeded ? authState.User : null;
-            }
-
-            const string permissionRefused = "Authorization denied.";
-
-            // Every ask goes through the shared re-check, so one that throws or does not answer is a refusal - nothing
-            // was written - and not an exception for the catch below to file as a failed reset.
-            Task<OperatorRecheck> AskPermissionAsync() =>
-                AuthorizationRecheck.OperatorAsync(ResettingOperatorAsync, permissionRefused, Logger, "an MFA reset");
-
-            // A refused permission with nothing removed: shown and recorded the same way wherever it is asked, and sent
-            // to no administrator. A re-check that could not be made at all says so, in the shared piece's words.
-            void RefusePermission(string refusal)
-            {
-                result = new MfaResetResult { Success = false, Message = refusal };
+                result = new MfaResetResult { Success = false, Message = refusal.Message };
                 Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
-                    errorDetail: refusal == permissionRefused ? "Authorization denied" : refusal,
-                    extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
-                notifyAdmins = false;
+                    errorDetail: refusal.Recorded,
+                    methodTypes: refusal.OfTheTarget ? methodTypesBeforeReset : null,
+                    extra: refusal.Extra());
+                notifyAdmins = refusal.OfTheTarget;
             }
 
             // Asked here first, so an operator who may not reset is refused before the user is looked up on their behalf
             // and they are told whether it is protected.
-            var firstAsk = await AskPermissionAsync();
+            var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
                 RefusePermission(firstAsk.Refusal);
@@ -417,18 +418,26 @@
 
             // Protected principal check, of the Entra user the reset names: Graph is asked for the user by its UPN, so a synced
             // user's account is checked by its on-premises SID in whatever domain holds it. A user Graph does not hold is refused
-            // in the words a reset that cannot read the user's methods uses.
+            // in the words a reset that cannot read the user's methods uses. What it finds joins what the reset is allowed
+            // on: a protected user's methods are removed only while the operator may service it, and every later ask
+            // decides that again from the servicer entry as it stands then.
+            WriteAuthority authority;
             try
             {
                 var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
                     ProtectedPrincipalService, Servicers, null, upn, resettingOperator, ServicerModuleId);
+                if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.Protected)
+                {
+                    RefusePermission(protection.ProtectedRefusal(protectedRefused));
+                    return;
+                }
+
                 if (!protection.Allowed)
                 {
                     var reason = protection.Refusal switch
                     {
                         ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous => "Identity is ambiguous — matches multiple AD users.",
                         ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => $"Protection check failed: {protection.FailReason}",
-                        ProtectedPrincipalServicing.CloudUserRefusal.Protected => "This user is a protected principal. MFA reset is not permitted.",
                         ProtectedPrincipalServicing.CloudUserRefusal.NotFound =>
                             $"Could not read MFA methods - nothing was reset. Graph request for {upn} failed: 404 NotFound.",
                         _ => "Protection check unavailable.",
@@ -438,13 +447,13 @@
                         errorDetail: protection.Refusal switch
                         {
                             ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed or ProtectedPrincipalServicing.CloudUserRefusal.NotFound => reason,
-                            ProtectedPrincipalServicing.CloudUserRefusal.Protected => protection.ProtectedAuditDetail,
                             _ => $"{reason} — blocked",
                         },
                         methodTypes: methodTypesBeforeReset);
                     return;
                 }
-                servicedAuditDetail = protection.ServicedNote;
+
+                authority = permission.ForTarget(protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused));
             }
             catch (Exception ex)
             {
@@ -456,17 +465,16 @@
                 return;
             }
 
-            // Asked again, as the last thing awaited before the reset: the protection check above reads Graph and the
-            // directory, and an operator whose permission went while it ran must not reset.
-            if ((await AskPermissionAsync()).Refusal is { } refusedBeforeTheReset)
+            // Everything again, before the reset is called: the protection check above reads Graph and the directory, and
+            // an operator whose permission went while it ran must not reset.
+            if (await authority.AskAsync() is { } refusedBeforeTheReset)
             {
                 RefusePermission(refusedBeforeTheReset);
                 return;
             }
 
-            // The reset removes the methods one by one, so it is handed the same check and asks it before each delete.
-            var reset = await MfaService.ResetAllMethodsAsync(upn,
-                async () => await ResettingOperatorAsync() is null ? permissionRefused : null);
+            // The reset removes the methods one by one, so it is handed the same authority and asks it before each delete.
+            var reset = await MfaService.ResetAllMethodsAsync(upn, authority);
 
             // Refused before the first delete: nothing was removed, so it is the refusal above and no more.
             if (reset.RefusedBeforeAnyDelete && reset.RecheckRefusal is { } refusedByTheReset)
@@ -475,13 +483,16 @@
                 return;
             }
 
+            // The servicer note of the last ask that let a delete go: the grant that held when it was sent.
+            servicedAuditDetail = authority.ServicedNote;
             result = reset;
 
             // The serviced note rides `extra`, never errorDetail: this call is the SUCCESS path,
             // and LogMfaResetAction writes ["error"] = success ? null : errorDetail - so the one
             // field explaining why a protected user's MFA could be reset would be dropped exactly
             // when it matters. A reset that did not remove every method - stopped part-way, or refused
-            // a delete by Graph - is recorded as the failed reset it is, with what became of each method.
+            // a delete by Graph - is recorded as the failed reset it is, with what became of each method; one with a
+            // method whose outcome is not known is filed Undetermined instead (OutcomeExtra).
             Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, reset.Success, ticket,
                 errorDetail: reset.Success ? null : reset.Message,
                 removedCount: reset.RemovedCount,
@@ -519,9 +530,14 @@
             {
                 try
                 {
+                    var details = new Dictionary<string, string> { ["Target User"] = upn };
+                    // The mail has two states. A reset that could not be confirmed is sent as not a success, and
+                    // says in its own row what it is.
+                    if (completed?.OutcomeUnknown == true)
+                        details["Outcome"] = "Could not be confirmed - a method may or may not have been removed";
+
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "MfaReset_Execute",
-                        completedOk, ticket,
-                        new Dictionary<string, string> { ["Target User"] = upn },
+                        completedOk, ticket, details,
                         completedOk ? null : completed?.Message);
                 }
                 catch (Exception ex)

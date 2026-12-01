@@ -87,12 +87,12 @@ public class BlockedSenderService : ExchangeServiceBase
     /// <see cref="BlockedSenderUnblockRefusedException"/>.
     /// </para>
     /// </remarks>
-    /// <param name="reauthorize">
-    /// The caller's re-check: null while the operator may still unblock, otherwise the refusal. REQUIRED: none handed
-    /// over, or one that throws or does not answer, refuses.
+    /// <param name="authority">
+    /// Everything the unblock was allowed on, from the page that holds the operator. REQUIRED: none handed over, or
+    /// one that throws or does not answer, refuses.
     /// </param>
     public async Task<PermissionResult> UnblockSenderAsync(string senderAddress, string reason,
-        Func<Task<string?>>? reauthorize, CancellationToken cancellationToken = default)
+        WriteAuthority? authority, CancellationToken cancellationToken = default)
     {
         var address = NormalizeAddress(senderAddress);
         if (address is null)
@@ -107,7 +107,7 @@ public class BlockedSenderService : ExchangeServiceBase
         var submission = new UnblockSubmission(cancellationToken);
 
         // Set by the re-check when it refuses: the run then ends as a failed result with nothing sent.
-        string? refused = null;
+        WriteRefusal? refused = null;
         var run = RunAsync((ps, tracker) =>
         {
             // Checked BEFORE the command is built, so a call its caller has given up on - or whose caller's
@@ -123,7 +123,7 @@ public class BlockedSenderService : ExchangeServiceBase
 
             Invoke(ps, tracker);
         }, () => ($"Unblocked sender {address}.", null), allowRetry: true,
-            beforeFirstCommand: async () => refused = await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, "an unblock"));
+            beforeFirstCommand: async () => (refused = await AuthorizationRecheck.RefusalAsync(authority, _logger, "an unblock"))?.Message);
 
         try
         {
@@ -241,13 +241,13 @@ public class BlockedSenderService : ExchangeServiceBase
 /// An unblock the authorization re-check refused with the connection already held: nothing was sent and the sender is
 /// still blocked. The message is the refusal.
 /// </summary>
-public sealed class BlockedSenderUnblockRefusedException(string address, string refusal) : Exception(refusal)
+public sealed class BlockedSenderUnblockRefusedException(string address, WriteRefusal refusal) : Exception(refusal.Message)
 {
     /// <summary>The sender address the refused unblock was for.</summary>
     public string Address { get; } = address;
 
     /// <summary>The re-check's refusal.</summary>
-    public string Refusal { get; } = refusal;
+    public WriteRefusal Refusal { get; } = refusal;
 }
 
 /// <summary>

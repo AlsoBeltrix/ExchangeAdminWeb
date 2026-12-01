@@ -147,6 +147,7 @@ public sealed class BlockedSendersServicedUnblockAuditTests : IDisposable
         Set(page, "Audit", _exchange.Audit);
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", authorization);
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "OperationTrace", _exchange.Trace);
         Set(page, "Logger", NullLogger<Page>.Instance);

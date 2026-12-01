@@ -152,6 +152,7 @@ public sealed class IntuneDevicesTicketPresenceTests : IDisposable
         SetProperty(page, "Audit", _audit);
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         // ServiceNow:Enabled is unset, so the integration is dormant and every ticket it is asked about
         // validates - which is why the presence rule is what has to refuse these.
