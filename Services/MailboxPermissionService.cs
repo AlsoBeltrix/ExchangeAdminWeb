@@ -2417,8 +2417,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
         var wellKnown = WellKnown(user); // no account: named as it is, on-premises alone, and nothing is bound for it
-        if (sendAs && wellKnown is not null && mailbox.Synced == true)
-            return RefusedAt(IdentityBindingRefusalStep, WellKnownSendAsNotOnBothSides(targetMailbox, wellKnown));
+        if (sendAs && wellKnown is not null && mailbox.Synced != false) // one-sided only where the mailbox is known not to be synced
+        {
+            return RefusedAt(IdentityBindingRefusalStep, mailbox.Synced is null
+                ? SendAsSyncStateUnknown(targetMailbox, livesOnPrem: true)
+                : WellKnownSendAsNotOnBothSides(targetMailbox, wellKnown));
+        }
         if (sendAs && wellKnown is null && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
             return RefusedAt(IdentityBindingRefusalStep, refusal);
 

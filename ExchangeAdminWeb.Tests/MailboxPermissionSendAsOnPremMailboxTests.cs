@@ -583,6 +583,23 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(0, service.CredentialRequests);
     }
 
+    [Fact]
+    public async Task ASendAsGrantToAWellKnownPrincipal_OnAMailboxWhoseSyncStateWasNotRead_IsRefused_BeforeAnythingIsWritten()
+    {
+        // The one-sided grant to a principal Exchange Online holds no recipient for is written only where the mailbox is
+        // known not to be synced.
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced: null), sides: null, user: "S-1-1-0");
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: whether '{Typed}' is directory-synced could not be read, and Send As has to be written in Exchange Online as well when it is. Nothing was written.",
+            result.Message);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
     public static TheoryData<string, string> RefusedBindings => new()
     {
         { "nothing handed", $"Refused: '{Typed}' is directory-synced, so Send As has to be written in Exchange Online as well, and this change was not prepared for that. Nothing was written." },

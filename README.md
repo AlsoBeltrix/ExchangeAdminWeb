@@ -442,7 +442,8 @@ is refused with nothing written.
   are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
   full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
-  change; a Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), and a Send As
+  change; a Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), as is one on a
+  mailbox whose sync state could not be read, and a Send As
   removal on one is written on-premises alone, as a removal typed as a SID is. A Send As removal of one is read before
   and back after, as a synced mailbox's side is (see Removal below): an entry that was not there is "nothing changed",
   and an inherited entry it leaves is said. With Prevent Self-Grant on, a grant to
