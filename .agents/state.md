@@ -1488,6 +1488,16 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   per interval; Self-Service Groups' access-list groups are not compared; an account holding none of the app's
   groups is not read. The timer is removed in the LAST slice, gated on dev showing an idle tab starts no check.
   Its exec summary was PUT TO THE OWNER for approval on 2026-12-01; NOT approved yet; no code.
+  (ba) PERMISSIONS `r8` MERGED - app 2.37.44 (2026-12-01): branch `fix/hybrid-review-repairs-8` at f920e863 -
+  the rest of part A of the second permissions review, one commit each with a guard proof: G3 (a Windows
+  principal named on a cloud change is refused before any lookup), G4 (the self-grant check refuses whatever
+  resolves to a listed principal), G6 (a principal typed by SID is sent by SID - an unverified assumption that
+  on-premises `-User` accepts one, labelled), W3 (an on-premises "nothing changed" is "No change", nobody
+  mailed), G8 = W4, G7, G9, G10. Mailbox Permissions 1.9.2, Calendar Permissions 1.5.2. AGENT-GATED on f920e863,
+  whose tree is the merge's apart from records: build 19 warnings; 11568 xUnit (11546 + 22); format; diff-check;
+  ASCII. No further Codex pass (a repair). NOT DONE, to a fresh agent (`r9`): part B (P2-P12) and three missing
+  tests. Noted, not changed: the cloud single-change path in `MailboxPermissions.razor` still decides notices
+  from applied rather than changed rights. Part C of the earlier list stays queued.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1554,7 +1564,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.43). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.44). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
