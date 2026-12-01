@@ -213,8 +213,15 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
                 if (!theirs.IsCompleted && !Waited(theirs, waitFor, clock, cancellationToken))
                     return (new LocatedController(null, null, "a forced discovery of the domain has been under way for the whole window", null), Rediscovery.Stalled);
 
+                // A caller that asked by name is handed only a controller of that domain: one under the host's learned
+                // name may have turned out to be of another, and then this caller has no second controller from it.
                 if (theirs.Result is { } shared)
-                    return (shared, Rediscovery.Shared);
+                {
+                    return domain.Length > 0 && !string.IsNullOrWhiteSpace(shared.Domain)
+                        && !string.Equals(shared.Domain, domain, StringComparison.OrdinalIgnoreCase)
+                        ? (new LocatedController(null, null, $"the discovery under way named a domain controller of {shared.Domain}", null), Rediscovery.Shared)
+                        : (shared, Rediscovery.Shared);
+                }
 
                 continue;
             }

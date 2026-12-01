@@ -1270,6 +1270,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
+  REVISION 6 HANDED BACK at 88de24c8 on `plan/delegate-settings-2` (486 lines added, 206 removed against revision
+  5): the ten findings F1-F10 and the three wordings made; "No decision is waiting on you; one fact is" still
+  true. PARKED BY THE SUPERVISOR 2026-12-01: NOT sent for a sixth Codex review. The owner objected to the spend
+  of the review-and-repair loops ("what specifically are you wasting all these tokens trying to decide?") and
+  was asked for a stop rule (fix only findings that can give or keep access wrongly or tell an admin something
+  false about a write; review each change once; verify repairs with the gates) - NOT ANSWERED. Until he
+  answers, nothing more is spent on this plan: no review, no revision, no build. Stale in the plan, noted by
+  the planner: it still describes the "OnPrem" removal as pending (it is on master since 2.37.40). OWNER ALSO
+  ASKED (2026-12-01) why sessions are re-checked on a five-minute timer instead of when the operator does
+  something; answered that he is right, with what a check-on-action design would be; offered as a plan to write
+  on his "go" - NOT ANSWERED; no code and no plan started. Earlier:  REVISION 5'S CLOSURE REVIEW BY CODEX: NOT ready, CONVERGING - the three removals stand, most earlier rows are
+  closed, ten bounded findings F1-F10 remain (`.agents/review/delegate-settings-plan-r5-codex-2026-12-01.md`).
+  REVISION 6 (Fable xhigh, scratchpad `brief-plan-delegates-6.md`): those ten and three wordings, nothing else;
+  F1 and F4 are decided by recorded rulings. Earlier:
+  REVISION 5 HANDED BACK at 1fee14ad (2198 lines; exec summary 167 lines): the write journal with its file and
+  recovery pass, the web-services address override and the directory-attribute route for Send on Behalf are
+  REMOVED and the limit each leaves is stated; the rest of the fourth review closed (one Send on Behalf contract
+  table; both lists read before the second write; evidence per kind of row; the directory-read step made
+  explicit; the Exchange Online role list completed from the call paths; the room approver limit in the summary).
+  Thirteen slices, four of them shared-code; no new file. Blockers named, not built round: B1 (the remote-mailbox
+  command refused on a cloud mailbox's on-premises record), B3 (the server's certificate not valid for the name
+  the instance was installed with), B4 (a side returning Send on Behalf or approver members as text only - found
+  by the first, read-only slice). The planner also reports, about EXISTING pages: the 2026-10-26 directory-read
+  ruling is enforced on Mailbox and Calendar Permissions only while Prevent Self-Grant is on; AppliesToTheAccount`n  counts a row with no readable scope as applying to the account. Codex closure review of 29456a0e..1fee14ad
+  running. Earlier:
   REVISION 4'S CLOSURE REVIEW BY CODEX: NOT ready - 4 of 18 closed, 13 in part, 1 open, 8 regressions
   (`.agents/review/delegate-settings-plan-r4-codex-2026-12-01.md`). The findings that return sit in machinery the
   owner never asked for (a journal of writes in flight, an override for the web-services address, a second route
@@ -1351,8 +1376,9 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   one mail per distinct address; five sentences. `Services/EmailService.cs` conflicted with master's NOT
   CONFIRMED status and was resolved inside the branch's mail builder. NOT DONE, said by the agent: a move found
   already in place by a LATER run gets no previous-OU stamp; one Graph read-back showing "enabled" is still
-  FAILED while the write may be in flight. Codex re-review of d6f0c3b6..2af53163 running BEFORE merge (general,
-  then writes). (ar) PERMISSIONS, `r6` HANDED BACK at e3e5ffd2 (merged with master d6f0c3b6; AGENT-GATED: build 19
+  FAILED while the write may be in flight. CODEX RE-REVIEW: REQUEST CHANGES - about twenty-two distinct findings,
+  narrower, most at the edges of this round's repairs (`.agents/review/emergency-disable-h7b-codex-2026-12-01.md`).
+  SECOND REPAIR ROUND: an Opus agent on the branch (scratchpad `brief-h7-codex-2.md`). Still NOT merged. (ar) PERMISSIONS, `r6` HANDED BACK at e3e5ffd2 (merged with master d6f0c3b6; AGENT-GATED: build 19
   warnings; 11473 xUnit = 11447 + 26; format; diff-check; ASCII): Part 1 - the OWNER'S RULING built (the two
   "OnPrem" permissions removed; `ExecuteOnPrem` re-checks the module's own permission; both CSV loops ask the
   permission before EACH row, the first refusal refusing the rest - Codex's P1; the stored rows left as they
@@ -1363,6 +1389,45 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   SID only; a bare word is bound like any grantee, and one that binds nobody is refused with a hint). The
   installer changed, so the supervisor is running Pester on the branch before merging. NOT DONE: Part 0b (G2-G10
   of the second permissions review), Part 2 (P2-P12), Part 3 (A9, A10, half of A11, B4-B10, Part C).
+  (as) PERMISSIONS `r6` MERGED 1c09e867, app 2.37.40 at 9f37993d (2026-12-01): the "OnPrem" permission removed
+  (owner ruling), a CSV run asking the permission before each row, and the FAIL-OPEN HIGH of the second
+  permissions merge CLOSED (a bare word is always an account). Agent-gated on e3e5ffd2, whose tree is the
+  merge's apart from records (11473 xUnit = 11447 + 26); SUPERVISOR: Pester 703 passed, 0 failed, on the branch
+  (the installer's seed list changed). REVIEWED BY CODEX (`.agents/review/permissions-r6-codex-2026-12-01.md`):
+  ONE FAIL-OPEN HIGH STILL ON MASTER - a bare `Users` or `Administrators` is resolved by the forest binder to
+  the built-in group's own object and granted by its GUID; plus a CSV row's permission not asked again after the
+  location read, and a Send As side refusal not remembered by the run. All sent to the agent in `r7` as a new
+  Part 0. DO NOT DEPLOY master until Part 0 is merged. NEXT,
+  an Opus agent in worktree `r7`, branch `fix/hybrid-review-repairs-7` (scratchpad `brief-r7.md`): (A) the rest
+  of the second permissions review; (B) P2-P12 of the first; (C) A9, A10, half of A11, B4-B10, Part C. DEV
+  CHECKS for this merge: someone in a module's main group only can change an on-premises mailbox, single and
+  CSV, both modules; a CSV whose operator leaves the group mid-run refuses the later rows; prod on the old
+  version still reads the old OnPrem groups; `NT AUTHORITY\SELF` and `S-1-1-0` are written as the principal and
+  an account named like one as itself.
+  (at) SESSION RE-CHECK SEVENTH ROUND MERGED ae05a111, app 2.37.41 at e48cf3e1 (2026-12-01): branch
+  `fix/session-recheck-dc-retry-7` at 6042d14c - four narrow repairs, one commit each with a guard proof: an
+  answer's arrival time is taken before it waits for the lock, so a timely answer (a denial above all) is the
+  check's result whichever path takes the lock first, and one that arrived after the deadline is never
+  recorded; "did not answer" needs every branch of an aggregate failure to show it; a discovery under way is
+  shared with a named waiter only when its answer's domain is the waiter's; one README sentence. Production
+  lines: revalidator +36/-19, classifier +29/-1, locator +8/-1. AGENT-GATED on 6042d14c, whose tree is the
+  merge's apart from records: build 19 warnings; 11480 xUnit (11473 + 7); format; diff-check; ASCII. REVIEWED BY
+  CODEX (`.agents/review/session-recheck-dc7-codex-2026-12-01.md`): seven findings, all at the edge of this round's
+  own repairs - the fifth review in a row of which that is true. THE SUPERVISOR STOPPED THE ROUNDS HERE: two
+  declined (bounded by one re-check interval, the design's granularity), three queued LOW (shapes not shown to
+  occur), two sentences queued; reasons in `reviewer-comparison.md`. NO eighth round. OWNER ASKED 2026-12-01 what the retry is and whether
+  it compromises the app; answered with the trade-off and the choice KEEP or REMOVE (remove = back to what prod
+  does: a controller down for maintenance can sign operators out after two failed checks); NOT ANSWERED - work
+  continues on "keep".
+  (au) OWNER SAID "yes" (2026-12-01) TO PLANNING A SESSION CHECK MADE WHEN THE OPERATOR ACTS, in place of the
+  five-minute timer (`.agents/decisions.md`, top entry). A PLAN only: a Fable xhigh planning agent writes
+  `docs/SessionCheckOnAction-Plan.md` in worktree `plan-sca`, branch `plan/session-check-on-action` (scratchpad
+  `brief-plan-session-check.md`); one Codex review; then its exec summary to the owner. No code before he
+  approves it. (av) REVIEW SPEND, the supervisor's rule from now (told to the owner, same entry): a repair of
+  review findings is verified by the gates and its guard proofs and gets NO further full Codex pass; a new
+  change still gets its one blind review. So: the repairs now in flight (`r7`, `d1d`, Emergency Disable round
+  two) are merged on gates and guard proofs, without another generation pass. ONE question at a time to the
+  owner.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1429,7 +1494,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.39). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.41). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

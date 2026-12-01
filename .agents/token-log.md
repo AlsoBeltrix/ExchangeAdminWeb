@@ -610,3 +610,10 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 session re-check sixth round: Opus 213K tokens; merged 94cdeca4, app 2.37.39; supervisor-gated; one Codex pass dispatched.
 - 2026-12-01 Codex review of the session re-check sixth round: 2.21M in (2.11M cached), 11.7K out; six findings, one declined; a seventh, narrow round on Opus (`dc7`).
 - 2026-12-01 Emergency Disable Codex repairs: Opus agent (long run), all findings repaired; Codex re-review dispatched before merge. Permissions `r6`: Opus 419K tokens; the OnPrem removal and the bare-name repair done; Pester on the branch before merge.
+- 2026-12-01 Delegate Settings plan revision 5 (removals + closure): Fable xhigh 471K tokens; Codex closure review dispatched. Permissions agent `r7` started (Opus). Codex on the `r6` merge and the Emergency Disable re-review dispatched.
+- 2026-12-01 Codex closure review of the Delegate Settings plan revision 5: 2.65M in (2.51M cached), 18.4K out; converging, ten bounded findings; revision 6 (Fable xhigh).
+- 2026-12-01 Codex on the r6 permissions merge: general 3.73M input (3.58M cached) 10.4K output; writes 3.14M input (3.01M cached) 11.5K output; a fail-open HIGH still on master, sent to `r7` as Part 0.
+- 2026-12-01 Codex re-review of Emergency Disable: general 2.74M in (2.58M cached), 13.6K out; writes 3.08M in (2.95M cached), 17.7K out; request changes; a second Opus repair round on the branch.
+- 2026-12-01 session re-check seventh round: Opus 197K tokens; merged ae05a111, app 2.37.41; one Codex pass dispatched.
+- 2026-12-01 Codex review of the session re-check seventh round: 1.64M in (1.54M cached), 12.8K out; seven findings, all in the round's own repairs; rounds stopped by the supervisor (two declined, five queued).
+- 2026-12-01 Delegate Settings plan revision 6: Fable xhigh (ten bounded changes); parked, no sixth review dispatched pending the owner's answer on a stop rule.
