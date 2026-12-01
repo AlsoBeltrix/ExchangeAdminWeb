@@ -861,7 +861,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
-        return sent && builtIn is null ? result.WithWrittenGrantee(grantee) : result; // a built-in entry is no identity bound for the change
+        return sent && builtIn is null && WellKnown(user) is null ? result.WithWrittenGrantee(grantee) : result; // a built-in entry or a well-known principal is no identity bound for the change
     }
 
     // Sweep item 23. The on-premises writes, each one pipeline with the folder identity passed in whole (built here from
@@ -908,10 +908,11 @@ public class CalendarPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// Whether a calendar change names an entry that no account is bound for: a built-in entry, or a removal typed as
-    /// an entry's SID (<see cref="TypedFolderSid"/>). The page and the CSV loop ask the forest nothing for it.
+    /// an entry's SID (<see cref="TypedFolderSid"/>), or a well-known principal (<see cref="ExchangeServiceBase.WellKnown"/>).
+    /// The page and the CSV loop ask the forest nothing for it.
     /// </summary>
     internal static bool NamesNoAccount(string? user, bool removal) =>
-        BuiltInEntry(user) is not null || (removal && TypedFolderSid(user) is not null);
+        BuiltInEntry(user) is not null || WellKnown(user) is not null || (removal && TypedFolderSid(user) is not null);
 
     /// <summary>
     /// What the administrators' mail says of a change to a built-in entry, which has no grantee to notify; null for every
@@ -920,7 +921,9 @@ public class CalendarPermissionService : ExchangeServiceBase
     internal static string? NoGranteeNotified(string? user) =>
         BuiltInEntry(user) is { } entry
             ? $"No grantee was notified: '{entry}' is a built-in entry of the calendar, not a person."
-            : null;
+            : WellKnown(user) is { } principal
+                ? $"No grantee was notified: '{principal.Name}' is a well-known principal, not a person."
+                : null;
 
     /// <summary>The permission line of the administrators' mail for a change that succeeded: with <see cref="NoGranteeNotified"/> beside it for a built-in entry.</summary>
     internal static string AdminMailPermission(string permission, string? user, bool success) =>
@@ -1050,6 +1053,6 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
-        return sent && builtIn is null ? result.WithWrittenGrantee(folderSid?.Sid ?? grantee) : result; // as the Set's; an entry typed by its SID is recorded by the SID
+        return sent && builtIn is null && WellKnown(user) is null ? result.WithWrittenGrantee(folderSid?.Sid ?? grantee) : result; // as the Set's; an entry typed by its SID is recorded by the SID
     }
 }

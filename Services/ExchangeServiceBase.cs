@@ -835,6 +835,51 @@ public abstract class ExchangeServiceBase
     internal static string? TypedSid(string? grantee) =>
         ProtectedPrincipalIdEntry.CanonicalSid(grantee) is { } sid && sid.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase) ? sid : null;
 
+    /// <summary>
+    /// A principal Windows defines on every machine and domain rather than an account of the forest - Everyone, SELF,
+    /// Authenticated Users, the BUILTIN groups and the like - with the SID Windows gives it, the name an on-premises
+    /// command names it by, and what it stands for, as a refusal says it.
+    /// </summary>
+    internal sealed record WellKnownPrincipal(string Sid, string Name, string StandsFor);
+
+    // A fixed list, never a pattern: each by its SID, its NT AUTHORITY\ or BUILTIN\ name and its bare name.
+    private static readonly WellKnownPrincipal[] WellKnownPrincipals =
+    [
+        new("S-1-1-0", "Everyone", "every account"),
+        new("S-1-3-0", "CREATOR OWNER", "whoever creates an object"),
+        new("S-1-5-2", @"NT AUTHORITY\NETWORK", "every account signed in over the network"),
+        new("S-1-5-4", @"NT AUTHORITY\INTERACTIVE", "every account signed in at a machine"),
+        new("S-1-5-7", @"NT AUTHORITY\ANONYMOUS LOGON", "every anonymous connection"),
+        new("S-1-5-9", @"NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS", "the forest's domain controllers"),
+        new("S-1-5-10", @"NT AUTHORITY\SELF", "the object's own account - here the mailbox itself"),
+        new("S-1-5-11", @"NT AUTHORITY\Authenticated Users", "every signed-in account"),
+        new("S-1-5-18", @"NT AUTHORITY\SYSTEM", "the operating system of every machine"),
+        new("S-1-5-19", @"NT AUTHORITY\LOCAL SERVICE", "the local service account of every machine"),
+        new("S-1-5-20", @"NT AUTHORITY\NETWORK SERVICE", "the network service account of every machine"),
+        new("S-1-5-32-544", @"BUILTIN\Administrators", "the administrators of every domain controller"),
+        new("S-1-5-32-545", @"BUILTIN\Users", "every domain user"),
+        new("S-1-5-32-548", @"BUILTIN\Account Operators", "the account operators of the domain"),
+        new("S-1-5-32-549", @"BUILTIN\Server Operators", "the server operators of the domain"),
+        new("S-1-5-32-554", @"BUILTIN\Pre-Windows 2000 Compatible Access", "every account in it, often every signed-in account"),
+    ];
+
+    /// <summary>
+    /// The well-known principal <paramref name="grantee"/> names - by its SID, its full name, or its name without the
+    /// <c>NT AUTHORITY\</c> / <c>BUILTIN\</c> half, in any letter case, white space round it aside - or null. Such a
+    /// principal is no account of the forest: nothing is bound or looked up for it, an on-premises command names it by
+    /// <see cref="WellKnownPrincipal.Name"/>, and no directory object is recorded for it.
+    /// </summary>
+    internal static WellKnownPrincipal? WellKnown(string? grantee)
+    {
+        var typed = grantee?.Trim();
+        if (string.IsNullOrEmpty(typed))
+            return null;
+        return WellKnownPrincipals.FirstOrDefault(p =>
+            string.Equals(p.Sid, typed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p.Name, typed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p.Name[(p.Name.IndexOf('\\') + 1)..], typed, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
     internal const string RemovalBySidHint =
         "To remove an entry whose holder cannot be found - a deleted account, an account of another forest - type the entry's SID, as the mailbox shows it (a calendar entry may also be typed as its folder shows it, NT User:S-1-5-21-...).";
@@ -845,12 +890,14 @@ public abstract class ExchangeServiceBase
     /// <summary>
     /// What an on-premises command names a grantee by, or the refusal when there is nothing to name them by: the
     /// objectGUID of the account bound for the change (<see cref="PermissionValidator.BindGranteeInForestAsync"/>) - or,
-    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>). Never the name typed. Asked before a credential
-    /// is fetched or a session opened.
+    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its own name
+    /// (<see cref="WellKnown"/>). Never the name typed. Asked before a credential is fetched or a session opened.
     /// </summary>
     /// <param name="rights">What is being written, as the refusal says it: "Full Access", "a calendar permission".</param>
     internal static (string? Identity, string? Refusal) OnPremGranteeIdentity(string target, string user, string rights, OnPremGrantee? bound, bool removal)
     {
+        if (WellKnown(user) is { } wellKnown)
+            return (wellKnown.Name, null);
         if (removal && TypedSid(user) is { } sid)
             return (sid, null);
         if (!string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid))

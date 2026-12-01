@@ -54,7 +54,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal such as Everyone on an on-premises mailbox, a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
                         </div>
 
                         <div class="mb-3">
@@ -108,7 +108,7 @@
                         <p class="text-muted">Upload a CSV file with the following columns:</p>
                         <ul class="small text-muted">
                             <li><code>Target</code> - Mailbox (SMTP, UPN, or SamAccountName). Calendar folder auto-detected.</li>
-                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName, or Default or Anonymous; for a removal, also the entry's SID, alone or as NT User:S-1-5-21-...)</li>
+                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName, Default or Anonymous, or a well-known principal on an on-premises mailbox; for a removal, also the entry's SID, alone or as NT User:S-1-5-21-...)</li>
                             @if (bulkIsSet)
                             {
                                 <li><code>AccessRight</code> - Permission level (Owner, Editor, Reviewer, etc.)</li>
@@ -543,7 +543,7 @@
                     step = PermissionChangeFailure.TellingTheGrantee;
                     try
                     {
-                        if (CalendarPermissionService.BuiltInEntry(user) is null)
+                        if (CalendarPermissionService.NoGranteeNotified(user) is null)
                             await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
                     }
                     catch (Exception notifyEx)
@@ -868,7 +868,7 @@
                 step = PermissionChangeFailure.TellingTheGrantee;
                 try
                 {
-                    if (CalendarPermissionService.BuiltInEntry(user) is null) // a built-in entry is no person to tell
+                    if (CalendarPermissionService.NoGranteeNotified(user) is null) // a built-in entry or a well-known principal is no person to tell
                         await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
                 }
                 catch (Exception notifyEx)

@@ -287,8 +287,30 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [InlineData("NT User:" + EntrySid, true, false)] // a grant is never typed as a SID
     [InlineData("Default", true, true)]
     [InlineData("jdoe@contoso.test", false, false)]
+    [InlineData("Everyone", true, true)]
+    [InlineData(@"NT AUTHORITY\SELF", false, true)]
     public void ACalendarChangeNamesNoAccount_ForABuiltInEntryOrARemovalTypedAsASid(string typed, bool grant, bool namesNoAccount) =>
         Assert.Equal(namesNoAccount, CalendarPermissionService.NamesNoAccount(typed, removal: !grant));
+
+    [Theory]
+    [InlineData("Everyone", "Everyone")]
+    [InlineData(" everyone ", "Everyone")]
+    [InlineData("S-1-1-0", "Everyone")]
+    [InlineData(@"NT AUTHORITY\SELF", @"NT AUTHORITY\SELF")]
+    [InlineData("self", @"NT AUTHORITY\SELF")]
+    [InlineData("S-1-5-10", @"NT AUTHORITY\SELF")]
+    [InlineData(@"nt authority\authenticated users", @"NT AUTHORITY\Authenticated Users")]
+    [InlineData("S-1-5-11", @"NT AUTHORITY\Authenticated Users")]
+    [InlineData(@"BUILTIN\Administrators", @"BUILTIN\Administrators")]
+    [InlineData("S-1-5-32-544", @"BUILTIN\Administrators")]
+    [InlineData(@"CONTOSO\SELF", null)] // a domain account that happens to share a bare name is not the principal
+    [InlineData(@"NT AUTHORITY\Everyone2", null)]
+    [InlineData("S-1-5-21-1-2-3-500", null)]
+    [InlineData("Default", null)]
+    [InlineData("jdoe@contoso.test", null)]
+    [InlineData("", null)]
+    public void AWellKnownPrincipal_IsRecognisedFromTheFixedListOnly_AndNamedByItsFullName(string typed, string? named) =>
+        Assert.Equal(named, ExchangeServiceBase.WellKnown(typed)?.Name);
 
     [Theory]
     [InlineData("set")]

@@ -1851,14 +1851,16 @@ public class MailboxPermissionService : ExchangeServiceBase
                 {
                     // A mailbox that lives on-premises: the single on-premises change's own write, with what its Send As
                     // on a directory-synced mailbox needs for the Exchange Online side bound here, before anything is written.
-                    var sendAsExchangeOnline = sendAs && reauthorizeOnPrem is not null && targetValidation.Mailbox?.Synced == true
+                    // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
+                    var namesNoAccount = NamesNoAccount(row.User, removal: !isAdd);
+                    var sendAsExchangeOnline = sendAs && reauthorizeOnPrem is not null && targetValidation.Mailbox?.Synced == true && !namesNoAccount
                         ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
 
                     // A change that is not bound on both sides is written on-premises alone, and still for the grantee's
                     // on-premises account, bound here from the forest: the name in the row is never handed to
                     // on-premises Exchange to resolve.
-                    var onPremGrantee = GranteeIsBoundInTheForest(targetValidation.Mailbox, sendAs)
+                    var onPremGrantee = GranteeIsBoundInTheForest(targetValidation.Mailbox, sendAs) && !namesNoAccount
                         ? await validator.BindGranteeInForestAsync(row.User)
                         : null;
                     step = PermissionChangeFailure.TheWrite;
@@ -1907,7 +1909,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
                 // changing nothing (sweep item 21). Recorded here and sent once per person after the loop.
                 step = PermissionChangeFailure.TellingTheGrantee;
-                digest.Record(RightsToTellPeopleOf(result.ChangedRights, result, isAdd), row.Target, row.Target, row.User);
+                digest.Record(RightsToTellPeopleOf(result.ChangedRights, result, isAdd), row.Target, row.Target, row.User,
+                    trusteeNotified: WellKnown(row.User) is null); // a well-known principal is no person to tell: only the owner is
 
                 // A Send As row that Exchange Online has and the on-premises side does not is still a failed row; its own
                 // mails are owed all the same, and are sent after the loop with the digest.
@@ -2285,6 +2288,22 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal static bool GranteeIsBoundInTheForest(ValidatedMailbox? mailbox, bool sendAs) =>
         mailbox is not null && !(sendAs && mailbox.Synced != false);
 
+    /// <summary>
+    /// Whether an on-premises change names an entry no account is bound for, on either side: a well-known principal
+    /// (<see cref="ExchangeServiceBase.WellKnown"/>), or a removal typed as an entry's SID
+    /// (<see cref="ExchangeServiceBase.TypedSid"/>). The page and the CSV loop bind and look up nothing for it.
+    /// </summary>
+    internal static bool NamesNoAccount(string? user, bool removal) =>
+        WellKnown(user) is not null || (removal && TypedSid(user) is not null);
+
+    /// <summary>
+    /// The refusal of a Send As grant to a well-known principal on a mailbox Exchange Online reports as directory-synced,
+    /// whose Send As is written on both sides: Exchange Online holds no recipient for such a principal. Nothing is written.
+    /// </summary>
+    internal static string WellKnownSendAsNotOnBothSides(string target, ExchangeServiceBase.WellKnownPrincipal principal) =>
+        $"Refused: '{principal.Name}' is a well-known principal, which Exchange Online holds no recipient for, and Send As on "
+        + $"'{target}' is written in Exchange Online as well as on-premises. {NothingWritten}";
+
     /// <summary>The rights of a change as a refusal names them.</summary>
     private static string RightsSaid(bool fullAccess, bool sendAs) =>
         fullAccess && sendAs ? "Full Access and Send As" : sendAs ? "Send As" : "Full Access";
@@ -2353,7 +2372,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
+        var wellKnown = WellKnown(user); // no account: named as it is, on-premises alone, and nothing is bound for it
+        if (sendAs && wellKnown is not null && mailbox.Synced == true)
+            return PermissionResult.Fail(WellKnownSendAsNotOnBothSides(targetMailbox, wellKnown));
+        if (sendAs && wellKnown is null && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
             return PermissionResult.Fail(refusal);
 
         // aud-a76: the credentials, the throttle, the runspace, the connect and the session read come before the mark, so a
@@ -2362,12 +2384,13 @@ public class MailboxPermissionService : ExchangeServiceBase
         var submission = new PermissionWriteSubmission();
 
         // A synced mailbox: the Exchange Online half's two recipients are read back first, before the mark as well.
-        var both = BothSidesOf(mailbox, sendAs, exchangeOnline);
+        var both = wellKnown is null ? BothSidesOf(mailbox, sendAs, exchangeOnline) : null;
         if (fullAccess && both is { OnPrem.GranteeAccount: null })
             return PermissionResult.Fail(FullAccessNeedsAnOnPremAccount(targetMailbox, user));
 
         // A change that is not bound on both sides binds nothing in Exchange Online, and still names an account bound
-        // for it in the forest: one with none is refused here, before a credential is asked for.
+        // for it in the forest (or a well-known principal by its own name): one with none is refused here, before a
+        // credential is asked for.
         string? boundInTheForest = null;
         if (both is null)
         {
@@ -2464,7 +2487,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises, written, grantee);
+            : onPremises, wellKnown is null ? written : null, grantee); // a well-known principal is no directory object to record
     }
 
     /// <summary>The on-premises revoke; bound exactly as <see cref="AddMailboxPermissionsOnPremAsync"/>, its token too (kd-59, kd-58 A6), and its Exchange Online half.</summary>
@@ -2478,9 +2501,10 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
 
-        // A removal typed as a SID names one entry exactly, on the mailbox's own account: nothing is bound for it, on
-        // either side, and nothing is asked of Exchange Online.
-        var entry = TypedSid(user);
+        // A removal typed as a SID names one entry exactly, on the mailbox's own account, and so does one of a well-known
+        // principal by its own name: nothing is bound for either, on either side, and nothing is asked of Exchange Online.
+        var wellKnown = WellKnown(user);
+        var entry = wellKnown?.Name ?? TypedSid(user);
         if (entry is null && sendAs && SendAsRefusal(targetMailbox, mailbox, user, exchangeOnline, livesOnPrem: true) is { } refusal)
             return PermissionResult.Fail(refusal);
 
@@ -2585,6 +2609,6 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises, written, grantee);
+            : onPremises, wellKnown is null ? written : null, grantee); // as the grant's
     }
 }
