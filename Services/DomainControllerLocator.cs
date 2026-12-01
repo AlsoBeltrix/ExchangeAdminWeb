@@ -119,39 +119,126 @@ internal static class DomainControllerLocator
 }
 
 /// <summary>
-/// Keeps forced rediscovery to once per domain within a window, for every caller that shares the instance.
+/// Keeps forced rediscovery to once per domain within a window, and makes that one discovery serve every caller that
+/// needs it, for every caller that shares the instance.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A forced rediscovery replaces the controller Windows remembers for a domain for every program on the server. A
-/// controller that did not answer is not usable again seconds later, and the discovery that replaced it has just
+/// controller that did not answer is not usable again seconds later, and the discovery that replaced it has
 /// refreshed what Windows remembers, so a caller inside the window loses nothing by asking the locator without
 /// forcing: it is handed the controller the last forced discovery found.
+/// </para>
+/// <para>
+/// That holds only once the forced discovery has ended. A caller that comes while one is under way waits for it -
+/// asking without forcing before then would be handed the controller that is being replaced - and is handed what it
+/// named. A forced discovery that names no controller, or that its caller gave up, has refreshed nothing: it does
+/// not start the window, and a caller that waited for it makes the forced discovery itself. One that its caller gave
+/// up stops counting as under way at once, whether or not its command has returned, so a command that never returns
+/// cannot keep every later caller waiting. So a forced discovery of a domain is never begun while another that has
+/// not been given up is under way, nor within the window of one that named a controller.
+/// </para>
 /// </remarks>
 internal sealed class ForcedRediscoveryLimit(TimeSpan window)
 {
     private readonly object _sync = new();
     private readonly Dictionary<string, DateTimeOffset> _lastForced = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TaskCompletionSource<LocatedController?>> _underWay = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>How long after one forced rediscovery of a domain the next is refused.</summary>
+    /// <summary>How long after a forced rediscovery of a domain has named a controller the next is refused.</summary>
     internal TimeSpan Window { get; } = window;
 
     /// <summary>
-    /// True when the caller may force a rediscovery of <paramref name="domain"/> now, which starts the window; false
-    /// when one was forced less than the window ago, and the caller asks without forcing.
+    /// The locator's answer for a caller whose controller of <paramref name="domain"/> did not answer, and how it
+    /// was had. <paramref name="locate"/> is the caller's own discovery, told whether to force it. Throws only what
+    /// <paramref name="locate"/> throws, and the caller's own cancellation.
     /// </summary>
-    internal bool TryTake(string domain, TimeProvider clock)
+    internal (LocatedController Answer, Rediscovery How) Rediscover(
+        string domain, TimeProvider clock, Func<bool, LocatedController> locate, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(domain);
         ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(locate);
 
-        var now = clock.GetUtcNow();
-        lock (_sync)
+        while (true)
         {
-            if (_lastForced.TryGetValue(domain, out var last) && now - last < Window)
-                return false;
+            cancellationToken.ThrowIfCancellationRequested();
 
-            _lastForced[domain] = now;
-            return true;
+            TaskCompletionSource<LocatedController?>? mine = null;
+            Task<LocatedController?>? theirs = null;
+            lock (_sync)
+            {
+                if (_underWay.TryGetValue(domain, out var running))
+                {
+                    theirs = running.Task;
+                }
+                else if (!_lastForced.TryGetValue(domain, out var last) || clock.GetUtcNow() - last >= Window)
+                {
+                    mine = new TaskCompletionSource<LocatedController?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _underWay[domain] = mine;
+                }
+            }
+
+            if (theirs is not null)
+            {
+                // Waited for inside the caller's own time. One that named a controller hands it over; one that did
+                // not has refreshed nothing, and the caller goes round again - to make the discovery itself, unless
+                // another caller has begun one meanwhile.
+                theirs.Wait(cancellationToken);
+                if (theirs.Result is { } shared)
+                    return (shared, Rediscovery.Shared);
+
+                continue;
+            }
+
+            if (mine is null)
+                return (locate(false), Rediscovery.Unforced);
+
+            // The caller giving it up ends it for everyone waiting, at once.
+            var discovery = mine;
+            LocatedController? named = null;
+            using var givenUp = cancellationToken.Register(() => End(domain, discovery, null, clock));
+            try
+            {
+                var answer = locate(true);
+                if (answer.Host is not null)
+                    named = answer;
+
+                return (answer, Rediscovery.Forced);
+            }
+            finally
+            {
+                End(domain, discovery, named, clock);
+            }
         }
     }
+
+    // The forced discovery of one caller is over. Only one that named a controller starts the window, and only the
+    // discovery still recorded as under way is taken off the record: one given up earlier may have been replaced.
+    private void End(string domain, TaskCompletionSource<LocatedController?> discovery, LocatedController? named, TimeProvider clock)
+    {
+        lock (_sync)
+        {
+            if (_underWay.TryGetValue(domain, out var current) && ReferenceEquals(current, discovery))
+                _underWay.Remove(domain);
+
+            if (named is not null)
+                _lastForced[domain] = clock.GetUtcNow();
+        }
+
+        discovery.TrySetResult(named);
+    }
+}
+
+/// <summary>How <see cref="ForcedRediscoveryLimit.Rediscover"/> had the locator's answer.</summary>
+internal enum Rediscovery
+{
+    /// <summary>This caller told the locator to discard what it remembers and discover again.</summary>
+    Forced,
+
+    /// <summary>Another caller's forced discovery was under way; this caller waited for it and is handed what it named.</summary>
+    Shared,
+
+    /// <summary>One named a controller less than the window ago, so the locator was asked without forcing.</summary>
+    Unforced,
 }

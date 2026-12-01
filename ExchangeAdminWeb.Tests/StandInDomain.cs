@@ -9,9 +9,9 @@ namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
 /// A forest of one or two domains, their domain controllers and the Windows locator in front of them, for the
-/// membership read behind the session re-check. Each controller answers, answers with a failure, does not answer, or
-/// hangs, on its own; and the locator hands out the controller it remembers for a domain until it is told to
-/// discover again - so a controller that is down but still remembered is asked first, as it is on a real host. No
+/// membership read behind the session re-check. Each controller answers, answers with a failure, does not answer,
+/// hangs, or is slow and answers when a test lets it, on its own; and the locator hands out the controller it
+/// remembers for a domain until it is told to discover again - so a controller that is down but still remembered is asked first, as it is on a real host. No
 /// runspace is opened and no directory is reached.
 /// </summary>
 /// <remarks>
@@ -88,6 +88,17 @@ internal sealed class StandInDomain
         /// stand-in is released (<see cref="StandInDomain.Release"/>).
         /// </summary>
         public bool NeverReturns { get; set; }
+
+        /// <summary>
+        /// When set, the controller is slow, not silent: a command asked of it waits - whatever its session is told -
+        /// until <see cref="LetGo"/>, and is then answered as the controller answers anything else.
+        /// </summary>
+        public bool Slow { get; set; }
+
+        /// <summary>Lets every command a slow controller is holding, and every later one, be answered.</summary>
+        public void LetGo() => Gate.Set();
+
+        internal ManualResetEventSlim Gate { get; } = new();
 
         /// <summary>The accounts as this controller holds them: two controllers can disagree.</summary>
         public Dictionary<string, Account> Accounts { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -197,6 +208,7 @@ internal sealed class StandInDomain
         controller.AnswersLocator = true;
         controller.Hangs = false;
         controller.NeverReturns = false;
+        controller.Slow = false;
     }
 
     /// <summary>Lets every command that never returns return.</summary>
@@ -222,6 +234,9 @@ internal sealed class StandInDomain
         private volatile bool _disposed;
 
         public int Id { get; } = id;
+
+        /// <summary>The thread that opened the session: the worker of the attempt it belongs to.</summary>
+        public Thread OpenedOn { get; } = Thread.CurrentThread;
 
         public bool StopRequested => _stop.IsSet;
 
@@ -346,6 +361,14 @@ internal sealed class StandInDomain
         Session session, string command, IReadOnlyDictionary<string, object?> parameters, CancellationToken cancellationToken)
     {
         var controller = ControllerFor(parameters.GetValueOrDefault("Server") as string);
+        if (controller.Slow)
+        {
+            // Held until the test lets it go; the cap only keeps a broken test from hanging the run.
+            Interlocked.Increment(ref _hanging);
+            Hung.Set();
+            controller.Gate.Wait(TimeSpan.FromSeconds(60), CancellationToken.None);
+        }
+
         if (controller.Hangs)
             session.Hang(controller.NeverReturns, cancellationToken);
 
@@ -438,6 +461,9 @@ internal sealed class RecordingLog : ILogger
 
     public IReadOnlyList<string> At(LogLevel level) => Lines.Where(line => line.Level == level).Select(line => line.Message).ToList();
 
+    /// <summary>Run on the thread that logs, once a line has been kept, with the line.</summary>
+    public Action<LogLevel, string>? OnLine { get; set; }
+
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull => null;
 
@@ -445,7 +471,10 @@ internal sealed class RecordingLog : ILogger
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
+        var line = formatter(state, exception);
         lock (_sync)
-            _lines.Add((logLevel, formatter(state, exception)));
+            _lines.Add((logLevel, line));
+
+        OnLine?.Invoke(logLevel, line);
     }
 }
