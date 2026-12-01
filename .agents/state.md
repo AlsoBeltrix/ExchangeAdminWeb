@@ -1419,6 +1419,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   it compromises the app; answered with the trade-off and the choice KEEP or REMOVE (remove = back to what prod
   does: a controller down for maintenance can sign operators out after two failed checks); NOT ANSWERED - work
   continues on "keep".
+  (au) OWNER SAID "yes" (2026-12-01) TO PLANNING A SESSION CHECK MADE WHEN THE OPERATOR ACTS, in place of the
+  five-minute timer (`.agents/decisions.md`, top entry). A PLAN only: a Fable xhigh planning agent writes
+  `docs/SessionCheckOnAction-Plan.md` in worktree `plan-sca`, branch `plan/session-check-on-action` (scratchpad
+  `brief-plan-session-check.md`); one Codex review; then its exec summary to the owner. No code before he
+  approves it. (av) REVIEW SPEND, the supervisor's rule from now (told to the owner, same entry): a repair of
+  review findings is verified by the gates and its guard proofs and gets NO further full Codex pass; a new
+  change still gets its one blind review. So: the repairs now in flight (`r7`, `d1d`, Emergency Disable round
+  two) are merged on gates and guard proofs, without another generation pass. ONE question at a time to the
+  owner.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
