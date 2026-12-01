@@ -655,7 +655,7 @@
 
             // A run left incomplete in the cloud says what is owed in its own warning below, once.
             if (owed && !disableResult.IncompleteInTheCloud)
-                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke, disableResult.CloudSynced, StepIs("DisableAD", "OK"), StepIs("DisableAD", ReadBackText.NotConfirmed), StepIs("DisableEntra", ReadBackText.NotConfirmed))}{ofTheCloud} {DisableNoticeSentence}";
+                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke, disableResult.CloudSynced, disableResult.DisabledOnPremises, StepIs("DisableAD", ReadBackText.NotConfirmed), StepIs("DisableEntra", ReadBackText.NotConfirmed))}{ofTheCloud} {DisableNoticeSentence}";
 
             if (disableResult.IncompleteInTheCloud)
             {

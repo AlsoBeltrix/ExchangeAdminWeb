@@ -118,6 +118,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private string? _moveEndsInAnError;
     private bool _passwordResetIsNotAnswered;
     private bool _readBackCannotBeMade;
+
+    // A read of the account by its distinguished name is not answered - the re-read each write makes before it is
+    // sent - while a read by its GUID is: the writes are never sent.
+    private bool _readByNameFails;
     private const string TimedOut = "The operation timed out";
 
     // The cloud disable is in the tenant whatever Entra ID answers it, or no answer to it comes back at all; and
@@ -625,6 +629,26 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
+
+    [Fact]
+    public async Task AnAccountAlreadyDisabledOnPremises_WhoseDisableIsNeverSent_StillOwesTheSignOutOfItsEnabledCloudAccount()
+    {
+        // Disabled on-premises before this run, its synced cloud account still enabled; this run's disable is never
+        // sent and its revoke is refused. The account is disabled - not by this run - and its sessions stand.
+        _enabledOnPremises = false;
+        _cloudEnabled = true;
+        _readByNameFails = true;
+        _revokeAnswers = false;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-ADUser|", StringComparison.Ordinal));
+        Assert.True(result.DisabledOnPremises);
+        Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, result.SecondSignOut);
+        Assert.StartsWith("ALREADY DISABLED ON-PREMISES", Mails()[0].Details["Lockdown"], StringComparison.Ordinal);
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("the account is NOT disabled", StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task ACloudDisableReadBackThatFoundTheAccountEnabled_KeepsASignOutOwed_WhateverTheEarlierReadingSaid()
@@ -4302,6 +4326,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
                 {{(_readBackCannotBeMade ? readBackFails : "")}}
+                {{(_readByNameFails ? "if (\"$Identity\" -ne '" + Account.ObjectGuid + "') { throw 'The server is not operational.' }" : "")}}
                 $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
                 $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
                 if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }

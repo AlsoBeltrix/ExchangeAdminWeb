@@ -1404,7 +1404,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   logged, said where the run has a place to say it, and stops neither the rows after it nor the mail. The
   disable notice's Lockdown line opens DISABLED only when the on-premises disable was made: with it failed the
   line says NOT DISABLED ON-PREMISES, and the skipped cloud disable of a synced account says that no sync will
-  disable it
+  disable it - unless the account was read disabled before the run and nothing read since says otherwise: then
+  the line opens ALREADY DISABLED ON-PREMISES, and what is owed for its cloud account is decided as for a
+  disabled account (what was last observed of each side decides, apart from whether this run's write was made)
 - **A moved account is followed.** The on-premises account is read by its object GUID, never by a distinguished
   name a move can change. A disable that moved the account to the lockdown OU hands it back under its new name, the
   page holds it as that, and Sign out again reads it where it is. The protected-principal check reads group and OU
