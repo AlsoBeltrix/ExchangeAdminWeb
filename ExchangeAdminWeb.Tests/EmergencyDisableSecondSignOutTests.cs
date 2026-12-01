@@ -2802,9 +2802,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     {
         _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
 
-        await DisableAsShown(Account);
+        var result = await DisableAsShown(Account);
 
         Assert.Equal(["EmergencyDisable_Refused"], SubmittedValueHarness.AuditRows(_h.Root).Select(row => Text(row, "action")));
+
+        // Nothing was sent to Graph: the result does not say a revoke was made.
+        Assert.Equal(RevokeOutcome.NotAttempted, result.Revoke);
     }
 
     // ---- a check or a fetch that throws in the disable is a refusal with its row, not an error with none ----

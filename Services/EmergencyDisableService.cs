@@ -1001,8 +1001,9 @@ public sealed record EmergencyDisableResult(
     SecurityNotificationOutcome Notification = SecurityNotificationOutcome.NotAttempted,
     // Defaulted for the same reason: a refused disable owes no second sign-out.
     SecondSignOutState SecondSignOut = SecondSignOutState.NotNeeded,
-    // What became of this run's own sign-out; the texts about what is owed read it.
-    RevokeOutcome Revoke = RevokeOutcome.Revoked,
+    // What became of this run's own sign-out; the texts about what is owed read it. A refusal before any write sent
+    // none, so that is the default: the run that writes always says what its revoke came to.
+    RevokeOutcome Revoke = RevokeOutcome.NotAttempted,
     // How the cloud side stood - the plain case unless the run says otherwise - and what the run says of it.
     CloudLookupKind Cloud = CloudLookupKind.Bound,
     string? CloudDetail = null,
