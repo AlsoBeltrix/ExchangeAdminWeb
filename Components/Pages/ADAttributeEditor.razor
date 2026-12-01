@@ -254,6 +254,10 @@
 
     /// <summary>Module id for the servicer grant. Must match the catalog descriptor and the service.</summary>
     private const string ServicerModuleId = "ADAttributeEditor";
+
+    /// <summary>What a lookup of a protected account says when who may service it could not be read.</summary>
+    internal const string ServicerUnreadableAtLookup =
+        "Whether you may edit this protected account could not be checked: the servicer settings could not be read. Try again.";
     private bool isReadOnly;
 
     private AttributeLookupResult? lookupResult;
@@ -382,8 +386,16 @@
             if (protectionCheck.IsProtected)
             {
                 var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var servicedNote = ProtectedPrincipalServicing.NoteFor(
+                var (servicedNote, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                     Servicers, authState.User, ServicerModuleId, protectionCheck.MatchedRules);
+
+                // An entry that could not be read says nothing of this operator's grant: not the protected refusal.
+                if (servicerUnreadable)
+                {
+                    searchError = ServicerUnreadableAtLookup;
+                    completed = (false, searchError);
+                    return;
+                }
 
                 if (servicedNote is null)
                 {

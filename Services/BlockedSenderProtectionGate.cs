@@ -28,6 +28,19 @@ public readonly record struct BlockedSenderGateDecision(bool Denied, string? Rea
         new(true, reason, auditDetail ?? reason);
 
     /// <summary>
+    /// Refused because the servicer entry that decides who may service a protected sender could not be read: a check
+    /// that could not be made, never a protected-target refusal. Its refusal is <see cref="NotMade"/>.
+    /// </summary>
+    public static BlockedSenderGateDecision ServicerUnreadable()
+    {
+        var refusal = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+        return new(true, refusal.Message, refusal.Message) { NotMade = refusal };
+    }
+
+    /// <summary>For a denial that is a check that could not be made, its refusal, recorded as one; null for any other.</summary>
+    public WriteRefusal? NotMade { get; init; }
+
+    /// <summary>
     /// Allowed because the operator is an authorised servicer for this module, even though the
     /// target IS a protected principal.
     /// </summary>
@@ -223,6 +236,13 @@ public class BlockedSenderProtectionGate
                     ServicedOnly(check.MatchedRules, qualifier: null));
             }
 
+            // An entry that could not be read says nothing of this operator's grant: a check not made, not this refusal.
+            if (servicer.CouldNotBeRead)
+            {
+                _logger.LogWarning("Blocking unblock of protected principal {Address} - the servicer entry could not be read", address);
+                return BlockedSenderGateDecision.ServicerUnreadable();
+            }
+
             _logger.LogWarning("Blocking unblock of protected principal {Address} - matched rules: {Rules}", address, rules);
 
             // Generic banner, specific audit. docs/BlockedSenders.md promises the Event Log names
@@ -290,6 +310,12 @@ public class BlockedSenderProtectionGate
                 return BlockedSenderGateDecision.AllowAsServicer(
                     $"Protected principal (directory-unresolved) serviced by an authorised operator - matched rules: {rules}; authorised by {servicer.ServicerGroup}",
                     ServicedOnly(check.MatchedRules, qualifier: "directory-unresolved"));
+            }
+
+            if (servicer.CouldNotBeRead)
+            {
+                _logger.LogWarning("Blocking unblock of unresolved protected address {Address} - the servicer entry could not be read", address);
+                return BlockedSenderGateDecision.ServicerUnreadable();
             }
 
             _logger.LogWarning("Blocking unblock of {Address} - unresolved, but a protected row names it: {Rules}", address, rules);

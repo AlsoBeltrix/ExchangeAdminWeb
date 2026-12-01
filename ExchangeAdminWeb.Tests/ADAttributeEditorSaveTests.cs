@@ -1245,6 +1245,33 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         Assert.Equal("555-0100", alex.Attributes[Phones]);
     }
 
+    // A preview whose enablement store, or whose servicer entry for a protected account, cannot be read is a check that
+    // could not be made - said as that, never as a disabled module or a protected refusal.
+    [Theory]
+    [InlineData("enablement")]
+    [InlineData("servicer")]
+    public async Task AnUndoPreviewWhoseSettingsCannotBeRead_SaysTheyCouldNotBeChecked(string unreadable)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var edit = AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst");
+        var undo = _h.CreateUndoService();
+        if (unreadable == "enablement")
+        {
+            _h.EnablementStore!.ReadsFail = true;
+        }
+        else
+        {
+            _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+            _h.GrantServicer();
+            _h.SectionStore.ReadsFail = true;
+        }
+
+        var preview = await undo.PreviewUndoAsync(edit, AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
+
+        Assert.False(preview.CanUndo);
+        Assert.Equal(ADAttributeEditorUndoService.PreviewNotChecked, preview.Error);
+    }
+
     [Fact]
     public async Task SeveralValuesAndABinaryValue_AreNamedInTheLookup()
     {
