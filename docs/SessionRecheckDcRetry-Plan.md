@@ -1,8 +1,8 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: Implemented
+Status: In progress
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-4`, cut from master `a7c0b695` / 2026-12-01
+Last verified against code: the branch `fix/session-recheck-dc-retry-5`, cut from master `20d56d03` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
 `Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
@@ -398,6 +398,21 @@ answer-is-believed tests and the rediscovery theory); a forced discovery after s
 tests, the rediscovery theory, the re-check's silent test); the second attempt's answer waited for past the
 caller's cancel (the outliving and cancel tests); the old key (the two discovery-key tests); an under-way
 discovery waited for without the window (the stalled-discovery theory).
+
+## The fourth review's repairs (fifth round)
+
+One cross-family review of the fourth round's merge (`bd4ef281`): the rule holds - a second controller only after
+a call to the first failed to be answered - and five findings remain, none declined. The owner's request stands as
+made: a second controller's answer after a real failure of the first is accepted, replication lag and all; keeping
+the first controller's revocation bound past its outage is not built.
+
+- **G1** - evidence of revocation in hand is never discarded. Real as described: the lookup by SID returned
+  `Enabled` and only its distinguished name was used, so a controller that said "disabled" and then lost the
+  connection for the group read was gone round, and a second that had not heard answered enabled and a member. The
+  lookup now asks for `Enabled` by name (the reference page lists no default set in words, so nothing rests on
+  one), and a lookup that says disabled is the read's answer at once: no group read, no second controller. The
+  route lookups say nothing about the operator, and an account read that refuses is already an answer, so this is
+  the only partial refusal a first controller can give before failing.
 
 ## Callers of the shared pieces to move later (not edited here)
 

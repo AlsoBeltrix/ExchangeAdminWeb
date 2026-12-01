@@ -242,6 +242,34 @@ public class MembershipReadSecondControllerTests
         Assert.Empty(log.At(LogLevel.Information));
     }
 
+    [Fact]
+    public async Task AControllerThatSaysTheAccountIsDisabled_HasGivenTheReadsAnswer_AndItsLaterFailureSendsTheReadNowhere()
+    {
+        var (domain, dc1, dc2) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+
+        // The account has been disabled. The first controller knows, and says so to the lookup by SID; it then cannot
+        // be contacted for the group read. The second has not heard, and would answer enabled and a member.
+        dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: false, [GroupA, DomainUsers]);
+        Assert.True(dc2.Accounts[OperatorSid].Enabled);
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADUser" && call.Server == Dc1 && call.Parameters.ContainsKey("SearchBase"))
+                StandInDomain.TakeDown(dc1);
+        };
+
+        var membership = await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        // The disabled account is the read's result; no second controller is asked and nothing is told to discover again.
+        Assert.False(membership.AccountEnabled);
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.DoesNotContain(calls, c => c.Server == Dc2);
+        Assert.DoesNotContain(calls, c => c.Forced);
+        Assert.Single(domain.Sessions.Skip(1));
+    }
+
     [Theory]
     [InlineData("groups it would not give")]
     [InlineData("no such domain in the forest")]
@@ -1198,7 +1226,8 @@ public class MembershipReadSecondControllerTests
         {
             var membership = await read.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             Assert.Equal(firstAnswers != "the account disabled", membership.AccountEnabled);
-            var groups = firstAnswers == "the account disabled" ? new[] { DomainUsers, GroupA } : new[] { DomainUsers };
+            // A disabled account is the read's answer from the lookup by SID: its groups are not read.
+            var groups = firstAnswers == "the account disabled" ? Array.Empty<string>() : new[] { DomainUsers };
             Assert.Equal(groups.Order(), membership.GroupSids.Order());
         }
 

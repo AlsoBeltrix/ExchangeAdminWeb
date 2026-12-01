@@ -13,8 +13,8 @@ namespace ExchangeAdminWeb.Services;
 /// <para>
 /// Two reads of the account, through the same <see cref="ISectionAccessDirectoryCommands"/> seam and
 /// PowerShell runspace the section-access lookup uses - no second directory client. First
-/// <c>Get-ADUser -Identity &lt;SID&gt;</c>, asking for nothing beyond the cmdlet's defaults, for the
-/// account's distinguished name. Then <c>Get-ADUser -SearchBase &lt;that name&gt; -SearchScope Base
+/// <c>Get-ADUser -Identity &lt;SID&gt; -Properties Enabled</c>, for the account's distinguished name and enabled
+/// state; where that says disabled, it is the read's answer, and nothing more is asked. Then <c>Get-ADUser -SearchBase &lt;that name&gt; -SearchScope Base
 /// -LDAPFilter (objectSid=&lt;SID&gt;) -Properties tokenGroups,Enabled</c>, from the same server.
 /// </para>
 /// <para>
@@ -49,7 +49,8 @@ namespace ExchangeAdminWeb.Services;
 /// cannot be used is said as that - with one exception: a call to its controller that failed to be answered (the
 /// server could not be contacted, the connection failed, the command itself timed out; read from the failure's
 /// structure). Then, and only then, a second attempt asks another controller in what is left of the read's time,
-/// and its result is the read's. A controller that is slow, or silent until the caller's time runs out, is not
+/// and its result is the read's. What a controller has answered stands against its later failure: one that has
+/// said the account is disabled has given the read's result, and no second controller is asked. A controller that is slow, or silent until the caller's time runs out, is not
 /// evidence that it is down: it is waited for, and nothing else is asked or rediscovered.
 /// </para>
 /// <para>
@@ -950,15 +951,23 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     private static OperatorDirectoryMembership ReadAccount(
         ISectionAccessDirectoryCommands commands, string userSid, string? server, CancellationToken cancellationToken)
     {
-        // The account, found by its SID, for its distinguished name only. Nothing constructed is
-        // asked for here: an identity given as a SID is found by a subtree search, and Active
-        // Directory refuses tokenGroups in any search that is not base-scope (kd-87).
+        // The account, found by its SID, for its distinguished name and its enabled state. Nothing
+        // constructed is asked for here: an identity given as a SID is found by a subtree search, and
+        // Active Directory refuses tokenGroups in any search that is not base-scope (kd-87). Enabled
+        // is asked for by name rather than taken from the cmdlet's default set.
         var lookup = new Dictionary<string, object?>
         {
             ["Identity"] = userSid,
+            ["Properties"] = new[] { "Enabled" },
             ["ErrorAction"] = "Stop",
         };
         var located = ReadExactlyOne(commands, WithServer(lookup, server), "The account lookup", cancellationToken);
+
+        // A controller that has said the account is disabled has refused it: that is the read's answer
+        // at once. Nothing more is asked of it, so no later failure of it can send the read to another
+        // controller whose answer would be more favourable.
+        if (located.Value("Enabled") is false)
+            return new OperatorDirectoryMembership(new HashSet<string>(StringComparer.OrdinalIgnoreCase), AccountEnabled: false);
 
         var distinguishedName = located.Text("DistinguishedName");
         if (string.IsNullOrWhiteSpace(distinguishedName))

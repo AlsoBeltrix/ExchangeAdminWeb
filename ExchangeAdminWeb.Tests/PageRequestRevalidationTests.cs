@@ -688,6 +688,43 @@ public class PageRequestRevalidationTests
         Assert.DoesNotContain("did not answer", error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ADisabledAccount_TheFirstControllerSaysSoAndThenCannotBeContacted_EndsTheSession_AfterAFailedReadAsWell()
+    {
+        var (h, domain, dc1, dc2, _) = TwoControllers(SlowReadLookupTimeout);
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // One failed read is already charged: forgiven from the recorded answer.
+        dc1.AnswersWith = "A local error has occurred.";
+        h.Clock.Advance(h.Options.Interval);
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        dc1.AnswersWith = null;
+        var before = domain.Calls.Count;
+
+        // The account is disabled. The first controller says so to the lookup by SID and then cannot be contacted for the
+        // group read; the second has not heard, and would answer enabled and a member.
+        dc1.Accounts[OperatorSid] = new StandInDomain.Account(OperatorDn, Enabled: false, [SectionGroupSid, DomainUsersSid]);
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADUser" && call.Server == Dc1 && call.Parameters.ContainsKey("SearchBase"))
+                StandInDomain.TakeDown(dc1);
+        };
+        h.Clock.Advance(h.Options.Interval);
+
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, revocation.Reason);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        var calls = domain.Calls.Skip(before).ToList();
+        Assert.DoesNotContain(calls, c => c.Server == Dc2);
+        Assert.DoesNotContain(calls, c => c.Forced);
+        Assert.True(dc2.Accounts[OperatorSid].Enabled);
+    }
+
     [Fact(Timeout = 30000)]
     public async Task AFirstControllerThatStaysSilent_TimesTheCheckOut_AsOneFailedRead_AndTwoInARowEndTheSession_WithNothingRediscovered()
     {
