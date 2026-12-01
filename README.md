@@ -2084,12 +2084,14 @@ rendered (aud-a29g).
   that did not answer, and ask that one in what is left of the 60 seconds; its result is the
   lookup's, and when it does not answer either, or Windows names no other controller, the lookup
   is one failed lookup. A controller that is slow is waited for, and one that hangs without
-  failing costs a failed lookup when the 60 seconds are up, as it always did: no other controller
+  failing costs a failed lookup when the 60 seconds are up: no other controller
   is asked for it and nothing is rediscovered. So within one lookup the controller asked first
   is the only one whose answer can count unless it failed to answer. A failover relies on the
   second controller being up to date: it may not yet have heard of a change made minutes ago -
   the same is true of whichever controller Windows picks - and a first controller that answered
-  the lookup's first call and then failed to answer its second is gone round like any other. A
+  the lookup's first call and then failed to answer its second is gone round like any other,
+  except that a first call that says the account is disabled is the lookup's result at once:
+  nothing more is asked, of it or of another controller. A
   failure the app does not recognise as a controller not answering is taken as that
   controller's answer, and the audit line says so and names its kind. To find another controller
   the app tells Windows to discard the one it remembers for the domain
@@ -2097,7 +2099,10 @@ rendered (aud-a29g).
   on the server is handed for that domain, so the session re-check does it only after a call
   that failed to be answered, and at most once in 60 seconds for a domain: lookups that need it
   at the same moment share the one discovery, later ones inside the 60 seconds ask without
-  discarding, and a discovery that has been under way for 60 seconds without ending is waited
+  discarding, and where Windows does not say which domain a controller is of, a discovery for the
+  server's own domain counts against every domain for those 60 seconds, since it could be any of
+  them (two lookups that each need one at the same moment, one by the domain's name and one for
+  the server's own domain, are each made, since neither can be handed the other's controller); a discovery that has been under way for 60 seconds without ending is waited
   for by no one and leaves those lookups with no second controller until it returns. (Conference Rooms
   discovers again on its own, outside this limit.) When Windows can name no controller, the read
   is made by the domain's name, where Windows picks the controller, and the log says so; a

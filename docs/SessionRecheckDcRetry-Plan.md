@@ -2,7 +2,7 @@
 
 Status: Implemented
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-4`, cut from master `a7c0b695` / 2026-12-01
+Last verified against code: the branch `fix/session-recheck-dc-retry-5`, cut from master `20d56d03` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
 `Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
@@ -10,7 +10,8 @@ Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.
 Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: owner ruling 2026-11-13,
 "go" (`.agents/decisions.md`, "session re-check retries another domain controller"). The first slice merged at
 `b312c95e` and the first review's repairs at `3d1b5c02`; this record now also covers the repairs the second
-review asked for ("The second review's repairs", below).
+review asked for ("The second review's repairs", below), the third's ("The third review's repair") and the
+fourth's ("The fourth review's repairs (fifth round)").
 
 ## Exec summary
 
@@ -290,6 +291,27 @@ Nothing here was probed on this host. Each fact the work rests on is quoted with
   `FaultException`: "Represents a SOAP fault." and "Because FaultException extends CommunicationException" -
   a fault is the server's answer, which is why it is not read as "did not answer" and is an answer mark.
   <https://learn.microsoft.com/en-us/dotnet/api/system.servicemodel.faultexception>
+  `CommunicationException` (fetched 2026-12-01): "Represents a communication error in either the service or client
+  application." Its derived types include `ProtocolException`, `ServerTooBusyException`, `MessageSecurityException`
+  and `CommunicationObjectAbortedException` as well as `EndpointNotFoundException`.
+  <https://learn.microsoft.com/en-us/dotnet/api/system.servicemodel.communicationexception>
+  `ProtocolException`: "The exception seen on the client that is thrown when communication with the remote party
+  is impossible due to mismatched data transfer protocols." and "can be caused by incompatible bindings between
+  endpoints, the use of an incorrect remote endpoint address, or similar incorrect configuration."
+  <https://learn.microsoft.com/en-us/dotnet/api/system.servicemodel.protocolexception>
+  So the family as a whole is not evidence of no reply, and since the fifth round only `EndpointNotFoundException`
+  of it is read as "did not answer".
+  `SocketException`: "The exception that is thrown when a socket error occurs." and "is thrown by the Socket and
+  Dns classes when an error occurs with the network."
+  <https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socketexception>
+  `SocketError`: `ConnectionRefused` "The remote host is actively refusing a connection."; `ConnectionReset` "The
+  connection was reset by the remote peer."; `TimedOut` "The connection attempt timed out, or the connected host
+  has failed to respond."; `HostDown` "The operation failed because the remote host is down."; `HostUnreachable`
+  "There is no network route to the specified host."; `NetworkUnreachable` "No route to the remote host exists.";
+  `HostNotFound` "No such host is known." - the seven read as "did not answer". Others, such as
+  `NoBufferSpaceAvailable` or `ConnectionAborted` ("aborted by .NET or the underlying socket provider"), are this
+  host's own and are not.
+  <https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socketerror>
 - **The error categories.** `ErrorCategory`, fetched 2026-12-01: `ConnectionError` = 27, "The operation depends
   on a network connection that cannot be established or maintained."; `ObjectNotFound` = 13, "Object can not be
   found (file, directory, computer, system resource, etc.)"; `PermissionDenied` = 18, "Operation not permitted."
@@ -399,6 +421,60 @@ tests, the rediscovery theory, the re-check's silent test); the second attempt's
 caller's cancel (the outliving and cancel tests); the old key (the two discovery-key tests); an under-way
 discovery waited for without the window (the stalled-discovery theory).
 
+## The fourth review's repairs (fifth round)
+
+One cross-family review of the fourth round's merge (`bd4ef281`): the rule holds - a second controller only after
+a call to the first failed to be answered - and five findings remain, none declined. The owner's request stands as
+made: a second controller's answer after a real failure of the first is accepted, replication lag and all; keeping
+the first controller's revocation bound past its outage is not built.
+
+- **G1** - evidence of revocation in hand is never discarded. Real as described: the lookup by SID returned
+  `Enabled` and only its distinguished name was used, so a controller that said "disabled" and then lost the
+  connection for the group read was gone round, and a second that had not heard answered enabled and a member. The
+  lookup now asks for `Enabled` by name (the reference page lists no default set in words, so nothing rests on
+  one), and a lookup that says disabled is the read's answer at once: no group read, no second controller. The
+  route lookups say nothing about the operator, and an account read that refuses is already an answer, so this is
+  the only partial refusal a first controller can give before failing.
+- **G2** - one physical domain, one forced discovery per window. Real as described: the key was
+  `Domain ?? Request ?? ""`, so where the locator gave no `Domain` the host's own domain (empty key) and the
+  account's domain by name were counted apart, and the one-domain test required two forces. Sharing a discovery
+  under way is still decided by the exact key, so the two-domain isolation stands; the window is counted more
+  widely: a refresh under the empty key refuses a force of every domain inside its window, and one under any name
+  refuses a force under the empty key. Not covered: two such discoveries begun at the same moment, before either
+  has ended, are each made (the isolation test requires it); README says so.
+- **G3** - a check settled as failed does not later publish its answer. Real as described:
+  `ReadDirectoryAsync` ran `Record(userSid, membership, started)` with no look at whether the bound had settled
+  the check, and the settle (`FallBackOrFail`) returned early, unsettled, where there was nothing to fall back to.
+  The answer is now published and the check settled on it under the one lock a timeout settles under
+  (`Publish`), and a timeout settles the check in every case. Tests: the group read held past the bound (a late
+  "member" and a late "no such account" change nothing) and a directory answer delivered after the bound settled a
+  check with no prior answer (nothing recorded; the next page request reads).
+- **G4** - elapsed time, not the wall clock. Real as described: the age of a discovery under way and the window
+  were `clock.GetUtcNow()` differences. Both are now `GetTimestamp()` / `GetElapsedTime()`. The test clock
+  (`D7Clock`) gained elapsed timestamps and a wall-clock step that moves neither them nor its timers; its
+  Defender users read neither.
+- **G5** - the classifier, from the review's table. Real as described: every `CommunicationException` that was not
+  a fault read as "did not answer", `ProtocolException` - raised over a reply that was received - included. "Did not
+  answer" is now `ADServerDownException`, `TimeoutException`, `EndpointNotFoundException`, a `SocketException` of
+  seven remote-host errors, and the `ConnectionError` category (see "Facts taken from Microsoft's documentation");
+  the rest of the family is unrecognised: one failed read, no second controller. An answer mark still decides.
+- **G6** - what is said. Real as described: a read that waited for another read's discovery to its limit was told
+  the discovery "was not waited for". It now reads "had reached its 60-second limit without ending, no other was
+  begun, and no second domain controller was available", true for a caller that waited and one that came after.
+  README drops "as it always did" for a controller that hangs (the version before could take a held answer at the
+  bound and charge nothing), says a first call that answers "disabled" is the lookup's result, and says how a
+  domain not known by name is counted for the rediscovery limit.
+
+Guard proofs, each made by hand with the Edit tool and undone, each seen to fail the tests named for it: the
+disabled lookup's early return disabled (the read-level and re-check-level disabled tests); the window counted by
+exact name only (the two-key limit theory, the one-domain test); the publish not checking the settled state (the
+late-answer test with no prior answer); the window and age on the wall clock (both clock-correction tests); the
+whole `CommunicationException` family read as "did not answer" again (the four new unrecognised shapes); the old
+stalled text (the waited-to-the-limit test). The held-group-read theory passes under every single one of these: the
+directory discards a late answer three ways (the command's post-cancel check, the read's wait on the caller's
+token, an attempt's cancel turning its failure into a cancel). With all three removed and the publish check and the
+settle-once check removed as well, both cases fail; with the three removed and those two kept, both pass.
+
 ## Callers of the shared pieces to move later (not edited here)
 
 - `Services/ConferenceRoomService.cs`, `LocateDomainController`; its private `ExceptionsCarriedBy` is the same
@@ -435,8 +511,9 @@ tests that need it use a bound of a few seconds.
 2. Its answer carries a `Domain` property naming the controller's domain. Without it the app asks the locator a
    second time for the account's domain (never forced), counts every domain as one for the rediscovery limit,
    and in a second attempt does not ask a domain's own name.
-3. A read against a controller that cannot be contacted fails as `ADServerDownException` (or carries a WCF
-   communication exception, a `TimeoutException`, or the `ConnectionError` category), and does not also carry
+3. A read against a controller that cannot be contacted fails as `ADServerDownException` (or carries an
+   `EndpointNotFoundException`, a `SocketException` of one of the seven errors above, a `TimeoutException`, or the
+   `ConnectionError` category), and does not also carry
    the `ObjectNotFound` or `PermissionDenied` category. If it fails in a shape the app does not recognise, or
    one read as an answer, the second controller is not asked and the read is one failed read; the audit line
    then reads `failed in a way that is not recognised as a domain controller not answering (<type>, <category>)`

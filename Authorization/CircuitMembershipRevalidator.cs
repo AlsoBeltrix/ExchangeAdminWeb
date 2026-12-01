@@ -251,18 +251,23 @@ public sealed class CircuitMembershipRevalidator
     /// </remarks>
     private MembershipRevalidationResult FallBackOrFail(CheckState state, MembershipRevalidationResult failure)
     {
-        if (!state.Reading || state.UserSid is null || state.Held is null || state.Confirmed is null)
-            return failure;
-
         MembershipRevalidationResult outcome;
         TimeSpan age;
         int inARow;
         lock (_answersSync)
         {
             // rev-e1. One check, one charge: the timeout and the check itself can both get here; the second is given the
-            // first's verdict, so it can neither charge the failed read again nor answer differently.
+            // first's verdict, so it can neither charge the failed read again nor answer differently. A read whose answer
+            // was published first has settled the check on that answer.
             if (state.Outcome is { } settled)
                 return settled;
+
+            // Settled as failed, whatever the read does later: an answer it publishes after this is not recorded.
+            if (!state.Reading || state.UserSid is null || state.Held is null || state.Confirmed is null)
+            {
+                state.Outcome = failure;
+                return failure;
+            }
 
             if (!_answers.TryGetValue(state.UserSid, out var answer)
                 || (age = Clock.GetElapsedTime(answer.Started)) >= FallbackWindow)
@@ -304,7 +309,8 @@ public sealed class CircuitMembershipRevalidator
         public long ReadStarted;
         public volatile bool Reading;
 
-        // rev-e1. The verdict FallBackOrFail settled on, written and read under _answersSync.
+        // rev-e1. The verdict the check settled on - its published answer's, or the failure FallBackOrFail settled -
+        // written and read under _answersSync.
         public MembershipRevalidationResult? Outcome;
 
         // How far the directory read has got, kept current by a directory that reports it: a check whose time runs out
@@ -398,7 +404,7 @@ public sealed class CircuitMembershipRevalidator
         OperatorDirectoryMembership? membership;
         try
         {
-            membership = await ReadDirectoryAsync(userSid!, accountName, state.ReadStarted, state.Report, cancellationToken).ConfigureAwait(false);
+            membership = await ReadDirectoryAsync(state, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -444,25 +450,33 @@ public sealed class CircuitMembershipRevalidator
     // directory that has stopped answering stops confirming anything one window after its last answer.
     // One read is one answer or one failure here, however many domain controllers the directory asked for it: a read
     // its second controller answered is an answer, and one that failed is a single failure.
-    private async Task<OperatorDirectoryMembership?> ReadDirectoryAsync(
-        string userSid, string? accountName, long started, MembershipReadReport report, CancellationToken cancellationToken)
+    private async Task<OperatorDirectoryMembership?> ReadDirectoryAsync(CheckState state, CancellationToken cancellationToken)
     {
-        var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
+        var userSid = state.UserSid!;
+        var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(state.AccountName);
         var membership = await (_directory is IReportingOperatorMembershipDirectory reporting
-                ? reporting.GetMembershipAsync(userSid, netBiosDomain, report, cancellationToken)
+                ? reporting.GetMembershipAsync(userSid, netBiosDomain, state.Report, cancellationToken)
                 : _directory.GetMembershipAsync(userSid, netBiosDomain, cancellationToken))
             .ConfigureAwait(false);
 
         if (membership?.GroupSids is not null)
-            Record(userSid, membership, started);
+            Publish(state, membership);
 
         return membership;
     }
 
-    private void Record(string userSid, OperatorDirectoryMembership membership, long started)
+    // The read's answer is recorded and the check settled on it under the one lock a timeout settles it under, so the
+    // two cannot both happen: a check its bound has already settled as failed records nothing, however its read ends.
+    private void Publish(CheckState state, OperatorDirectoryMembership membership)
     {
         lock (_answersSync)
-            RecordLocked(userSid, membership, started);
+        {
+            if (state.Outcome is not null)
+                return;
+
+            RecordLocked(state.UserSid!, membership, state.ReadStarted);
+            state.Outcome = Compare(membership, state.Held!, state.Confirmed!);
+        }
     }
 
     private void RecordLocked(string userSid, OperatorDirectoryMembership membership, long started)
