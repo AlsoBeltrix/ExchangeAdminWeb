@@ -845,6 +845,24 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task ThePage_ForARunWhoseOnlyOpenStepIsUnconfirmed_SaysItIsNotConfirmed_NamingTheStep_NotFailed()
+    {
+        _passwordResetIsNotAnswered = true;
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.True(result.OutcomeNotConfirmed);
+        Assert.Contains("ResetPassword", result.Error, StringComparison.Ordinal);
+        Assert.Null(Field<(bool success, string message)?>(page, "operationResult"));
+        Assert.Contains("ResetPassword", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+
+        var drawn = await Drawn(page);
+        Assert.Contains("Not confirmed: no step failed", drawn, StringComparison.Ordinal);
+        Assert.DoesNotContain("Operation failed or partially completed", drawn, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ThePage_AfterTheSignOutOwedByAnUnreadCloudIsDone_NoLongerSaysItIsOwedNow()
     {
         // The disable cannot read the cloud: its warning says a sign-out is OWED NOW.

@@ -985,7 +985,10 @@ public sealed record EmergencyDisableResult(
     string? CloudObjectId = null,
     string? CloudTenant = null,
     // Whether the on-premises account is disabled as the run last observed it - by this run, or already before it.
-    bool DisabledOnPremises = false);
+    bool DisabledOnPremises = false,
+    // Whether all that keeps the run from a success is a step whose outcome is not known: it is then neither a
+    // success nor a failure, and Error names the steps.
+    bool OutcomeNotConfirmed = false);
 
 /// <summary>
 /// Outcome of the lockdown-OU move. Only <see cref="NotRequested"/>, <see cref="Moved"/> and
@@ -1663,7 +1666,8 @@ public class EmergencyDisableService
         opScope.Complete(overallSuccess, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome,
             lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow, cloud is null || isSynced,
-            cloud?.ObjectId, cloud is null ? null : graphClient?.TenantId, disabledOnPremises);
+            cloud?.ObjectId, cloud is null ? null : graphClient?.TenantId, disabledOnPremises,
+            !overallSuccess && !incompleteInTheCloud && (revokeUnconfirmedOnly || stepsUnconfirmedOnly));
     }
 
     /// <summary>A step's result before the step has run: a run that stops early says so of every step it did not reach.</summary>

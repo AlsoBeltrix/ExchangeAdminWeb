@@ -1393,7 +1393,8 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   cautious reading for it: an account whose disable is not confirmed is not moved to the lockdown OU, and is owed
   its sign-out as if it were disabled; a cloud account whose own disable is not confirmed is owed as if still
   enabled, and is not said to be. A run in which only such steps are in doubt is not a success and not a known
-  failure: it is filed Undetermined and its notice states `NOT CONFIRMED - CHECK THE ACCOUNT` (with what is owed);
+  failure: it is filed Undetermined, the page shows it as a warning that names the steps (never "failed or
+  partially completed"), and its notice states `NOT CONFIRMED - CHECK THE ACCOUNT` (with what is owed);
   beside a step that failed, the run is a failure and its result names the steps that are not confirmed. The
   notice's Lockdown line then opens DISABLE NOT CONFIRMED ON-PREMISES, or DISABLED - LOCKDOWN NOT CONFIRMED. The
   on-premises writes of a run go to one writable domain controller of the account's own domain, named by the

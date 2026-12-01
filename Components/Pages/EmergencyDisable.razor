@@ -268,6 +268,11 @@
                             <p class="text-success"><strong>Account disabled successfully.</strong></p>
                             <p class="text-muted">@DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
                         }
+                        else if (disableResult.OutcomeNotConfirmed)
+                        {
+                            <p class="text-warning"><strong>Not confirmed: no step failed, and whether some were made is not known.</strong></p>
+                            <p class="text-muted">@disableResult.Error @DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
+                        }
                         else
                         {
                             <p class="text-danger"><strong>Operation failed or partially completed.</strong></p>
@@ -661,6 +666,11 @@
             {
                 // Done on-premises, a cloud account under the name left untouched: a warning, and what to do.
                 cloudNotice = $"{disableResult.Error} {DisableNoticeSentence}";
+            }
+            else if (disableResult.OutcomeNotConfirmed)
+            {
+                // No step failed and some are not confirmed: a warning naming them, never "failed".
+                cloudNotice = $"{disableResult.Error}{ofTheCloud} {DisableNoticeSentence}";
             }
             else if (!disableResult.Success)
             {
