@@ -769,8 +769,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `git log --first-parent --no-merges a747f144..5b050219` (7). A FIFTH, small round sent (worktree `cr5`,
   branch `fix/conference-rooms-repairs-5`; scratchpad `brief-cr5.md`): the not-configured refinement below, the
   "Not written" wording for a step refused because the state already holds, the stop summary's cause, a
-  grantee whose display name holds a full stop. The fourth and fifth rounds are reviewed blind together after
-  the fifth merges; until then 4bf069c0..8d0d20c7's fourth-round commits are recorded as unreviewed. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
+  grantee whose display name holds a full stop. FIFTH ROUND MERGED 40266ab1, app 2.37.30 at 23abd966 by the
+  supervisor (2026-12-01; Conference Rooms 2.22.3). The branch contained master's head and passed there: 11209
+  xUnit (11183 + 26), 19 warnings, format, diff-check, ASCII clean, AGENT-RUN; master's code after the merge is
+  identical to that tree (verified by diff); the guard-proof mutation the spend-limit cut left in its tree was
+  restored by the agent and is not in the merge (searched); worktree and branch removed. Branch commits:
+  `git log --first-parent --no-merges 8d0d20c7..446c37a1` (9). With no on-premises Exchange server set
+  (`OnPremExchange:ServerUri`, an appsettings key - Admin Settings has no field for it) a synced room's mail tip
+  is "not managed here": a type with no tip is a success that says so, a type with a tip is Partial; a recipient
+  returned without a mail tip value is "not checked"; a step refused because the state already holds is READ
+  BACK and listed apart - a removal whose entry is gone, a refused Add whose rights are in place, a room-list
+  add whose room is on the list are done steps, not counted as written; a stop names its cause; the arbiter
+  group's display name is handed to the no-entry recogniser (a new overload of
+  `CalendarPermissionService.AnsweredNoPermissionEntry`). KNOWN GAP, agent-reported: an Add answered "already
+  exists" in the recorded shape still takes the unanswered path and, read back in place, is counted as written
+  by the apply; closing it needs a shared recogniser for that answer (queued with the permissions round's
+  shared names repair). The "Dr. Session Host" limit stays for every group but the arbiter (the apply holds no
+  display name for the others). ONE blind review of rounds 4 and 5 together, with the misreported-outcome
+  lens, dispatched 2026-12-01. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
   (55 cases in seven other modules' test files had their ARRANGE changed, no assertion); a first grant is
   proven under the recorded shape for names and addresses holding the three words and for the CEO apply; a
   mail tip that could not be read on-premises is "not checked" and the apply Partial. SUPERVISOR'S REFINEMENT
@@ -1081,7 +1097,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.29). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.30). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

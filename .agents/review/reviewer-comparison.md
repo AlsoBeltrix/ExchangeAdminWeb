@@ -928,6 +928,10 @@ small round follows; the fourth and fifth are to be reviewed blind together once
 review's result is added here, the fourth round's commits (a747f144..5b050219, first-parent, no merges) are
 recorded as unreviewed.
 
+Fifth round merged 40266ab1 (2026-12-01). One blind review (Claude Opus, read-only, with the misreported-outcome
+lens) of both rounds' own commits (a747f144..5b050219 and 8d0d20c7..446c37a1) dispatched the same day; until its
+result is added here both are recorded as unreviewed.
+
 ## Session re-check, second domain controller - review repairs, merge 3d1b5c02 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
