@@ -2907,8 +2907,10 @@ public class EmergencyDisableService
         if (string.IsNullOrEmpty(target.ObjectGuid))
             return (LockdownStampOutcome.Failed, "Previous OU NOT stamped: the target has no recorded ObjectGUID to bind the write to.");
 
-        // The stamp's own line, once its write is about to be sent: from then on an error does not say it is missing.
-        string? line = null;
+        // The Notes as read before the stamp and as the stamp writes them, once its write is about to be sent: from then
+        // on an error does not say it is missing.
+        string? before = null;
+        string? written = null;
         try
         {
             ps.AddCommand("Get-ADUser")
@@ -2940,7 +2942,8 @@ public class EmergencyDisableService
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             OnServer(ps, server);
-            line = stamp.Value!.Split("\r\n")[^1];
+            before = existingInfo ?? "";
+            written = stamp.Value!;
             ps.Invoke();
             var writeFailed = ps.HadErrors;
             var writeError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2950,7 +2953,7 @@ public class EmergencyDisableService
             if (writeFailed)
             {
                 _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", command: "Set-ADUser -Replace info");
-                return ReadTheStampBack(ps, target, credential, server, line, writeError ?? "Set-ADUser -Replace info failed.", previousParentDn);
+                return ReadTheStampBack(ps, target, credential, server, before, written, writeError ?? "Set-ADUser -Replace info failed.", previousParentDn);
             }
 
             _operationTrace.Step("LockdownStamp", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Replace info");
@@ -2962,22 +2965,29 @@ public class EmergencyDisableService
             _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", exception: ex);
 
             // Sent, an error does not say the stamp is missing: the Notes are read back before it is called that.
-            return line is not null
-                ? ReadTheStampBack(ps, target, credential, server, line, ex.Message, previousParentDn)
+            return written is not null
+                ? ReadTheStampBack(ps, target, credential, server, before!, written, ex.Message, previousParentDn)
                 : (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}");
         }
     }
 
     /// <summary>
-    /// What a stamp that ended in an error after it was sent came to, by reading the Notes back by the account's GUID:
-    /// carrying the stamp's line, it is stamped; read without it, it is missing; not readable, it is not confirmed.
+    /// What a stamp that ended in an error after it was sent came to, by reading the Notes back by the account's GUID
+    /// from the controller that took it: exactly as this run wrote them - the Notes read before and this run's line -
+    /// it is stamped; exactly as they were before, it is missing; anything else, not readable, or no controller known
+    /// to have taken the write, it is not confirmed. A line an earlier run left, the same to the day, is not this run's.
     /// </summary>
     private (LockdownStampOutcome Outcome, string Detail) ReadTheStampBack(
-        PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server, string line, string error, string previousParentDn)
+        PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server, string before, string written, string error,
+        string previousParentDn)
     {
         string? info;
         try
         {
+            // Read back only from the controller that took the write: another may not yet show it, either way.
+            if (server is null)
+                throw new InvalidOperationException(ReadBackText.NoWriteController);
+
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
             ps.AddCommand("Get-ADUser")
@@ -3002,7 +3012,7 @@ public class EmergencyDisableService
                 $"{error.Trim().TrimEnd('.')}. Whether the previous OU was stamped is NOT confirmed: the Notes could not be read back ({readFailure.Message.Trim().TrimEnd('.')}). The previous OU is in the operation snapshot and the audit entry.");
         }
 
-        if (info is not null && info.Contains(line, StringComparison.Ordinal))
+        if (string.Equals(info ?? "", written, StringComparison.Ordinal))
         {
             _operationTrace.Step("LockdownStamp", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Replace info",
                 details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
@@ -3010,7 +3020,12 @@ public class EmergencyDisableService
                 $"Found in place after an error: previous OU {previousParentDn} is in the Notes (info) attribute. The error: {error.Trim().TrimEnd('.')}.");
         }
 
-        return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {error.Trim().TrimEnd('.')}. Read back after the error: the Notes do not carry it.");
+        if (string.Equals(info ?? "", before, StringComparison.Ordinal))
+            return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {error.Trim().TrimEnd('.')}. Read back after the error: the Notes are as they were before it.");
+
+        _operationTrace.Step("LockdownStamp", "NotConfirmed", backend: "ActiveDirectory");
+        return (LockdownStampOutcome.NotConfirmed,
+            $"{error.Trim().TrimEnd('.')}. Whether the previous OU was stamped is NOT confirmed: the Notes read back are neither as they were nor as this run wrote them. The previous OU is in the operation snapshot and the audit entry.");
     }
 
     /// <summary>The step status of a stamp's outcome.</summary>

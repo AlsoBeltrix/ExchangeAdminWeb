@@ -1423,8 +1423,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   move read back outside the lockdown OU is NOT CONFIRMED the same way ("not yet in the lockdown OU"): it may still
   finish. Found as asked, the on-premises disable or the move is OK and its detail opens `Found in place after an
   error`, the error kept - and a move found in place still gets its previous-OU stamp. A stamp whose write ended in an error is read back the same way
-  before it is called missing (`lockdownStampOutcome`: Stamped, Failed, or NotConfirmed when the Notes cannot be
-  read). An on-premises disable found as it was is FAILED and says what the read
+  before it is called missing (`lockdownStampOutcome`: Stamped only when the Notes read back are exactly those read
+  before plus this run's line - an identical line an earlier run left the same day is not this run's - Failed when
+  they are as they were, NotConfirmed when they are neither, cannot be read, or no controller was located to read
+  them from). An on-premises disable found as it was is FAILED and says what the read
   showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
   once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
   is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,

@@ -181,6 +181,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // Between this run's read and its pre-write check, another run disables the account and moves it: the check, by the
     // distinguished name this run read, no longer finds it there.
     private bool _anotherRunDisablesAndMovesItBeforeTheWrite;
+
+    // The account's Notes (info) before the run, when a test gives it some.
+    private string? _notesBefore;
     private readonly List<string?> _protectionAskedSam = [];
     private readonly HashSet<string> _protectedSam = new(StringComparer.OrdinalIgnoreCase);
 
@@ -726,6 +729,34 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownMove").Status);
         Assert.Equal(status, Assert.Single(result.Steps, step => step.Step == "LockdownStamp").Status);
         Assert.Equal(outcome.ToString(), Text(ClosingRow(), "lockdownStampOutcome"));
+    }
+
+    [Fact]
+    public async Task AStampWhoseAnswerWasLost_IsNotStampedByAnIdenticalLineAnEarlierRunLeftTheSameDay()
+    {
+        // An earlier lockdown from the same OU today left the very line this run would write; this run's write is not made.
+        ConfigureTheLockdownOu();
+        _notesBefore = $"[EMERGENCY DISABLE {DateTime.UtcNow:yyyy-MM-dd}] previous OU: OU=Staff,DC=example,DC=test";
+        _stampEndsInAnError = "not made";
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "LockdownStamp").Status);
+        Assert.Equal("Failed", Text(ClosingRow(), "lockdownStampOutcome"));
+    }
+
+    [Fact]
+    public async Task AStampWhoseAnswerWasLost_WithNoControllerLocated_IsNotConfirmed_NeverCalledMissing()
+    {
+        ConfigureTheLockdownOu();
+        _noControllerLocated = true;
+        _stampEndsInAnError = "not made";
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        var stamp = Assert.Single(result.Steps, step => step.Step == "LockdownStamp");
+        Assert.Equal(ReadBackText.NotConfirmed, stamp.Status);
+        Assert.Contains(ReadBackText.NoWriteController, stamp.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -4785,6 +4816,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
+                {{(_notesBefore is { } notes ? "if ($null -eq $global:StampedInfo) { $global:StampedInfo = '" + notes + "' }" : "")}}
                 {{(_anotherRunDisablesAndMovesItBeforeTheWrite ? "if (\"$Identity\" -eq '" + Account.DistinguishedName + "' -and -not $global:OtherRun) { $global:OtherRun = $true; $global:DirectoryCalls.Add('Set-ADUser|CN=by another run'); $global:DirectoryCalls.Add('Move-ADObject|by another run') }" : "")}}
                 {{(_readBackCannotBeMade ? readBackFails : "")}}
                 {{(_readByNameFails ? "if (\"$Identity\" -ne '" + Account.ObjectGuid + "') { throw 'The server is not operational.' }" : "")}}
