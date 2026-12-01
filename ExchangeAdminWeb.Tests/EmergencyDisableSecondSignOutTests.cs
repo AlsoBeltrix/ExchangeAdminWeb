@@ -973,6 +973,27 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(Field<bool>(page, "secondSignOutDone"));
         Assert.DoesNotContain("OWED NOW", Field<string>(page, "cloudNotice") ?? "", StringComparison.Ordinal);
         Assert.Contains("is now done", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+
+        // The note does not credit the disable with what it may not have done on-premises.
+        Assert.DoesNotContain("was disabled on-premises", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThePage_AfterASignOutMadeForAnUnreadCloud_WithMoreStillOwed_NoLongerSaysToSignOutNow()
+    {
+        _sidSearchStatus = HttpStatusCode.ServiceUnavailable;
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+        Assert.Contains("OWED NOW", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+
+        // Entra ID answers again; the cloud account is still enabled, so the revoke is made and a further one is owed.
+        _sidSearchStatus = null;
+        SignOutAgainOn(page);
+
+        Assert.False(Field<bool>(page, "secondSignOutDone"));
+        Assert.NotNull(Field<string>(page, "secondSignOutNotice"));
+        Assert.DoesNotContain("OWED NOW", Field<string>(page, "cloudNotice") ?? "", StringComparison.Ordinal);
+        Assert.Contains("has now been signed out", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
     }
 
     [Fact]

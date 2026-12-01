@@ -1315,7 +1315,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     DISABLED OR SIGNED OUT IN THE CLOUD - SIGN OUT AGAIN NOW`) each say why it could not be read, that the cloud
     account was therefore NOT disabled and its sessions NOT revoked, and that a sign-out is owed now: use Sign out
     again once Entra ID answers (it makes its own lookup), or disable it and revoke its sessions in Entra ID by
-    hand. The confirmation says so before the run. The authorization re-check and the protected-principal check
+    hand. The confirmation says so before the run. Once Sign out again has revoked the sessions, the page's warning
+    no longer says to sign out now: it says the cloud account has been signed out (or that the owed sign-out is
+    done), names no on-premises disable it did not confirm, and leaves what is still owed to the follow-up's notice.
+    The authorization re-check and the protected-principal check
     still refuse before anything is written
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says

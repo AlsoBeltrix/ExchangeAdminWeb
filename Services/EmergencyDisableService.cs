@@ -296,7 +296,14 @@ public static class SecondSignOutText
 
     /// <summary>What a page says of a disable whose cloud account could not be read, once its owed sign-out is done.</summary>
     public static string SettledAfterUnreadCloud(string displayName) =>
-        $"Account {displayName} was disabled on-premises while its cloud account could not be read; the sign-out that left owed is now done (see above). The steps of the disable are as it left them.";
+        $"The disable of account {displayName} ran while its cloud account could not be read; the sign-out that left owed is now done (see above). What the disable did on-premises is in its steps, as it left them.";
+
+    /// <summary>
+    /// The disable's warning once a revoke after an unread cloud was made and more is still owed: the sign-out it said
+    /// was owed now is made, and what is owed next is the follow-up's own notice.
+    /// </summary>
+    public static string SignedOutAfterUnreadCloud(string displayName) =>
+        $"The disable of account {displayName} ran while its cloud account could not be read; its cloud account has now been signed out, and what is still owed is said above. What the disable did on-premises is in its steps, as it left them.";
 
     /// <summary>A revoke of another cloud object than the one a disable left a sign-out owed for: it does not settle that one.</summary>
     public static string AnotherObject(string? signedOut, string owedFor) =>

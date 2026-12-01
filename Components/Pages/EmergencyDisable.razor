@@ -890,8 +890,11 @@
             else if (result.SessionsRevoked)
             {
                 // Signed out, and not done - more is owed after the sync, or the account is enabled on-premises:
-                // neither green nor red, and the button stays.
+                // neither green nor red, and the button stays. The disable's "sign out NOW" is made: its warning
+                // says so, and what is owed next is this result's.
                 secondSignOutNotice = said;
+                if (owedFor is { Cloud: CloudLookupKind.Unreadable })
+                    cloudNotice = $"{SecondSignOutText.SignedOutAfterUnreadCloud(principal.DisplayName)} {DisableNoticeSentence}";
             }
             else
             {
