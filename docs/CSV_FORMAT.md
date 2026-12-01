@@ -35,7 +35,7 @@ finance@example.com,jdoe,True,False
 
 ### Columns (Remove Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID, or `Default` / `Anonymous`; whether Exchange removes a built-in entry is not documented - set it to `None` to take its access away)
+- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID - alone or as the calendar shows it, `NT User:S-1-5-21-...` - or `Default` / `Anonymous`; whether Exchange removes a built-in entry is not documented - set it to `None` to take its access away)
 
 ### AccessRight Values
 - `Owner` - Full control

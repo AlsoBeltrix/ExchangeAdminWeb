@@ -313,6 +313,25 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Fact]
+    public async Task ACalendarRemovalRowTypedAsTheFolderShowsAnOrphanedEntry_IsSentAsTyped_WithNothingBound_AndRecordsTheSid()
+    {
+        const string sid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        _rowUser = "NT User:" + sid;
+        _h.FolderPermissionUsers.Add(_rowUser);
+
+        var bulk = await Run(mailbox: false, grant: false, Held, CloudBox, OnPremBox);
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(_h.CallsTo("Remove-MailboxFolderPermission"), write => Assert.Equal(_rowUser, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
+        Assert.Equal(2, _h.CallsTo("Remove-MailboxFolderPermission").Count);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains(sid, StringComparison.OrdinalIgnoreCase) || search.Contains("NT User", StringComparison.OrdinalIgnoreCase));
+        var onPremRow = Assert.Single(Rows(Action(mailbox: false, grant: false, onPrem: true)));
+        Assert.Equal(sid, onPremRow.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+        Assert.Equal(_rowUser, onPremRow.GetProperty("affectedUser").GetString());
+    }
+
+    [Fact]
     public async Task WhileSelfGrantsArePrevented_ABuiltInEntryRowIsWritten_AndARowGrantingToTheOperatorInTheSameRunIsStillRefused()
     {
         var bulk = await RunRows(mailbox: false, grant: true, Held,

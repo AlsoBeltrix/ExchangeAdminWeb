@@ -245,6 +245,52 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "NT User:" + EntrySid)]
+    [InlineData(true, "nt:" + EntrySid)]
+    [InlineData(true, "NT User: " + EntrySid)]
+    [InlineData(false, "NT User:" + EntrySid)]
+    [InlineData(false, "NT:" + EntrySid)]
+    public async Task ACalendarRemovalTypedAsTheFolderShowsAnOrphanedEntry_SendsItAsTyped_AndRecordsTheSid(bool onPrem, string shown)
+    {
+        // The form a folder may show an entry whose holder is gone: sent exactly as typed, the folder's own name for it,
+        // with nothing bound or resolved; the record keeps the SID.
+        _h.FolderPermissionUsers.Add(shown);
+
+        var result = onPrem
+            ? await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), " " + shown + " ", TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), " " + shown + " ", TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(shown, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission")), "User")?.ToString());
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Equal(EntrySid, result.WrittenGrantee);
+    }
+
+    [Theory]
+    [InlineData("NT User:S-1-5-32-544")] // a system principal's SID, not an account's
+    [InlineData("NT User:")]
+    [InlineData("NT User:jdoe")]
+    [InlineData("User:" + EntrySid)]
+    public async Task AnOnPremCalendarRemovalTypedInAnotherForm_IsRefusedUnbound_AndTheRefusalNamesTheFolderForm(string typed)
+    {
+        var result = await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(ExchangeServiceBase.RemovalBySidHint, result.Message, StringComparison.Ordinal);
+        Assert.Contains("NT User:S-1-5-21-...", ExchangeServiceBase.RemovalBySidHint, StringComparison.Ordinal);
+        Assert.Empty(_h.Calls);
+    }
+
+    [Theory]
+    [InlineData("NT User:" + EntrySid, false, true)]
+    [InlineData(EntrySid, false, true)]
+    [InlineData("NT User:" + EntrySid, true, false)] // a grant is never typed as a SID
+    [InlineData("Default", true, true)]
+    [InlineData("jdoe@contoso.test", false, false)]
+    public void ACalendarChangeNamesNoAccount_ForABuiltInEntryOrARemovalTypedAsASid(string typed, bool grant, bool namesNoAccount) =>
+        Assert.Equal(namesNoAccount, CalendarPermissionService.NamesNoAccount(typed, removal: !grant));
+
+    [Theory]
     [InlineData("set")]
     [InlineData("add")]
     [InlineData("remove")]

@@ -207,8 +207,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
 
                 // As the Set names its grantee: the one recipient the name answers as, by its GUID - or, for a removal
-                // typed as a SID, that entry exactly, with nothing resolved for it; a built-in entry as the Set names it.
-                var grantee = builtIn ?? TypedSid(user) ?? BindGranteeByName(ps, tracker, user, removal: true);
+                // typed as a SID - alone, or as the folder shows it - that entry as typed, with nothing resolved for it; a
+                // built-in entry as the Set names it.
+                var folderSid = builtIn is null ? TypedFolderSid(user) : null;
+                var grantee = builtIn ?? folderSid?.Named ?? BindGranteeByName(ps, tracker, user, removal: true);
 
                 // The validated mailbox's folder, by its GUID - see SetCalendarPermissionAsync.
                 calendarPath = GetCalendarFolderName(ps, mailbox.Identity);
@@ -234,7 +236,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("User", grantee)
                   .AddParameter("Confirm", false);
                 submission.Submitting(); // aud-a76: the write command is invoked next
-                named = builtIn is null ? grantee : null; // as the Set's
+                named = builtIn is null ? folderSid?.Sid ?? grantee : null; // as the Set's; an entry typed by its SID is recorded by the SID
                 try
                 {
                     Invoke(ps, tracker);
@@ -590,8 +592,9 @@ public class CalendarPermissionService : ExchangeServiceBase
 
                 // A row for a mailbox that lives on-premises is written for the grantee's on-premises account, bound here
                 // from the forest: the name in the row is never handed to on-premises Exchange to resolve. A calendar's
-                // built-in entry is no account: nothing is bound or looked up for it, on either side.
-                var onPremGrantee = route.OnPrem && BuiltInEntry(row.User) is null ? await validator.BindGranteeInForestAsync(row.User) : null;
+                // built-in entry is no account, and neither is a removal typed as an entry's SID: nothing is bound or looked
+                // up for either.
+                var onPremGrantee = route.OnPrem && !NamesNoAccount(row.User, removal: !isSet) ? await validator.BindGranteeInForestAsync(row.User) : null;
                 step = PermissionChangeFailure.TheWrite;
                 if (route.OnPrem)
                 {
@@ -881,6 +884,36 @@ public class CalendarPermissionService : ExchangeServiceBase
             : null;
 
     /// <summary>
+    /// The prefixes a calendar folder may show an entry whose holder cannot be found behind, before its SID.
+    /// ASSUMPTION, unverified: Microsoft's documentation of <c>Get-MailboxFolderPermission</c> lists the forms its
+    /// <c>-User</c> takes (UPN, DOMAIN\SamAccountName, name, alias, DN, canonical DN, address, GUID) and says nothing of
+    /// how an orphaned entry is shown, so these two are taken as reported, not as documented.
+    /// </summary>
+    private static readonly string[] FolderSidPrefixes = ["NT User:", "NT:"];
+
+    /// <summary>
+    /// A calendar removal's user typed as an entry that carries an account's SID - the SID alone, or behind a prefix a
+    /// folder shows such an entry with (<see cref="FolderSidPrefixes"/>) - or null. <c>Named</c> is the entry as typed,
+    /// white space round it aside: the folder's own name for it, which the removal sends as it is; <c>Sid</c> is the SID
+    /// (<see cref="ExchangeServiceBase.TypedSid"/>), which the record keeps. Nothing is looked up for it.
+    /// </summary>
+    internal static (string Named, string Sid)? TypedFolderSid(string? user)
+    {
+        var typed = user?.Trim();
+        if (string.IsNullOrEmpty(typed))
+            return null;
+        var prefix = FolderSidPrefixes.FirstOrDefault(prefix => typed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        return TypedSid(prefix is null ? typed : typed[prefix.Length..].Trim()) is { } sid ? (typed, sid) : null;
+    }
+
+    /// <summary>
+    /// Whether a calendar change names an entry that no account is bound for: a built-in entry, or a removal typed as
+    /// an entry's SID (<see cref="TypedFolderSid"/>). The page and the CSV loop ask the forest nothing for it.
+    /// </summary>
+    internal static bool NamesNoAccount(string? user, bool removal) =>
+        BuiltInEntry(user) is not null || (removal && TypedFolderSid(user) is not null);
+
+    /// <summary>
     /// What the administrators' mail says of a change to a built-in entry, which has no grantee to notify; null for every
     /// other user, who is notified as ever.
     /// </summary>
@@ -952,9 +985,10 @@ public class CalendarPermissionService : ExchangeServiceBase
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
         var builtIn = BuiltInEntry(user); // as the Set's: an entry of the folder, named as it is
-        var (grantee, unbound) = builtIn is null
-            ? OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: true)
-            : ((string?)builtIn, (string?)null);
+        var folderSid = builtIn is null ? TypedFolderSid(user) : null; // an entry typed as the folder shows it, by its SID
+        var (grantee, unbound) = builtIn is not null ? ((string?)builtIn, (string?)null)
+            : folderSid is { } entry ? (entry.Named, null)
+            : OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: true);
         if (grantee is null)
             return PermissionResult.Fail(unbound!);
 
@@ -1016,6 +1050,6 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
-        return sent && builtIn is null ? result.WithWrittenGrantee(grantee) : result; // as the Set's
+        return sent && builtIn is null ? result.WithWrittenGrantee(folderSid?.Sid ?? grantee) : result; // as the Set's; an entry typed by its SID is recorded by the SID
     }
 }

@@ -425,7 +425,11 @@ is refused with nothing written.
   entry's SID in the User box, as the mailbox shows it (`S-1-5-21-...`). A removal typed that way names that entry
   exactly: no lookup is made, and it is written on the side the mailbox lives on alone - a Send As removal on a
   synced mailbox does not go to the other side. Only a removal reads a SID, and only a SID a domain issues to its
-  accounts. A removal refused for a grantee that was not found says this.
+  accounts. A removal refused for a grantee that was not found says this. On Calendar Permissions the entry may
+  also be typed as its folder shows it, `NT User:S-1-5-21-...` or `NT:S-1-5-21-...`: the removal sends it exactly as
+  typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not
+  documented: Microsoft's page for `Get-MailboxFolderPermission` lists the forms `-User` takes and says nothing of
+  how an orphaned entry is shown. Which form Exchange accepts is a dev check.
 - **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case, white space
   round them aside; on Calendar Permissions only) name no account, so nothing is bound or looked up for them. On
   either side - a mailbox in Exchange Online or one that lives on-premises, single change or CSV row - the command

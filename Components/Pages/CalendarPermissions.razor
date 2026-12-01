@@ -54,7 +54,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a SID to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
                         </div>
 
                         <div class="mb-3">
@@ -108,7 +108,7 @@
                         <p class="text-muted">Upload a CSV file with the following columns:</p>
                         <ul class="small text-muted">
                             <li><code>Target</code> - Mailbox (SMTP, UPN, or SamAccountName). Calendar folder auto-detected.</li>
-                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName, or Default or Anonymous; for a removal, also the entry's SID)</li>
+                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName, or Default or Anonymous; for a removal, also the entry's SID, alone or as NT User:S-1-5-21-...)</li>
                             @if (bulkIsSet)
                             {
                                 <li><code>AccessRight</code> - Permission level (Owner, Editor, Reviewer, etc.)</li>
@@ -834,8 +834,8 @@
                 onPremValidation.Mailbox);
             // The grantee's on-premises account, bound here from the forest before anything is written: the name typed is
             // never handed to on-premises Exchange to resolve. A calendar's built-in entry (Default, Anonymous) is no
-            // account: nothing is bound or looked up for it.
-            var onPremGrantee = CalendarPermissionService.BuiltInEntry(user) is null ? await Validator.BindGranteeInForestAsync(user) : null;
+            // account, and neither is a removal typed as an entry's SID: nothing is bound or looked up for either.
+            var onPremGrantee = !CalendarPermissionService.NamesNoAccount(user, removal: !isSet) ? await Validator.BindGranteeInForestAsync(user) : null;
             step = PermissionChangeFailure.TheWrite;
             PermissionResult opResult;
             if (isSet) // kd-59, kd-58 A7: the activity's token, the one the navigation guard cancels, to every step before the write's command - its credential fetch, the server's queue, the session's open and the connect
