@@ -262,6 +262,72 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         AssertTheProtectedRefusal(page, foundAtRecheck: false);
     }
 
+    // The request was sent and its answer was lost, or Graph answered with an error that does not say whether it was
+    // applied: not a failure. Filed Undetermined, said as could not be confirmed, and the row names the grant that held
+    // at the last ask - the request may have been applied under it.
+    [Theory]
+    [InlineData("lost")]
+    [InlineData("504")]
+    public async Task ARemediationSentWhoseOutcomeIsNotKnown_IsUndetermined_AndCarriesTheGrant(string how)
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        if (how == "lost")
+            _h.Graph.Faults[Dismiss] = new HttpRequestException("The connection was reset.");
+        else
+            _h.Graph[Dismiss] = (System.Net.HttpStatusCode.GatewayTimeout, "{}");
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Equal([Dismiss], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(ServicedBy(ServicerGroup), Text(row, "protectedPrincipalServiced"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.StartsWith("Whether Dismiss was applied could not be confirmed", message, StringComparison.Ordinal);
+        Assert.EndsWith("Check the user's current riskState before trying again.", message, StringComparison.Ordinal);
+    }
+
+    // What throws before the request is sent - the sign-in for it - sent nothing: a plain failure.
+    [Fact]
+    public async Task AFailureBeforeTheRequestIsSent_IsAFailure_WithNothingSent()
+    {
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = () => throw new HttpRequestException("The sign-in endpoint could not be reached.");
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+    }
+
+    // A servicer entry that cannot be read, when the action begins or while the service gets its token: a check that
+    // could not be made, not a protected user the operator may not service, and nobody is told of an attempt.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AServicerEntryThatCannotBeRead_SendsNothing_AndIsACheckThatCouldNotBeMade(bool atTheRecheck)
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        if (atTheRecheck)
+            _h.Graph.OnTokenRequest = () => _h.SectionStore.ReadsFail = true;
+        else
+            _h.SectionStore.ReadsFail = true;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, WriteRefusal.AuthorizationStep, atTheRecheck);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Shown(page).Message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     /// <summary>
     /// A protected user's refusal: one row saying what matched, that the protected-principal check refused and that
     /// nothing was attempted; the sentence the operator is shown; and one administrator notice, of a failure.

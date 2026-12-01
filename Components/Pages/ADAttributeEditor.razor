@@ -394,7 +394,16 @@
                 protectedServiced = true;
             }
 
-            var maxLevel = await DetermineMaxLevelAsync();
+            var (maxLevel, levelRefusal) = await DetermineMaxLevelAsync();
+            if (levelRefusal is not null)
+            {
+                searchError = levelRefusal.CouldNotBeMade
+                    ? "Your attribute levels could not be checked, so no attributes can be edited. Try again."
+                    : levelRefusal.Message;
+                completed = (false, searchError);
+                return;
+            }
+
             var allowlist = EditorService.GetAllowlistForLevel(maxLevel);
             if (allowlist == null)
             {
@@ -449,16 +458,15 @@
         editValues[name] = string.IsNullOrEmpty(value) ? null : value;
     }
 
-    private async Task<int> DetermineMaxLevelAsync()
-    {
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        return await MaxLevelOfAsync(authState.User);
-    }
-
-    /// <summary>The highest attribute level <paramref name="user"/> holds now, by the service's own reading of the level permissions.</summary>
-    private Task<int> MaxLevelOfAsync(System.Security.Claims.ClaimsPrincipal user) =>
-        ADAttributeEditorService.MaxLevelAsync(
-            async policy => (await AuthorizationService.AuthorizeAsync(user, policy)).Succeeded);
+    /// <summary>
+    /// The highest attribute level the operator holds now, by the service's own reading of the level permissions, asked
+    /// as the save's checks are: bounded, and a level permission whose store could not be read refuses as a check that
+    /// could not be made rather than reading as no level.
+    /// </summary>
+    private Task<(int Level, WriteRefusal? Refusal)> DetermineMaxLevelAsync() =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an attribute lookup")
+            .Requiring("ADAttributeEditor", "Authorization denied.")
+            .AskOfOperatorAsync(ask => ADAttributeEditorService.MaxLevelAsync(ask.Holds));
 
     private string GetDisplayValue(EditableAttribute attr, string? value)
     {
@@ -589,7 +597,15 @@
             // The level is worked out here and enforced by SaveAsync. The corrupt-allowlist and
             // above-level refusals the page used to make itself, with no record, are SaveAsync's
             // (aud-a28g): it sees the same allowlist and level, records the refusal and announces it.
-            var saveMaxLevel = await MaxLevelOfAsync(editingOperator);
+            // Asked as every check of the save is: bounded, and a level permission whose store could not be read is a
+            // check that could not be made, refused in those words - never as an attribute above the operator's level.
+            var (saveMaxLevel, levelRefusal) = await permission.AskOfOperatorAsync(ask => ADAttributeEditorService.MaxLevelAsync(ask.Holds));
+            if (levelRefusal is not null)
+            {
+                operationResult = (false, levelRefusal.Message);
+                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, levelRefusal.RefusedAt, levelRefusal.Message);
+                return;
+            }
 
             var proposedValues = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             foreach (var change in changes)

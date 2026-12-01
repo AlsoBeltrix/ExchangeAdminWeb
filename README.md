@@ -794,22 +794,26 @@ Reset user MFA authentication methods via Microsoft Graph API.
   the first delete is refused, nothing is
   removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
   made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
-  recorded as "Authorization could not be re-checked", never as a denial. The audit record of such a refusal says what
-  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a check after the first
-  found it, `foundAtRecheck: true`
+  recorded as "Authorization could not be re-checked", never as a denial. The audit record of a refusal before the
+  first delete says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a
+  check after the first found it, `foundAtRecheck: true`. A refusal after a delete was sent is the part-way reset
+  described below: its record is not `mutationAttempted: false` - read `removedMethods`, `outcomeUnknownMethods` and
+  `notAttemptedMethods` for what was done
 - For a protected user, who may service them is decided again at each of those checks after the first, from the
   module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
   reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
-  stops the reset part-way. The audit record names the
+  stops the reset part-way. A servicer group that cannot be read, at any of the checks, is a check that could not be
+  made - "Authorization could not be re-checked", announced to nobody - not a protected user's refusal. The audit record names the
   grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
   deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
   error or a timeout (500, 502, 503, 504, 408) is not a refusal - the answer does not say whether the delete was
   applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
-  is not known could not be confirmed, and is not a failed one: it says so, with the advice to list the methods
-  again, its audit record is filed Undetermined, and the administrators' mail carries an Outcome row saying so (the
-  mail's subject line has only SUCCESS and FAILED). The page, the audit record and the administrators'
+  is not known could not be confirmed, and is not a failed one: the page says so, with the advice to list the methods
+  again, its audit record is filed Undetermined, and the administrators' mail is sent NOT CONFIRMED - subject and
+  Status row - with an Outcome row saying so. The count is of confirmed removals, and the confirmation step says how
+  many methods the reset will attempt to remove. The page, the audit record and the administrators'
   mail say what became of every method, each group apart: removed, outcome unknown (no answer came back to its
   delete, or the answer does not say whether it was applied, so it may or may not be gone), never attempted, refused
   by Graph (with Graph's status), already gone (Graph
@@ -956,15 +960,16 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   and judges by the values' own types, as before (a warning is logged)
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
-  permission, the level of the attributes actually being changed - by the levels the Editable Attributes table gives
-  them at that moment, so an attribute raised above the operator's level, or taken off the table, while the save was
-  under way is not written - and, for a protected account, the servicer grant.
+  permission, the changes actually being made - by the Editable Attributes rows as they stand at that moment, their
+  levels and every rule a save is checked against (may it be cleared, its length, its pattern, its choices), so an
+  attribute raised above the operator's level, taken off the table, or given a rule the value now breaks while the save
+  was under way is not written - and, for a protected account, the servicer grant.
   An operator who lost any of them meanwhile is refused and nothing is written. The refusal is recorded and announced
   by what refused, the same way whether the first check or the last found it: the module permission as the page's own
   authorization refusal, which mails nobody; an attribute above the operator's level, or a protected account, as the
   save records and announces them when it begins. A refusal the last check found says so in its record
-  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read, or it did not
-  answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
+  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read (a protected
+  account's servicer group among them), or it did not answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
   filed as a failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the
   Event Log's own two permissions, the module still being enabled, the operator's level for the attributes being
   restored, and the servicer grant of a protected account. Its refused record says which of them refused. The record
@@ -1299,7 +1304,14 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   after the first, from the module's servicer group as it is configured at that moment:
   a grant withdrawn meanwhile refuses the action as a protected user's is, recorded and
   announced to administrators the same way, and the audit record of an action that was
-  sent names the grant that held at the last check
+  sent - including one whose outcome is not known - names the grant that held at the last
+  check. A servicer group that cannot be read
+  is a check that could not be made, told and recorded as such and announced to nobody
+- A request sent whose answer was lost, or that Graph answered with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
+  could not be confirmed. It is said so, with the advice to check the user's risk state
+  before trying again, and its audit record is filed Undetermined. A failure before the
+  request was sent is a failure, with nothing sent
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1389,8 +1401,17 @@ wipe a device via Microsoft Graph API.
   at each of those checks after the first - the Entra ID removal's included - from the
   module's servicer group as it is configured at that moment: a grant withdrawn
   meanwhile refuses that request as a protected user's is, recorded and announced to
-  administrators the same way, and the audit record of a request that was sent names the
-  grant that held at its last check
+  administrators the same way, and the audit record of a request that was sent - including
+  one whose outcome is not known - names the grant that held at its last check. An Entra ID removal refused this way says both
+  facts - the Intune action was accepted, the removal was refused before its request was
+  sent - and its record keeps the rules that matched. A servicer group that cannot be read is a check that
+  could not be made, told and recorded as such and announced to nobody
+- A request sent whose answer was lost, or that Graph answered with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
+  could not be confirmed. It is said so, with the advice to check the device before trying
+  again, and its audit record is filed Undetermined; an Entra ID removal selected beside it
+  is not sent, which the screen and the record say. A failure before the request was sent
+  is a failure, with nothing sent
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and

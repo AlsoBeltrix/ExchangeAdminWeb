@@ -399,6 +399,27 @@ public class GroupAuthorizationHandlerTests : IDisposable
         Assert.Equal(["Whether module Mailbox Permissions is enabled could not be read."], Reasons(context));
     }
 
+    // A read that fails once and then answers: the refusal's reason is the read that decided it - the store could not
+    // be read - and not a second read's, which would call an enabled module disabled or a granted section ungranted.
+    [Theory]
+    [InlineData("section")]
+    [InlineData("enablement")]
+    public async Task AStoreReadThatFailsOnceThenAnswers_IsRefusedAsUnreadable_NotWithTheSecondReadsReason(string store)
+    {
+        var handler = CreateHandler();
+        GrantAndEnableMailboxPermissions();
+        var reads = store == "section" ? _sectionReads : _enablementReads;
+        reads.BeforeRead = () => throw new InvalidOperationException("the store could not be read, this once");
+
+        var context = await HandleAsync(handler, MailboxPermissions, MakeUser(ExchangeAdminsSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(SaysTheStoreWasUnreadable(context));
+        Assert.Equal([store == "section"
+            ? "The groups allowed for MailboxPermissions could not be read."
+            : "Whether module Mailbox Permissions is enabled could not be read."], Reasons(context));
+    }
+
     // A static requirement carries its own groups and reads neither store.
     [Fact]
     public async Task StaticGroups_AreDecidedWithoutTheStores_SoUnreadableOnesChangeNothing()

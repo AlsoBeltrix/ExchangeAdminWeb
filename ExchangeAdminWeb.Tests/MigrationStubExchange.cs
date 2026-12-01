@@ -597,7 +597,7 @@ internal sealed class MigrationStubExchange : IDisposable
 
         // Only the row-shaped notification is recorded: a page that sent the mailbox-permission shape sends nothing here.
         public override Task SendAdminNotificationAsync(string performedBy, string ipAddress, string action, bool success,
-            string ticketNumber, IReadOnlyDictionary<string, string> details, string? errorDetail = null)
+            string ticketNumber, IReadOnlyDictionary<string, string> details, string? errorDetail = null, bool outcomeUnknown = false)
         {
             lock (_mails)
                 _mails.Add(new AdminMail(action, success, ticketNumber, details.Select(row => $"{row.Key}={row.Value}").ToList(), errorDetail));

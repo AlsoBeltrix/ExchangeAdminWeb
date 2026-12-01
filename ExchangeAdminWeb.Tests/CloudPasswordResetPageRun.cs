@@ -180,7 +180,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
     public List<(bool Success, IReadOnlyDictionary<string, string> Details)> AdminAlerts(string action) =>
         Email.ReceivedCalls()
             .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)
-                           && call.GetArguments().Length == 7
+                           && call.GetArguments()[5] is IReadOnlyDictionary<string, string>
                            && Equals(call.GetArguments()[2], action))
             .Select(call => ((bool)call.GetArguments()[3]!, (IReadOnlyDictionary<string, string>)call.GetArguments()[5]!))
             .ToList();

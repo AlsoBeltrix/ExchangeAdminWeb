@@ -42,17 +42,30 @@ public static class ProtectedPrincipalServicing
         ClaimsPrincipal? user,
         string moduleId,
         IEnumerable<string> matchedRules,
+        string? qualifier = null) =>
+        Servicing(servicers, user, moduleId, matchedRules, qualifier).Note;
+
+    /// <summary>
+    /// <see cref="NoteFor"/>, telling a servicer entry that could not be read from one that does not grant: the note
+    /// when the operator may service the target, otherwise null - with <c>CouldNotBeRead</c> true when the entry could
+    /// not be read, which is a check that could not be made and not a refusal of a protected target.
+    /// </summary>
+    public static (string? Note, bool CouldNotBeRead) Servicing(
+        ProtectedPrincipalServicerService servicers,
+        ClaimsPrincipal? user,
+        string moduleId,
+        IEnumerable<string> matchedRules,
         string? qualifier = null)
     {
         var decision = servicers.Evaluate(user, moduleId);
         if (!decision.Allowed)
-            return null;
+            return (null, decision.CouldNotBeRead);
 
         var rules = string.Join(", ", matchedRules);
         var scope = string.IsNullOrWhiteSpace(qualifier) ? "" : $" ({qualifier})";
 
-        return $"Protected principal{scope} serviced by an authorised operator - "
-             + $"matched rules: {rules}; authorised by {decision.ServicerGroup}";
+        return ($"Protected principal{scope} serviced by an authorised operator - "
+             + $"matched rules: {rules}; authorised by {decision.ServicerGroup}", false);
     }
 
     /// <summary>
@@ -82,6 +95,13 @@ public static class ProtectedPrincipalServicing
 
         /// <summary>Asked for the user by its UPN, Graph holds no such user.</summary>
         NotFound,
+
+        /// <summary>
+        /// The user is protected and the servicer entry could not be read: nothing is known of the operator's grant.
+        /// Refused as an authorization check that could not be made (<see cref="ServicerUnreadableRefusal"/>),
+        /// never as a protected user the operator may not service.
+        /// </summary>
+        ServicerUnreadable,
     }
 
     /// <summary>
@@ -106,11 +126,29 @@ public static class ProtectedPrincipalServicing
         /// and the refusal this gate gives.
         /// </summary>
         /// <param name="protectedRefusal">What an operator who may not service the user is shown, in the caller's words.</param>
-        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal) =>
-            MatchedRules.Count == 0
+        /// <remarks>
+        /// Not protected only from a decision whose check succeeded and matched nothing. A decision that did not
+        /// establish the user's protection - ambiguous, unavailable, failed, not found, or a servicer entry that could
+        /// not be read - is no evidence of either, and stating it as a target throws rather than become "not protected".
+        /// </remarks>
+        /// <param name="auditDetail">What that refusal's row records; <see cref="ProtectedAuditDetail"/> when not given.</param>
+        public TargetProtection ForRecheck(
+            ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal, string? auditDetail = null)
+        {
+            if (Refusal is not (CloudUserRefusal.None or CloudUserRefusal.Protected))
+            {
+                throw new InvalidOperationException(
+                    $"A protected-principal decision that did not establish the user's protection ({Refusal}) cannot be stated as a write's target.");
+            }
+
+            if (Refusal == CloudUserRefusal.Protected && MatchedRules.Count == 0)
+                throw new InvalidOperationException("A protected-principal decision that the user is protected names no rule it matched.");
+
+            return MatchedRules.Count == 0
                 ? TargetProtection.NotProtected
                 : TargetProtection.Protected(servicers, moduleId, MatchedRules, Unresolved ? "directory-unresolved" : null,
-                    ProtectedRefusal(protectedRefusal));
+                    new WriteRefusal(protectedRefusal, WriteRefusal.ProtectedPrincipalStep, auditDetail ?? ProtectedAuditDetail));
+        }
 
         /// <summary>
         /// The refusal of a protected user the operator may not service: one refusal, shown and recorded the same way
@@ -120,6 +158,12 @@ public static class ProtectedPrincipalServicing
         public WriteRefusal ProtectedRefusal(string shown) =>
             new(shown, WriteRefusal.ProtectedPrincipalStep, ProtectedAuditDetail);
     }
+
+    /// <summary>
+    /// The refusal of a write whose protected target's servicer entry could not be read: an authorization check that
+    /// could not be made, in the words and with the record every such check has - never the protected target's refusal.
+    /// </summary>
+    public static WriteRefusal ServicerUnreadableRefusal => WriteRefusal.NotMade(atRecheck: false);
 
     /// <summary>
     /// The one protected-principal gate for a write to an Entra user: may <paramref name="actingUser"/> change the user
@@ -166,10 +210,10 @@ public static class ProtectedPrincipalServicing
         if (!result.IsProtected)
             return new(CloudUserRefusal.None, null, [], unresolved, null);
 
-        var note = NoteFor(servicers, actingUser, moduleId, result.MatchedRules, unresolved ? "directory-unresolved" : null);
-        return note is null
-            ? new(CloudUserRefusal.Protected, null, result.MatchedRules, unresolved, null)
-            : new(CloudUserRefusal.None, null, result.MatchedRules, unresolved, note);
+        var (note, couldNotBeRead) = Servicing(servicers, actingUser, moduleId, result.MatchedRules, unresolved ? "directory-unresolved" : null);
+        return note is not null
+            ? new(CloudUserRefusal.None, null, result.MatchedRules, unresolved, note)
+            : new(couldNotBeRead ? CloudUserRefusal.ServicerUnreadable : CloudUserRefusal.Protected, null, result.MatchedRules, unresolved, null);
     }
 
     /// <summary>

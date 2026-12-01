@@ -1216,8 +1216,17 @@
             var fields = new Dictionary<string, object?>(target.RawFields, StringComparer.OrdinalIgnoreCase);
             if (handler.ModuleId == "ADAttributeEditor")
             {
-                fields["_undoMaxLevel"] = await ADAttributeEditorService.MaxLevelAsync(
-                    async policy => (await AuthorizationService.AuthorizeAsync(undoingOperator, policy)).Succeeded);
+                // Asked as the undo's checks are: bounded, and a level permission whose store could not be read is a
+                // check that could not be made, refused in those words - never read as no level.
+                var (level, levelRefusal) = await permission.AskOfOperatorAsync(ask => ADAttributeEditorService.MaxLevelAsync(ask.Holds));
+                if (levelRefusal is not null)
+                {
+                    undoError = levelRefusal.Message;
+                    handler.LogUndoRefused(target.RawFields, userName, clientIp, ticket, levelRefusal.RefusedAt, undoError);
+                    return;
+                }
+
+                fields["_undoMaxLevel"] = level;
             }
 
             // From here the module records the attempt, however it ends (aud-a28d), so the catch

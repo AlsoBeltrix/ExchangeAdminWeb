@@ -126,16 +126,14 @@ public class MfaResetService
 
             // Asked with the client and its token in hand, as the last thing awaited before this delete is sent: the
             // deletes before it took time, and an operator whose permission went meanwhile removes nothing more.
-            if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an MFA method delete") is { } refusal)
-                return StoppedByTheRecheck(userPrincipalName, refusal, outcomes, deletesSent);
-
-            deletesSent++;
-            bool deleted;
-            System.Net.HttpStatusCode status;
-            string? graphError;
+            SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
             try
             {
-                (deleted, status, graphError) = await client.DeleteWithStatusAsync(endpoint, token);
+                sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an MFA method delete", () =>
+                {
+                    deletesSent++;
+                    return client.DeleteWithStatusAsync(endpoint, token);
+                });
             }
             catch (Exception ex)
             {
@@ -147,6 +145,10 @@ public class MfaResetService
                     $"no answer came back to the delete of {outcomes[i].Method}", ex, outcomes, deletesSent);
             }
 
+            if (sent.Refusal is { } refusal)
+                return StoppedByTheRecheck(userPrincipalName, refusal, outcomes, deletesSent);
+
+            var (deleted, status, graphError) = sent.Result;
             if (deleted)
             {
                 outcomes[i] = outcomes[i] with { Fate = MfaMethodFate.Removed };
@@ -159,7 +161,7 @@ public class MfaResetService
                 var answer = $"{(int)status} {status}";
                 outcomes[i] = status == System.Net.HttpStatusCode.NotFound
                     ? outcomes[i] with { Fate = MfaMethodFate.AlreadyGone }
-                    : LeavesTheOutcomeUnknown(status)
+                    : GraphTokenClient.LeavesTheOutcomeUnknown(status)
                         ? outcomes[i] with { Fate = MfaMethodFate.OutcomeUnknown, Answer = answer }
                         : outcomes[i] with { Fate = MfaMethodFate.RefusedByGraph, Answer = answer };
                 _logger.LogWarning("Failed to remove {Type} ({Id}) for {User}: {Status} {GraphError}",
@@ -180,20 +182,14 @@ public class MfaResetService
             };
         }
 
-        return NotEveryMethodRemoved(userPrincipalName, "MFA reset finished without removing every method.", outcomes, deletesSent);
+        // A method whose delete was sent and whose outcome is not known may be gone: the reset is not said to have left
+        // it, only that it could not be confirmed.
+        return NotEveryMethodRemoved(userPrincipalName,
+            outcomes.Any(o => o.Fate == MfaMethodFate.OutcomeUnknown)
+                ? "MFA reset could not be confirmed."
+                : "MFA reset finished without removing every method.",
+            outcomes, deletesSent);
     }
-
-    /// <summary>
-    /// The answers to a delete that do not say whether it was applied: a server or gateway error, or a request
-    /// timeout, can come back once Graph has acted on the request as well as before it has. The method may be gone.
-    /// Every other failure is Graph refusing the delete, and the method is still registered.
-    /// </summary>
-    internal static bool LeavesTheOutcomeUnknown(System.Net.HttpStatusCode status) => status is
-        System.Net.HttpStatusCode.InternalServerError
-        or System.Net.HttpStatusCode.BadGateway
-        or System.Net.HttpStatusCode.ServiceUnavailable
-        or System.Net.HttpStatusCode.GatewayTimeout
-        or System.Net.HttpStatusCode.RequestTimeout;
 
     /// <summary>
     /// The result of a reset the authorization re-check stopped. Before any delete was sent it is the refusal itself
@@ -277,7 +273,7 @@ public class MfaResetService
         var removed = Of(MfaMethodFate.Removed);
         var said = new List<string>
         {
-            $"Removed {removed.Length} of {outcomes.Count} method(s): {(removed.Length == 0 ? "none" : string.Join(", ", removed))}.",
+            $"Confirmed removals: {removed.Length} of {outcomes.Count} method(s): {(removed.Length == 0 ? "none" : string.Join(", ", removed))}.",
         };
 
         void Say(string heading, string[] methods)
@@ -406,6 +402,13 @@ public class MfaResetResult
     public bool OutcomeUnknown => Methods.Any(method => method.Fate == MfaMethodFate.OutcomeUnknown);
 
     /// <summary>
+    /// The one outcome the page's banner, the audit record and the administrators' mail are all told from: every
+    /// method removed, not every method removed, or could not be confirmed.
+    /// </summary>
+    public MfaResetOutcome Outcome =>
+        Success ? MfaResetOutcome.Removed : OutcomeUnknown ? MfaResetOutcome.CouldNotBeConfirmed : MfaResetOutcome.NotRemoved;
+
+    /// <summary>
     /// What became of each method, in the order the reset tried them. Empty when the reset never reached its
     /// deletes: the methods could not be read, there were none, or the re-check refused before the first.
     /// </summary>
@@ -416,6 +419,19 @@ public class MfaResetResult
         .Where(method => method.Fate == fate)
         .Select(method => method.Answer is null ? method.Method : $"{method.Method} ({method.Answer})")
         .ToArray();
+}
+
+/// <summary>What a reset came to, as a whole.</summary>
+public enum MfaResetOutcome
+{
+    /// <summary>Every method was removed, or there was none to remove.</summary>
+    Removed,
+
+    /// <summary>At least one method is known still to be registered, or was never attempted.</summary>
+    NotRemoved,
+
+    /// <summary>A delete was sent and nothing says whether it was applied: whether every method is gone is not known.</summary>
+    CouldNotBeConfirmed,
 }
 
 /// <summary>What became of one method in a reset.</summary>
