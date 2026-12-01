@@ -2467,6 +2467,32 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(@"NT AUTHORITY\Authenticated Users", true)]
+    [InlineData("S-1-5-11", true)]
+    [InlineData(@"NT AUTHORITY\Authenticated Users", false)]
+    public async Task ACloudChange_TypedAsAListedWindowsPrincipal_IsRefusedBeforeAnythingIsAsked_EvenWhereARecipientAnswersTheText(string typed, bool grant)
+    {
+        var cloudBox = Guid.Parse("4e4e4e4e-1111-4222-8333-444444444444");
+        _h.AddMailbox("cloudbox@contoso.test", cloudBox);
+        _h.AddRecipient("lookalike@contoso.test", Guid.Parse("3f3f3f3f-1111-4222-8333-555555555555"), aliases: typed);
+        var service = new Service(_h);
+
+        var result = grant
+            ? await service.AddMailboxPermissionsAsync("cloudbox@contoso.test", ExchangeWriteHarness.Validated(cloudBox), typed,
+                fullAccess: true, sendAs: false, autoMapping: true, TestContext.Current.CancellationToken)
+            : await service.RemoveMailboxPermissionsAsync("cloudbox@contoso.test", ExchangeWriteHarness.Validated(cloudBox), typed,
+                fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: '{typed}' names the Windows principal NT AUTHORITY\\Authenticated Users (S-1-5-11), and Exchange Online holds no "
+            + "recipient for one: one can be named only on a mailbox that lives on-premises. Nothing was written.", result.Message);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Empty(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
+    }
+
     [Fact]
     public async Task TheGranteeOfFullAccessAlone_IsNotBound_WhileTheDirectoryReadCredentialCannotBeHad()
     {

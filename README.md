@@ -454,7 +454,9 @@ is refused with nothing written.
   and back after, as a synced mailbox's side is (see Removal below): an entry that was not there is "nothing changed",
   and an inherited entry it leaves is said. With Prevent Self-Grant on, a grant to
   one is refused, saying why: it stands for many accounts, or for the mailbox's own, so the right is granted to you
-  through it. In Exchange Online they are refused as any name Exchange Online holds no recipient for.
+  through it. In Exchange Online a change typed as one is refused before anything is looked up ("... names the
+  Windows principal ..., and Exchange Online holds no recipient for one"), so no recipient that happens to answer
+  the text is written for, recorded or told.
 - **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case, white space
   round them aside; on Calendar Permissions only) name no account, so nothing is bound or looked up for them. On
   either side - a mailbox in Exchange Online or one that lives on-premises, single change or CSV row - the command

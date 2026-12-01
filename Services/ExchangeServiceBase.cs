@@ -801,10 +801,17 @@ public abstract class ExchangeServiceBase
     /// </summary>
     /// <remarks>
     /// No recipient, more than one, one with no GUID, and a read that could not be made each throw the refusal, before
-    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named.
+    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named. Text that
+    /// names a listed Windows principal (<see cref="WellKnown"/>) is refused before anything is asked: Exchange Online holds
+    /// no recipient for one, so no recipient it answered with could be what the text names.
     /// </remarks>
     protected static string BindGranteeByName(PowerShell ps, ConnectionErrorTracker tracker, string identity, bool removal)
     {
+        if (WellKnown(identity) is { } principal)
+            throw new InvalidOperationException(
+                $"Refused: '{identity.Trim()}' names the Windows principal {principal.Name} ({principal.Sid}), and Exchange Online holds no recipient for one: "
+                + $"one can be named only on a mailbox that lives on-premises. {NothingWritten}");
+
         ps.AddCommand("Get-Recipient")
           .AddParameter("Identity", identity)
           .AddParameter("ErrorAction", "Stop");

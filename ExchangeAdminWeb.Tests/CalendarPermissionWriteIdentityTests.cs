@@ -89,6 +89,29 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task ACloudChange_TypedAsAListedWindowsPrincipal_IsRefusedBeforeAnythingIsAsked_EvenWhereARecipientAnswersTheText(bool set)
+    {
+        const string typed = @"NT AUTHORITY\NETWORK";
+        var lookalike = Guid.Parse("3f3f3f3f-1111-4222-8333-555555555555");
+        _h.AddRecipient("lookalike@contoso.test", lookalike, aliases: typed);
+        _h.HoldsACalendarEntry(typed, lookalike.ToString("D"));
+
+        var result = set
+            ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal(@"Refused: 'NT AUTHORITY\NETWORK' names the Windows principal NT AUTHORITY\NETWORK (S-1-5-2), and Exchange Online holds no "
+            + "recipient for one: one can be named only on a mailbox that lives on-premises. Nothing was written.", result.Message);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Empty(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ACloudChange_WhosePermissionIsWithdrawnBeforeItsCommand_SendsNothing_AndIsRefusedAtAuthorization(bool set)
     {
         TheTrusteeHoldsAnEntry();
