@@ -1473,6 +1473,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   really resolves to `CN=Users,CN=Builtin` and is refused; whether Exchange Online's `Get-Recipient` carries a
   `Sid` (where it does not, the cloud write-time check does nothing - an unverified assumption); a permission
   withdrawn mid-change is refused at the command.
+  (az) THE CHECK-ON-ACTION PLAN, REVISION 2: commit bdd14caa on `plan/session-check-on-action` (733 lines; exec
+  summary 40 lines; four slices). All fourteen findings of its one Codex review confirmed and answered; the
+  SUPERVISOR VERIFIED the design sections (5.1-5.10, 6, 7) against them on 2026-12-01 - no further review pass
+  (rule (av)). Where the check lives now: one rule (`OperatorAccessCheck`) asked at the page request and a new
+  tab's open check (both as today), at EVERY POLICY DECISION in `GroupAuthorizationHandler` (so "could not be
+  verified" is the existing explicit `AuthorizationStoreUnreadable` refusal - no anonymous principal), and for
+  everything the browser sends on an open tab in `CircuitRevocationGate` (all messages alike - no click
+  classifier, no hub filter). Removed by it: the timer, the two-in-a-row count, the fallback, the settlement at
+  the bound. Kept: the hold on a new tab, the 60-second bound, the controller retry and its discovery sharing,
+  the off switch, the interval setting. Stated limits: work already started is refused only when it next asks
+  (six pages and the permission CSVs ask before every write; the rest are the re-check work still owed); a
+  queued job runs from its submission; an untouched tab that the server is repainting is checked at most once
+  per interval; Self-Service Groups' access-list groups are not compared; an account holding none of the app's
+  groups is not read. The timer is removed in the LAST slice, gated on dev showing an idle tab starts no check.
+  Its exec summary was PUT TO THE OWNER for approval on 2026-12-01; NOT approved yet; no code.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
