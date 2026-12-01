@@ -467,7 +467,9 @@ public sealed class DirectoryModuleImportTests : IDisposable
         {
             case "the pre-state read":
                 // The account is read by its object GUID, which a move does not change, and the read says where it is.
-                Assert.Equal(new EmergencyDisableService.OnPremisesState(true, TargetDn), await service.ReadAdEnabledState(Target, Creds));
+                Assert.Equal(
+                    new EmergencyDisableService.OnPremisesState(true, TargetDn) { ObjectGuid = Target.ObjectGuid },
+                    await service.ReadAdEnabledState(Target, Creds));
                 Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}"], calls);
                 break;
             case "the disable":

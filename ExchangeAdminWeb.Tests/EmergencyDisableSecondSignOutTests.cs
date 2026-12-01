@@ -1121,6 +1121,40 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.False(signOut.SessionsRevoked);
     }
 
+    [Theory]
+    // Another account has taken the name: the object there carries another SID. Or the account is held with no SID
+    // either: nothing shows that the object under the name is the one selected.
+    [InlineData(AnotherSid)]
+    [InlineData(null)]
+    public async Task AnAccountHeldWithoutItsGuid_IsWrittenOnlyWhenTheReadUnderItsNameCarriesItsSid(string? heldSid)
+    {
+        var heldByName = Account with { ObjectGuid = null, ObjectSid = heldSid };
+
+        var disable = await DisableAsShown(heldByName);
+
+        Assert.False(disable.Success);
+        Assert.Equal("ReadADPreState", disable.Steps[^1].Step);
+        Assert.Equal("FAILED", disable.Steps[^1].Status);
+        Assert.Contains(heldSid is null ? EmergencyDisableService.NoImmutableIdentifier : "Bound-object mismatch", disable.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-AD", StringComparison.Ordinal));
+        Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
+
+        _enabledOnPremises = false;
+        var signOut = await SignOutAsShown(heldByName);
+        Assert.False(signOut.SessionsRevoked);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+    }
+
+    [Fact]
+    public async Task AnAccountHeldWithoutItsGuid_AndShownByItsSid_IsWrittenAsTheObjectThatReadReturned()
+    {
+        var result = await DisableAsShown(Account with { ObjectGuid = null });
+
+        Assert.True(result.Success);
+        Assert.Equal(Account.ObjectGuid, result.Target!.ObjectGuid);
+        Assert.Equal(Account.ObjectGuid, result.Snapshot!.TargetObjectGuid);
+    }
+
     [Fact]
     public async Task AnAccountWithNoGuidOnRecord_IsReadByTheNameItWasLookedUpUnder()
     {

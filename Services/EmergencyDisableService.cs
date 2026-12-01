@@ -1828,7 +1828,14 @@ public class EmergencyDisableService
         public string? UserPrincipalName { get; init; }
         public string? ObjectSid { get; init; }
         public string? Mail { get; init; }
+
+        /// <summary>The object GUID the read returned: for an account held without one, the GUID its writes are bound to from then on.</summary>
+        public string? ObjectGuid { get; init; }
     }
+
+    /// <summary>Why an account held with neither its object GUID nor its SID is not read: nothing shows the object read is the one selected.</summary>
+    internal const string NoImmutableIdentifier =
+        "The account is held without its object GUID or its SID, so nothing shows that the object read under its name is the account selected.";
 
     /// <summary>What a read is told for an account that has no on-premises object to read.</summary>
     internal const string NoOnPremisesObject =
@@ -1897,6 +1904,17 @@ public class EmergencyDisableService
                     if (!string.Equals(freshGuid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException($"Bound-object mismatch: expected GUID {target.ObjectGuid}, found {freshGuid}.");
                 }
+                else
+                {
+                    // Read by name, the object there now may be another that took the name. Only the SID the account
+                    // was resolved with shows it is the same account; with no SID on record nothing does, and the
+                    // read is refused rather than taken for the account selected.
+                    var savedSid = ProtectedPrincipalIdEntry.CanonicalSid(target.ObjectSid)
+                        ?? throw new InvalidOperationException(NoImmutableIdentifier);
+                    var freshSid = ProtectedPrincipalIdEntry.CanonicalSid(result[0].Properties["SID"]?.Value?.ToString());
+                    if (!string.Equals(freshSid, savedSid, StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Bound-object mismatch: the account under {identity} carries SID {freshSid ?? "(none)"}, not {savedSid}.");
+                }
 
                 // And an answer without the state is not "disabled".
                 var enabled = result[0].Properties["Enabled"]?.Value as bool?
@@ -1908,6 +1926,7 @@ public class EmergencyDisableService
                     UserPrincipalName = Read("UserPrincipalName"),
                     ObjectSid = Read("SID"),
                     Mail = Read("mail"),
+                    ObjectGuid = Read("ObjectGUID"),
                 };
             });
         }
@@ -1942,6 +1961,11 @@ public class EmergencyDisableService
             return (null, string.Join(", ", missing));
 
         static bool Same(string? a, string? b) => string.Equals(a ?? "", b ?? "", StringComparison.OrdinalIgnoreCase);
+
+        // An account held without its GUID is bound, from this read on, to the GUID the read returned: the read was
+        // shown to be the account by its SID, and the writes after it then verify that object, not a name.
+        if (string.IsNullOrWhiteSpace(target.ObjectGuid) && !string.IsNullOrWhiteSpace(read.ObjectGuid))
+            target = target with { ObjectGuid = read.ObjectGuid };
         var mail = read.Mail ?? target.PrimarySmtpAddress;
         var sid = ProtectedPrincipalIdEntry.CanonicalSid(read.ObjectSid) ?? read.ObjectSid;
         if (Same(target.DistinguishedName, read.DistinguishedName) && Same(target.SamAccountName, read.SamAccountName)
@@ -1965,7 +1989,9 @@ public class EmergencyDisableService
 
     /// <summary>What a run says of a protection check it made again because the account is not as it was looked up.</summary>
     internal static string ChangedSinceLookup(ResolvedDirectoryPrincipal before, ResolvedDirectoryPrincipal now) =>
-        string.Equals(before.DistinguishedName, now.DistinguishedName, StringComparison.OrdinalIgnoreCase)
+        before with { ObjectGuid = now.ObjectGuid } == now
+            ? $"The account was held without its object GUID: it was read under its name, shown to be the account by its SID, and checked again as read: {now.SamAccountName}, {now.DistinguishedName}."
+        : string.Equals(before.DistinguishedName, now.DistinguishedName, StringComparison.OrdinalIgnoreCase)
             ? $"The account is not as it was looked up (its names or SID differ in the directory now), so it was checked again as it is now: {now.SamAccountName}, {now.DistinguishedName}."
             : MovedSinceLookup(now.DistinguishedName);
 

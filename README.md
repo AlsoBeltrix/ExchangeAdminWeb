@@ -1447,7 +1447,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   the line opens ALREADY DISABLED ON-PREMISES, and what is owed for its cloud account is decided as for a
   disabled account (what was last observed of each side decides, apart from whether this run's write was made)
 - **A moved account is followed.** The on-premises account is read by its object GUID, never by a distinguished
-  name a move can change. A disable that moved the account to the lockdown OU hands it back under its new name, the
+  name a move can change. An account held without its GUID is read under its name and taken for the account
+  selected only when that read carries the SID it was resolved with; its writes are then bound to the GUID that
+  read returned. Held with neither, the run is refused: nothing shows the object under the name is that account. A disable that moved the account to the lockdown OU hands it back under its new name, the
   page holds it as that, and Sign out again reads it where it is. The protected-principal check reads group and OU
   rules from where an account is, so it is made on the account as that read found it - its distinguished name,
   sAMAccountName, user principal name, SID and mail address - and made again, before anything is written or sent,
