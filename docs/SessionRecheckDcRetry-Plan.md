@@ -1,8 +1,8 @@
 # Session re-check: a membership read asks a second domain controller when the first does not answer
 
-Status: In progress
+Status: Implemented
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-3` at its hand-back, master merged / 2026-12-01
+Last verified against code: the branch `fix/session-recheck-dc-retry-3` with master `7e84a0ab` merged / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
 `Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
@@ -382,23 +382,19 @@ two MEDIUM findings both come from the abandonment in D3.
 Not in this round: moving Conference Rooms, AD Attribute Editor and DHCP Authorization onto
 `DomainControllerLocator`.
 
-### Open at the hand-over of the branch (2026-12-01)
+Guard proofs, each made by hand and undone, each seen to fail the tests named for it: the first attempt
+abandoned at 30 seconds; the second's answer returned while the first runs; a later answer of the first ignored
+where the second holds one; the second attempt never started beside the first; the re-check not taking a held
+answer at its bound; a held answer not dropped when the first answers; a silent read by the domain's own name
+asked by that name a second time; an attempt writing the report after its read closed; a failed forced discovery
+using up the window; a read asking unforced while a discovery is under way; a discovery given up by its caller
+no longer counted as under way; a mixed failure read as "did not answer"; the drive switch not set, or set under
+another name. An attempt's token not linked to the caller's fails nothing on its own: the read's end cancels
+every attempt as well, and the caller's cancel always ends the read. Without both, every token test fails.
 
-The code and tests for E1-E6 are on the branch `fix/session-recheck-dc-retry-3`. What was not done before the
-branch changed hands, and has to be before this record can say `Implemented`:
-
-- Guard proofs still to make (each: change the code by hand, see the named tests fail, change it back): a later
-  answer of the first ignored where the second holds one; the second attempt never started beside the first; the
-  re-check not taking a held answer at its bound; a held answer not dropped when the first answers; a silent
-  read by the domain's own name asked by that name a second time; an attempt's token not linked to the caller's.
-  Made and seen to bite: the first attempt abandoned at 30 seconds; the second's answer returned while the first
-  runs; an attempt writing the report after its read closed; a failed forced discovery using up the window; a
-  read asking unforced while a discovery is under way; a mixed failure read as "did not answer"; and the limit's
-  key, the domain's own name in a second attempt, the slot wording, and a failure of no recognised kind said as
-  an answer.
-- Master merged into the branch, and the gates run on the merged tree: none of that has been done. The last
-  measurement was a filtered run, not the whole suite.
-- This record's `Status` and the first line under it.
+The re-check test whose bound is real time (`AFirstControllerThatStaysSilent_TheCheckIsAnswered...`, 8 seconds)
+stays on real time: the re-check's bound is not on its clock, and putting it there would move every re-check
+test's bound.
 
 ## Callers of the shared pieces to move later (not edited here)
 
