@@ -313,19 +313,49 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         string typed, string named, bool fullAccess, bool sendAs, bool synced)
     {
         _h.AddMailbox(Primary, Mailbox);
+        _h.SendAsEntries[$"AD|OBJ:{Primary}|{named}"] = true; // an entry of its own to remove, so the removal is sent
         var service = new Service(_h);
 
         var result = await service.RemoveMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), typed,
             fullAccess, sendAs, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
-        Assert.Null(result.SendAsSides);
+        if (sendAs)
+            Assert.Equal(SendAsSideState.Confirmed, Assert.Single(result.SendAsSides!, side => side.Side == SendAsSide.OnPremises).State); // read back
+        else
+            Assert.Null(result.SendAsSides);
         Assert.Null(result.WrittenGrantee); // no directory object is recorded for it
         Assert.Empty(SentToExchangeOnline());
         var writes = _h.CallsTo("Remove-MailboxPermission").Concat(_h.CallsTo("Remove-ADPermission")).ToList();
         Assert.Equal((fullAccess ? 1 : 0) + (sendAs ? 1 : 0), writes.Count);
         Assert.All(writes, write => Assert.Equal(named, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
         Assert.Empty(_h.CallsTo("Get-User"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASendAsRemovalOfAWellKnownPrincipal_IsReadBack_AndAnInheritedAllowItLeavesIsSaid_NeverAPlainRemoval(bool synced)
+    {
+        const string named = @"NT AUTHORITY\Authenticated Users";
+        var entry = $"AD|OBJ:{Primary}|{named}";
+        _h.AddMailbox(Primary, Mailbox);
+        _h.SendAsEntries[entry] = true;
+        _h.SendAsInherited[entry] = true; // the mailbox also inherits an allow for the principal, which no removal takes
+        var service = new Service(_h);
+
+        var result = await service.RemoveMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), "S-1-5-11",
+            fullAccess: false, sendAs: true, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message); // the entry of its own is gone, and that decides the removal
+        Assert.False(_h.SendAsEntries.ContainsKey(entry));
+        var side = Assert.Single(result.SendAsSides!);
+        Assert.Equal((SendAsSide.OnPremises, SendAsSideState.Confirmed, SendAsInherited.StillGrants), (side.Side, side.State, side.Inherited));
+        Assert.Contains("an inherited entry still grants Send As", result.Message, StringComparison.Ordinal);
+        Assert.Contains("the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
+            MailboxPermissionService.PeopleToTellOf(result, "SendAs", grant: false), StringComparison.Ordinal);
+        Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // read before the removal and back after it
+        Assert.Empty(SentToExchangeOnline());
     }
 
     [Theory]
@@ -549,6 +579,23 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal($"Refused: whether '{Typed}' is directory-synced could not be read, and Send As has to be written in Exchange Online as well when it is. Nothing was written.",
             result.Message);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(0, service.CredentialRequests);
+    }
+
+    [Fact]
+    public async Task ASendAsGrantToAWellKnownPrincipal_OnAMailboxWhoseSyncStateWasNotRead_IsRefused_BeforeAnythingIsWritten()
+    {
+        // The one-sided grant to a principal Exchange Online holds no recipient for is written only where the mailbox is
+        // known not to be synced.
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced: null), sides: null, user: "S-1-1-0");
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: whether '{Typed}' is directory-synced could not be read, and Send As has to be written in Exchange Online as well when it is. Nothing was written.",
+            result.Message);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
         Assert.Empty(_h.Calls);
         Assert.Equal(0, service.CredentialRequests);
     }
@@ -1105,7 +1152,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var confirm = page.IndexOf("onPremConfirmPending = true;", StringComparison.Ordinal);
         Assert.True(staged > 0 && staged < confirm, "the choice is staged with the rest of the change, before the confirmation is shown");
         Assert.Contains("var autoMap = onPremAutoMapping;", page, StringComparison.Ordinal);
-        Assert.Contains("fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee)", page, StringComparison.Ordinal);
+        Assert.Contains("fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee, ReauthorizeAsync)", page, StringComparison.Ordinal);
         Assert.Contains("autoMap, opResult, onPremValidation.Mailbox, onPremValidation.ServicedNote);", page, StringComparison.Ordinal);
         // The box is shown for a grant of Full Access wherever the mailbox lives, and both writes take it.
         Assert.Contains("@if (tabIndex == 0 && grantFullAccess)", page, StringComparison.Ordinal);
@@ -2306,6 +2353,120 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         });
     }
 
+    // ---- a name the forest resolves to a listed Windows principal it does not spell selects nothing --------------------------
+
+    private static string SelectedAWindowsPrincipal(string typed, string sid, string fullName) =>
+        $"'{typed}' resolved to the Windows principal {fullName} ({sid}), not to an account, and a name that does not spell such a "
+        + $"principal never selects one: to name it deliberately, type its SID ({sid}) or its full name ({fullName})";
+
+    [Theory]
+    [InlineData("Users", 545, @"BUILTIN\Users")]
+    [InlineData("Administrators", 544, @"BUILTIN\Administrators")]
+    public async Task ANameTheForestResolvesToAListedWindowsPrincipal_BindsNothing_OnEitherBinder_AndSaysWhatItResolvedTo(string typed, int rid, string fullName)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.Forest.AddGroup(typed, domainSid: "S-1-5-32", rid: rid); // the built-in group itself, as the directory holds it
+
+        var inTheForest = await validator.BindGranteeInForestAsync(typed);
+        var onBothSides = await validator.BindGranteeOnBothSidesAsync(typed);
+
+        Assert.All(new[] { inTheForest, onBothSides }, grantee =>
+        {
+            Assert.Null(grantee.DirectoryObjectGuid);
+            Assert.True(grantee.SelectedAWindowsPrincipal);
+            Assert.Equal(SelectedAWindowsPrincipal(typed, $"S-1-5-32-{rid}", fullName), grantee.Problem);
+        });
+    }
+
+    [Fact]
+    public async Task ARecipientWhoseOnPremisesSidIsAListedWindowsPrincipal_BindsNothing_ThroughExchangeOnline()
+    {
+        var (validator, resolver, _) = ValidatorWithAnAccountKeptOutOfSync();
+        var builtIn = _h.Forest.AddGroup("Users", domainSid: "S-1-5-32", rid: 545);
+        _h.GraphGroupSids["ext-users"] = builtIn.Sid;
+        resolver.ResolveRecipientAsync("Users").Returns(new ResolvedRecipient("users@contoso.test", "ext-users", "MailUniversalSecurityGroup",
+            ExistsOnPrem: true, RecipientGuid: Guid.NewGuid(), RecipientTypeDetails: "MailUniversalSecurityGroup"));
+
+        var grantee = await validator.BindGranteeOnPremAsync("Users");
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal(@"the on-premises group of 'Users' could not be identified: the SID Microsoft Graph reports for it is the Windows principal BUILTIN\Users's (S-1-5-32-545), which is no account",
+            grantee.Problem);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesChange_ForANameThatResolvesToAListedWindowsPrincipal_IsRefusedBeforeAnythingIsSent_AndAnOrdinaryGroupCarryingTheNameIsWritten(bool builtIn)
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        var group = builtIn ? _h.Forest.AddGroup("Users", domainSid: "S-1-5-32", rid: 545) : _h.Forest.AddGroup("Users"); // the same word, a domain SID
+        var service = new Service(_h);
+
+        var result = await FullAccessAlone(service, grant: true, NotSynced(), await validator.BindGranteeInForestAsync("Users"), user: "Users");
+
+        if (builtIn)
+        {
+            Assert.False(result.Success);
+            Assert.Equal($"Refused: '{Typed}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+                + SelectedAWindowsPrincipal("Users", "S-1-5-32-545", @"BUILTIN\Users") + ". Nothing was written.", result.Message);
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+            Assert.Empty(_h.Calls);
+            Assert.Equal(0, service.CredentialRequests);
+        }
+        else
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(group.Guid, Guid.Parse(ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxPermission")), "User")!.ToString()!));
+        }
+    }
+
+    [Fact]
+    public async Task ACsvRow_ForANameThatResolvesToAListedWindowsPrincipal_IsRefused_WithNothingSent_AndTheNextRowStillRuns()
+    {
+        var (validator, _, onPremEntry) = await CsvWorld();
+        var granteeAccount = Guid.Parse(onPremEntry.Split('|')[2]);
+        _h.Forest.AddGroup("Administrators", domainSid: "S-1-5-32", rid: 544);
+        var service = new Service(_h);
+
+        var bulk = await RunCsv(service, validator, Mail(), isAdd: true,
+            MailboxCsv($"{OnPremBox},Administrators,True,False,False", $"{OnPremBox},{SyncedGrantee},True,False,False"), Held);
+
+        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal($"Refused: '{OnPremBox}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
+            + SelectedAWindowsPrincipal("Administrators", "S-1-5-32-544", @"BUILTIN\Administrators") + ". Nothing was written.", bulk.Entries[0].Message);
+        var write = Assert.Single(_h.CallsTo("Add-MailboxPermission"));
+        Assert.Equal(granteeAccount, Guid.Parse(ExchangeWriteHarness.Bound(write, "User")!.ToString()!));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudChange_ForARecipientWhoseSidIsAListedWindowsPrincipal_IsRefusedBeforeTheWrite_AndAnOrdinaryRecipientIsWritten(bool builtIn)
+    {
+        var cloudBox = Guid.Parse("4e4e4e4e-1111-4222-8333-444444444444");
+        var users = Guid.Parse("3f3f3f3f-1111-4222-8333-444444444444");
+        _h.AddMailbox("cloudbox@contoso.test", cloudBox);
+        _h.AddRecipient("users@contoso.test", users, aliases: "Users");
+        ((Hashtable)_h.Mailboxes["Users"]!)["Sid"] = builtIn ? "S-1-5-32-545" : "S-1-5-21-1111111111-2222222222-3333333333-4545";
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsAsync("cloudbox@contoso.test", ExchangeWriteHarness.Validated(cloudBox), "Users",
+            fullAccess: true, sendAs: false, autoMapping: true, TestContext.Current.CancellationToken);
+
+        Assert.Equal(!builtIn, result.Success);
+        if (builtIn)
+        {
+            Assert.Equal("Refused: " + SelectedAWindowsPrincipal("Users", "S-1-5-32-545", @"BUILTIN\Users") + ". Nothing was written.", result.Message);
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+            Assert.Empty(_h.CallsTo("Add-MailboxPermission"));
+        }
+        else
+        {
+            Assert.Equal(users.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxPermission")), "User")?.ToString());
+        }
+    }
+
     [Fact]
     public async Task TheGranteeOfFullAccessAlone_IsNotBound_WhileTheDirectoryReadCredentialCannotBeHad()
     {
@@ -2601,9 +2762,12 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     /// account, Exchange Online the mail user that stands for it and a synced grantee, and - for a second row - a cloud
     /// mailbox. Returns the validator and the Send As entries the two sides are written with.
     /// </summary>
+    private IIdentityResolver? _csvResolver; // the CSV world's Exchange Online resolver, for a test that counts its lookups
+
     private async Task<(PermissionValidator Validator, string ExoEntry, string OnPremEntry)> CsvWorld()
     {
         var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        _csvResolver = resolver;
         _h.AddOnPremMailbox(OnPremBox, OnPremBoxGuid);
         _h.Mailboxes[OnPremBoxCloudObject.ToString("D")] = new Hashtable
         {
@@ -2820,7 +2984,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         // The operator holds the module's permission for the run's check and when the row is routed, and no longer when
         // its Exchange Online side is about to be written: the page's own re-check, run through its compiled code.
         var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, new Service(_h), validator, Mail(), grant: true,
-            (policy, before) => policy == "MailboxPermissions" && before < 2,
+            (policy, before) => policy == "MailboxPermissions" && before < 3, // the run, the row as routed and before its first command
             $"Target,User,FullAccess,SendAs,AutoMapping\n{OnPremBox},{SyncedGrantee},False,True,False\n");
 
         var entry = Assert.Single(run.Bulk!.Entries);
@@ -2830,7 +2994,104 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.True(_h.SendAsEntries.ContainsKey(onPremEntry));
         Assert.Single(_h.CallsTo("Add-ADPermission"));
         Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
-        Assert.Equal(["MailboxPermissions", "MailboxPermissions", "MailboxPermissions"], run.PoliciesAsked);
+        Assert.Equal(Enumerable.Repeat("MailboxPermissions", 4), run.PoliciesAsked);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACsvRow_WhosePermissionIsWithdrawnOnceItIsRouted_IsRefusedImmediatelyBeforeItsCommand_WithNothingSent(bool isAdd)
+    {
+        var (validator, _, _) = await CsvWorld();
+        var asked = 0;
+
+        // Held when the row is routed - the location read done after it - and withdrawn from then on.
+        var bulk = await RunCsv(new Service(_h), validator, Mail(), isAdd,
+            MailboxCsv($"{OnPremBox},{SyncedGrantee},True,False,False", $"{CsvCloudBox},{SyncedGrantee},True,False,False"),
+            () => Task.FromResult(Interlocked.Increment(ref asked) == 1 ? null : SelfGrantRefusalRecord.ReauthorizationDenied));
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+        Assert.Empty(_h.CallsTo(isAdd ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
+        var verb = isAdd ? "Add" : "Remove";
+        var row = Assert.Single(RowsOf($"Bulk{verb}_OnPrem_FullAccess"));
+        Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ASingleChange_WhosePermissionIsWithdrawnBeforeItsFirstCommand_SendsNothing_AndIsRefusedAtAuthorization(bool grant, bool onPremises)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        _h.AddMailbox(CsvCloudBox, CsvCloudBoxGuid);
+        var service = new Service(_h);
+        static Task<string?> Withdrawn() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
+        var ct = TestContext.Current.CancellationToken;
+
+        var result = onPremises
+            ? grant
+                ? await service.AddMailboxPermissionsOnPremAsync(Typed, NotSynced(), Trustee, fullAccess: true, sendAs: false, ct, onPremGrantee: OnPremGrantee.Bound(GranteeAccount), reauthorize: Withdrawn)
+                : await service.RemoveMailboxPermissionsOnPremAsync(Typed, NotSynced(), Trustee, fullAccess: true, sendAs: false, ct, onPremGrantee: OnPremGrantee.Bound(GranteeAccount), reauthorize: Withdrawn)
+            : grant
+                ? await service.AddMailboxPermissionsAsync(CsvCloudBox, ExchangeWriteHarness.Validated(CsvCloudBoxGuid), Trustee, fullAccess: true, sendAs: false, autoMapping: true, ct, reauthorize: Withdrawn)
+                : await service.RemoveMailboxPermissionsAsync(CsvCloudBox, ExchangeWriteHarness.Validated(CsvCloudBoxGuid), Trustee, fullAccess: true, sendAs: false, ct, reauthorize: Withdrawn);
+
+        Assert.False(result.Success);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
+        Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
+        Assert.Equal(onPremises ? 1 : 0, service.Connects); // asked with the session open, before anything was sent on it
+    }
+
+    [Fact]
+    public async Task ARowAfterTheRunHoldsARefusal_IsRefusedAtItsEntry_InTheRunsWords_WithNothingLookedUpForIt()
+    {
+        var (validator, _, _) = await CsvWorld();
+
+        // The first row is refused as it is routed; the next names a target nobody holds, the one after a real mailbox.
+        var bulk = await RunCsv(new Service(_h), validator, Mail(), isAdd: true,
+            MailboxCsv($"{OnPremBox},{SyncedGrantee},True,False,False", $"ghost@contoso.test,{SyncedGrantee},True,False,False", $"{CsvCloudBox},{SyncedGrantee},True,False,False"),
+            () => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied));
+
+        // Nothing was asked of Exchange Online, the forest or Graph for the later rows' targets.
+        Assert.DoesNotContain(_csvResolver!.ReceivedCalls(), call => call.GetArguments().Any(argument =>
+            argument?.ToString() is "ghost@contoso.test" or CsvCloudBox));
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => call.Values.Cast<object?>().Any(value => value?.ToString() is "ghost@contoso.test" or CsvCloudBox));
+
+        Assert.Equal(["FAILED", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+        var later = RowsOf("BulkAdd_FullAccess");
+        Assert.Equal(3, later.Count); // every row, each as the row's own change - the later ones never an excluded target
+        Assert.All(later, row => Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString()));
+        Assert.Empty(RowsOf("BulkAdd_ExcludedTarget"));
+        Assert.Empty(_h.Writes);
+    }
+
+    [Fact]
+    public async Task ACsvRunsPermissionRefusedAtARowsSecondSide_IsTheRunsRefusal_AndALaterRowIsRefusedInItsWords_ThoughTheStoreRecovers()
+    {
+        var (validator, _, onPremEntry) = await CsvWorld();
+        var asked = 0;
+
+        // Held when the first row is routed and before its first command, refused before its Exchange Online side, held
+        // again from then on.
+        var bulk = await RunCsv(new Service(_h), validator, Mail(), isAdd: true,
+            MailboxCsv($"{OnPremBox},{SyncedGrantee},False,True,False", $"{OnPremBox},{SyncedGrantee},True,False,False"),
+            () => Task.FromResult(Interlocked.Increment(ref asked) == 3 ? SelfGrantRefusalRecord.ReauthorizationDenied : null));
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Contains("Send As was granted on-premises but NOT in Exchange Online: authorization was refused before the Exchange Online write",
+            bulk.Entries[0].Message, StringComparison.Ordinal); // the first side's own outcome is kept
+        Assert.True(_h.SendAsEntries.ContainsKey(onPremEntry));
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, bulk.Entries[1].Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxPermission")); // the later row sent nothing
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(3, asked); // the remembered refusal is not asked again
     }
 
     // ---- the page hands the service what the Exchange Online half needs --------------------------------------------------
@@ -2842,10 +3103,10 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var onPrem = page[page.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)..];
 
         var bind = onPrem.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))", StringComparison.Ordinal);
-        var write = onPrem.IndexOf("await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee)", StringComparison.Ordinal);
+        var write = onPrem.IndexOf("await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee, ReauthorizeAsync)", StringComparison.Ordinal);
         Assert.True(bind > 0 && write > bind, "both objects of the mailbox and the grantee are bound before the grant is written");
         Assert.Contains("sendAs && onPremValidation.Mailbox?.Synced == true", onPrem, StringComparison.Ordinal);
-        Assert.Contains("await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee)", onPrem, StringComparison.Ordinal);
+        Assert.Contains("await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee, ReauthorizeAsync)", onPrem, StringComparison.Ordinal);
 
         // A change that is not bound on both sides has its grantee bound too, from the forest, before the write: the page
         // asks the service's own rule whether the change is one, and hands the binding to the grant and the removal.

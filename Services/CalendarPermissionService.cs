@@ -32,11 +32,17 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// files Cancelled (kd-57, kd-59). Nothing after the Set looks at it - the Add it falls back to included. The CSV loop
     /// passes none, so its rows run as before.
     /// </param>
+    /// <param name="reauthorize">
+    /// The module's permission, asked once more immediately before the Set, the connection held and the reads done: a
+    /// refusal there sends nothing and is the change's refusal. None asks nothing more.
+    /// </param>
     public async Task<PermissionResult> SetCalendarPermissionAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, CalendarAccessRight accessRight,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Func<Task<string?>>? reauthorize = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        var recheck = RecheckAtTheCommand(reauthorize, "a calendar permission write");
+        string? refusedAtTheCommand = null; // the permission asked immediately before the Set refused: nothing was sent
         var builtIn = BuiltInEntry(user); // an entry of the folder, named as it is: nothing is looked up for it
 
         string? calendarPath = null;
@@ -80,6 +86,11 @@ public class CalendarPermissionService : ExchangeServiceBase
                 if (cancellationToken.IsCancellationRequested)
                 {
                     cancelledBeforeTheSet = true;
+                    return;
+                }
+                if (RefusalAtTheCommand(recheck) is { } withdrawn)
+                {
+                    refusedAtTheCommand = withdrawn; // nothing was sent
                     return;
                 }
 
@@ -151,6 +162,8 @@ public class CalendarPermissionService : ExchangeServiceBase
             // sent - not as the failed Set RunAsync would have made of a throw in its call.
             if (cancelledBeforeTheSet)
                 throw new OperationCanceledException(cancellationToken);
+            if (refusedAtTheCommand is { } refused)
+                return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, refused);
             return setResult.Success && setChangedNothing ? setResult.WithUnchangedRights([CalendarRight]) : setResult;
         });
         return RefusedAtBindingIf(refusedAtBinding, Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed"))
@@ -164,11 +177,14 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// command comes after the first write command, which nothing looks past (kd-59; the mark is never cleared, aud-a76).
     /// kd-58 A7: the pool's wait for a connection takes it on the same terms - until the removal claims its send.
     /// </param>
+    /// <param name="reauthorize">As on <see cref="SetCalendarPermissionAsync"/>: asked once more immediately before the removal, on every attempt.</param>
     public async Task<PermissionResult> RemoveCalendarPermissionAsync(string targetMailbox, ValidatedMailbox? mailbox, string user,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Func<Task<string?>>? reauthorize = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        var recheck = RecheckAtTheCommand(reauthorize, "a calendar permission write");
+        string? refusedAtTheCommand = null; // as the Set's
         var builtIn = BuiltInEntry(user); // as the Set's
 
         string? calendarPath = null;
@@ -223,6 +239,13 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // kd-81. As the Set's look, and only while nothing has been sent: an attempt after one that reached its
                 // command - the pool's retry on the pre-flight error - comes after the first write command (see the parameter).
                 // kd-58 A7: settled with the cancel under the claim's lock, so the borrow's token stops where this look stops.
+                // The permission, asked once more while nothing has been sent: an attempt after one that reached its command
+                // comes after the first write command, as the cancel's look does.
+                if (!Volatile.Read(ref claimed) && RefusalAtTheCommand(recheck) is { } withdrawn)
+                {
+                    refusedAtTheCommand = withdrawn;
+                    return;
+                }
                 lock (claim)
                 {
                     if (!claimed)
@@ -261,6 +284,8 @@ public class CalendarPermissionService : ExchangeServiceBase
 
             if (cancelledBeforeTheRemoval)
                 throw new OperationCanceledException(cancellationToken); // kd-81: as the Set's, inside the mark: nothing was sent
+            if (refusedAtTheCommand is { } refused)
+                return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, refused); // as the Set's
             return removal;
         });
         if (noEntry && !result.Success)
@@ -494,6 +519,27 @@ public class CalendarPermissionService : ExchangeServiceBase
                     continue;
                 }
 
+                // A run that already holds a refusal refuses this row at its entry, in the run's words, before its target
+                // is validated or anything is looked up for it.
+                if (permission.Held is { } runRefused)
+                {
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
+                        currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar", row.Target, row.User,
+                        isSet ? row.AccessRight : null, false, ticketNumber,
+                        extra: CsvRowRefusalExtra(null, SelfGrantRefusalRecord.AuthorizationRefusalStep),
+                        errorDetail: runRefused));
+                    errors.Add($"{row.Target}/{row.User}: {runRefused}{unrecorded}");
+                    entries.Add(new BulkOperationEntry
+                    {
+                        Target = row.Target,
+                        User = row.User,
+                        Permission = isSet ? row.AccessRight ?? "" : "Remove",
+                        Status = "FAILED",
+                        Message = runRefused + unrecorded
+                    });
+                    continue;
+                }
+
                 // The servicing overload with an explicit module id: the back-compat overload
                 // cannot service by construction, and a borrowed id would let a Mailbox grant
                 // authorise Calendar - the validator serves three modules (pps-1).
@@ -609,14 +655,14 @@ public class CalendarPermissionService : ExchangeServiceBase
                 {
                     action += "_OnPrem";
                     result = isSet
-                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, level, onPremGrantee: onPremGrantee)
-                        : await RemoveCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, onPremGrantee: onPremGrantee);
+                        ? await SetCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, level, onPremGrantee: onPremGrantee, reauthorize: permission.RefusalAsync)
+                        : await RemoveCalendarPermissionOnPremAsync(row.Target, targetValidation.Mailbox, row.User, onPremGrantee: onPremGrantee, reauthorize: permission.RefusalAsync);
                 }
                 else
                 {
                     result = isSet
-                        ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, access)
-                        : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User);
+                        ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, access, reauthorize: permission.RefusalAsync)
+                        : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, reauthorize: permission.RefusalAsync);
                 }
                 (written, writtenLevel, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
 
@@ -782,11 +828,16 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// Set and the Add name, never the name typed. A change given none, or one that bound nothing, is refused before a
     /// credential is asked for.
     /// </param>
+    /// <param name="reauthorize">
+    /// The module's permission, asked once more on the session's thread once the folder is read, immediately before the
+    /// command: a refusal there sends nothing and is the change's refusal. None asks nothing more.
+    /// </param>
     public async Task<PermissionResult> SetCalendarPermissionOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, string accessRight,
-        CancellationToken cancellationToken = default, OnPremGrantee? onPremGrantee = null)
+        CancellationToken cancellationToken = default, OnPremGrantee? onPremGrantee = null, Func<Task<string?>>? reauthorize = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        var recheck = RecheckAtTheCommand(reauthorize, "an on-premises calendar permission write");
         var builtIn = BuiltInEntry(user); // an entry of the folder, named as it is: no account is bound for it
         var (grantee, unbound) = builtIn is null
             ? OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: false)
@@ -829,6 +880,11 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // first; Add only on Exchange's answer that the user holds no entry, as the cloud path does (kd-43).
                 AddOnPremWrite(ps, session, OnPremSetScript, folder, grantee, accessRight);
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
+                if (RefusalAtTheCommand(recheck) is { } withdrawn)
+                {
+                    ps.Commands.Clear();
+                    return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, withdrawn); // the session open, nothing sent on it
+                }
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
                 sent = true;
                 var set = new ConnectionErrorTracker();
@@ -991,11 +1047,13 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// As on <see cref="SetCalendarPermissionOnPremAsync"/>: the account the removal names. A removal typed as a SID needs
     /// none: it names that entry exactly (<see cref="ExchangeServiceBase.TypedSid"/>).
     /// </param>
+    /// <param name="reauthorize">As on <see cref="SetCalendarPermissionOnPremAsync"/>: asked once more immediately before the command.</param>
     public async Task<PermissionResult> RemoveCalendarPermissionOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user,
-        CancellationToken cancellationToken = default, OnPremGrantee? onPremGrantee = null)
+        CancellationToken cancellationToken = default, OnPremGrantee? onPremGrantee = null, Func<Task<string?>>? reauthorize = null)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
+        var recheck = RecheckAtTheCommand(reauthorize, "an on-premises calendar permission write");
         var builtIn = BuiltInEntry(user); // as the Set's: an entry of the folder, named as it is
         var folderSid = builtIn is null ? TypedFolderSid(user) : null; // an entry typed as the folder shows it, by its SID
         var (grantee, unbound) = builtIn is not null ? ((string?)builtIn, (string?)null)
@@ -1031,6 +1089,11 @@ public class CalendarPermissionService : ExchangeServiceBase
 
                 AddOnPremWrite(ps, session, OnPremRemoveScript, folder, grantee);
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
+                if (RefusalAtTheCommand(recheck) is { } withdrawn)
+                {
+                    ps.Commands.Clear();
+                    return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, withdrawn); // as the Set's: nothing sent
+                }
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
                 sent = true;
                 var removal = new ConnectionErrorTracker();

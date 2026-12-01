@@ -366,6 +366,8 @@ public class PermissionValidator
                 _ => $"Exchange Online holds no recipient for '{grantee}', and its on-premises account could not be read",
             });
         }
+        if (ExchangeServiceBase.WindowsPrincipalSelectedBy(grantee, account.ObjectSid) is { } windowsPrincipal)
+            return OnPremGrantee.WindowsPrincipalSelected(windowsPrincipal);
 
         var names = new[] { account.UserPrincipalName, account.PrimarySmtpAddress, account.SamAccountName }
             .Where(name => !string.IsNullOrWhiteSpace(name) && !string.Equals(name, grantee, StringComparison.OrdinalIgnoreCase))
@@ -448,7 +450,11 @@ public class PermissionValidator
 
         var (account, status) = await FindGranteeInForestAsync(grantee);
         if (status == ProtectedPrincipalService.ResolutionStatus.Resolved && !string.IsNullOrWhiteSpace(account?.ObjectGuid))
-            return OnPremGrantee.Bound(account.ObjectGuid);
+        {
+            return ExchangeServiceBase.WindowsPrincipalSelectedBy(grantee, account.ObjectSid) is { } windowsPrincipal
+                ? OnPremGrantee.WindowsPrincipalSelected(windowsPrincipal)
+                : OnPremGrantee.Bound(account.ObjectGuid);
+        }
 
         return OnPremGrantee.Unbound(status switch
         {
@@ -1303,7 +1309,8 @@ public class PermissionValidator
         if (grantee is null && named.Count == 0)
         {
             _logger.LogWarning("The self-grant check found {Affected} neither in Exchange Online nor in the on-premises directory - failing closed", affectedUser);
-            return SelfGrantCheckIncompleteBecause($"neither Exchange Online nor the on-premises directory holds '{affectedUser}', so whether it is you could not be checked");
+            return SelfGrantCheckIncompleteBecause($"neither Exchange Online nor the on-premises directory holds '{affectedUser}', so whether it is you could not be checked")
+                + ExchangeServiceBase.WellKnownSpellingHint(affectedUser, onPremises: null);
         }
 
         foreach (var candidate in named)

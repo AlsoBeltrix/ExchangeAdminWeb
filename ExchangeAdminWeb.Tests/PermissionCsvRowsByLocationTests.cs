@@ -236,8 +236,9 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Contains(CloudGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[0], "Identity")!.ToString(), StringComparison.Ordinal);
         Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[1], "Identity")!.ToString(), StringComparison.Ordinal);
 
-        // The module's permission is asked for each row, on either side; the cloud row opens no on-premises session.
-        Assert.Equal(2, asked);
+        // The module's permission is asked for each row as it is routed and again immediately before its command, on
+        // either side; the cloud row opens no on-premises session.
+        Assert.Equal(4, asked);
         Assert.Equal(2, _rig.Connects); // the on-premises row's location read and its write
 
         var cloudRow = Assert.Single(Rows(Action(mailbox, grant)));
@@ -372,9 +373,28 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("FAILED", entry.Status);
-        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK).",
+        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK)"
+            + (grant ? "; with Prevent Self-Grant on, a grant to it is refused." : "."), entry.Message, StringComparison.Ordinal);
+        Assert.Empty(OnPremWrites());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABareWindowsPrincipalNameThatBindsNoOne_UnderPreventSelfGrant_OrInExchangeOnline_SaysWhatHoldsThere(bool mailbox)
+    {
+        _rowUser = "network"; // Prevent Self-Grant on, as by default: the check finds the name nowhere
+
+        var bulk = await Run(mailbox, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK), "
+            + "on a mailbox that lives on-premises (Exchange Online holds no recipient for one); with Prevent Self-Grant on, a grant to it is refused.",
             entry.Message, StringComparison.Ordinal);
         Assert.Empty(OnPremWrites());
+        Assert.Equal(@" Exchange Online holds no recipient for the Windows principal NT AUTHORITY\NETWORK: one can be named only on a mailbox that lives on-premises.",
+            ExchangeServiceBase.WellKnownSpellingHint("network", onPremises: false));
     }
 
     [Theory]
@@ -528,7 +548,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var asks = 0;
         async Task<string?> Ask()
         {
-            if (++asks == 2)
+            if (++asks == 3) // the first row asked as it was routed and again immediately before its command
             {
                 if (disable) stores.DisableModule();
                 else stores.RemoveAccess();
@@ -537,7 +557,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         }
 
         var bulk = await Run(mailbox, grant, Ask, OnPremBox, CloudBox, OtherOnPremBox, OtherCloudBox);
-        Assert.Equal(2, asks);
+        Assert.Equal(3, asks);
         return bulk;
     }
 
@@ -1041,8 +1061,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [MemberData(nameof(EveryModuleAndDirection))]
     public async Task ThePage_AsksItsModulesPermission_BeforeEachRow_OnEitherSide_AndOneWithdrawnMidRunRefusesTheRest(bool mailbox, bool grant)
     {
-        // Held for the run's own check and the first row, then withdrawn.
-        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, (policy, before) => policy == ModulePolicy(mailbox) && before < 2,
+        // Held for the run's own check and the first row's two asks, then withdrawn.
+        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, (policy, before) => policy == ModulePolicy(mailbox) && before < 3,
             Csv(mailbox, OnPremBox, CloudBox, OtherOnPremBox));
 
         Assert.Null(banner);
@@ -1052,9 +1072,9 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(mailbox, grant))), "Identity")!.ToString(),
             StringComparison.Ordinal); // the first row's write alone
 
-        // The run's own check, then the module's policy for the first row and for the row it refused - asked by the page of
-        // its own authorization service - and nothing after the refusal.
-        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
+        // The run's own check, then the module's policy for the first row - as it is routed and before its command - and for
+        // the row it refused - asked by the page of its own authorization service - and nothing after the refusal.
+        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
     }
 
     [Theory]
@@ -1067,7 +1087,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Single(OnPremWrites());
         Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
         Assert.Equal(2, _h.CallsTo(Write(mailbox, grant)).Count); // one per side
-        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
+        Assert.Equal(Enumerable.Repeat(ModulePolicy(mailbox), 5), asked); // the run's check, and each row as routed and before its command
     }
 
     [Theory]
