@@ -2261,10 +2261,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(AccountSid, null, AnotherSid, CloudLookupKind.NotTouched, CloudLookupText.AnotherAccounts)]
     [InlineData(AccountSid, CloudId, AnotherSid, CloudLookupKind.NotTouched, CloudLookupText.AnotherAccounts)]
     [InlineData(AccountSid, CloudId, AccountSid, CloudLookupKind.Bound, null)]
-    // No SID on both sides. The object the resolver bound the account to is its own; another object is not.
-    [InlineData(AccountSid, CloudId, null, CloudLookupKind.Bound, null)]
-    [InlineData(null, CloudId, null, CloudLookupKind.Bound, null)]
-    [InlineData(null, CloudId, AccountSid, CloudLookupKind.Bound, null)]
+    // No SID on both sides. The object the resolver bound the account to is its own - found by that object id, and
+    // said so; another object is not.
+    [InlineData(AccountSid, CloudId, null, CloudLookupKind.Bound, CloudLookupText.BoundByObjectId)]
+    [InlineData(null, CloudId, null, CloudLookupKind.Bound, CloudLookupText.BoundByObjectId)]
+    [InlineData(null, CloudId, AccountSid, CloudLookupKind.Bound, CloudLookupText.BoundByObjectId)]
     [InlineData(null, "00000000-0000-4000-8000-000000000001", null, CloudLookupKind.NotTouched, CloudLookupText.NotTheBoundObject)]
     // Bound to nothing, and no on-premises identifier on the synced cloud object: the tenant's account under the name,
     // reported synced from this account's distinguished name - which is no stable identifier, so it is not written.
@@ -2290,6 +2291,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(kind is CloudLookupKind.Bound or CloudLookupKind.MatchedByName, lookup.Account is not null);
         if (lookup.Account is { } cloud)
             Assert.Equal(read, cloud);
+
+        // The confirmation says how it was matched: a SID only where a SID matched it.
+        if (kind == CloudLookupKind.Bound)
+            Assert.Contains(said == CloudLookupText.BoundByObjectId ? CloudLookupText.BoundByObjectId : "found by this account's on-premises SID",
+                CloudLookupText.Shown(lookup, NameOnlyMatchRule.Offered), StringComparison.Ordinal);
     }
 
     [Theory]

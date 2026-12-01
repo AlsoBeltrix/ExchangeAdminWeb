@@ -643,6 +643,9 @@ public static class CloudLookupText
     public const string NotTheBoundObject =
         "The cloud account found for this account is not the one its lookup bound it to, so it is NOT touched.";
 
+    /// <summary>How a cloud account matched by the object id its lookup bound it to, not by a SID, was found.</summary>
+    public const string BoundByObjectId = "found by the cloud object id this account's lookup bound it to (no on-premises SID was compared)";
+
     /// <summary>What a run that writes a match by name only adds to how it was matched: who decided it.</summary>
     public const string NameOnlyMatchConfirmed = "The operator was shown this cloud account and included it before the run.";
 
@@ -716,7 +719,8 @@ public static class CloudLookupText
     {
         null => "Cloud account: not looked up. Nothing will be written in the cloud.",
         { Kind: CloudLookupKind.Bound, Account: { } bound } =>
-            $"Cloud account: {bound.Named} (object id {bound.ObjectId}; {(bound.IsSynced ? "synced" : "not synced")}), found by this account's on-premises SID.",
+            $"Cloud account: {bound.Named} (object id {bound.ObjectId}; {(bound.IsSynced ? "synced" : "not synced")}), "
+            + $"{(shown.Detail == BoundByObjectId ? BoundByObjectId : "found by this account's on-premises SID")}.",
         { Kind: CloudLookupKind.MatchedByName, Account: { } byName } =>
             $"Cloud account found by NAME ONLY: {byName.Named} (object id {byName.ObjectId}; {(byName.IsSynced ? "synced" : "not synced")}). "
             + "Nothing but its name ties it to this account. "
@@ -2401,7 +2405,7 @@ public class EmergencyDisableService
         if (ProtectedPrincipalIdEntry.CanonicalGuid(target.EntraObjectId) is { } boundByTheLookup)
         {
             return string.Equals(boundByTheLookup, ProtectedPrincipalIdEntry.CanonicalGuid(cloudObjectId), StringComparison.Ordinal)
-                ? new CloudLookup(CloudLookupKind.Bound, account, null)
+                ? new CloudLookup(CloudLookupKind.Bound, account, CloudLookupText.BoundByObjectId)
                 : new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.NotTheBoundObject);
         }
 
