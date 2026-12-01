@@ -1325,6 +1325,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Disable, Group Management, Licensing, Migration, `PermissionValidator`, Self-Service, Account Lockout, the
   editor's lookup gate, the undo preview); Blocked Senders' gate calls `Evaluate` directly. DEV CHECKS: a 504
   from Graph after an applied action; how the NOT CONFIRMED mail looks.
+  (ap) SESSION RE-CHECK SIXTH ROUND MERGED 94cdeca4, app 2.37.39 at 27b72eac (2026-12-01): branch
+  `fix/session-recheck-dc-retry-6` at a4f7b99b - the four findings of the fifth round's review, one commit each
+  with a guard proof: every child of an aggregate failure is walked, so an answer beside a transport error is
+  the controller's answer; a check at its bound is decided once, under the lock, against a monotonic deadline
+  (an answer after it is one failed read, charged once); a forced discovery is counted under the domain its
+  answer names, and the host's own domain is remembered once learned; the stalled-discovery text.
+  SUPERVISOR-GATED on the trial merge 78af73d5, whose tree is the merge's: build 19 warnings; 11447 xUnit (11435
+  + 12); format; diff-check; ASCII. Codex review of 19392aa0..27b72eac running (one pass, the fail-open lens).
+  If it returns nothing above LOW, this line of work is closed apart from the dev checks.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1391,7 +1400,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.38). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.39). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
