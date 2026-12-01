@@ -1145,6 +1145,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   passed alone - to be explained before any merge. Both Codex reviews of bfb64380..722a9c41 running (general;
   narrow on prod left stopped, a misreported state, anything left beside prod). NOT merged: the owner's word,
   after the reviews and the rehearsal.
+  (y) PERMISSIONS ROUND, FIRST PART MERGED ea03df81, app 2.37.34 at 60f37dbf (2026-12-01; Mailbox Permissions
+  1.8.12, Calendar Permissions 1.4.25): branch `fix/hybrid-review-repairs-4` at a6282ca0 - the OWNER'S RULINGS on
+  the calendar's `Default` and `Anonymous` entries (changeable on cloud mailboxes as on-premises, named in
+  Exchange's spelling, nothing looked up; never put to Prevent Self-Grant; no grantee notice, the administrators'
+  mail says none was due), B2 (an orphaned calendar entry removed by its SID, bare or behind `NT User:` / `NT:` -
+  the two prefixes an unverified assumption, labelled), the dead Send As listing code deleted, with B1 and A1-A5
+  from the first agent. AGENT-GATED on a6282ca0, whose tree is master's merge apart from records: build 19
+  warnings; 11345 xUnit (master 11282 + 63); format; diff-check; ASCII. Codex review of 26693a91..60f37dbf
+  running (general, then writes). NOT DONE, with a fresh Opus agent (worktree `r5`, branch
+  `fix/hybrid-review-repairs-5`, scratchpad `brief-r5.md`): B3, A6-A10 and the first half of A11, B4-B10 (B6 is
+  Migration's), Part C. DEV CHECKS owed for this merge: whether Exchange Online accepts `-User Default` /
+  `-User Anonymous` on Set and Remove; whether either side lets a built-in entry be removed and in what words
+  it refuses; which orphaned-entry form each side's `-User` accepts.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1211,7 +1224,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.33). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.34). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
