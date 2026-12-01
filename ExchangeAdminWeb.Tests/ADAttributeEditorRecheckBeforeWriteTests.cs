@@ -585,6 +585,11 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Access denied: you do not have permission to edit title.",
             refusedAt: "LevelCheck", byTheSaveItself: true);
         Assert.Single(_asks);
+
+        // Nothing was put back, and the notice does not say otherwise: what was asked for is "Requested".
+        var notice = Assert.Single(_h.Notices);
+        Assert.Equal("title", notice.Details["Requested"]);
+        Assert.Equal("None - no attribute was confirmed put back", notice.Details["Reverted"]);
     }
 
     // The module's kill switch, thrown while the undo prepared: the reversal is the module's write, and is not sent.

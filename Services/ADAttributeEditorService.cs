@@ -99,14 +99,22 @@ public sealed record AttributeEditReversal(string Target, string[] RevertedAttri
 {
     public const string NoticeAction = "ADAttributeEditor_Undo";
 
-    public Dictionary<string, string> NoticeDetails(bool success, string? error)
+    /// <param name="success">Whether the reversal was written and confirmed.</param>
+    /// <param name="error">Why it was not, when it was not.</param>
+    /// <param name="confirmedReverted">
+    /// The attributes read back as put back. Not given, a successful reversal put back every attribute it was asked to,
+    /// and one that was not successful put back none.
+    /// </param>
+    public Dictionary<string, string> NoticeDetails(bool success, string? error, IReadOnlyCollection<string>? confirmedReverted = null)
     {
-        var details = new Dictionary<string, string>
-        {
-            ["Target"] = Target,
-            ["Reverted"] = string.Join(", ", RevertedAttributes),
-            ["Original operation"] = OriginalOperationId ?? "(unknown)",
-        };
+        // "Reverted" names only what was confirmed put back: an undo refused before its write, or one whose write
+        // failed, reverted nothing that anyone knows of, and the attributes it was asked to put back are "Requested".
+        var reverted = confirmedReverted ?? (success ? RevertedAttributes : []);
+        var details = new Dictionary<string, string> { ["Target"] = Target };
+        if (!success)
+            details["Requested"] = string.Join(", ", RevertedAttributes);
+        details["Reverted"] = reverted.Count > 0 ? string.Join(", ", reverted) : "None - no attribute was confirmed put back";
+        details["Original operation"] = OriginalOperationId ?? "(unknown)";
 
         if (!success)
             details["Error"] = error ?? "Unknown";
@@ -2597,7 +2605,8 @@ public class ADAttributeEditorService
             {
                 await _email.SendAdminNotificationAsync(
                     performedBy, ip, AttributeEditReversal.NoticeAction, result.Success, ticket,
-                    reversal.NoticeDetails(result.Success, error), error);
+                    reversal.NoticeDetails(result.Success, error,
+                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : null), error);
                 return;
             }
 
