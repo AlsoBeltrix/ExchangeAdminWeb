@@ -2,7 +2,7 @@
 
 Status: Implemented
 Owner: Michael
-Last verified against code: the branch `fix/session-recheck-dc-retry-5`, cut from master `20d56d03` / 2026-12-01
+Last verified against code: the branch `fix/session-recheck-dc-retry-6`, cut from master `04a8fbd6` / 2026-12-01
 Evidence: `Services/OperatorMembershipDirectory.cs`, `Services/DirectoryFailure.cs`,
 `Services/DomainControllerLocator.cs`, `Services/PowerShellDirectoryCommands.cs`,
 `Services/SectionAccessGroupDirectory.cs`, `Authorization/IOperatorMembershipDirectory.cs`,
@@ -11,7 +11,8 @@ Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approva
 "go" (`.agents/decisions.md`, "session re-check retries another domain controller"). The first slice merged at
 `b312c95e` and the first review's repairs at `3d1b5c02`; this record now also covers the repairs the second
 review asked for ("The second review's repairs", below), the third's ("The third review's repair") and the
-fourth's ("The fourth review's repairs (fifth round)").
+fourth's ("The fourth review's repairs (fifth round)") and the fifth's ("The fifth review's repairs (sixth
+round)").
 
 ## Exec summary
 
@@ -474,6 +475,45 @@ stalled text (the waited-to-the-limit test). The held-group-read theory passes u
 directory discards a late answer three ways (the command's post-cancel check, the read's wait on the caller's
 token, an attempt's cancel turning its failure into a cancel). With all three removed and the publish check and the
 settle-once check removed as well, both cases fail; with the three removed and those two kept, both pass.
+
+## The fifth review's repairs (sixth round)
+
+One cross-family review of the fifth round's merge (`91343c79`), four findings, none declined.
+
+- **H1** (the review's finding 2) - an answer anywhere in a failure wins. Real as described: the walker of what a
+  failure carries followed `InnerException` only, which of an `AggregateException` is its first child, so a refusal
+  in a later child was missed and a reset connection beside it read as "did not answer". The walker now visits every
+  child of an aggregate; nothing else it walks carries more than one exception (an error record carries one). The
+  precedence is unchanged. `DirectoryCredentialRejection` keeps its own walk: it does not visit error records, and
+  sharing this walker would change what it decides. Tests: the mixed failure in both child orders at the classifier
+  and at the read (one session, nothing forced, the second controller never asked).
+- **H2** (finding 1) - one decision, under the lock, about a check at its bound. Real as described: the publisher
+  checked only that the check was not yet settled, so an answer that took the lock after the 60-second wait had
+  expired but before the timeout's settlement recorded the membership, and the timeout returned it uncharged. The
+  check's start is now taken on the monotonic clock; the publication decides under the lock whether the answer came
+  inside the check's time, and one that did not is not recorded: the check is a failed read, settled and charged
+  once. The normal return is the publication's decision, not a second comparison. Test: the deadline passes with
+  both the publication and the timeout's settlement pending, each order of taking the lock held by a test hook.
+- **H3** (finding 3) - a forced discovery is counted under the domain it turned out to be for. Real as described:
+  the window was recorded under the request's key, so a discovery under the empty name whose answer said
+  `corp.test` still refused, for 60 seconds, a forced discovery of every other domain. A discovery that names a
+  controller is now recorded under the domain its answer gives, and under the name it was asked by where that is a
+  name; one under the empty name whose answer gives its domain teaches the limit the host's own domain, and later
+  callers under the empty name are counted (and share a discovery under way) as that domain's. The all-domain
+  restriction stays only while the host's domain is not known by name. README's "at most once in 60 seconds for a
+  domain" keeps its one remaining qualification - overlapping lookups by name and by no name, before the host's
+  domain is known - in the same sentence. Tests: the reviewer's case at the limit and at the read, and the empty
+  name, once learned, not held back by another domain's open window.
+- **H4** (finding 4) - the text says what happened. Real as described: the stalled branch said "no second domain
+  controller was available", a claim about the directory, where what was seen is a wait that ran out. It now reads
+  "The pending discovery of a domain controller for {domain} did not return within 60 seconds, so this read
+  obtained no second domain controller." The test that pinned the old wording pins this one.
+
+Guard proofs, each made with the Edit tool and undone, each seen to fail the tests named: the walker following the
+first child only (the answer-second cases at the classifier and at the read); the publication taking any unsettled
+answer whatever the time (the answer-first order of the bound test); the window recorded under the request's key
+alone (the reviewer's case at the limit and at the read); the empty name not translated once learned (the limit
+test's last step); the old stalled text (the waited-to-the-limit test).
 
 ## Callers of the shared pieces to move later (not edited here)
 

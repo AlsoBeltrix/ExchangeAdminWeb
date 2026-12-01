@@ -85,6 +85,26 @@ public class DirectoryFailureTests
         Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(answerOutside));
     }
 
+    [Theory]
+    [InlineData("no such object, by the module's own type", true)]
+    [InlineData("no such object, by the module's own type", false)]
+    [InlineData("no such object, by its category", true)]
+    [InlineData("no such object, by its category", false)]
+    [InlineData("access denied", true)]
+    [InlineData("access denied", false)]
+    public void AnAnswerInAnyChildOfAnAggregate_IsAnAnswer_WhateverItsSiblingSays_AndInEitherOrder(string answer, bool answerFirst)
+    {
+        var reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+        Exception[] children = answerFirst ? [Answer(answer), reset] : [reset, Answer(answer)];
+
+        var error = new CmdletInvocationException("The command failed.", new AggregateException(children));
+
+        // The reset alone is evidence that the server did not answer; beside an answer it is not.
+        Assert.Equal(DirectoryFailureKind.DidNotAnswer,
+            DirectoryFailure.Read(new CmdletInvocationException("The command failed.", new AggregateException(reset))));
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(error));
+    }
+
     // ------------------------------------------------------------------ nothing this reading recognises
 
     [Theory]
