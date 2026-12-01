@@ -447,6 +447,32 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
+    public async Task AReadThatSucceedsAfterTheChecksBoundSettledIt_RecordsNothing_AndTheNextPageRequestReadsAgain()
+    {
+        // No answer recorded yet. The check's read is slow, and its bound settles the check as failed; the directory's
+        // "member" then arrives, its continuation running on as the answer is delivered.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromMilliseconds(300));
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var late = new TaskCompletionSource<OperatorDirectoryMembership>();
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => late.Task,
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+
+        var refused = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, refused.Reason);
+
+        late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
+
+        // The settled check published nothing, so the next page request is not confirmed from it: it reads, and the
+        // directory's failure refuses it.
+        Assert.Empty(h.Revalidator.RecordedAccountSids);
+        var next = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, next.Reason);
+        _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+    }
+
+    [Fact]
     public async Task TwoFailedChecksInARow_EndTheSession()
     {
         // The window holds the previous check's answer, never one two checks old: a directory that stays down ends the
@@ -723,6 +749,62 @@ public class PageRequestRevalidationTests
         Assert.DoesNotContain(calls, c => c.Server == Dc2);
         Assert.DoesNotContain(calls, c => c.Forced);
         Assert.True(dc2.Accounts[OperatorSid].Enabled);
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData("a membership")]
+    [InlineData("no such account")]
+    public async Task TheAccountsGroupReadHeldPastTheChecksBound_ChangesNothingWhenItReturns(string lateAnswer)
+    {
+        var (h, domain, dc1, _, _) = TwoControllers(TimeSpan.FromSeconds(2));
+        using var harness = h;
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // The final account command - the group read - is held past the check's bound.
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        domain.OnCommand = call =>
+        {
+            if (call.Command == "Get-ADUser" && call.Parameters.ContainsKey("SearchBase"))
+            {
+                held.Set();
+                release.Wait(TimeSpan.FromSeconds(20), CancellationToken.None);
+            }
+        };
+        h.Clock.Advance(h.Options.Interval);
+
+        var check = provider.ValidateAsync(user, "Interval", Ct);
+        Assert.True(held.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the group read.");
+
+        // The bound settles the check: one failed read, forgiven from the recorded answer.
+        Assert.True(await check.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+
+        // Then the held command returns, with the account as it was or with no such account.
+        domain.OnCommand = null;
+        if (lateAnswer == "no such account")
+            dc1.Accounts.Remove(OperatorSid);
+        release.Set();
+        var directory = Assert.IsType<OperatorMembershipDirectory>(h.Directory);
+        while (directory.FreeSlots != OperatorMembershipDirectory.MaxConcurrentLookups)
+            await Task.Delay(10, Ct);
+
+        // Nothing changed: no further charge, and no fresh answer to confirm a page with. (A moment is given for a late
+        // answer that did get through to show itself.) The next page request reads, and a failed read there is the
+        // second in a row.
+        for (var i = 0; i < 50 && h.Revalidator.FallbackCount == 1; i++)
+            await Task.Delay(10, Ct);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        dc1.AnswersWith = "A local error has occurred.";
+        var before = domain.Calls.Count;
+        var page = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+
+        Assert.Equal(CircuitRevocationReason.LookupFailed, page.Reason);
+        Assert.Contains("could not be read for 2 access re-checks in a row", page.Detail, StringComparison.Ordinal);
+        Assert.True(domain.Calls.Count > before, "The page request was confirmed without a read.");
     }
 
     [Fact(Timeout = 30000)]

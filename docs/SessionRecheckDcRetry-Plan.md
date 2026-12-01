@@ -420,6 +420,13 @@ the first controller's revocation bound past its outage is not built.
   widely: a refresh under the empty key refuses a force of every domain inside its window, and one under any name
   refuses a force under the empty key. Not covered: two such discoveries begun at the same moment, before either
   has ended, are each made (the isolation test requires it); README says so.
+- **G3** - a check settled as failed does not later publish its answer. Real as described:
+  `ReadDirectoryAsync` ran `Record(userSid, membership, started)` with no look at whether the bound had settled
+  the check, and the settle (`FallBackOrFail`) returned early, unsettled, where there was nothing to fall back to.
+  The answer is now published and the check settled on it under the one lock a timeout settles under
+  (`Publish`), and a timeout settles the check in every case. Tests: the group read held past the bound (a late
+  "member" and a late "no such account" change nothing) and a directory answer delivered after the bound settled a
+  check with no prior answer (nothing recorded; the next page request reads).
 
 ## Callers of the shared pieces to move later (not edited here)
 
