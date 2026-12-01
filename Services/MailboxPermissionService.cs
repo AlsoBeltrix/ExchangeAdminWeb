@@ -622,9 +622,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         /// <summary>Why a grant the entries allow is not known to be in effect (<see cref="SendAsWeighing.Doubt"/>), or null.</summary>
         public string? Doubt => Weighed.Doubt;
 
-        /// <summary>The reading of the rows that name Send As (<paramref name="namesSendAs"/>), each weighed as an allow or a Deny and by where it is written.</summary>
-        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> namesSendAs) =>
-            new(rows.Where(namesSendAs).Aggregate(default(SendAsWeighing), (weighed, row) => weighed.With(isDeny(row), InheritanceOf(row))));
+        /// <summary>The reading of the rows that count for the grantee's Send As (<paramref name="counts"/>), each weighed as an allow or a Deny and by where it is written.</summary>
+        public static SendAsReading Of(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, bool> counts) =>
+            new(rows.Where(counts).Aggregate(default(SendAsWeighing), (weighed, row) => weighed.With(isDeny(row), InheritanceOf(row))));
     }
 
     /// <summary>
@@ -1556,16 +1556,29 @@ public class MailboxPermissionService : ExchangeServiceBase
     }
 
     /// <summary>
-    /// The reading of <c>Get-ADPermission</c>'s rows: those that name Send As and apply to the account itself, each an
-    /// allow of the account's own, an inherited allow, or a Deny.
+    /// The reading of <c>Get-ADPermission</c>'s rows for the grantee, by the one test of which rows carry Send As on
+    /// the account that the listing of holders uses (<see cref="OnPremRoute"/>): each an allow of the account's own,
+    /// an inherited allow, or a Deny.
     /// </summary>
     /// <remarks>
+    /// A Deny counts by whichever way it carries Send As: one that names it, and one that denies full control of the
+    /// account or every extended right on it and names none - Windows weighs such a Deny before any allow, so a grant
+    /// beside one is not in effect. An allow counts only when it names Send As: that is the entry this change writes
+    /// and removes. An allow through full control lets its trustee send as well, but it is not this change's entry, so
+    /// it is neither "already in place" for a grant - the named entry is still written, and stands when the wider
+    /// right is taken away - nor an entry a removal has to take.
+    /// <para>
     /// An entry that applies only to the objects below the account (<see cref="AppliesToTheAccount"/>) neither lets the
     /// grantee send as the mailbox nor denies it, so it is not counted - by the read before a write and by the read-back
-    /// alike, which are this one reading.
+    /// alike, which are this one reading. The rows are the grantee's own: an entry for a group the grantee belongs to
+    /// is not among them, so a Deny on such a group is not read.
+    /// </para>
     /// </remarks>
     internal static SendAsReading OnPremReading(IEnumerable<PSObject> rows) =>
-        SendAsReading.Of(rows, OnPremDenies, OnPremSendAsOnTheAccount);
+        SendAsReading.Of(rows, OnPremDenies, OnPremCountsForTheGrantee);
+
+    private static bool OnPremCountsForTheGrantee(PSObject row) =>
+        OnPremRoute(row) is { } route && (route == SendAsRoute.ByName || OnPremDenies(row));
 
     /// <summary>
     /// The holders on-premises Exchange's <c>Get-ADPermission</c> reports for a mailbox's account: of the rows
@@ -1655,8 +1668,6 @@ public class MailboxPermissionService : ExchangeServiceBase
         "Get-Mailbox -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
 
     private static bool OnPremDenies(PSObject row) => IsTrue(row.Properties["Deny"]?.Value);
-
-    private static bool OnPremSendAsOnTheAccount(PSObject row) => NamesSendAs(row) && AppliesToTheAccount(row);
 
     /// <summary>
     /// Whether one row of <c>Get-ADPermission</c> applies to the account it is on, by the row's own

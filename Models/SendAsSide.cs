@@ -97,7 +97,17 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
         };
     }
 
-    /// <summary>Both sides in one line: "Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed."</summary>
+    /// <summary>
+    /// What "confirmed" rests on for a grant, said wherever a side is called confirmed: each side is read for the
+    /// grantee's own entries, so an entry for a group the grantee belongs to - a Deny among them - is not read.
+    /// </summary>
+    public const string WhatAConfirmedGrantRead = "Confirmed from the grantee's own entries; a Deny on a group the grantee belongs to is not read.";
+
+    /// <summary>
+    /// Both sides in one line: "Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed.",
+    /// and for a grant a side confirmed, what that confirmation read (<see cref="WhatAConfirmedGrantRead"/>).
+    /// </summary>
     public static string Summary(IReadOnlyList<SendAsSide> sides, bool grant) =>
-        $"Send As - {string.Join("; ", sides.Select(side => side.Describe(grant)))}.";
+        $"Send As - {string.Join("; ", sides.Select(side => side.Describe(grant)))}."
+        + (grant && sides.Any(side => side.State == SendAsSideState.Confirmed) ? " " + WhatAConfirmedGrantRead : "");
 }

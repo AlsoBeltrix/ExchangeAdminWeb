@@ -667,23 +667,46 @@ public sealed class MigrationSendAsWarningTests : IDisposable
     public void TheReadBackOfAGrant_AndTheListingOfHolders_ReadTheSameRowsTheSameWay(bool? allowInherited, string deny)
     {
         const string trustee = "CONTOSO\\frank";
-        var rows = new List<PSObject>
+
+        // The Deny by each way it can carry Send As: naming it, denying full control of the account, denying every
+        // extended right on it. The read-back and the listing count all three alike.
+        PSObject[] denies = deny switch
         {
-            allowInherited is { } inherited ? OnPremEntry(trustee, inherited: inherited) : OnPremEntryOfUnreportedInheritance(trustee),
+            "none" => [],
+            "not reported" =>
+            [
+                OnPremEntryOfUnreportedInheritance(trustee, deny: true),
+                Row(("User", trustee), ("AccessRights", new[] { "GenericAll" }), ("ExtendedRights", null), ("Deny", true), ("InheritanceType", "All")),
+                Row(("User", trustee), ("AccessRights", new[] { "ExtendedRight" }), ("ExtendedRights", null), ("Deny", true), ("InheritanceType", "All")),
+            ],
+            _ =>
+            [
+                OnPremEntry(trustee, inherited: deny == "inherited", deny: true),
+                AccountEntry(trustee, new[] { "GenericAll" }, inherited: deny == "inherited", deny: true),
+                AccountEntry(trustee, new[] { "ExtendedRight" }, inherited: deny == "inherited", deny: true),
+            ],
         };
-        if (deny != "none")
-            rows.Add(deny == "not reported" ? OnPremEntryOfUnreportedInheritance(trustee, deny: true) : OnPremEntry(trustee, inherited: deny == "inherited", deny: true));
 
-        var reading = MailboxPermissionService.OnPremReading(rows);
-        var listed = MailboxPermissionService.OnPremSendAsHolders(rows).SingleOrDefault();
+        foreach (var denying in denies.Length == 0 ? [null] : denies.Cast<PSObject?>())
+        {
+            var rows = new List<PSObject>
+            {
+                allowInherited is { } inherited ? OnPremEntry(trustee, inherited: inherited) : OnPremEntryOfUnreportedInheritance(trustee),
+            };
+            if (denying is not null)
+                rows.Add(denying);
 
-        Assert.Equal(reading.Grants, listed is { Doubt: null });
-        Assert.Equal(reading.Doubt, listed?.Doubt);
-        Assert.Equal(deny == "written on the mailbox", listed is null);
+            var reading = MailboxPermissionService.OnPremReading(rows);
+            var listed = MailboxPermissionService.OnPremSendAsHolders(rows).SingleOrDefault();
 
-        // And the order itself: only an allow written on the mailbox beats an inherited Deny.
-        if (deny == "inherited")
-            Assert.Equal(allowInherited == false, reading.Grants);
+            Assert.Equal(reading.Grants, listed is { Doubt: null });
+            Assert.Equal(reading.Doubt, listed?.Doubt);
+            Assert.Equal(deny == "written on the mailbox", listed is null);
+
+            // And the order itself: only an allow written on the mailbox beats an inherited Deny.
+            if (deny == "inherited")
+                Assert.Equal(allowInherited == false, reading.Grants);
+        }
     }
 
     // The record's word for whether anyone holds Send As by name is "yes" only for a holder listed without a doubt:

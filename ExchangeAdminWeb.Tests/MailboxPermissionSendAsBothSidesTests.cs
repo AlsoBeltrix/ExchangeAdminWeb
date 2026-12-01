@@ -228,7 +228,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
         Assert.Equal($"{Trustee} has been granted SendAs rights to {Typed}. "
-            + "Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed.", result.Message);
+            + "Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed. "
+            + "Confirmed from the grantee's own entries; a Deny on a group the grantee belongs to is not read.", result.Message);
         Assert.Equal(1, service.CredentialRequests);
         Assert.Equal(1, service.Connects);
     }
@@ -760,6 +761,66 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
         Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // the read before the write, and one read-back: a Deny ends it
         Assert.Empty(service.Pauses);
+    }
+
+    // A Deny need not name Send As to deny it: one that denies full control of the account, or every extended right on
+    // it, is weighed by Windows before any allow. The read-back counts it, and so does the read before the write.
+    [Theory]
+    [InlineData(ExchangeWriteHarness.FullControlDeny, false)]
+    [InlineData(ExchangeWriteHarness.AllExtendedRightsDeny, false)]
+    [InlineData(ExchangeWriteHarness.FullControlDeny, true)]
+    [InlineData(ExchangeWriteHarness.AllExtendedRightsDeny, true)]
+    public async Task AGrantOnPremises_BesideADenyThatCarriesSendAsWithoutNamingIt_IsNotConfirmed_AndIsNeverAlreadyInPlace(string deny, bool entryAlreadyThere)
+    {
+        _h.SendAsDenies[OnPremEntry] = deny;
+        if (entryAlreadyThere)
+            _h.SendAsEntries[OnPremEntry] = true; // the grantee's own named entry, which the Deny overrides
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Contains("Send As was granted in Exchange Online but is NOT confirmed on-premises: on-premises Exchange accepted the write, but a Deny entry for the grantee is on the account and overrides it.",
+            result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Single(_h.CallsTo("Add-ADPermission")); // not "already in place": the Deny stands against the entry
+        Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // a Deny ends the read-back at once
+        Assert.Empty(service.Pauses);
+    }
+
+    [Theory]
+    [InlineData("GenericAll", true, true)]
+    [InlineData("ExtendedRight", true, true)]
+    [InlineData("983551", true, true)] // full control by its number
+    [InlineData("GenericAll", false, false)] // an allow through full control is not the entry this change writes
+    [InlineData("ReadProperty", true, false)] // a Deny of something that carries no Send As
+    public void AnOnPremisesRowThatNamesNoExtendedRight_CountsAsADenyWhenItCarriesSendAs_AndNeverAsThisChangesAllow(string accessRights, bool deny, bool counted)
+    {
+        PSObject Row(string? inheritanceType = null)
+        {
+            var row = new PSObject();
+            row.Properties.Add(new PSNoteProperty("AccessRights", new ArrayList { accessRights }));
+            row.Properties.Add(new PSNoteProperty("ExtendedRights", null));
+            row.Properties.Add(new PSNoteProperty("Deny", deny));
+            row.Properties.Add(new PSNoteProperty("IsInherited", false));
+            if (inheritanceType is not null)
+                row.Properties.Add(new PSNoteProperty("InheritanceType", inheritanceType));
+            return row;
+        }
+        var named = new PSObject();
+        named.Properties.Add(new PSNoteProperty("ExtendedRights", new ArrayList { "Send-As" }));
+        named.Properties.Add(new PSNoteProperty("Deny", false));
+        named.Properties.Add(new PSNoteProperty("IsInherited", false));
+
+        var alone = MailboxPermissionService.OnPremReading([Row()]);
+        var besideTheNamedAllow = MailboxPermissionService.OnPremReading([named, Row()]);
+        var belowTheAccountOnly = MailboxPermissionService.OnPremReading([named, Row("Descendents")]);
+
+        Assert.False(alone.Allows);
+        Assert.False(alone.Grants);
+        Assert.Equal(deny && counted, alone.Denies);
+        Assert.Equal(!(deny && counted), besideTheNamedAllow.Grants);
+        Assert.True(belowTheAccountOnly.Grants); // an entry that applies only below the account denies nothing on it
     }
 
     // ---- a removal that leaves an inherited entry says so, and is not failed for it ------------------------------------
@@ -1943,7 +2004,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(Trustee, cloud.GetProperty("affectedUser").GetString());
         Assert.Equal(GranteeAccount, onPrem.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
         Assert.False(onPrem.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
-        Assert.Equal("Success: SendAs (Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed.)",
+        Assert.Equal($"Success: SendAs (Send As - Exchange Online: granted and confirmed; on-premises: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead})",
             "Success: " + MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: true));
     }
 
