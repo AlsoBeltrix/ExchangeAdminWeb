@@ -1401,9 +1401,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   recorded; "did not answer" needs every branch of an aggregate failure to show it; a discovery under way is
   shared with a named waiter only when its answer's domain is the waiter's; one README sentence. Production
   lines: revalidator +36/-19, classifier +29/-1, locator +8/-1. AGENT-GATED on 6042d14c, whose tree is the
-  merge's apart from records: build 19 warnings; 11480 xUnit (11473 + 7); format; diff-check; ASCII. Codex
-  review of f448e540..e48cf3e1 running (one pass; the dispatch states the owner's ruling on a second
-  controller's answer so that it is not reported again). OWNER ASKED 2026-12-01 what the retry is and whether
+  merge's apart from records: build 19 warnings; 11480 xUnit (11473 + 7); format; diff-check; ASCII. REVIEWED BY
+  CODEX (`.agents/review/session-recheck-dc7-codex-2026-12-01.md`): seven findings, all at the edge of this round's
+  own repairs - the fifth review in a row of which that is true. THE SUPERVISOR STOPPED THE ROUNDS HERE: two
+  declined (bounded by one re-check interval, the design's granularity), three queued LOW (shapes not shown to
+  occur), two sentences queued; reasons in `reviewer-comparison.md`. NO eighth round. OWNER ASKED 2026-12-01 what the retry is and whether
   it compromises the app; answered with the trade-off and the choice KEEP or REMOVE (remove = back to what prod
   does: a controller down for maintenance can sign operators out after two failed checks); NOT ANSWERED - work
   continues on "keep".
