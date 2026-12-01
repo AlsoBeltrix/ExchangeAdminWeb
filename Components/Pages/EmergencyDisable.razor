@@ -872,6 +872,11 @@
                 operationResult = (true, said);
                 secondSignOutDone = true;
                 secondSignOutNotice = null;
+
+                // The disable's warning that a sign-out is OWED NOW is settled by this one: it is not left on screen
+                // beside "done". What the disable did stays in its step table.
+                if (owedFor is { Cloud: CloudLookupKind.Unreadable })
+                    cloudNotice = $"{SecondSignOutText.SettledAfterUnreadCloud(principal.DisplayName)} {DisableNoticeSentence}";
             }
             else if (result.SessionsRevoked)
             {

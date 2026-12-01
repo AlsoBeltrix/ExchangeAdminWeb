@@ -845,6 +845,25 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public void ThePage_AfterTheSignOutOwedByAnUnreadCloudIsDone_NoLongerSaysItIsOwedNow()
+    {
+        // The disable cannot read the cloud: its warning says a sign-out is OWED NOW.
+        _sidSearchStatus = HttpStatusCode.ServiceUnavailable;
+        var page = PageFor();
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+        Assert.Contains("OWED NOW", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+
+        // Entra ID answers again and shows the account disabled; Sign out again is done.
+        _sidSearchStatus = null;
+        _cloudEnabled = false;
+        SignOutAgainOn(page);
+
+        Assert.True(Field<bool>(page, "secondSignOutDone"));
+        Assert.DoesNotContain("OWED NOW", Field<string>(page, "cloudNotice") ?? "", StringComparison.Ordinal);
+        Assert.Contains("is now done", Field<string>(page, "cloudNotice"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ASignOutOfAnotherCloudObject_DoesNotSettleTheSignOutTheDisableLeftOwed_ForTheObjectItActedOn()
     {
         // The disable acts on cloud object A and leaves its sign-out owed now: its revoke is refused.

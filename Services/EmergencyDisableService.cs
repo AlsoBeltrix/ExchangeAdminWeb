@@ -289,6 +289,10 @@ public static class SecondSignOutText
     public static string StillOwed(string reason) =>
         $"{reason.Trim().TrimEnd('.')}. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
+    /// <summary>What a page says of a disable whose cloud account could not be read, once its owed sign-out is done.</summary>
+    public static string SettledAfterUnreadCloud(string displayName) =>
+        $"Account {displayName} was disabled on-premises while its cloud account could not be read; the sign-out that left owed is now done (see above). The steps of the disable are as it left them.";
+
     /// <summary>A revoke of another cloud object than the one a disable left a sign-out owed for: it does not settle that one.</summary>
     public static string AnotherObject(string? signedOut, string owedFor) =>
         $"This run signed out cloud object {signedOut ?? "(unknown)"}; the sign-out the disable left owed is for cloud object {owedFor}, and it is STILL OWED.";
