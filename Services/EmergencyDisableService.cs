@@ -3422,18 +3422,25 @@ public class EmergencyDisableService
 
             // The run's own row. One that cannot be written is logged and said, and stops nothing after it: the
             // revoke has its answer, the answer is what the run reports, and the notice does not wait on the row.
+            // The writer's own answer is read as the disable's is: a row it says it dropped is not written.
             stage = "Record";
+            var rowWritten = false;
             try
             {
-                LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
+                var written = LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt: null,
                     filedAs: revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined : null,
                     matchedByName: plan.MatchedByName is not null, sentTo: cloud);
+                rowWritten = written == JsonlWriteOutcome.Written;
+                if (!rowWritten)
+                    _logger.LogError("The audit row of the sign-out of {Upn} ({Outcome}) could not be written ({Written})", upn, outcome, written);
             }
             catch (Exception rowFailure)
             {
                 _logger.LogError(rowFailure, "The audit row of the sign-out of {Upn} ({Outcome}) could not be written", upn, outcome);
-                message = $"{message} The audit row of this run could NOT be written: record it by hand.";
             }
+
+            if (!rowWritten)
+                message = $"{message} {SignOutRowNotWritten}";
 
             // The run's own row is written. Whatever fails from here - the owed row, the mail, its gap row -
             // does not unmake it: the answer stands. Its notice is "not attempted" until one has been: nothing
@@ -3468,6 +3475,8 @@ public class EmergencyDisableService
                     : done ? "settled by this revoke" : "not settled by this run");
             if (plan.MatchedByName is { } match)
                 details["CloudAccount"] = $"MATCHED BY NAME - {match}";
+            if (!rowWritten)
+                details["AuditRow"] = $"FAILED - {SignOutRowNotWritten}";
             var notification = await DispatchNoticeAsync(
                 target, performedBy, ip, NoticeActionFor(outcome), revoked, ticket, details, done ? null : message,
                 SignOutNoticeState(outcome), SecurityNotificationText.SignOutNotice);
@@ -3684,7 +3693,8 @@ public class EmergencyDisableService
     /// and a revoke made with more owed after it is filed under its own action, so no reader counts it as the
     /// last one.
     /// </summary>
-    internal virtual void LogSecondSignOut(
+    /// <returns>What became of the row, as the writer said.</returns>
+    internal virtual JsonlWriteOutcome LogSecondSignOut(
         ResolvedDirectoryPrincipal target,
         string performedBy,
         string ip,
@@ -3726,7 +3736,7 @@ public class EmergencyDisableService
             _ => "NotDone",
         };
 
-        _audit.LogModuleAction(
+        return _audit.LogModuleAction(
             performedBy,
             ip,
             refusedAt != null ? SecondSignOutAction + "_Refused" : NoticeActionFor(outcome),
@@ -3966,6 +3976,9 @@ public class EmergencyDisableService
     /// <summary>What a disable says when its closing audit row could not be written.</summary>
     public const string ClosingRowNotWritten =
         "The closing audit row of this run could NOT be written: record it by hand. The steps above are what the run did.";
+
+    /// <summary>What a Sign out again says, on the page and in its notice, when its own audit row could not be written.</summary>
+    public const string SignOutRowNotWritten = "The audit row of this run could NOT be written: record it by hand.";
 
     /// <returns>What became of the row, as the writer said.</returns>
     internal virtual JsonlWriteOutcome LogAudit(

@@ -2897,6 +2897,27 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task SignOutAgain_WhoseOwnRowTheWriterDropped_KeepsWhatTheRevokeAnswered_AndSaysTheRowIsMissing_OnThePageAndInTheMail()
+    {
+        // A disable writes its rows; then, while Sign out again writes its own, the audit log is held open by another
+        // process: the real writer cannot append, and says so - it does not throw.
+        await DisableAsShown(Account);
+        _email.ClearReceivedCalls();
+        _cloudEnabled = false;
+        _enabledOnPremises = false;
+        _closingRowFileIsHeld = true;
+        _rowsThatCannotBeWritten.Add("signOutFileHeld");
+
+        var result = await SignOutAsShown(Account);
+
+        Assert.Equal(SecondSignOutOutcome.Done, result.Outcome);
+        Assert.EndsWith(EmergencyDisableService.SignOutRowNotWritten, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOut");
+        Assert.All(Mails(), mail => Assert.Equal($"FAILED - {EmergencyDisableService.SignOutRowNotWritten}", mail.Details["AuditRow"]));
+        Assert.NotEmpty(Mails());
+    }
+
+    [Fact]
     public void ThePage_SaysWhetherTheNoticeWent_ForASignOutWhoseOwnRowCouldNotBeWritten()
     {
         _cloudEnabled = false;
@@ -5042,13 +5063,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId);
         }
 
-        internal override void LogSecondSignOut(
+        internal override JsonlWriteOutcome LogSecondSignOut(
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, SecondSignOutOutcome outcome, string message,
             string? servicedNote, string? refusedAt, AuditResult? filedAs = null, bool matchedByName = false, CloudAccount? sentTo = null)
         {
             if (rowCannotBeWritten("signOut"))
                 throw new IOException("The audit log could not be written.");
-            base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName, sentTo);
+            using var held = rowCannotBeWritten("signOutFileHeld") ? atTheClosingRow() : null;
+            return base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName, sentTo);
         }
 
         internal override void LogNotificationGap(

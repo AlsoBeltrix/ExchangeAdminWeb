@@ -1393,7 +1393,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke
   (filed Undetermined, with `secondSignOut: Undetermined`, when it was not answered), and `EmergencyDisable_SecondSignOut_Refused`, naming the step, for
   one that sent none - at the button or at the confirm - including the page's own authorization re-check and an
-  error that stops the run. A run that sent a revoke is mailed. It runs under the module's permission,
+  error that stops the run. A row the writer says it dropped, or that throws, leaves the revoke's result standing,
+  and the page and the notice (`AuditRow` FAILED) say the row could NOT be written: record it by hand. A run that
+  sent a revoke is mailed. It runs under the module's permission,
   protected-principal check and secrets. Nothing runs it unattended: the app has no background worker, so the
   sign-out is an operator's action
 - **A begun disable is on record.** Before its first write a disable writes an `EmergencyDisable_Begun` row - who,
