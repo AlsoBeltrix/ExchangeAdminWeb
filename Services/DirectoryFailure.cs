@@ -107,7 +107,7 @@ internal static class DirectoryFailure
         if (carried.Any(ShowsAnAnswer))
             return DirectoryFailureKind.Answered;
 
-        if (carried.Any(ShowsNoAnswer))
+        if (ShowsNoAnswerInEveryBranch(error, new HashSet<Exception>(ReferenceEqualityComparer.Instance)))
             return DirectoryFailureKind.DidNotAnswer;
 
         return carried.All(e => e is DirectoryUnavailableException)
@@ -187,6 +187,34 @@ internal static class DirectoryFailure
         || IsNamed(e, EndpointNotFound)
         || e is SocketException { SocketErrorCode: var code } && NoReply.Contains(code)
         || CategoryOf(e) == ErrorCategory.ConnectionError;
+
+    // Whether a failure, judged by itself, shows that its server did not answer. What one failure is carried in - its
+    // error record's exception, its inner one - is one branch, which shows it where any of them does; each child of an
+    // aggregate is a branch of its own, and the aggregate shows it only where every child does, so a branch that is
+    // unrecognised on its own leaves the whole unrecognised. path guards against a cycle.
+    private static bool ShowsNoAnswerInEveryBranch(Exception e, HashSet<Exception> path)
+    {
+        if (!path.Add(e))
+            return false;
+
+        try
+        {
+            if (ShowsNoAnswer(e))
+                return true;
+
+            if (e is IContainsErrorRecord { ErrorRecord.Exception: { } recorded } && ShowsNoAnswerInEveryBranch(recorded, path))
+                return true;
+
+            if (e is AggregateException aggregate)
+                return aggregate.InnerExceptions.Count > 0 && aggregate.InnerExceptions.All(child => ShowsNoAnswerInEveryBranch(child, path));
+
+            return e.InnerException is { } inner && ShowsNoAnswerInEveryBranch(inner, path);
+        }
+        finally
+        {
+            path.Remove(e);
+        }
+    }
 
     private static ErrorCategory? CategoryOf(Exception e) => (e as IContainsErrorRecord)?.ErrorRecord?.CategoryInfo.Category;
 

@@ -279,6 +279,41 @@ public class MembershipReadSecondControllerTests
         Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailureThatCarriesAReceivedReplyBesideALostConnection_IsUnrecognised_AndNoSecondControllerIsAsked(bool replyFirst)
+    {
+        var (domain, dc1, dc2) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+        var sessionsBefore = domain.Sessions.Count;
+
+        // The first controller's failure carries, in one child of an aggregate, a protocol error raised over a reply it
+        // received, and a reset connection in another. The second has not heard of a removal and would answer.
+        domain.Discovers = call => call.Forced ? Dc2 : null;
+        domain.OnCommand = call =>
+        {
+            if (call.Command != "Get-ADUser" || call.Server != Dc1)
+                return;
+
+            Exception reply = new System.ServiceModel.ProtocolException("The content type of the response message does not match the binding.");
+            Exception reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+            throw new System.Management.Automation.CmdletInvocationException(
+                "The command failed.", new AggregateException(replyFirst ? [reply, reset] : [reset, reply]));
+        };
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.Contains("not recognised as a domain controller not answering", ex.Message, StringComparison.Ordinal);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Forced);
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Server == Dc2);
+        Assert.True(dc1.Accounts.ContainsKey(OperatorSid));
+    }
+
     [Fact]
     public async Task AControllerThatSaysTheAccountIsDisabled_HasGivenTheReadsAnswer_AndItsLaterFailureSendsTheReadNowhere()
     {
