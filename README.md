@@ -1385,10 +1385,12 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   enabled, and is not said to be. A run in which only such steps are in doubt is not a success and not a known
   failure: it is filed Undetermined and its notice states `NOT CONFIRMED - CHECK THE ACCOUNT` (with what is owed);
   beside a step that failed, the run is a failure and its result names the steps that are not confirmed. The
-  notice's Lockdown line then opens DISABLE NOT CONFIRMED ON-PREMISES, or DISABLED - LOCKDOWN NOT CONFIRMED. One
-  limit: a read-back answered by another domain controller than the one that took the write, before replication,
-  shows the state before the write - the step then says FAILED and what was read, and running the disable again
-  is safe
+  notice's Lockdown line then opens DISABLE NOT CONFIRMED ON-PREMISES, or DISABLED - LOCKDOWN NOT CONFIRMED. The
+  on-premises writes of a run go to one writable domain controller of the account's own domain, named by the
+  domain controller locator at the time of the run (the domain read from the account's distinguished name), and a
+  write that ended in an error is read back from that controller only - another may not yet show it, either way.
+  With no controller located, the writes go to whichever answers and such a write stays NOT CONFIRMED, never OK
+  or FAILED. A move found in place is stamped with where the account was, from the run's own snapshot
 - **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
   check, the directory credential that is missing, an on-premises state that could not be read - leaves an
   `EmergencyDisable_Refused` row naming the step. A check or a credential fetch that throws is that refusal too,

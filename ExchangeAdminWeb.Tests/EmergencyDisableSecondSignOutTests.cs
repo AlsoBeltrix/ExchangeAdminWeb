@@ -122,6 +122,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // A read of the account by its distinguished name is not answered - the re-read each write makes before it is
     // sent - while a read by its GUID is: the writes are never sent.
     private bool _readByNameFails;
+
+    // The writable controller the locator names, whether it names none, and - when set - the enabled state every
+    // other controller still shows, before replication.
+    private const string WriteController = "dc-write.example.test";
+    private bool _noControllerLocated;
+    private bool? _otherControllersShowEnabled;
+    private bool _otherControllersShowWhereItWas;
     private const string TimedOut = "The operation timed out";
 
     // The cloud disable is in the tenant whatever Entra ID answers it, or no answer to it comes back at all; and
@@ -629,6 +636,60 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
+
+    [Fact]
+    public async Task ADisableWhoseAnswerWasLost_IsReadBackFromTheControllerThatTookIt_NotFromAnotherThatStillShowsItDisabled()
+    {
+        // The write controller did not take the disable; every other controller still shows the account disabled
+        // from before it was re-enabled.
+        _disableEndsInAnError = "not made";
+        _otherControllersShowEnabled = false;
+
+        var result = await DisableAsShown(Account);
+
+        var disable = Assert.Single(result.Steps, step => step.Step == "DisableAD");
+        Assert.Equal("FAILED", disable.Status);
+        Assert.Equal(ReadBackText.DisableNotInPlace($"{TimedOut}."), disable.Detail);
+    }
+
+    [Fact]
+    public async Task ADisableWhoseAnswerWasLost_WithNoControllerLocated_IsNotConfirmed_NeverOkOrFailed()
+    {
+        _disableEndsInAnError = "made";
+        _noControllerLocated = true;
+
+        var result = await DisableAsShown(Account);
+
+        var disable = Assert.Single(result.Steps, step => step.Step == "DisableAD");
+        Assert.Equal(ReadBackText.NotConfirmed, disable.Status);
+        Assert.Contains(ReadBackText.NoWriteController, disable.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AMoveWhoseAnswerWasLost_IsReadBackFromTheControllerThatTookIt_AndStampedFromTheRunsOwnRecordOfWhereItWas()
+    {
+        // The move is made and its answer lost; a controller other than the one that took it would still show the
+        // account where it was.
+        ConfigureTheLockdownOu();
+        _moveEndsInAnError = "made";
+        _otherControllersShowWhereItWas = true;
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownMove").Status);
+        Assert.Contains($"Get-ADUser|{Account.ObjectGuid}", _directoryCalls);
+        Assert.Contains($"Previous OU {EmergencyDisableService.ParentDnOf(result.Snapshot!.TargetDn)}",
+            Assert.Single(result.Steps, step => step.Step == "LockdownStamp").Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheDomainOfAnAccount_IsReadFromTheDomainComponentsOfItsName()
+    {
+        Assert.Equal("example.test", EmergencyDisableService.DomainOfDn("CN=Alex Doe,OU=Staff,DC=example,DC=test"));
+        Assert.Equal("example.test", EmergencyDisableService.DomainOfDn(@"CN=Doe\, Alex, OU=Staff, DC=example, DC=test"));
+        Assert.Null(EmergencyDisableService.DomainOfDn("CN=Alex Doe,OU=Staff"));
+        Assert.Null(EmergencyDisableService.DomainOfDn(null));
+    }
 
     [Fact]
     public async Task AnAccountAlreadyDisabledOnPremises_WhoseDisableIsNeverSent_StillOwesTheSignOutOfItsEnabledCloudAccount()
@@ -4307,14 +4368,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             .. resetReplaced
                 ? new[]
                 {
-                    ("Set-ADAccountPassword", "[CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential)\n"
+                    ("Set-ADAccountPassword", "[CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential, $Server)\n"
                         + (_passwordResetIsNotAnswered ? timesOut : "throw 'Access is denied.'")),
                 }
                 : Array.Empty<(string, string)>(),
             .. _moveEndsInAnError is { } move
                 ? new[]
                 {
-                    ("Move-ADObject", "[CmdletBinding()] param($Identity, $TargetPath, $Credential)\n"
+                    ("Move-ADObject", "[CmdletBinding()] param($Identity, $TargetPath, $Credential, $Server)\n"
                         + (move == "made" ? "$global:DirectoryCalls.Add(\"Move-ADObject|$Identity|$TargetPath\")\n" : "") + timesOut),
                 }
                 : Array.Empty<(string, string)>(),
@@ -4322,23 +4383,31 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             // this test's own lockdown move, or already, by someone else - and under its new name after. It answers to
             // its object GUID wherever it is, and to a distinguished name only while that is its name.
             ("Get-ADUser", $$"""
-                [CmdletBinding()] param($Identity, $Properties, $Credential)
+                [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
                 {{(_readBackCannotBeMade ? readBackFails : "")}}
                 {{(_readByNameFails ? "if (\"$Identity\" -ne '" + Account.ObjectGuid + "') { throw 'The server is not operational.' }" : "")}}
                 $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
                 $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
+                {{(_otherControllersShowWhereItWas ? "if (\"$Server\" -ne '" + WriteController + "' -and $moved -and \"$Identity\" -eq '" + Account.ObjectGuid + "') { $dn = '" + Account.DistinguishedName + "' }" : "")}}
                 if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
                 $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
                 $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
+                {{(_otherControllersShowEnabled is { } stale ? "if (\"$Server\" -ne '" + WriteController + "') { $enabled = $" + (stale ? "true" : "false") + " }" : "")}}
                 [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $null
                     SamAccountName = {{(_samNow is null ? "$null" : $"'{_samNow}'")}}; UserPrincipalName = '{{Account.UserPrincipalName}}'; SID = '{{AccountSid}}' }
                 """),
+            // The locator names one writable controller of the account's domain - or, when a test says so, none.
+            ("Get-ADDomainController", $$"""
+                [CmdletBinding()] param([switch] $Discover, $Service, [switch] $Writable, [switch] $ForceDiscover, $DomainName)
+                {{(_noControllerLocated ? "throw 'The specified domain either does not exist or could not be contacted.'" : "")}}
+                [pscustomobject]@{ HostName = '{{WriteController}}'; Domain = $DomainName }
+                """),
             ("Set-ADUser", _directoryRefusesTheDisable
-                ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'"
+                ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)\nthrow 'Access is denied.'"
                 : $$"""
-                    [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)
+                    [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)
                     {{(_disableEndsInAnError == "not made" ? disableTimesOut : "")}}
                     $global:DirectoryCalls.Add("Set-ADUser|$Identity")
                     {{(_disableEndsInAnError == "made" ? disableTimesOut : "")}}

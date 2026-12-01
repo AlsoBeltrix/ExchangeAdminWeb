@@ -414,6 +414,10 @@ public static class ReadBackText
     private static string Unreadable(string error, string whether, string notRead, string toDo) =>
         $"{Said(error)} Whether {whether} is NOT confirmed: it could not be read back ({notRead.Trim().TrimEnd('.')}). {toDo}";
 
+    /// <summary>Why a write is not read back when no controller was located to send it to: any other may not yet show it.</summary>
+    public const string NoWriteController =
+        "no domain controller was located for the write, so it cannot be read back from the one that took it, and another may not yet show it";
+
     public static string DisableFoundInPlace(string error) => FoundInPlace("the account is disabled on-premises", error);
 
     public static string DisableNotInPlace(string error) => NotInPlace(error, "the account is still enabled on-premises");
@@ -1345,11 +1349,20 @@ public class EmergencyDisableService
                 try
                 {
                     // 6a/6b/6c. Hold the AD slot across every AD mutation so another emergency op cannot interleave between disable, reset and the lockdown move.
-                    (disableAdResult, adEnabledAfterTheDisable) = await ExecuteDisableADObservedAsync(target, adCreds.Value, adSlotHeld: true, preAdEnabled);
+                    // One writable controller of the account's domain takes every write of the run, and a write that
+                    // ended in an error is read back from it. None located: the writes go to whichever answers, and
+                    // such a write stays not confirmed.
+                    var (writeController, notLocated) = await LocateWriteControllerAsync(target);
+                    if (writeController is null)
+                        _operationTrace.Step("LocateDomainController", "Failed", backend: "ActiveDirectory",
+                            details: new Dictionary<string, object?> { ["reason"] = notLocated });
+
+                    (disableAdResult, adEnabledAfterTheDisable) = await ExecuteDisableADObservedAsync(
+                        target, adCreds.Value, adSlotHeld: true, preAdEnabled, writeController);
                     steps.Add(disableAdResult);
 
                     BetweenSteps("ResetPassword");
-                    resetPwResult = await ExecuteResetPassword(target, adCreds.Value, adSlotHeld: true);
+                    resetPwResult = await ExecuteResetPassword(target, adCreds.Value, adSlotHeld: true, writeController);
                     steps.Add(resetPwResult);
                     BetweenSteps("LockdownMove");
 
@@ -1364,7 +1377,7 @@ public class EmergencyDisableService
                     if (lockdownDecision.Proceed)
                     {
                         var (lockdownSteps, outcome, stampOutcome) = await ExecuteMoveToLockdownOu(
-                            target, adCreds.Value, lockdownOuDn!.Trim(), adSlotHeld: true);
+                            target, adCreds.Value, lockdownOuDn!.Trim(), adSlotHeld: true, writeController);
                         steps.AddRange(lockdownSteps);
                         lockdownOutcome = outcome;
                         lockdownStampOutcome = stampOutcome;
@@ -1796,8 +1809,10 @@ public class EmergencyDisableService
     /// Whether the caller holds the directory slot already: a step that reads the account back after its own
     /// write does, and the read takes none.
     /// </param>
+    /// <param name="server">The domain controller to ask, when the read must be answered by one in particular; null asks any.</param>
     internal async Task<OnPremisesState> ReadAdEnabledState(
-        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false)
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false,
+        string? server = null)
     {
         var identity = !string.IsNullOrWhiteSpace(target.ObjectGuid) ? target.ObjectGuid : target.DistinguishedName;
         if (string.IsNullOrWhiteSpace(identity))
@@ -1824,6 +1839,7 @@ public class EmergencyDisableService
                   .AddParameter("Properties", new[] { "Enabled", "ObjectGUID", "SamAccountName", "UserPrincipalName", "SID", "mail" })
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
                 var result = ps.Invoke();
                 ps.Commands.Clear();
 
@@ -2421,7 +2437,7 @@ public class EmergencyDisableService
     }
 
     internal async Task<DisableStepResult> ExecuteDisableAD(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false) =>
-        (await ExecuteDisableADObservedAsync(target, creds, adSlotHeld, enabledBefore: true)).Step;
+        (await ExecuteDisableADObservedAsync(target, creds, adSlotHeld, enabledBefore: true, server: null)).Step;
 
     /// <summary>The on-premises disable, and the account's enabled state as last observed once it has run.</summary>
     /// <returns>
@@ -2429,8 +2445,13 @@ public class EmergencyDisableService
     /// back found it enabled, <paramref name="enabledBefore"/> - the reading before - for a write that was never
     /// sent, and null when nothing says which (sent, and not readable back).
     /// </returns>
+    /// <param name="server">
+    /// The controller the write is sent to, and the one a write that ended in an error is read back from. Null: the
+    /// write goes to whichever answers, and such a write is not confirmed - another controller may not yet show it.
+    /// </param>
     private async Task<(DisableStepResult Step, bool? EnabledAfter)> ExecuteDisableADObservedAsync(
-        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld, bool enabledBefore)
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld, bool enabledBefore,
+        string? server)
     {
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return (new DisableStepResult("DisableAD", "FAILED", "AD throttle timeout."), enabledBefore);
@@ -2451,7 +2472,7 @@ public class EmergencyDisableService
 
                 var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
-                var verifyError = VerifyBoundObject(ps, target, credential);
+                var verifyError = VerifyBoundObject(ps, target, credential, server);
                 if (verifyError != null)
                 {
                     _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
@@ -2463,6 +2484,7 @@ public class EmergencyDisableService
                   .AddParameter("Enabled", false)
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
                 writeSent = true;
                 ps.Invoke();
                 ps.Commands.Clear();
@@ -2479,7 +2501,7 @@ public class EmergencyDisableService
             _logger.LogError(ex, "DisableAD step failed for {Target}", target.UserPrincipalName);
             _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", command: writeSent ? "Set-ADUser -Enabled $false" : null, exception: ex);
             return writeSent
-                ? await ReadTheDisableBackAsync(target, creds, ex.Message)
+                ? await ReadTheDisableBackAsync(target, creds, ex.Message, server)
                 : (new DisableStepResult("DisableAD", "FAILED", ex.Message), enabledBefore);
         }
         finally
@@ -2495,12 +2517,19 @@ public class EmergencyDisableService
     /// it; still enabled, it failed; not readable, it is not confirmed.
     /// </summary>
     private async Task<(DisableStepResult Step, bool? EnabledAfter)> ReadTheDisableBackAsync(
-        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string error)
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string error, string? server)
     {
+        // Read back only from the controller that took the write: another may not yet show it, either way.
+        if (server is null)
+        {
+            _operationTrace.Step("DisableAD", "NotConfirmed", backend: "ActiveDirectory");
+            return (new DisableStepResult("DisableAD", ReadBackText.NotConfirmed, ReadBackText.DisableNotConfirmed(error, ReadBackText.NoWriteController)), null);
+        }
+
         OnPremisesState now;
         try
         {
-            now = await ReadAdEnabledState(target, creds, adSlotHeld: true);
+            now = await ReadAdEnabledState(target, creds, adSlotHeld: true, server);
         }
         catch (Exception ex)
         {
@@ -2528,7 +2557,8 @@ public class EmergencyDisableService
         ResolvedDirectoryPrincipal target,
         (string username, string password, string domain) creds,
         string lockdownOuDn,
-        bool adSlotHeld = false)
+        bool adSlotHeld = false,
+        string? server = null)
     {
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return (Only("LockdownMove", "FAILED", "AD throttle timeout."), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
@@ -2549,7 +2579,7 @@ public class EmergencyDisableService
 
                 var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
-                var verifyError = VerifyBoundObject(ps, target, credential);
+                var verifyError = VerifyBoundObject(ps, target, credential, server);
                 if (verifyError != null)
                 {
                     _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
@@ -2562,6 +2592,7 @@ public class EmergencyDisableService
                   .AddParameter("Identity", lockdownOuDn)
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
                 var ouLookup = ps.Invoke();
                 var ouLookupFailed = ps.HadErrors || ouLookup.Count == 0;
                 var ouLookupError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2582,6 +2613,7 @@ public class EmergencyDisableService
                   .AddParameter("TargetPath", lockdownOuDn)
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
                 moveSent = true;
                 ps.Invoke();
                 var moveFailed = ps.HadErrors;
@@ -2598,7 +2630,7 @@ public class EmergencyDisableService
                 // The stamp gets its OWN step row rather than a sentence inside this one: a
                 // failed breadcrumb behind a green LockdownMove is invisible in the table, the
                 // notification and the audit at once (edl-2).
-                var (stampOutcome, stampDetail) = StampPreviousOu(ps, target, credential, previousParent);
+                var (stampOutcome, stampDetail) = StampPreviousOu(ps, target, credential, previousParent, server);
 
                 return (
                     [
@@ -2614,7 +2646,7 @@ public class EmergencyDisableService
             _logger.LogError(ex, "LockdownMove step failed for {Target}", target.UserPrincipalName);
             _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", command: moveSent ? "Move-ADObject" : null, exception: ex);
             return moveSent
-                ? await ReadTheMoveBackAsync(target, creds, lockdownOuDn, ex.Message)
+                ? await ReadTheMoveBackAsync(target, creds, lockdownOuDn, ex.Message, server)
                 : (Only("LockdownMove", "FAILED", ex.Message), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
         }
         finally
@@ -2630,13 +2662,17 @@ public class EmergencyDisableService
     /// beside it and the breadcrumb is written; where it was, the move failed; not readable, it is not confirmed.
     /// </summary>
     private async Task<(List<DisableStepResult> Steps, LockdownOutcome Outcome, LockdownStampOutcome Stamp)> ReadTheMoveBackAsync(
-        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string lockdownOuDn, string error)
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string lockdownOuDn, string error,
+        string? server)
     {
         string? whereItIs;
         string? notRead = null;
         try
         {
-            whereItIs = (await ReadAdEnabledState(target, creds, adSlotHeld: true)).DistinguishedName;
+            // Read back only from the controller that took the move: another may not yet show it.
+            whereItIs = server is null
+                ? throw new InvalidOperationException(ReadBackText.NoWriteController)
+                : (await ReadAdEnabledState(target, creds, adSlotHeld: true, server)).DistinguishedName;
             if (string.IsNullOrWhiteSpace(whereItIs))
                 notRead = "the directory did not say where the account is";
         }
@@ -2674,7 +2710,7 @@ public class EmergencyDisableService
 
                 ActiveDirectoryModuleImport.Import(ps);
 
-                return StampPreviousOu(ps, target, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain), previousParent);
+                return StampPreviousOu(ps, target, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain), previousParent, server);
             }
             catch (Exception ex)
             {
@@ -2704,7 +2740,7 @@ public class EmergencyDisableService
     /// than buried in a successful move's detail text (edl-2).
     /// </summary>
     private (LockdownStampOutcome Outcome, string Detail) StampPreviousOu(
-        PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string previousParentDn)
+        PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string previousParentDn, string? server)
     {
         if (string.IsNullOrEmpty(target.ObjectGuid))
             return (LockdownStampOutcome.Failed, "Previous OU NOT stamped: the target has no recorded ObjectGUID to bind the write to.");
@@ -2716,6 +2752,7 @@ public class EmergencyDisableService
               .AddParameter("Properties", new[] { "info" })
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
+            OnServer(ps, server);
             var reRead = ps.Invoke();
             var readFailed = ps.HadErrors || reRead.Count == 0;
             var readError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2738,6 +2775,7 @@ public class EmergencyDisableService
               .AddParameter("Replace", new Hashtable { ["info"] = stamp.Value })
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
+            OnServer(ps, server);
             ps.Invoke();
             var writeFailed = ps.HadErrors;
             var writeError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2761,7 +2799,9 @@ public class EmergencyDisableService
         }
     }
 
-    internal async Task<DisableStepResult> ExecuteResetPassword(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false)
+    /// <param name="server">The controller the run's writes go to; null, whichever answers.</param>
+    internal async Task<DisableStepResult> ExecuteResetPassword(
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false, string? server = null)
     {
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return new DisableStepResult("ResetPassword", "FAILED", "AD throttle timeout.");
@@ -2782,7 +2822,7 @@ public class EmergencyDisableService
 
                 var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
-                var verifyError = VerifyBoundObject(ps, target, credential);
+                var verifyError = VerifyBoundObject(ps, target, credential, server);
                 if (verifyError != null)
                 {
                     _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
@@ -2799,6 +2839,7 @@ public class EmergencyDisableService
                   .AddParameter("Reset")
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
                 resetSent = true;
                 ps.Invoke();
                 ps.Commands.Clear();
@@ -4112,13 +4153,14 @@ public class EmergencyDisableService
     /// its OU could not be read. The re-read is judged by what it returns, as before: no object, or another GUID, refuses;
     /// its failure is the one it throws, which the step's catch reports.
     /// </remarks>
-    private static string? VerifyBoundObject(PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential)
+    private static string? VerifyBoundObject(PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server)
     {
         ps.AddCommand("Get-ADUser")
           .AddParameter("Identity", target.DistinguishedName)
           .AddParameter("Properties", new[] { "ObjectGUID" })
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
+        OnServer(ps, server);
         System.Collections.ObjectModel.Collection<PSObject> reRead;
         try
         {
@@ -4141,6 +4183,77 @@ public class EmergencyDisableService
         }
 
         return null;
+    }
+
+    /// <summary>Sends the command just added to one domain controller, when one is named; with none, to whichever answers.</summary>
+    private static void OnServer(PowerShell ps, string? server)
+    {
+        if (!string.IsNullOrWhiteSpace(server))
+            ps.AddParameter("Server", server);
+    }
+
+    /// <summary>
+    /// The DNS name of the domain an account is in, from the domain components of its distinguished name; null when
+    /// it has none. Read from the account itself at run time, never named. Pure.
+    /// </summary>
+    internal static string? DomainOfDn(string? dn)
+    {
+        if (string.IsNullOrWhiteSpace(dn)) return null;
+        var labels = new List<string>();
+        for (var rest = dn.Trim(); rest is not null;)
+        {
+            var parent = ParentDnOf(rest);
+            var rdn = (parent is null ? rest : rest[..(rest.Length - parent.Length)]).TrimEnd().TrimEnd(',').Trim();
+            if (rdn.StartsWith("DC=", StringComparison.OrdinalIgnoreCase))
+                labels.Add(rdn[3..].Trim());
+            rest = parent;
+        }
+        return labels.Count == 0 ? null : string.Join(".", labels);
+    }
+
+    /// <summary>
+    /// One writable domain controller of the account's own domain, as the locator names it now
+    /// (<see cref="DomainControllerLocator.DiscoveryParameters"/>, on this module's own session), or null with the reason.
+    /// The writes of a run go to it, and a write that ended in an error is read back from it: another controller may
+    /// not yet show what it took, either way. It never throws.
+    /// </summary>
+    internal virtual async Task<(string? Host, string? NotLocated)> LocateWriteControllerAsync(ResolvedDirectoryPrincipal target)
+    {
+        var domain = DomainOfDn(target.DistinguishedName);
+        if (domain is null)
+            return (null, "the account's distinguished name names no domain");
+
+        try
+        {
+            return await Task.Run<(string?, string?)>(() =>
+            {
+                using var runspace = CreateDirectoryRunspace();
+                runspace.Open();
+                using var ps = PowerShell.Create();
+                ps.Runspace = runspace;
+                ActiveDirectoryModuleImport.Import(ps);
+
+                ps.AddCommand(DomainControllerLocator.Command);
+                foreach (var (name, value) in DomainControllerLocator.DiscoveryParameters(domain, writable: true, rediscover: false))
+                    ps.AddParameter(name, value);
+                var found = ps.Invoke();
+                if (ps.HadErrors || found.Count == 0)
+                    return (null, ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the locator named no domain controller");
+
+                var host = found[0]?.Properties["HostName"]?.Value switch
+                {
+                    string one => one,
+                    IEnumerable many => many.Cast<object?>().FirstOrDefault()?.ToString(),
+                    _ => null,
+                };
+                return string.IsNullOrWhiteSpace(host) ? (null, "the locator named no domain controller") : (host.Trim(), null);
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No writable domain controller could be located for {Upn}", target.UserPrincipalName);
+            return (null, ex.Message);
+        }
     }
 
     private static string GenerateRandomPassword(int length)
