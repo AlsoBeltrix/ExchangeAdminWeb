@@ -1456,6 +1456,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `sed -i`. Not in scope, noted: MFA's delete catch does not use `ProvablyNotSent`; Blocked Senders' command is
   still built after the claim. DEV CHECKS: `Set-ADUser -Identity <objectGUID>`; real Graph error bodies; the
   NOT CONFIRMED mails; the Intune lost-reply wipe screen.
+  (ay) PERMISSIONS `r7` MERGED - app 2.37.43 (2026-12-01): branch `fix/hybrid-review-repairs-7` at 304bad49. THE
+  FAIL-OPEN HIGH LEFT ON MASTER AFTER 2.37.40 IS CLOSED: after any binding the bound object's SID is checked
+  against the listed Windows principals; one reached by a word that does not spell it is refused before
+  anything is sent, naming what it resolved to (forest binders, the Graph SID path, the Exchange Online
+  write-time binder). Also: a CSV row's Send As side asks the run's remembered permission; the module's
+  permission is asked again immediately before the first write command of every mailbox and calendar write
+  (after the location read, the binding and any wait); a row after a refusal is refused at entry; the hint for a
+  bare principal name; a Send As removal of a well-known principal is read back; a one-sided grant needs a
+  mailbox known not to be synced. Mailbox Permissions 1.9.1, Calendar Permissions 1.5.1. SUPERVISOR-GATED on the
+  trial merge f096b736, whose tree is the merge's: build 19 warnings; 11546 xUnit (11520 + 26); format;
+  diff-check; ASCII. No further Codex pass (a repair). NO KNOWN FAIL-OPEN FINDING IS OPEN ON MASTER NOW. Not done,
+  to a fresh agent: the rest of part A (G3, G4, G6, W3, G8, G7, G9, G10 of the second permissions review), part B
+  (P2-P12), part C. Tests the agent says are missing: the cloud twin of the Send As side refusal, the calendar
+  on-premises single change at the command, the calendar loop's refusal at entry. DEV CHECKS: a bare `Users`
+  really resolves to `CN=Users,CN=Builtin` and is refused; whether Exchange Online's `Get-Recipient` carries a
+  `Sid` (where it does not, the cloud write-time check does nothing - an unverified assumption); a permission
+  withdrawn mid-change is refused at the command.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1522,7 +1539,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.42). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.43). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
