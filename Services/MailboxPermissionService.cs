@@ -612,7 +612,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// What one read of a side's Send As entries for the grantee shows, weighed as every trustee's entries are
-    /// (<see cref="SendAsWeighing"/>, which the listing of a mailbox's holders reads too): a grant is in effect when an
+    /// (<see cref="SendAsWeighing"/>): a grant is in effect when an
     /// allowing entry names the grantee, no Deny written on the object does, and nothing puts it in doubt.
     /// </summary>
     internal readonly record struct SendAsReading(SendAsWeighing Weighed)
@@ -676,9 +676,6 @@ public class MailboxPermissionService : ExchangeServiceBase
         /// <summary>Whether any allowing entry names the trustee.</summary>
         public bool Allowed => OwnAllow || InheritedAllow || UnplacedAllow;
 
-        /// <summary>A Deny written on the object itself names the trustee: it comes before every allow, and they cannot send.</summary>
-        public bool Denied => OwnDeny;
-
         /// <summary>
         /// Why a trustee an allow names may still not be able to send, or null when nothing puts it in doubt. A Deny
         /// whose inheritance is not reported may be written on the object, where it beats every allow. An inherited
@@ -702,206 +699,10 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string DenyOfUnreportedInheritance = "a Deny whose inheritance was not reported may override it";
 
     /// <summary>
-    /// Who holds Send As on a mailbox, from every Send As entry one side reports for it: the trustee of each allowing
-    /// entry, each named once for each way they hold it, in the order reported.
-    /// </summary>
-    /// <remarks>
-    /// An allowing entry lets its trustee send as the mailbox whether it is written on the mailbox or inherited from a
-    /// container above it (<c>IsInherited</c>), so both are holders, the inherited one marked. Left out, each by what
-    /// the rows themselves say: the mailbox's own entry (<see cref="SendAsTrustee.IsTheMailboxItself"/>), and a trustee
-    /// a Deny written on the mailbox itself names - it cannot send and has nothing to lose at the move. Every other
-    /// trustee is a holder, Windows' own groups among them. A row that names no trustee is counted as one the side could
-    /// not name, never dropped - and never matched with a Deny that names nobody either: a holder nobody can read is
-    /// still a holder.
-    /// <para>
-    /// A Deny is weighed in the order Windows weighs the entries of an object: a Deny written on the object, then an
-    /// allow written on it, then an inherited Deny, then an inherited allow. So only a Deny written on the mailbox
-    /// removes its trustee. An inherited Deny loses to an allow written on the mailbox - "deny on the container, allow
-    /// the exception on the mailbox" - whose trustee is a holder like any other. Against a trustee whose every allow is
-    /// inherited too, an inherited Deny wins or loses by which container is nearer, which the rows do not say: that
-    /// trustee is listed, marked that an inherited Deny may override them, never dropped on a guess. An entry whose
-    /// row does not say whether it is inherited is taken for neither (<see cref="SendAsWeighing"/>): such a Deny
-    /// removes nobody and leaves its trustee listed with the doubt, and such an allow does not clear the doubt an
-    /// inherited Deny leaves.
-    /// </para>
-    /// <para>
-    /// An entry need not name Send As to carry it (<paramref name="routeOf"/>): full control of the account, or every
-    /// extended right on it, lets its trustee send as the mailbox too. Such a trustee is a holder by that way, listed
-    /// apart from the holders by name; one who holds it both ways is listed both ways, each with its own marks. A Deny
-    /// of either kind counts against both.
-    /// </para>
-    /// </remarks>
-    /// <param name="routeOf">How one row carries Send As - by name, or through a right over the whole account - or null when it carries none.</param>
-    /// <param name="trusteeOf">The trustee of one row, as that side's rows give it.</param>
-    /// <param name="selfName">The name the mailbox's own entry goes by where a row gives no SID; null when it is not known.</param>
-    internal static IReadOnlyList<SendAsHolder> SendAsHolders(IEnumerable<PSObject> rows, Func<PSObject, bool> isDeny, Func<PSObject, SendAsRoute?> routeOf,
-        Func<PSObject, SendAsTrustee> trusteeOf, string? selfName)
-    {
-        var entries = rows
-            .Select(row => (Row: row, Route: routeOf(row)))
-            .Where(entry => entry.Route is not null)
-            .Select(entry => (Deny: isDeny(entry.Row), Inherited: InheritanceOf(entry.Row), Trustee: trusteeOf(entry.Row), Route: entry.Route!.Value))
-            .ToList();
-
-        // Each trustee's entries weighed together, by whichever route: a Deny of either kind counts against both ways,
-        // and an allow written on the mailbox by either way beats an inherited Deny. A Deny that names nobody is
-        // weighed against nobody.
-        var weighed = new Dictionary<string, SendAsWeighing>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in entries.Where(entry => !(entry.Deny && entry.Trustee.Shown == UnnamedSendAsHolder)))
-            weighed[entry.Trustee.Shown] = weighed.GetValueOrDefault(entry.Trustee.Shown).With(entry.Deny, entry.Inherited);
-
-        var holders = new List<SendAsHolder>();
-        foreach (var (deny, inherited, trustee, route) in entries)
-        {
-            if (deny || weighed[trustee.Shown].Denied)
-                continue;
-
-            if (trustee.IsTheMailboxItself(selfName))
-                continue;
-
-            // One listing per trustee and way of holding it - by name, or through the account - in the order first
-            // reported, each marked by its own entries: a trustee's inherited Send As entry stays "inherited" whatever
-            // they hold through the account, and the reverse. Within one way, an entry written on the mailbox outranks
-            // an inherited one, and full control outranks every extended right. A doubt the weighing leaves - an
-            // inherited Deny over a trustee with no allow known to be written on the mailbox, a Deny whose own
-            // inheritance is not reported - is on every listing of that trustee, who is listed all the same.
-            var listing = new SendAsHolder(trustee.Shown, inherited, route) { Doubt = weighed[trustee.Shown].Doubt };
-            var at = holders.FindIndex(holder => holder.ByName == listing.ByName && string.Equals(holder.Name, listing.Name, StringComparison.OrdinalIgnoreCase));
-            if (at < 0)
-                holders.Add(listing);
-            else if (listing.Outranks(holders[at]))
-                holders[at] = listing;
-        }
-
-        return holders;
-    }
-
-    /// <summary>
     /// How an allowing entry lets its trustee send as a mailbox, the most particular first: it names Send As; it gives
     /// full control of the account; it gives every extended right on the account, naming none.
     /// </summary>
     internal enum SendAsRoute { ByName, FullControl, AllExtendedRights }
-
-    /// <summary>
-    /// One principal who can send as a mailbox today on one side, by one way of holding it, as the entries that side
-    /// reports say. A trustee who holds it by name and through the account is two of these, each with its own marks.
-    /// </summary>
-    /// <param name="Name">The trustee as listed (<see cref="SendAsTrustee.Shown"/>).</param>
-    /// <param name="Inherited">
-    /// True: every entry that lets them send this way is one the mailbox inherits from a container above it; none is
-    /// written on the mailbox itself. The rows do not say which container. False: one is written on the mailbox.
-    /// Null: the best of them does not say whether it is inherited.
-    /// </param>
-    /// <param name="Route">How they hold it: by an entry that names Send As, or through a right over the whole account.</param>
-    internal sealed record SendAsHolder(string Name, bool? Inherited, SendAsRoute Route = SendAsRoute.ByName)
-    {
-        /// <summary>Whether this is a holder by an entry that names Send As, and not through a right over the whole account.</summary>
-        public bool ByName => Route == SendAsRoute.ByName;
-
-        /// <summary>
-        /// Whether this listing replaces <paramref name="other"/>, of the same trustee and way: written on the mailbox
-        /// before one whose inheritance is not reported, that before inherited, then the wider right.
-        /// </summary>
-        public bool Outranks(SendAsHolder other) => Rank < other.Rank;
-
-        private int Rank => (Inherited switch { false => 0, null => 2, true => 4 }) + (Route == SendAsRoute.AllExtendedRights ? 1 : 0);
-
-        /// <summary>
-        /// Why this holder may not be able to send after all (<see cref="SendAsWeighing.Doubt"/>), or null: an inherited
-        /// Deny names them and no allow of theirs is known to be written on the mailbox - which of the two wins is
-        /// decided by which container is nearer, which the rows do not say - or a Deny names them whose own inheritance
-        /// is not reported. They are listed, with the doubt, never dropped on a guess.
-        /// </summary>
-        public string? Doubt { get; init; }
-
-        /// <summary>
-        /// The holder as the warning lists them: an inherited one marked, one whose route is every extended right
-        /// marked as that, and one in doubt marked with the doubt - and, there, with its inheritance not being
-        /// reported when it is not, since that is part of the doubt. Full control is not marked here; the sentence
-        /// that lists such holders says it.
-        /// </summary>
-        public string Shown
-        {
-            get
-            {
-                var marks = new List<string>();
-                if (Route == SendAsRoute.AllExtendedRights)
-                    marks.Add("all extended rights");
-                if (Inherited == true)
-                    marks.Add("inherited");
-                else if (Inherited is null && Doubt is not null)
-                    marks.Add("inheritance not reported");
-                var said = string.Join(", ", marks);
-                if (Doubt is not null)
-                    said = said.Length == 0 ? Doubt : $"{said}; {Doubt}";
-                return said.Length == 0 ? Name : $"{Name} ({said})";
-            }
-        }
-    }
-
-    /// <summary>How a Send As entry is listed when the side that reported it gave its trustee no name.</summary>
-    internal const string UnnamedSendAsHolder = "(an entry whose holder was not named)";
-
-    /// <summary>
-    /// The trustee of one permission entry as its row gives it: a name, a SID, both, or neither. A name that is itself
-    /// a SID - an account the side could not resolve - is the SID.
-    /// </summary>
-    internal readonly record struct SendAsTrustee(string? Name, string? Sid)
-    {
-        public static SendAsTrustee Of(string? name, string? sid)
-        {
-            name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
-            sid = string.IsNullOrWhiteSpace(sid) ? null : sid.Trim();
-            return new(name, sid ?? (name?.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) == true ? name : null));
-        }
-
-        /// <summary>How the trustee is listed: its name, else its SID, else as an entry nobody named.</summary>
-        public string Shown => Name ?? Sid ?? UnnamedSendAsHolder;
-
-        /// <summary>
-        /// Whether this is the mailbox's own entry, the one trustee that is not a holder: by its SID when the row gives
-        /// one - the SID Windows reserves for an object's own account - and otherwise by <paramref name="selfName"/>,
-        /// the name that SID goes by, obtained at run time (<see cref="SelfAccountName"/>). No name is written here:
-        /// Windows words it in the server's language. A trustee that can be told by neither is not this entry, so it
-        /// is listed, never dropped.
-        /// </summary>
-        public bool IsTheMailboxItself(string? selfName) =>
-            Sid is not null
-                ? string.Equals(Sid, SelfSid, StringComparison.OrdinalIgnoreCase)
-                : Name is not null && selfName is not null && string.Equals(Name, selfName.Trim(), StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>The SID Windows reserves for "the object's own account", the trustee of a mailbox's own entry.</summary>
-    internal static readonly string SelfSid = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.SelfSid, null).Value;
-
-    private static readonly Lazy<string?> SelfAccountNameOnThisHost = new(() =>
-    {
-        try
-        {
-            return new System.Security.Principal.SecurityIdentifier(SelfSid).Translate(typeof(System.Security.Principal.NTAccount)).Value;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    });
-
-    /// <summary>
-    /// The name this host's Windows gives <see cref="SelfSid"/>, translated once at run time; null when it cannot be
-    /// translated. What a row's trustee name is compared with when the row carries no SID.
-    /// </summary>
-    internal static string? SelfAccountName => SelfAccountNameOnThisHost.Value;
-
-    /// <summary>
-    /// The holders Exchange Online's <c>Get-RecipientPermission -AccessRights SendAs</c> reports for a mailbox; a row's
-    /// trustee is its <c>Trustee</c>, with its <c>TrusteeSidString</c> when the row carries one.
-    /// </summary>
-    internal static IReadOnlyList<SendAsHolder> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows) => ExchangeOnlineSendAsHolders(rows, SelfAccountName);
-
-    /// <summary>As <see cref="ExchangeOnlineSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
-    internal static IReadOnlyList<SendAsHolder> ExchangeOnlineSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
-        SendAsHolders(rows, IsDeny, _ => SendAsRoute.ByName,
-            row => SendAsTrustee.Of(Text(row.Properties["Trustee"]?.Value), Text(row.Properties["TrusteeSidString"]?.Value)), selfName);
 
     /// <summary>
     /// What a side says when a removal is settled - removed, or was not there - and an inherited allowing entry is left:
@@ -1648,7 +1449,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// The reading of <c>Get-ADPermission</c>'s rows for the grantee, by the one test of which rows carry Send As on
-    /// the account that the listing of holders uses (<see cref="OnPremRoute"/>): each an allow of the account's own,
+    /// the account (<see cref="OnPremRoute"/>): each an allow of the account's own,
     /// an inherited allow, or a Deny.
     /// </summary>
     /// <remarks>
@@ -1672,17 +1473,6 @@ public class MailboxPermissionService : ExchangeServiceBase
         OnPremRoute(row) is { } route && (route == SendAsRoute.ByName || OnPremDenies(row));
 
     /// <summary>
-    /// The holders on-premises Exchange's <c>Get-ADPermission</c> reports for a mailbox's account: of the rows
-    /// <see cref="OnPremReading"/> counts, by the same two tests, and of the rows that carry Send As without naming it
-    /// (<see cref="OnPremRoute"/>).
-    /// </summary>
-    internal static IReadOnlyList<SendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows) => OnPremSendAsHolders(rows, SelfAccountName);
-
-    /// <summary>As <see cref="OnPremSendAsHolders(IEnumerable{PSObject})"/>, with the name the mailbox's own entry goes by given.</summary>
-    internal static IReadOnlyList<SendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows, string? selfName) =>
-        SendAsHolders(rows, OnPremDenies, OnPremRoute, OnPremTrustee, selfName);
-
-    /// <summary>
     /// How one row of <c>Get-ADPermission</c> carries Send As on the account, or null when it carries none: it names
     /// Send As; or it names no extended right at all and its <c>AccessRights</c> hold the directory's "extended right"
     /// access - every extended right, Send As among them - which full control includes.
@@ -1692,8 +1482,8 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// full control (GenericAll) is 0xF01FF, which holds it. Read by name or by number, as the rows' other enums are.
     /// ASSUMPTION, unverified (no live call): Get-ADPermission reports an entry that grants full control with
     /// <c>AccessRights</c> naming <c>GenericAll</c> and no <c>ExtendedRights</c>, and one that grants every extended
-    /// right with <c>ExtendedRight</c> and no <c>ExtendedRights</c>. If it reports them otherwise such an entry is not
-    /// recognised, and its trustee is not listed.
+    /// right with <c>ExtendedRight</c> and no <c>ExtendedRights</c>. If it reports them otherwise such a Deny is not
+    /// recognised, and a grant beside it may be confirmed though Windows denies it.
     /// </remarks>
     private static SendAsRoute? OnPremRoute(PSObject row)
     {
@@ -1739,24 +1529,6 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         return mask;
     }
-
-    /// <summary>
-    /// The trustee of one row of <c>Get-ADPermission</c>: its <c>User</c>, by the value's own text, with the SID the
-    /// value carries when it arrives with its properties (<c>SecurityIdentifier</c>) and not as text alone.
-    /// </summary>
-    private static SendAsTrustee OnPremTrustee(PSObject row)
-    {
-        var user = row.Properties["User"]?.Value;
-        return SendAsTrustee.Of(Text(user), user is PSObject carried ? Text(carried.Properties["SecurityIdentifier"]?.Value) : null);
-    }
-
-    /// <summary>
-    /// Every permission entry on an on-premises mailbox's account, as one pipeline for <c>AddOnPremRead</c>: the mailbox
-    /// is bound by <c>Get-Mailbox</c> and piped in, as the on-premises mailbox writes pipe it. No trustee is named, so
-    /// the rows are everybody's; <see cref="OnPremSendAsHolders"/> reads the holders from them.
-    /// </summary>
-    internal const string OnPremMailboxPermissionEntriesCommand =
-        "Get-Mailbox -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
 
     private static bool OnPremDenies(PSObject row) => IsTrue(row.Properties["Deny"]?.Value);
 

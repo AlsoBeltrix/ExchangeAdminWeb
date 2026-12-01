@@ -471,9 +471,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   entry for a group the grantee belongs to is not read: a Deny on such a group can still stop the grantee, and a
   confirmed grant says so ("Confirmed from the grantee's own entries; a Deny on a group the grantee belongs to is
   not read."). The grantee's entries are weighed in the order Windows weighs an object's - a Deny
-  written on the object, an allow written on it, an inherited Deny, an inherited allow - by the one weighing Mailbox
-  Migrations' listing of a mailbox's Send As holders reads too. On-premises a Deny counts by whichever way it
-  carries Send As, as that listing counts it: one that names Send As, and one that denies full control of the
+  written on the object, an allow written on it, an inherited Deny, an inherited allow - one weighing for the read
+  before a write and the read-back. On-premises a Deny counts by whichever way it
+  carries Send As: one that names Send As, and one that denies full control of the
   account or every extended right on it without naming any. An allow counts only when it names Send As, the entry
   this change writes: a grantee who holds full control of the account is not "already in place", and the named
   entry is still written. So a Deny written on the mailbox or account itself
