@@ -296,6 +296,43 @@ public sealed class AuthorizationRecheckTests
         Assert.Throws<ArgumentException>(() => TargetProtection.NotAPrincipal(" "));
     }
 
+    // ---- what a write's target may be stated from ------------------------------------------------------------
+
+    [Fact]
+    public void AWriteWithNoTargetStated_IsRefusedAtConstruction()
+    {
+        Assert.Throws<ArgumentNullException>(() => WriteAuthorityStandIn.Permission(_ => true).ForTarget(null!));
+    }
+
+    // A decision that did not establish the user's protection is no evidence that the user is not protected.
+    [Theory]
+    [InlineData(ProtectedPrincipalServicing.CloudUserRefusal.Unavailable)]
+    [InlineData(ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous)]
+    [InlineData(ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed)]
+    [InlineData(ProtectedPrincipalServicing.CloudUserRefusal.NotFound)]
+    [InlineData(ProtectedPrincipalServicing.CloudUserRefusal.ServicerUnreadable)]
+    public void ADecisionThatDidNotEstablishTheUsersProtection_CannotBeStatedAsATarget(ProtectedPrincipalServicing.CloudUserRefusal refusal)
+    {
+        using var h = new AttributeEditorHarness();
+        var decision = new ProtectedPrincipalServicing.CloudUserDecision(refusal, null, [], false, null);
+
+        Assert.Throws<InvalidOperationException>(() => decision.ForRecheck(h.Servicers, "ADAttributeEditor", "Protected."));
+    }
+
+    [Fact]
+    public async Task ADecisionThatSucceededAndMatchedNothing_IsNotProtected_AndOneThatMatched_IsDecidedAgainAtEveryAsk()
+    {
+        using var h = new AttributeEditorHarness();
+        var notProtected = new ProtectedPrincipalServicing.CloudUserDecision(ProtectedPrincipalServicing.CloudUserRefusal.None, null, [], false, null);
+        var isProtected = new ProtectedPrincipalServicing.CloudUserDecision(ProtectedPrincipalServicing.CloudUserRefusal.None, null, [Rule], false, "note");
+
+        Assert.Same(TargetProtection.NotProtected, notProtected.ForRecheck(h.Servicers, "ADAttributeEditor", "Protected."));
+        h.SetServicers();
+        var refusal = await ServicerPermission().ForTarget(isProtected.ForRecheck(h.Servicers, "ADAttributeEditor", "Protected.")).AskAsync();
+        Assert.NotNull(refusal);
+        Assert.Equal(WriteRefusal.ProtectedPrincipalStep, refusal.RefusedAt);
+    }
+
     /// <summary>A permission whose operator holds every policy and is in the operator and servicer groups.</summary>
     private static WritePermission ServicerPermission()
     {

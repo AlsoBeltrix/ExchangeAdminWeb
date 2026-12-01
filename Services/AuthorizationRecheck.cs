@@ -409,7 +409,12 @@ public sealed class WritePermission
     /// What the protected-principal check found of the write's target. It has to be stated: a write whose target the
     /// check does not cover says so with <see cref="TargetProtection.NotAPrincipal"/>.
     /// </param>
-    public WriteAuthority ForTarget(TargetProtection target) => new(this, target);
+    public WriteAuthority ForTarget(TargetProtection target)
+    {
+        // Leaving the target out is not a statement that the check does not apply: that is NotAPrincipal's to say.
+        ArgumentNullException.ThrowIfNull(target);
+        return new(this, target);
+    }
 
     internal async Task<(bool Made, Decision Answer, bool AtRecheck)> AskAsync(TargetProtection target)
     {

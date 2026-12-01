@@ -126,11 +126,27 @@ public static class ProtectedPrincipalServicing
         /// and the refusal this gate gives.
         /// </summary>
         /// <param name="protectedRefusal">What an operator who may not service the user is shown, in the caller's words.</param>
-        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal) =>
-            MatchedRules.Count == 0
+        /// <remarks>
+        /// Not protected only from a decision whose check succeeded and matched nothing. A decision that did not
+        /// establish the user's protection - ambiguous, unavailable, failed, not found, or a servicer entry that could
+        /// not be read - is no evidence of either, and stating it as a target throws rather than become "not protected".
+        /// </remarks>
+        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal)
+        {
+            if (Refusal is not (CloudUserRefusal.None or CloudUserRefusal.Protected))
+            {
+                throw new InvalidOperationException(
+                    $"A protected-principal decision that did not establish the user's protection ({Refusal}) cannot be stated as a write's target.");
+            }
+
+            if (Refusal == CloudUserRefusal.Protected && MatchedRules.Count == 0)
+                throw new InvalidOperationException("A protected-principal decision that the user is protected names no rule it matched.");
+
+            return MatchedRules.Count == 0
                 ? TargetProtection.NotProtected
                 : TargetProtection.Protected(servicers, moduleId, MatchedRules, Unresolved ? "directory-unresolved" : null,
                     ProtectedRefusal(protectedRefusal));
+        }
 
         /// <summary>
         /// The refusal of a protected user the operator may not service: one refusal, shown and recorded the same way
