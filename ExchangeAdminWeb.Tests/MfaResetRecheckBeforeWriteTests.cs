@@ -718,6 +718,23 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         }
     }
 
+    // The reset lists the methods again when it runs and removes what it finds then. Three were listed at the click and
+    // one is found at the run: the row's method types are of the one the reset processed, not of the three on screen.
+    [Fact]
+    public async Task AResetThatFindsFewerMethodsThanWereListed_RecordsTheTypesOfTheMethodsItProcessed()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph[ListMethods] = (HttpStatusCode.OK,
+            """{"value":[{"@odata.type":"#microsoft.graph.emailAuthenticationMethod","id":"m3","emailAddress":"jo@contoso.com"}]}""");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteTheEmail], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(["Email"], Strings(row, "methodTypes"));
+    }
+
     private static string[] Strings(JsonElement row, string name) =>
         row.GetProperty(name).EnumerateArray().Select(value => value.GetString()!).ToArray();
 

@@ -812,8 +812,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
   applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
   is not known could not be confirmed, and is not a failed one: the page says so, with the advice to list the methods
   again, its audit record is filed Undetermined, and the administrators' mail is sent NOT CONFIRMED - subject and
-  Status row - with an Outcome row saying so. The count is of confirmed removals, and the confirmation step says how
-  many methods the reset will attempt to remove. The page, the audit record and the administrators'
+  Status row - with an Outcome row saying so. The count is of confirmed removals. The confirmation step gives the
+  number of methods found when they were listed; the reset lists them again when it runs and removes what it finds
+  then, so the number can differ, and the audit record's `methodTypes` are of the methods the reset processed. The page, the audit record and the administrators'
   mail say what became of every method, each group apart: removed, outcome unknown (no answer came back to its
   delete, or the answer does not say whether it was applied, so it may or may not be gone), never attempted, refused
   by Graph (with Graph's status), already gone (Graph

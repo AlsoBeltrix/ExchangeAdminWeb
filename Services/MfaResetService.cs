@@ -110,7 +110,8 @@ public class MfaResetService
         // the start, wherever the reset ends; any other the reset never reaches stays never attempted.
         var outcomes = ordered
             .Select(m => new MfaMethodOutcome(NameOf(m),
-                GetDeleteEndpoint(userPrincipalName, m) is null ? MfaMethodFate.CannotDelete : MfaMethodFate.NotAttempted))
+                GetDeleteEndpoint(userPrincipalName, m) is null ? MfaMethodFate.CannotDelete : MfaMethodFate.NotAttempted,
+                Type: m.MethodType))
             .ToArray();
         var deletesSent = 0;
 
@@ -480,4 +481,5 @@ public enum MfaMethodFate
 /// <summary>One method of a reset and what became of it.</summary>
 /// <param name="Method">What the method is called in the result, the audit row and the mail.</param>
 /// <param name="Answer">Graph's answer when it did not delete the method, as "status-code status"; otherwise null.</param>
-public sealed record MfaMethodOutcome(string Method, MfaMethodFate Fate, string? Answer = null);
+/// <param name="Type">The method's type, as the audit row's methodTypes names it.</param>
+public sealed record MfaMethodOutcome(string Method, MfaMethodFate Fate, string? Answer = null, string Type = "");
