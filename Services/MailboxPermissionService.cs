@@ -156,11 +156,23 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// <paramref name="result"/> naming who the change's commands were written for (<see cref="PermissionResult.WrittenGrantee"/>),
-    /// once they were sent: <paramref name="written"/> is what the commands answered, null while none was sent - a
-    /// refusal names nobody as written.
+    /// once one naming them was sent: <paramref name="written"/> is what the commands answered, null or empty while none
+    /// was sent. A refusal names nobody.
     /// </summary>
     private static PermissionResult NamingTheGranteeWritten(PermissionResult result, List<RightOutcome>? written, string grantee) =>
-        written is null ? result : result.WithWrittenGrantee(grantee);
+        NamingTheGranteeWritten(result, written is { Count: > 0 }, grantee);
+
+    /// <summary><paramref name="result"/> naming <paramref name="grantee"/> as written for when <paramref name="sent"/>.</summary>
+    private static PermissionResult NamingTheGranteeWritten(PermissionResult result, bool sent, string grantee) =>
+        sent ? result.WithWrittenGrantee(grantee) : result;
+
+    /// <summary>
+    /// Whether an on-premises change sent a command naming its grantee's account there: a right of <paramref name="written"/>,
+    /// or the on-premises Send As side of a change bound on both sides whose write was sent - a side only read, or not
+    /// attempted, named nobody. Asked before the Exchange Online side adds its own outcome.
+    /// </summary>
+    private static bool NamedOnPremises(List<RightOutcome>? written, SendAsSide? side) =>
+        written is { Count: > 0 } || side?.WriteSent == true;
 
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
     /// <param name="cancellationToken">kd-81. As on <see cref="AddMailboxPermissionsAsync"/>: looked at as the change starts, by the pool's wait for a connection (kd-58 A6) and immediately before its first write command, nothing after.</param>
@@ -2486,9 +2498,10 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
+        var named = wellKnown is null && NamedOnPremises(written, onPremSide); // a well-known principal is no directory object to record
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises, wellKnown is null ? written : null, grantee); // a well-known principal is no directory object to record
+            : onPremises, named, grantee);
     }
 
     /// <summary>The on-premises revoke; bound exactly as <see cref="AddMailboxPermissionsOnPremAsync"/>, its token too (kd-59, kd-58 A6), and its Exchange Online half.</summary>
@@ -2608,8 +2621,9 @@ public class MailboxPermissionService : ExchangeServiceBase
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
+        var named = wellKnown is null && NamedOnPremises(written, onPremSide); // as the grant's
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
             ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
-            : onPremises, wellKnown is null ? written : null, grantee); // as the grant's
+            : onPremises, named, grantee);
     }
 }

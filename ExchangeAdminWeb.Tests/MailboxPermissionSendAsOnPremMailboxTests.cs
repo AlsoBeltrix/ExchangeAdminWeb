@@ -1366,6 +1366,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-ADPermission")); // the entry is read as in place, and not written again
         Assert.Equal(MailboxPermissionService.OnPremSendAsReadScript, Assert.Single(_h.CallsTo("Invoke-Command"))["Script"]);
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.NotNull(first.WrittenGrantee); // the first run's on-premises write named the account
+        Assert.Null(again.WrittenGrantee); // the on-premises side was only read: no command there named the account
         Assert.Contains("Send As - on-premises: already in place, nothing changed; Exchange Online: granted and confirmed.", again.Message, StringComparison.Ordinal);
         Assert.Equal(["SendAs (completed in Exchange Online; already in place on-premises)"],
             MailboxPermissionService.RightsToTellPeopleOf(again.AppliedRights!, again, grant: true));
