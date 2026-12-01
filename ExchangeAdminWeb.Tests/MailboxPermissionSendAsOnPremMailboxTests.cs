@@ -2451,8 +2451,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
             MailboxCsv($"{OnPremBox},Administrators,True,False,False", $"{OnPremBox},{SyncedGrantee},True,False,False"), Held);
 
         Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
-        Assert.Equal($"Refused: '{OnPremBox}' lives on-premises, where Full Access can be written only for a grantee's on-premises account, and "
-            + SelectedAWindowsPrincipal("Administrators", "S-1-5-32-544", @"BUILTIN\Administrators") + ". Nothing was written.", bulk.Entries[0].Message);
+        // Prevent Self-Grant is on in this world: its check refuses the row first, in the binding's own words.
+        Assert.Equal("Refused: " + SelectedAWindowsPrincipal("Administrators", "S-1-5-32-544", @"BUILTIN\Administrators") + ". Nothing was written.",
+            bulk.Entries[0].Message);
         var write = Assert.Single(_h.CallsTo("Add-MailboxPermission"));
         Assert.Equal(granteeAccount, Guid.Parse(ExchangeWriteHarness.Bound(write, "User")!.ToString()!));
     }

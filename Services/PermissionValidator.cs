@@ -1316,11 +1316,14 @@ public class PermissionValidator
         foreach (var candidate in named)
         {
             // An object the grantee resolved to that is a listed Windows principal - by its SID, however it was typed - is
-            // refused as one typed by its SID or full name is, whatever its membership answers.
+            // refused whatever its membership answers: as the binding refuses it, saying what the name resolved to and how
+            // to type the principal (whose grant this check then refuses by what it is).
             if (ExchangeServiceBase.WellKnownBySid(candidate.Sid) is { } resolvedPrincipal)
             {
                 _logger.LogWarning("A grant to {Affected}, which resolved to the well-known principal {Principal}, was refused by Prevent Self-Grant", affectedUser, resolvedPrincipal.Name);
-                return WellKnownSelfGrantRefusal(resolvedPrincipal);
+                return ExchangeServiceBase.WindowsPrincipalSelectedBy(affectedUser, candidate.Sid) is { } selected
+                    ? $"Refused: {selected}. {ExchangeServiceBase.NothingWritten}"
+                    : WellKnownSelfGrantRefusal(resolvedPrincipal);
             }
 
             if (IsTheOperator(candidate, account, actor))

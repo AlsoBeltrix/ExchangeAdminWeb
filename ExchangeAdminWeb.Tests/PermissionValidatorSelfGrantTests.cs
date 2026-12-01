@@ -696,8 +696,9 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         if (listed)
         {
-            Assert.Equal("Access denied: 'BUILTIN\\Administrators' is a well-known principal that stands for the administrators of every domain controller, "
-                + "so a right granted to it can be granted to you through it, and Prevent Self-Grant refuses it; nothing was written.", result);
+            Assert.Equal($"Refused: '{dn}' resolved to the Windows principal BUILTIN\\Administrators (S-1-5-32-544), not to an account, and a name that "
+                + "does not spell such a principal never selects one: to name it deliberately, type its SID (S-1-5-32-544) or its full name "
+                + "(BUILTIN\\Administrators). Nothing was written.", result);
         }
         else
         {
