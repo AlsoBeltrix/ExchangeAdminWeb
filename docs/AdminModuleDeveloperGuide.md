@@ -824,33 +824,173 @@ so wherever the write is inside a service the page hands the service its check a
 the service asks it there, through `AuthorizationRecheck`: a check that is missing,
 throws or does not answer within its bound refuses, and nothing is written.
 
-What the check must be:
+### Bringing a write to the rule
 
-- Of the operator as read when it is asked - `AuthStateProvider.GetAuthenticationStateAsync()`
-  inside the check - never of a principal read earlier. A revoked circuit is seen
-  only in the authentication state.
-- Of everything the write was allowed on, not the module permission alone: an
-  attribute level, a servicer grant, the module's kill switch.
-- Asked before each write, and again before a retry.
+The re-check asks everything the write was allowed on, afresh, as one call: the
+policies, whatever else the module allowed it on (a level, another module's kill
+switch), and - for a protected target - whether the operator may still service it.
+The pieces are all in `Services/AuthorizationRecheck.cs`; there is no other way to
+make the re-check, and a second copy of any of them is a defect.
 
-The shapes in use:
+The pieces:
 
-- `Func<Task<string?>>` - null while the operator may still act, otherwise the
-  refusal - asked with `AuthorizationRecheck.RefusalAsync`. For an Exchange Online
-  write it is passed to `ExchangeServiceBase.RunAsync` as `beforeFirstCommand`, which
-  asks it with the connection held, on every attempt (Blocked Senders). For a Graph
-  write the service gets its client, calls `EnsureTokenAsync`, asks, then sends
-  (Risky Users, Intune Devices); a service that sends several writes keeps one
-  client for all of them and asks before each (MFA Reset).
-- Where the service's own rules depend on who the operator is, the check answers
-  with the operator and what they hold, and the service applies its rules again to
-  that answer: `AttributeEditAuthority` for an AD Attribute Editor save, and
-  `UndoAuthority` for an undo from the Event Log, whose module asks again for what
-  it allowed the undo on.
+- `WritePermission` - what the write needs of its operator. Built once, by the
+  page, from what its first check uses:
+  `new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an unblock")`,
+  then `.Requiring(policy, denied, auditDetail)` for each policy (`denied` is what
+  the operator is shown, `auditDetail` what the row records; a permission that names
+  no policy throws when asked, which refuses), and `.Also(ask => ...)` for anything
+  else the write is allowed on. An `Also` requirement is handed a `WriteAsk` (the
+  operator as read for this ask, and `Holds(policy)`), answers null or a
+  `WriteRefusal`, runs on the thread pool and must only read. The module's own
+  enablement needs no entry: a policy fails while its module is disabled
+  (`GroupAuthorizationHandler`). Another module's kill switch does need one (the
+  Event Log's undo adds the AD Attribute Editor's).
+- `WritePermission.AskOperatorAsync()` -> `OperatorRecheck(Operator, Refusal)`,
+  `Granted`: the page's own early ask, before the target is known. It authorizes no
+  write, and no service may call it (tripwire
+  `PageAuthorizationRecheckTests.NoServiceAsksAPermissionOnItsOwn_OnlyAnAuthorityThatAccountsForTheTarget`).
+- `TargetProtection` - what the protected-principal check found of the target:
+  `NotProtected`; `NotAPrincipal(why)` for a write whose target the check does not
+  cover (the reason is required, so leaving the target out cannot happen by
+  omission); `Protected(servicers, moduleId, matchedRules, qualifier, notServiced)`.
+  The target's protection is decided once, by the check; WHO MAY SERVICE it is
+  decided again at every ask, from the servicer entry as it stands then. Built for an
+  Entra user by `ProtectedPrincipalServicing.CloudUserDecision.ForRecheck(servicers, moduleId, protectedRefusal)`
+  (with `.ProtectedRefusal(shown)` for the gate's own refusal, so both are recorded
+  alike), for Blocked Senders by `BlockedSenderGateDecision.Protection`, and by the
+  AD Attribute Editor's save from its own check's matched rules.
+- `WritePermission.ForTarget(TargetProtection)` -> `WriteAuthority`: the only way
+  to get one, so no authority exists that has not stated its target.
+- `WriteAuthority.AskAsync()` -> `WriteRefusal?` (null: the write may go), and
+  `WriteAuthority.ServicedNote`: the note of the last ask that allowed, naming the
+  grant that held then; null for a target that is not protected.
+- `AuthorizationRecheck.RefusalAsync(WriteAuthority?, ILogger, write)` - the
+  service's last step: an authority not handed over (null) refuses, and the refusal
+  is marked `AtRecheck`. The older overload taking `Func<Task<string?>>` is kept for
+  `MailboxPermissionService` only; new code does not use it.
 
-A page may also check before step 1, so that the target is not looked up for an
-operator who may not act, and again before it calls the service; those checks are
-in addition to step 8, never instead of it.
+One ask, in order: the circuit's revocation mark (`CircuitRevocation.IsRevoked`) ->
+the operator read afresh (`GetAuthenticationStateAsync`) -> each policy -> each
+`Also` -> the target's servicer decision -> the revocation mark again. A circuit
+marked revoked is refused in the first policy's `denied` words. The ask is started
+with `Task.Run` and awaited for at most `AuthorizationRecheck.Bound` (30 seconds),
+so a store read that blocks is bounded too. An ask that throws, does not answer in
+time, or meets a policy that failed because the authorization store could not be
+read (`AuthorizationStoreUnreadable`) could not be made: it refuses with
+`AuthorizationRecheck.UnreadableNothingWritten` ("Authorization could not be
+re-checked. Nothing was written."), `CouldNotBeMade` true. An ask abandoned at the
+bound only read; it ends late and changes nothing, because `ServicedNote` is set by
+the caller that waited.
+
+The page, for every write:
+
+1. Build the `WritePermission`.
+2. `AskOperatorAsync()`; refused -> record the refusal (below) and stop.
+3. The ticket (`TicketGate.CheckAsync`).
+4. The protected-principal check of the target; a protected target the operator
+   may not service, an ambiguous or failed check -> stop.
+5. `authority = permission.ForTarget(...)` from what the check found.
+6. `await authority.AskAsync()` again: the check took time.
+7. Call the service with `authority`. A refusal the service returns (its
+   `RecheckRefusal`) is recorded exactly as the page's own.
+8. The success row's serviced note is `authority.ServicedNote`, read after the
+   service returns, in `extra` (`ProtectedPrincipalServicing.Extra(note)`), never in
+   `errorDetail`.
+
+A page test must set the page's `Revocation`: without it the ask throws inside and
+comes back as "could not be re-checked", which looks like a logic failure.
+
+**A Graph write** (`IntuneDeviceService.WriteAsync` is the model): get the client,
+`var token = await client.TakeTokenAsync()` (a `GraphTokenClient.TokenInHand`,
+renewed if it is near expiry), then `AuthorizationRecheck.RefusalAsync(authority, ...)`,
+then send with that token: `client.DeleteWithStatusAsync(endpoint, token)` or
+`client.PostNoContentWithStatusAsync(endpoint, body, token)`. Nothing is fetched
+between the ask and the request, so what throws from the send is the request
+itself. A `TakeTokenAsync` that fails is before any send: "not sent", never
+"outcome unknown". Only DELETE and POST-without-content have a token-in-hand form
+today; a write sent another way (PATCH, a POST with a body back) gets one added to
+`GraphTokenClient` beside them first.
+
+**An Exchange write** (`BlockedSenderService.UnblockAsync`): hand the ask to
+`ExchangeServiceBase.RunAsync` as `beforeFirstCommand`, which awaits it with the
+pooled connection held, before the operation runs, on every attempt, so a retry on
+a fresh connection asks again. Keep the `WriteRefusal` in a local for the page:
+`beforeFirstCommand: async () => (refused = await AuthorizationRecheck.RefusalAsync(authority, _logger, "an unblock"))?.Message`.
+A refusal ends the call as a failed result carrying the message; nothing ran on the
+connection. `beforeFirstCommand` asks once per attempt, not once per command: an
+operation that sends several write commands in one run is asked once for all of
+them, which is not the rule (see multi-write below).
+
+**An AD write** (`ADAttributeEditorService.SaveAndAuditAsync`): the service takes
+the `WritePermission`, not an authority, because what it adds depends on what its
+preparation found. After the credentials, the throttle slot and the
+`Task.Run` of the preparation (session opened, object re-read by its bound identity
+and verified, changes worked out), it adds its own requirement with `.Also(...)`
+(the level of the attributes actually changing, by the levels read afresh), calls
+`ForTarget(...)` itself (`TargetProtection.Protected(...)` for a protected account,
+otherwise `NotProtected`), asks with `AuthorizationRecheck.RefusalAsync`, and only
+then starts the `Task.Run` of the prepared write. Nothing is awaited between the ask
+and that `Task.Run`. A caller that writes through the save on another module's
+authority hands the save its own permission with its extras added
+(`ADAttributeEditorUndoService`: the Event Log's policies plus the AD Attribute
+Editor's kill switch).
+
+**A multi-write operation** (`MfaResetService`): before EACH write, take the token
+and ask again (`TakeTokenAsync`, then `RefusalAsync`), so nothing written earlier
+carries authority to the next. A refusal before the first write is the refusal
+itself: nothing was written, the result carries it as `RecheckRefusal`, and the page
+records it as a refusal. A refusal after at least one write is never a success and
+never "nothing was written": the result is a part-way result that opens "MFA reset
+stopped part-way: the operator's permission to reset could no longer be confirmed
+(...)" - giving "Authorization could not be re-checked" for an ask that could not be
+made - and then says what became of every item. For Exchange, one `RunAsync` per
+write, each with its own `beforeFirstCommand`; `allowRetry` stays false for an
+operation that writes more than once (`RunAsync`'s own rule).
+
+**A queued job** has no circuit and no `WriteAuthority`. What exists: at submit, the
+page saves a `JobAuthorizationSnapshot` (the submitter's satisfied groups for the
+module's main permission, and with `WithGranular` for each permission marked
+`RequiredByJobs`). Before every row the runner (`BulkJobService`) asks
+`IJobAuthorization.Check(job)` (`JobAuthorization`): the module is in the catalog
+and enabled, the snapshot is present and for this module's section, and a group
+captured at submit is still allowed for the main permission and for each
+`RequiredByJobs` permission. Anything it cannot establish refuses (`JobRefusal`),
+and the row goes to `processor.RefuseRow`, which records the refusal and does none
+of the row's work. It re-checks the captured decision against the section's groups
+as they stand now; it does not see a change to the submitter's own membership. What
+a job must do: mark the permissions its rows need `RequiredByJobs`, save the
+snapshot with `WithGranular` at submit, run its own protected-principal check for
+each row, and where a row's write follows awaited preparation, hand the runner's
+check to the service as its last step (`Comms10kReplaceProcessor`:
+`() => _authorization.Check(job) is { } refusal ? Denial(refusal) : null`).
+`JobAuthorization` decides no servicer grant, and no job today writes a protected
+target under one; a module whose job would has no piece for it yet and must plan
+one.
+
+**What a refusal records.** A `WriteRefusal(Message, RefusedAt, AuditDetail,
+AtRecheck)` is recorded and announced by WHAT refused, the same way wherever in the
+flow it was found. Its row: `errorDetail: refusal.Recorded`, `extra: refusal.Extra()`,
+which gives `refusedAt` (the step: `WriteRefusal.AuthorizationStep` "Authorization"
+for a policy, a revoked circuit or a check that could not be made;
+`WriteRefusal.ProtectedPrincipalStep` "ProtectedPrincipalCheck" for a protected
+target the operator may not service; a module's own step for its own requirement,
+such as the AD Attribute Editor's "LevelCheck"), `mutationAttempted: false`, and
+`foundAtRecheck: true` when it was found after the write's first check. It carries
+no serviced note. It is announced to the administrators when `refusal.OfTheTarget`
+(an attempt against a protected target) and not for a refused or uncheckable
+permission. The fields come from `SelfGrantRefusalRecord.RefusalExtra` inside
+`Extra()`; a `"refusedAt"` key written by hand fails the tripwire
+`SharedPieceTripwireTests.NoRefusalRow_IsBuiltByHand`.
+
+**The ticket is not re-asked.** The ticket recorded is the sanitized string the
+operator typed (`TicketGate.Sanitize`), fixed at the click, so it cannot change
+between the click and the write. Where a ticket lookup is registered
+(`ITicketLookup`, the ServiceNow check) the ticket's state there can change in
+that time, and the re-check does not ask it again.
+
+A page's early asks are in addition to the re-check before the write (step 8 of
+the order for identity writes above), never instead of it.
 
 The modules brought to this so far are Blocked Senders, MFA Reset, Risky Users,
 Intune Devices and AD Attribute Editor with its undo from the Event Log. Every other

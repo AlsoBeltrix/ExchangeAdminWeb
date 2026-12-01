@@ -5,6 +5,21 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: plans and code are reviewed with Codex (GPT-6.2-Astra, xhigh)
+
+Owner, on being shown the Delegate Settings plan: "review the plan with codex-commercial.cmd GPT-6.2-Astra xhigh
+and use the same for code reviews. after the plan is reviewed, bring me still-open questions." So the reviewer
+for every plan and every merged or to-be-merged range is the cross-family harness `codex-commercial.cmd`
+(codex-cli 0.172.0 on this machine), model GPT-6.2-Astra, effort xhigh, launched read-only through the
+`codereview` playbook's dispatch. This supersedes, for as long as that harness runs, the same-family Claude
+reviewers (Opus, and the Sonnet arrangement the supervisor had proposed for Opus-written code). Dispatch facts
+found at the first launch (machine-local detail is in the gitignored `.agents/review/harnesses.local.json`):
+the harness rejects the name as typed ("The 'GPT-6.2-Astra' model is not supported ...") and accepts the id its
+own configuration carries, `gpt-6.2-astra`; the wrapper is a PowerShell script, so only LONG flags may be passed
+(`--sandbox`, `--cd`, `--model`, `--config`, `--output-last-message`) - a short `-o` is taken for a PowerShell
+parameter. Reviews already made by Claude models stand as recorded (`same-family`). After a plan review the
+supervisor brings the owner the questions still open, and nothing else.
+
 ### 2026-12-01 - Owner ruling: the promotion puts nothing in the folder that holds prod
 
 Told that the swap would keep the staged build and the last three old versions as folders beside prod

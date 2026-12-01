@@ -26,8 +26,8 @@ public sealed class ExchangeServiceBaseRunFailureTests : IDisposable
     private BlockedSenderService BlockedSenders() =>
         new(_exchange.Pool(), null!, NullLogger<BlockedSenderService>.Instance, _exchange.Trace);
 
-    /// <summary>The unblock's authorization re-check, answering that the operator may still unblock.</summary>
-    private static Task<string?> StillAuthorized() => Task.FromResult<string?>(null);
+    /// <summary>The unblock's authority, of an operator who may still unblock.</summary>
+    private static WriteAuthority StillAuthorized => WriteAuthorityStandIn.Allowing();
 
     [Fact]
     public async Task OutsideMigration_AnErrorTheCmdletWroteUnderStop_IsReportedInItsOwnWords()

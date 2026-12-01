@@ -35,5 +35,10 @@ internal static class PageAuthorizationStandIn
 
         SubmittedValueHarness.Set(page, "AuthStateProvider", signIn);
         SubmittedValueHarness.Set(page, "AuthorizationService", authorization);
+
+        // A page that asks through the shared re-check is handed its circuit's revocation mark as well: one never revoked.
+        page.GetType()
+            .GetProperty("Revocation", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.SetValue(page, new ExchangeAdminWeb.Authorization.CircuitRevocation());
     }
 }

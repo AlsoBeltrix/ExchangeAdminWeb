@@ -54,6 +54,7 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Jo().UserPrincipalName, Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - RiskyUsersRemediate", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
@@ -83,7 +84,32 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Jo().UserPrincipalName, Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - RiskyUsersRemediate", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization denied. Remediation requires the Risky Users Remediate permission.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // The circuit is marked revoked before its principal is replaced. In that window the operator it holds is still
+    // the one who signed in and would pass the policy; the mark alone refuses, before any policy is asked.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedWhileTheServiceGotItsToken_SendsNothing_ThoughItsOperatorWouldStillPass()
+    {
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = _h.MarkTheCircuitRevoked;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.True(_h.CurrentOperator.Identity?.IsAuthenticated);
+        Assert.True(_h.Permitted);
+        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Authorization denied - RiskyUsersRemediate", Text(row, "error"));
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal("Authorization denied. Remediation requires the Risky Users Remediate permission.", message);
@@ -107,6 +133,23 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(row, "result"));
         Assert.True(Shown(page).Success, Shown(page).Message);
         Assert.Equal(1, _h.AdminNotifications());
+    }
+
+    // A sign-in with five minutes or less to run is renewed by the Graph client before every request it makes of its
+    // own accord. The service takes its token before the ask and sends the request with that one, so even then nothing
+    // is fetched between the ask and the request.
+    [Fact]
+    public async Task WithASignInRenewedEveryTime_NothingIsFetchedBetweenTheLastAskAndTheRequest()
+    {
+        var page = PageWithATicket();
+        _h.Graph.TokenLifetimeSeconds = 60;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Equal(
+            [$"ask {Policy}", ProtectionCheck, $"ask {Policy}", StandInGraph.TokenRequest, $"ask {Policy}", Dismiss],
+            _h.Sequence);
+        Assert.True(Shown(page).Success, Shown(page).Message);
     }
 
     // A grant that cannot be read is a refusal like any other - nothing was sent - and not a failed action: one row
@@ -139,10 +182,123 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: atWhichAsk != "first");
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, message);
         Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // The store that decides the grant cannot be read, and the authorization service fails the policy for that reason.
+    // The operator is not told they were denied: nothing is known of their grant. Nothing is sent either way.
+    [Theory]
+    [InlineData("first")]
+    [InlineData("second")]
+    [InlineData("service")]
+    public async Task AGrantWhoseStoreCannotBeRead_IsNotADenial_SendsNothing_AndSaysItCouldNotBeChecked(string atWhichAsk)
+    {
+        var page = PageWithATicket();
+        switch (atWhichAsk)
+        {
+            case "first":
+                _h.PermissionStoreUnreadable = true;
+                break;
+            case "second":
+                _h.DuringTheProtectionCheck = () => _h.PermissionStoreUnreadable = true;
+                break;
+            default:
+                _h.Graph.OnTokenRequest = () => _h.PermissionStoreUnreadable = true;
+                break;
+        }
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization could not be re-checked. Nothing was written.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // ---- a protected user, remediated only by an operator who may service it ---------------------------
+
+    private const string Module = "RiskyUsers";
+
+    // The grant that let the action begin is the module's servicer entry in the section-access store, read at every
+    // evaluation. An administrator who removes it while the service gets its token has withdrawn it: nothing is sent.
+    // The operator, and every policy they hold, are unchanged - only an ask that decides the grant again refuses.
+    // It is the protected user's refusal, recorded and announced as one.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheProtectedRefusal()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+        AssertTheProtectedRefusal(page, foundAtRecheck: true);
+    }
+
+    // The same refusal found when the action begins - nobody may service the user: the same row, the same sentence
+    // and the same notice, without the field that says it was found at the re-check.
+    [Fact]
+    public async Task AProtectedUserNobodyMayService_IsRefusedWhenTheActionBegins_RecordedAndAnnouncedTheSameWay()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module);
+        var page = PageWithATicket();
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck], _h.Asked);
+        AssertTheProtectedRefusal(page, foundAtRecheck: false);
+    }
+
+    /// <summary>
+    /// A protected user's refusal: one row saying what matched, that the protected-principal check refused and that
+    /// nothing was attempted; the sentence the operator is shown; and one administrator notice, of a failure.
+    /// </summary>
+    private void AssertTheProtectedRefusal(Page page, bool foundAtRecheck)
+    {
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        Assert.Null(Text(row, "protectedPrincipalServiced"));
+        AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck);
+
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("This user is a protected principal. Risk remediation is not permitted.", message);
+        var (announcedSuccess, announced) = Assert.Single(_h.AdminNotices());
+        Assert.False(announcedSuccess);
+        Assert.Equal(message, announced);
+    }
+
+    // Still serviced when the request is sent, but by another entry than the one that held at the page's check: the
+    // row names the grant of the last ask.
+    [Fact]
+    public async Task TheServicerEntryChangedWhileTheServiceGotItsToken_IsSent_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageWithATicket();
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module, OtherServicerGroup);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Equal([Dismiss], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(ServicedBy(OtherServicerGroup), Text(row, "protectedPrincipalServiced"));
     }
 
     /// <summary>The verdict the page shows for the user's row.</summary>

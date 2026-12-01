@@ -65,6 +65,8 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(EntraGrantRefused, Text(entra, "error"));
+        // The removal's own first ask of its own permission: a refusal, and not one found at a re-check.
+        AssertRefusalRow(entra, "Authorization", foundAtRecheck: false);
         Assert.Equal(EntraGrantRefused, EntraShown(page));
     }
 
@@ -93,6 +95,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(EntraGrantRefused, Text(entra, "error"));
+        AssertRefusalRow(entra, "Authorization", foundAtRecheck: true);
         Assert.Equal(EntraGrantRefused, EntraShown(page));
     }
 
@@ -131,6 +134,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var entra = _h.AuditRows().Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(said, Text(entra, "error"));
+        AssertRefusalRow(entra, "Authorization", foundAtRecheck: atTheServicesAsk);
         Assert.Equal(said, EntraShown(page));
     }
 
@@ -183,6 +187,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal($"LAPTOP-FIN-0042 ({DeviceId})", Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
@@ -213,11 +218,60 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal($"LAPTOP-FIN-0042 ({DeviceId})", Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal("Authorization denied. Retire requires the Intune Devices Privileged permission.", message);
         Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // The circuit is marked revoked before its principal is replaced. In that window the operator it holds is still
+    // the one who signed in and would pass the policy; the mark alone refuses, before any policy is asked.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedWhileTheServiceGotItsToken_SendsNothing_ThoughItsOperatorWouldStillPass()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = _h.MarkTheCircuitRevoked;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.True(_h.CurrentOperator.Identity?.IsAuthenticated);
+        Assert.True(_h.Permitted);
+        Assert.Equal([Policy, ProtectionCheck, Policy], _h.Asked);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal("Authorization denied. Retire requires the Intune Devices Privileged permission.", message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // A sign-in with five minutes or less to run is renewed by the Graph client before every request it makes of its
+    // own accord. Each write takes its token before its ask and is sent with that one, so even then nothing is fetched
+    // between an ask and its request - the retire's, or the Entra ID removal's.
+    [Fact]
+    public async Task WithASignInRenewedEveryTime_NothingIsFetchedBetweenAnAskAndItsRequest()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.TokenLifetimeSeconds = 60;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        const string ask = $"ask {Policy}";
+        const string entraAsk = "ask IntuneDevicesEntraDelete";
+        Assert.Equal(
+            [
+                ask, ProtectionCheck, ask, StandInGraph.TokenRequest, ask, Retire,
+                entraAsk, StandInGraph.TokenRequest, entraAsk, RemoveTheEntraObject,
+            ],
+            _h.Sequence);
     }
 
     // The order is the rule: the token is in hand before the last ask, and only the request follows it.
@@ -271,10 +325,120 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: atWhichAsk != "first");
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, message);
         Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // ---- a protected user's device, acted on only by an operator who may service that user -------------
+
+    private const string Module = "IntuneDevices";
+    private const string ProtectedRefused = "The primary user of this device is a protected principal. Retire is not permitted.";
+
+    // The grant that let the action begin is the module's servicer entry in the section-access store, read at every
+    // evaluation. An administrator who removes it while the service gets its token has withdrawn it: nothing is sent.
+    // The operator, and every policy they hold, are unchanged - only an ask that decides the grant again refuses.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheProtectedRefusal()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        AssertTheProtectedRefusal(page, foundAtRecheck: true);
+    }
+
+    // The same refusal found when the action begins - nobody may service the primary user: the same row, the same
+    // sentence and the same notice, without the field that says it was found at the re-check.
+    [Fact]
+    public async Task ADeviceWhosePrimaryUserNobodyMayService_IsRefusedWhenTheActionBegins_RecordedAndAnnouncedTheSameWay()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module);
+        var page = PageConfirmingRetire(device);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck], _h.Asked);
+        AssertTheProtectedRefusal(page, foundAtRecheck: false);
+    }
+
+    /// <summary>
+    /// A protected primary user's refusal: one row saying what matched, that the protected-principal check refused and
+    /// that nothing was attempted; the sentence the operator is shown; and one administrator notice, of a failure.
+    /// </summary>
+    private void AssertTheProtectedRefusal(Page page, bool foundAtRecheck)
+    {
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        Assert.Null(Text(row, "protectedPrincipalServiced"));
+        AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck);
+
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Equal(ProtectedRefused, message);
+        var (announcedSuccess, announced) = Assert.Single(_h.AdminNotices());
+        Assert.False(announcedSuccess);
+        Assert.Equal(message, announced);
+    }
+
+    [Fact]
+    public async Task TheServicerEntryChangedWhileTheServiceGotItsToken_IsSent_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device);
+        _h.Graph.OnTokenRequest = () => _h.SetServicers(Module, OtherServicerGroup);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal(ServicedBy(OtherServicerGroup), Text(row, "protectedPrincipalServiced"));
+    }
+
+    // The Entra ID removal is a second write of the same device: it needs the primary user's servicer grant as the
+    // retire did, asked for itself. Removed once the retire has gone, the object stays and the retire keeps its verdict.
+    [Fact]
+    public async Task TheServicerEntryRemovedAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysSo()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.OnTokenRequest = () =>
+        {
+            // The second token is the Entra half's, fetched after its own page ask has passed.
+            if (_h.Graph.Requests.Contains(Retire))
+                _h.SetServicers(Module);
+        };
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        var rows = _h.AuditRows();
+        var retire = rows.Single(r => Text(r, "action") == "IntuneDevices_Retire");
+        Assert.Equal("Success", Text(retire, "result"));
+        Assert.Equal(ServicedBy(ServicerGroup), Text(retire, "protectedPrincipalServiced"));
+        var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Failed", Text(entra, "result"));
+        Assert.Equal(ProtectedRefused, Text(entra, "error"));
+        Assert.Null(Text(entra, "protectedPrincipalServiced"));
+        AssertRefusalRow(entra, "ProtectedPrincipalCheck", foundAtRecheck: true);
+        Assert.Equal(ProtectedRefused, EntraShown(page));
     }
 
     /// <summary>The verdict the page shows for the device.</summary>

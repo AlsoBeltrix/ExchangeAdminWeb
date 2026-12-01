@@ -8,6 +8,7 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject ILogger<AdminEventLog> Logger
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject ExtendedLogService ExtendedLog
 @inject JsonlLogService JsonlLog
 @inject UndoRegistry UndoRegistry
@@ -1188,39 +1189,36 @@
                 return;
             }
 
-            // The operator's authorization to undo - the page's own policy and the undo permission -
-            // read afresh each time it is asked: the operator while both hold, with a way to ask what
-            // else that operator holds; otherwise the refusal. hasUndoPermission is evaluated at
-            // render and only hides UI, which is not security. A user whose undo (or page) permission
-            // was revoked mid-session must be denied on the live circuit: here, before the module is
-            // called, and again for the module, which is handed this and asks it - and, of the
-            // operator it answers with, everything of its own the undo was allowed on - as the last
-            // thing awaited before it writes.
-            async Task<UndoAuthority> UndoAuthorityAsync()
-            {
-                var undoState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var pageAuth = await AuthorizationService.AuthorizeAsync(undoState.User, "EventLog");
-                var undoAuth = await AuthorizationService.AuthorizeAsync(undoState.User, "UndoAuditedActions");
-                return pageAuth.Succeeded && undoAuth.Succeeded
-                    ? new UndoAuthority(undoState.User,
-                        async policy => (await AuthorizationService.AuthorizeAsync(undoState.User, policy)).Succeeded)
-                    : UndoAuthority.Refused("Authorization denied.");
-            }
+            // What an undo needs of its operator, stated once: the page's own policy and the undo
+            // permission. Every ask of it reads the operator afresh, and one that throws or does not
+            // answer is a refusal. hasUndoPermission is evaluated at render and only hides UI, which is
+            // not security. A user whose undo (or page) permission was revoked mid-session must be
+            // denied on the live circuit: here, before the module is called, and again by the module,
+            // which is handed this, adds everything of its own the undo was allowed on, and asks all
+            // of it as the last thing awaited before it writes.
+            const string notAuthorized = "Authorization denied.";
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an undo")
+                .Requiring("EventLog", notAuthorized)
+                .Requiring("UndoAuditedActions", notAuthorized);
 
-            var allowed = await UndoAuthorityAsync();
+            var allowed = await permission.AskOperatorAsync();
             if (!allowed.Granted)
             {
-                undoError = allowed.Refusal ?? "Authorization denied.";
+                undoError = allowed.Refusal.Message;
                 // aud-a28l: refused before the module is called, so the module never sees this
                 // attempt; it is recorded here, in the module's own refused-undo record. Failed, so
                 // the edit keeps its Undo button (aud-a26c); not announced, as it never was.
-                handler.LogUndoRefused(target.RawFields, userName, clientIp, ticket, "Authorization", undoError);
+                handler.LogUndoRefused(target.RawFields, userName, clientIp, ticket, allowed.Refusal.RefusedAt, undoError);
                 return;
             }
 
+            var undoingOperator = allowed.Operator;
             var fields = new Dictionary<string, object?>(target.RawFields, StringComparer.OrdinalIgnoreCase);
             if (handler.ModuleId == "ADAttributeEditor")
-                fields["_undoMaxLevel"] = await ADAttributeEditorService.MaxLevelAsync(allowed.Holds);
+            {
+                fields["_undoMaxLevel"] = await ADAttributeEditorService.MaxLevelAsync(
+                    async policy => (await AuthorizationService.AuthorizeAsync(undoingOperator, policy)).Succeeded);
+            }
 
             // From here the module records the attempt, however it ends (aud-a28d), so the catch
             // below must not record it a second time.
@@ -1230,8 +1228,8 @@
                 userName,
                 clientIp,
                 ticket,
-                allowed.Operator,
-                UndoAuthorityAsync);
+                undoingOperator,
+                permission);
 
             if (result.Success)
             {

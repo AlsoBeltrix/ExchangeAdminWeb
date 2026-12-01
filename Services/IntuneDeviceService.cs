@@ -217,24 +217,25 @@ public sealed class IntuneDeviceService
     private const string ReadWritePermission = "DeviceManagementManagedDevices.ReadWrite.All";
 
     /// <summary>
-    /// How every write here is sent: the Graph client first, with its access token in hand, then the caller's
-    /// authorization re-check as the last thing awaited before <paramref name="send"/> issues the request.
+    /// How every write here is sent: the Graph client first, with an access token taken from it, then the caller's
+    /// authorization re-check as the last thing awaited before <paramref name="send"/> issues the request - with that
+    /// token, so nothing is fetched between the ask and the request.
     /// </summary>
-    /// <param name="reauthorize">
-    /// Null while the operator may still act, otherwise the refusal. REQUIRED: none handed over, or one that throws
-    /// or does not answer, refuses. A refusal sends nothing and comes back as
+    /// <param name="authority">
+    /// Everything the write was allowed on, from the page that holds the operator. REQUIRED: none handed over, or one
+    /// that throws or does not answer, refuses. A refusal sends nothing and comes back as
     /// <see cref="IntuneDeviceActionResult.RecheckRefusal"/>.
     /// </param>
     private async Task<IntuneDeviceActionResult> WriteAsync(
-        Func<Task<string?>>? reauthorize, string write, Func<GraphTokenClient, Task<IntuneDeviceActionResult>> send)
+        WriteAuthority? authority, string write, Func<GraphTokenClient, GraphTokenClient.TokenInHand, Task<IntuneDeviceActionResult>> send)
     {
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
-        await client.EnsureTokenAsync();
+        var token = await client.TakeTokenAsync();
 
-        if (await AuthorizationRecheck.RefusalAsync(reauthorize, _logger, write) is { } refusal)
-            return new IntuneDeviceActionResult(false, refusal, null, RecheckRefusal: refusal);
+        if (await AuthorizationRecheck.RefusalAsync(authority, _logger, write) is { } refusal)
+            return new IntuneDeviceActionResult(false, refusal.Message, null, RecheckRefusal: refusal);
 
-        return await send(client);
+        return await send(client, token);
     }
 
     /// <summary>
@@ -244,10 +245,10 @@ public sealed class IntuneDeviceService
     /// ID device object survives (T3 / D3), which the success message states in words. The caller's
     /// authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </summary>
-    public Task<IntuneDeviceActionResult> DeleteDeviceAsync(string deviceId, Func<Task<string?>>? reauthorize) =>
-        WriteAsync(reauthorize, "an Intune record delete", async client =>
+    public Task<IntuneDeviceActionResult> DeleteDeviceAsync(string deviceId, WriteAuthority? authority) =>
+        WriteAsync(authority, "an Intune record delete", async (client, token) =>
         {
-            var (ok, status, safeError) = await client.DeleteWithStatusAsync($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}");
+            var (ok, status, safeError) = await client.DeleteWithStatusAsync($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}", token);
 
             return ok
                 ? new IntuneDeviceActionResult(true, DeleteSuccessMessage, null)
@@ -288,11 +289,11 @@ public sealed class IntuneDeviceService
     /// request carried no content at all, so a shared helper cannot quietly give retire one. The
     /// caller's authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </remarks>
-    public Task<IntuneDeviceActionResult> RetireDeviceAsync(string deviceId, Func<Task<string?>>? reauthorize) =>
-        WriteAsync(reauthorize, "an Intune device retire", async client =>
+    public Task<IntuneDeviceActionResult> RetireDeviceAsync(string deviceId, WriteAuthority? authority) =>
+        WriteAsync(authority, "an Intune device retire", async (client, token) =>
         {
             var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
-                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/retire");
+                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/retire", body: null, token);
 
             return ok
                 ? new IntuneDeviceActionResult(true, RetireQueuedMessage, null)
@@ -305,11 +306,11 @@ public sealed class IntuneDeviceService
     /// reporting as delete. The body is ALWAYS explicit; see BuildWipeBody. The caller's
     /// authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </summary>
-    public Task<IntuneDeviceActionResult> WipeDeviceAsync(string deviceId, IntuneWipeOptions options, Func<Task<string?>>? reauthorize) =>
-        WriteAsync(reauthorize, "an Intune device wipe", async client =>
+    public Task<IntuneDeviceActionResult> WipeDeviceAsync(string deviceId, IntuneWipeOptions options, WriteAuthority? authority) =>
+        WriteAsync(authority, "an Intune device wipe", async (client, token) =>
         {
             var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
-                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/wipe", BuildWipeBody(options));
+                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/wipe", BuildWipeBody(options), token);
 
             return ok
                 ? new IntuneDeviceActionResult(true, WipeQueuedMessage, null)
@@ -412,14 +413,14 @@ public sealed class IntuneDeviceService
     /// it from. An unusable id is refused before any request is issued. The caller's authorization
     /// re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </remarks>
-    public Task<IntuneDeviceActionResult> RemoveEntraDeviceAsync(string? azureAdDeviceId, Func<Task<string?>>? reauthorize)
+    public Task<IntuneDeviceActionResult> RemoveEntraDeviceAsync(string? azureAdDeviceId, WriteAuthority? authority)
     {
         if (!IsUsableEntraDeviceId(azureAdDeviceId))
             return Task.FromResult(new IntuneDeviceActionResult(false, NoEntraDeviceIdMessage, null));
 
-        return WriteAsync(reauthorize, "an Entra ID device removal", async client =>
+        return WriteAsync(authority, "an Entra ID device removal", async (client, token) =>
         {
-            var (ok, status, safeError) = await client.DeleteWithStatusAsync(EntraDeviceEndpoint(azureAdDeviceId!));
+            var (ok, status, safeError) = await client.DeleteWithStatusAsync(EntraDeviceEndpoint(azureAdDeviceId!), token);
 
             return ok
                 ? new IntuneDeviceActionResult(true, EntraDeleteSuccessMessage, null)

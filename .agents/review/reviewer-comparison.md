@@ -1034,5 +1034,111 @@ count of the check is no longer asserted (queued as a two-test follow-up). REVIE
 ## Session re-check, third round, merge 35b8bcec - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the round's code commits (da4880ab, d8635038,
-2ca11b7a, b3189798 written by Fable; 9c3f7317 written by Opus) dispatched 2026-12-01. Until its result is added
-here the range is recorded as unreviewed; 9c3f7317 also owes a pass on a model other than Opus.
+2ca11b7a, b3189798 written by Fable; 9c3f7317 written by Opus), 2026-12-01.
+
+Result (2026-12-01): no CRITICAL; ONE HIGH, on master (not deployed); one MEDIUM; four LOW. Checked sound:
+the report is per read; one charge per check; the slot counting on every path; the loop; the gate; the
+classifier's precedence; a single reachable controller behaves as before the work. Findings, triaged by the
+supervisor from the quoted code:
+
+- HIGH, fail-open: at 30 seconds the second attempt starts on the timer alone - no evidence the first is down
+  - and FORCES a rediscovery, which replaces the controller Windows remembers for the whole server. From then
+  on every re-check asks the second controller first; if it has not yet heard of a deletion, a disable or a
+  group removal it answers "member" each time, nothing is charged, and a removed operator stays signed in for
+  as long as replication takes (seconds in one site; hours across sites; without limit if that controller's
+  replication is broken). Also at the 60-second bound the second's held "member" is taken as the read's answer
+  while the first, which would say "no such account", is still working. Before any of this work the remembered
+  controller did not change and the session ended at the second failed check. A test masked it by resetting
+  the stand-in's remembered controller before its assertion.
+- MEDIUM: README claims "a controller that has not heard of a deletion never answers for a deleted account
+  while the first can still say so"; untrue in both cases above.
+- LOW: a held answer can be taken an instant after the first contradicted it; with no `Domain` in the locator's
+  answer a discovery for one domain is handed to a read of another; a forced discovery whose command never
+  returns blocks second-controller asks for that domain for good; a controller that answered one command and
+  times out on the next is treated as not answering.
+
+CAUSE, the supervisor's own: the owner asked for a retry on another controller "if one call fails"; the
+supervisor's briefs twice asked for more - a time limit on a slow first controller, then a second controller
+asked beside it - and each time the result let a removed operator keep a session. Fourth round sent (scratchpad
+`brief-dc4.md`): the timer-started second attempt and the held answer are REMOVED; a second controller is asked
+only when a call to the first fails to be answered; slowness and silence are a failed read as before the work.
+Reviewed again after merge. Not part of the like-for-like tally.
+## Delegate Settings plan, 1e7648d2 - cross-family (Codex), the first review under the owner's ruling of 2026-12-01
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` (the envelope carries no resolved
+id) / xhigh / standard. Read-only; base 7e84a0ab .. head 1e7648d2; finished 2026-12-01T17:05:10Z; capability
+proof passed. Verbatim: `.agents/review/delegate-settings-plan-codex-2026-12-01.md`.
+
+Result: RETURN FOR REVISION - 15 HIGH, 3 MEDIUM. Triage by the supervisor (2026-12-01): every finding's
+plan-side evidence read in the plan and found as quoted; code-side evidence spot-checked and found as quoted
+for four (the folder path falling back to `\Calendar` on a blank answer, `CalendarFolderIdentity.Build`; the
+Send As engine refusing before either write when the on-premises credential is missing,
+`PrepareOnPremHalfAsync`; the spec's credential-isolation rule against a shared secret; `beforeFirstCommand`
+running before the whole operation, not before each write command). None declined. The rest of the code-side
+evidence is to be confirmed, finding by finding and with quoted lines, by the planning agent that revises the
+plan; a finding it disputes comes back to the supervisor and is not dropped silently. Grouped:
+
+- What the page would claim and cannot deliver: "Remove this person" with inherited or uncertain rights left in
+  place (7); a reverse look-up that can miss Send As and on-premises-only entries (11); cloud unaffected by a
+  missing on-premises credential, and "any mailbox" for one with no cloud counterpart (12); Send on Behalf
+  written only where the mailbox lives (10); on-premises private-items access reaching the whole mailbox and a
+  fourth meeting-delivery state (8).
+- Authorization and credentials: the Exchange Web Services address as an ordinary module setting (1); the same
+  vault record as Mailbox Permissions allowed, against credential isolation (2); the summary's group lists not
+  matching the descriptor (3); a multi-part change resting on the first target and self-grant decision (4); the
+  Default / Anonymous exemption claimed as already ruled and already built for this module (5 - the owner's
+  words are unscoped, the record's "Calendar Permissions only" was the supervisor's reading against Mailbox
+  Permissions; the code part is real and is with the permissions agent); the re-check hook asked before the
+  whole operation rather than before each write (6).
+- Outcomes: "Add a delegate" presets `None` over existing access (13); audit rows written once at the end of
+  a multi-part change (14); the Exchange Web Services failure table calling a lost answer "nothing written"
+  (15); the wrong folder on an incomplete folder answer (9).
+- MEDIUM: notification status the helpers cannot report (16); the Delegation Report gaining reads and
+  credentials (17); acceptance checks placed in the wrong slices (18).
+
+Reviewer's eight owner questions: two are answered by standing rulings and are not re-asked (Default and
+Anonymous; test mailboxes are a dev-check matter); one is stated in the summary rather than asked (the Full
+Access and Send As list stands on its own, as on Mailbox Permissions); the rest are put to the owner with the
+plan's own three decisions. Not part of the like-for-like tally (no Claude reviewer ran on this range).
+## Re-check before write, second half of the first batch, merge 3cdb1f88 - cross-family (Codex), two passes
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base 76bc5df4 .. head f2b2103c; 2026-12-01T17:14Z and 17:21Z; capability proof passed in both. Verbatim:
+`.agents/review/recheck-b-codex-2026-12-01.md`. Commits written by Fable (earlier rounds) and Opus (finish).
+
+Result: no CRITICAL. General pass: 2 HIGH, 6 MEDIUM. Narrow pass on writes: 1 HIGH, 3 MEDIUM, 1 LOW (two of
+them the general pass's 3 and 4 again). Triage by the supervisor (2026-12-01): the quoted lines of every
+finding read in the code; each is as quoted; all ADMITTED, none declined. Severities as the supervisor holds
+them, with the reason where they differ from the reviewer's:
+
+- G1 (reviewer HIGH, supervisor MEDIUM, must fix - fail-open direction): the ask runs on a pool thread and reads
+  the revocation mark last; the caller's continuation then sends. A revocation landing between the answer and
+  the send is not seen. The gap is one scheduling hop, and a gap between the last check and the request leaving
+  exists in any design; this branch widened it by moving the ask to the pool. Repair: the mark is read
+  synchronously as the last thing before the call that issues the write, in the shared piece.
+- G2 (reviewer HIGH, supervisor MEDIUM): AD Attribute Editor's last ask re-reads the attributes' levels, not
+  their clear and value rules; a rule changed while the save prepares is not applied. The case where the merge
+  is worse than before needs two changes at once (the operator's level and the row).
+- G3 = W2 MEDIUM: Intune's Entra removal refused after the retire was accepted says "Retire is not permitted";
+  a test requires the sentence.
+- G4 = W1 (MEDIUM / HIGH in the narrow pass): an MFA reset whose delete's answer was lost opens with "finished
+  without removing every method", counts "Removed 0 of 1", and its mail says FAILED - while the audit row is
+  Undetermined. A misreport; a test requires the opening.
+- G5 MEDIUM: `GroupAuthorizationHandler` reads each store twice; a read that fails once and then answers gives
+  a definite "disabled" / "no groups" for a check that could not be made. Access stays closed.
+- G6 MEDIUM: an unreadable servicer entry is a plain deny, recorded and mailed as an attempt on a protected
+  account.
+- G7 MEDIUM: the editor's and the undo's first level checks, and the undo's module check, still lose "could
+  not be read".
+- G8 MEDIUM (hardening; no present caller is exposed): `ForTarget` takes null; a failed cloud-user resolution
+  converts to "not protected".
+- W3 MEDIUM: a refused undo's notice lists the attributes under "Reverted".
+- W4 MEDIUM: Risky Users and Intune record a reply lost after the request was sent as a plain failure with no
+  grant; README now promises the grant on a sent write.
+- W5 LOW: README says a mid-reset refusal attempted nothing.
+
+Checked sound by the reviewer: the token taken before the ask and used to send; Blocked Senders asking again
+with the connection held and on an eligible retry; MFA's order, per-delete ask and per-method outcomes; the AD
+editor's single write after the last ask with read-back. Repairs: an Opus agent, worktree `d1c`, branch
+`fix/recheck-codex-repairs` (scratchpad `brief-d1c.md`), one finding per commit. First review of this range by
+any reviewer; not part of the like-for-like tally.

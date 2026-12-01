@@ -147,11 +147,15 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     private string _rowUser = Trustee;
 
     /// <summary>One CSV run: Full Access rows for Mailbox Permissions, Reviewer rows for Calendar Permissions.</summary>
-    private Task<BulkOperationResult> Run(bool mailbox, bool grant, Func<Task<bool>>? onPremPermission, params string[] targets)
+    private Task<BulkOperationResult> Run(bool mailbox, bool grant, Func<Task<bool>>? onPremPermission, params string[] targets) =>
+        RunRows(mailbox, grant, onPremPermission, [.. targets.Select(target => (target, _rowUser))]);
+
+    /// <summary>As <see cref="Run"/>, each row naming its own user.</summary>
+    private Task<BulkOperationResult> RunRows(bool mailbox, bool grant, Func<Task<bool>>? onPremPermission, params (string Target, string User)[] rows)
     {
         var csv = new StringBuilder(mailbox ? "Target,User,FullAccess,SendAs,AutoMapping\n" : "Target,User,AccessRight\n");
-        foreach (var target in targets)
-            csv.Append(mailbox ? $"{target},{_rowUser},True,False,False\n" : $"{target},{_rowUser},Reviewer\n");
+        foreach (var (target, user) in rows)
+            csv.Append(mailbox ? $"{target},{user},True,False,False\n" : $"{target},{user},Reviewer\n");
         var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv.ToString()));
 
         return mailbox
@@ -261,48 +265,102 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     // ---- a calendar's built-in entries, Default and Anonymous: no account, so nothing is bound or looked up -----------------
 
-    private const string NotChangedInExchangeOnline =
-        "Refused: 'Default' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. Nothing was written.";
+    private const string NoGranteeNotified = "No grantee was notified: 'Default' is a built-in entry of the calendar, not a person.";
 
     [Theory]
     [InlineData(true, false)]
+    [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    public async Task ACalendarRowForABuiltInEntry_IsWrittenOnPremisesByTheEntrysOwnName_AndRefusedInExchangeOnline_SayingWhy(bool grant, bool selfGrantsPrevented)
+    public async Task ACalendarRowForABuiltInEntry_IsWrittenOnEitherSideByTheEntrysOwnName_WhateverPreventSelfGrantSays(bool grant, bool selfGrantsPrevented)
     {
-        // A grant with self-grants allowed, and a removal whatever that setting says: on-premises the row is written as
-        // it was before every write named a bound account; in Exchange Online these entries are not changed.
+        // Owner rulings 2026-12-01: changed in Exchange Online as on-premises, and not put to the self-grant check. No
+        // grantee notice - there is no person to tell - and the run's administrator mail names each such row.
         if (!selfGrantsPrevented)
             _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
         _rowUser = "default";
 
         var bulk = await Run(mailbox: false, grant, Held, CloudBox, OnPremBox);
 
-        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
-        Assert.Equal(NotChangedInExchangeOnline, bulk.Entries[0].Message);
-        var write = Assert.Single(_h.CallsTo(Write(mailbox: false, grant))); // the on-premises row's alone
-        Assert.Equal("Default", ExchangeWriteHarness.Bound(write, "User")?.ToString());
-        Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(write, "Identity")!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        var writes = _h.CallsTo(Write(mailbox: false, grant)); // one on each side
+        Assert.Equal(2, writes.Count);
+        Assert.All(writes, write => Assert.Equal("Default", ExchangeWriteHarness.Bound(write, "User")?.ToString()));
+        Assert.Contains(CloudGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[0], "Identity")!.ToString(), StringComparison.Ordinal);
+        Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[1], "Identity")!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("Default", ExchangeWriteHarness.Argument(Assert.Single(OnPremWrites()), 1));
         Assert.Empty(_h.CallsTo("Get-Recipient"));
         Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains("=Default)", StringComparison.OrdinalIgnoreCase));
-        var onPremRow = Assert.Single(Rows(Action(mailbox: false, grant, onPrem: true)));
-        Assert.Equal("Success", onPremRow.GetProperty("result").GetString());
-        Assert.False(onPremRow.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+        Assert.Empty(Rows("BulkSetCalendar_SelfGrantAttempt"));
+        foreach (var row in Rows(Action(mailbox: false, grant)).Concat(Rows(Action(mailbox: false, grant, onPrem: true))))
+        {
+            Assert.Equal("Success", row.GetProperty("result").GetString());
+            Assert.Equal("default", row.GetProperty("affectedUser").GetString());
+            Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+            Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+        }
+        Assert.Equal(2, Rows(Action(mailbox: false, grant)).Count + Rows(Action(mailbox: false, grant, onPrem: true)).Count);
+
+        Assert.All(bulk.Entries, entry => Assert.Equal(NoGranteeNotified, entry.NoGranteeNotified));
+        var mail = bulk.AdminMailDetail()!;
+        Assert.Contains($"NO GRANTEE NOTIFIED - data row 1: {CloudBox} / default (", mail, StringComparison.Ordinal);
+        Assert.Contains($"NO GRANTEE NOTIFIED - data row 2: {OnPremBox} / default (", mail, StringComparison.Ordinal);
+        await _email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
+        await _email.DidNotReceiveWithAnyArgs().SendUserDigestNotificationAsync(default!, default!, default!, default);
+        var told = PeopleTold();
+        Assert.Contains(told, text => text.Contains(CloudBox, StringComparison.Ordinal));
+        Assert.Contains(told, text => text.Contains(OnPremBox, StringComparison.Ordinal)); // the owners are still told
     }
 
     [Fact]
-    public async Task ACalendarGrantRowForABuiltInEntry_WhileSelfGrantsArePrevented_IsRefusedOnEitherSide_BecauseItGrantsToEveryone()
+    public async Task ACalendarRemovalRowTypedAsTheFolderShowsAnOrphanedEntry_IsSentAsTyped_WithNothingBound_AndRecordsTheSid()
     {
+        const string sid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        _rowUser = "NT User:" + sid;
+        _h.FolderPermissionUsers.Add(_rowUser);
+
+        var bulk = await Run(mailbox: false, grant: false, Held, CloudBox, OnPremBox);
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(_h.CallsTo("Remove-MailboxFolderPermission"), write => Assert.Equal(_rowUser, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
+        Assert.Equal(2, _h.CallsTo("Remove-MailboxFolderPermission").Count);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains(sid, StringComparison.OrdinalIgnoreCase) || search.Contains("NT User", StringComparison.OrdinalIgnoreCase));
+        var onPremRow = Assert.Single(Rows(Action(mailbox: false, grant: false, onPrem: true)));
+        Assert.Equal(sid, onPremRow.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+        Assert.Equal(_rowUser, onPremRow.GetProperty("affectedUser").GetString());
+    }
+
+    [Fact]
+    public async Task WhileSelfGrantsArePrevented_ABuiltInEntryRowIsWritten_AndARowGrantingToTheOperatorInTheSameRunIsStillRefused()
+    {
+        var bulk = await RunRows(mailbox: false, grant: true, Held,
+            (CloudBox, "Anonymous"), (CloudBox, ExchangeWriteHarness.OperatorUpn), (OnPremBox, "Anonymous"), (OnPremBox, ExchangeWriteHarness.OperatorUpn));
+
+        Assert.Equal(["SUCCESS", "FAILED", "SUCCESS", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.StartsWith("Access denied", bulk.Entries[1].Message, StringComparison.Ordinal);
+        Assert.StartsWith("Access denied", bulk.Entries[3].Message, StringComparison.Ordinal);
+        Assert.Equal(2, Rows("BulkSetCalendar_SelfGrantAttempt").Count);
+        Assert.All(Rows("BulkSetCalendar_SelfGrantAttempt"), row => Assert.Equal(ExchangeWriteHarness.OperatorUpn, row.GetProperty("affectedUser").GetString()));
+        var writes = _h.CallsTo("Set-MailboxFolderPermission"); // the two built-in entry rows, one on each side
+        Assert.Equal(2, writes.Count);
+        Assert.All(writes, write => Assert.Equal("Anonymous", ExchangeWriteHarness.Bound(write, "User")?.ToString()));
+    }
+
+    [Fact]
+    public async Task OnMailboxPermissions_AGranteeNamedDefault_IsAnOrdinaryName_PutToTheSelfGrantCheck()
+    {
+        // The exemption is Calendar Permissions' alone: a Full Access row for "Default" is checked as any grantee, and
+        // neither Exchange nor the directory holds it, so the check could not be completed and the row is refused.
         _rowUser = "Default";
 
-        var bulk = await Run(mailbox: false, grant: true, Held, CloudBox, OnPremBox);
+        var bulk = await Run(mailbox: true, grant: true, Held, CloudBox, OnPremBox);
 
         Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
-        Assert.All(bulk.Entries, entry => Assert.Equal(
-            "Access denied: 'Default' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you.", entry.Message));
-        Assert.Equal(2, Rows("BulkSetCalendar_SelfGrantAttempt").Count);
-        Assert.Empty(_h.CallsTo(Write(mailbox: false, grant: true)));
-        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.All(bulk.Entries, entry => Assert.Contains("'Default'", entry.Message, StringComparison.Ordinal));
+        Assert.Empty(_h.CallsTo("Add-MailboxPermission"));
+        Assert.Empty(OnPremWrites());
+        Assert.All(bulk.Entries, entry => Assert.Null(entry.NoGranteeNotified));
     }
 
     [Theory]

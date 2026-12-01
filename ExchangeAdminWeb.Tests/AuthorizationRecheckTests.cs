@@ -36,9 +36,249 @@ public sealed class AuthorizationRecheckTests
     [Fact]
     public async Task NoCheckHandedOver_Refuses()
     {
-        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, await AuthorizationRecheck.RefusalAsync(null, _logger, "a test write"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten,
+            await AuthorizationRecheck.RefusalAsync((Func<Task<string?>>?)null, _logger, "a test write"));
         Assert.True(Warned());
     }
+
+    // ---- everything a write was allowed on, asked as one call -------------------------------------------------
+
+    private const string Rule = "User: alex.morgan@example.test";
+    private static readonly WriteRefusal NotServiced =
+        new("The target is protected.", WriteRefusal.ProtectedPrincipalStep, $"Protected principal - matched rules: {Rule}");
+
+    [Fact]
+    public async Task AnAuthorityWhoseOperatorHoldsThePolicy_AllowsTheWrite()
+    {
+        var authority = WriteAuthorityStandIn.Allowing();
+
+        Assert.Null(await AuthorizationRecheck.RefusalAsync(authority, _logger, "a test write"));
+        Assert.Null(authority.ServicedNote);
+    }
+
+    [Fact]
+    public async Task AnAuthorityWhoseOperatorNoLongerHoldsThePolicy_RefusesInThePolicysWords_AtTheAuthorizationStep()
+    {
+        var authority = WriteAuthorityStandIn.Permission(_ => false)
+            .Requiring("Another", "Not reached.")
+            .ForTarget(TargetProtection.NotProtected);
+
+        var refusal = await AuthorizationRecheck.RefusalAsync(authority, _logger, "a test write");
+
+        Assert.NotNull(refusal);
+        Assert.Equal(WriteAuthorityStandIn.Denied, refusal.Message);
+        Assert.Equal(WriteRefusal.AuthorizationStep, refusal.RefusedAt);
+        Assert.False(refusal.CouldNotBeMade);
+    }
+
+    // Each policy stated is asked: the second one's refusal is its own words and its own record.
+    [Fact]
+    public async Task EveryPolicyStatedIsAsked_AndTheOneNotHeldRefuses()
+    {
+        var authority = WriteAuthorityStandIn.Permission(policy => policy == WriteAuthorityStandIn.Policy)
+            .Requiring("Granular", "The granular permission is not held.", "Authorization denied - Granular")
+            .ForTarget(TargetProtection.NotProtected);
+
+        var refusal = await authority.AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal("The granular permission is not held.", refusal.Message);
+        Assert.Equal("Authorization denied - Granular", refusal.Recorded);
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("throws")]
+    public async Task AnAuthorityThatIsMissingOrCannotBeAsked_Refuses_AsACheckThatCouldNotBeMade(string how)
+    {
+        var authority = how == "none" ? null : WriteAuthorityStandIn.Throwing();
+
+        var refusal = await AuthorizationRecheck.RefusalAsync(authority, _logger, "a test write");
+
+        Assert.NotNull(refusal);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refusal.Message);
+        Assert.True(refusal.CouldNotBeMade);
+        Assert.Equal(WriteRefusal.AuthorizationStep, refusal.RefusedAt);
+    }
+
+    // What a module adds beyond its policies is asked of the operator as read at that ask, after the policies.
+    [Fact]
+    public async Task WhatAModuleAdds_IsAskedOfTheOperatorReadAtThatAsk_AndItsRefusalIsTheAnswer()
+    {
+        var asked = new List<string?>();
+        var authority = WriteAuthorityStandIn.Permission(_ => true)
+            .Also(async ask =>
+            {
+                asked.Add(ask.Operator.Identity?.Name);
+                return await ask.Holds("Level2") ? new WriteRefusal("Not at this level.", "LevelCheck") : null;
+            })
+            .ForTarget(TargetProtection.NotProtected);
+
+        var refusal = await authority.AskAsync();
+
+        Assert.Equal(["CONTOSO\\operator"], asked);
+        Assert.NotNull(refusal);
+        Assert.Equal("LevelCheck", refusal.RefusedAt);
+    }
+
+    // The first ask of a permission is the write's check; every later one, of it or of its authority, is a re-check,
+    // and a refusal says which it was.
+    [Fact]
+    public async Task ARefusalSaysWhetherItWasFoundAtTheFirstCheckOrAtARecheck()
+    {
+        var holds = false;
+        var permission = WriteAuthorityStandIn.Permission(_ => holds);
+
+        var first = await permission.AskOperatorAsync();
+        var second = await permission.ForTarget(TargetProtection.NotProtected).AskAsync();
+
+        Assert.False(first.Granted);
+        Assert.False(first.Refusal.AtRecheck);
+        Assert.False(first.Refusal.Extra().ContainsKey(WriteRefusal.AtRecheckKey));
+        Assert.NotNull(second);
+        Assert.True(second.AtRecheck);
+        Assert.Equal(true, second.Extra()[WriteRefusal.AtRecheckKey]);
+        Assert.Equal(WriteRefusal.AuthorizationStep, second.Extra()["refusedAt"]);
+        Assert.Equal(false, second.Extra()["mutationAttempted"]);
+    }
+
+    // ---- a circuit marked revoked ----------------------------------------------------------------------------
+
+    // The revalidation marks a circuit revoked before it replaces the principal the circuit holds. An ask made in
+    // between finds an operator who is signed in and holds every policy; the mark refuses it, and no policy is asked.
+    [Fact]
+    public async Task AnAskOnACircuitMarkedRevoked_Refuses_ThoughThePrincipalItStillHoldsPassesEveryPolicy()
+    {
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        var asked = new List<string>();
+        var permission = WriteAuthorityStandIn.Permission(
+            policy =>
+            {
+                asked.Add(policy);
+                return true;
+            },
+            revocation: revocation);
+        var authority = permission.ForTarget(TargetProtection.NotProtected);
+        Assert.Null(await authority.AskAsync());
+        asked.Clear();
+
+        revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+        var ofTheOperator = await permission.AskOperatorAsync();
+        var ofTheWrite = await authority.AskAsync();
+
+        Assert.False(ofTheOperator.Granted);
+        Assert.Equal(WriteAuthorityStandIn.Denied, ofTheOperator.Refusal.Message);
+        Assert.NotNull(ofTheWrite);
+        Assert.Equal(WriteAuthorityStandIn.Denied, ofTheWrite.Message);
+        Assert.Equal(WriteRefusal.AuthorizationStep, ofTheWrite.RefusedAt);
+        Assert.False(ofTheWrite.CouldNotBeMade);
+        Assert.Empty(asked);
+    }
+
+    // A revocation that lands while the ask is being decided: every policy was held when it was asked, and the answer
+    // is still a refusal.
+    [Fact]
+    public async Task ARevocationThatLandsWhileTheAskIsDecided_Refuses()
+    {
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        var authority = WriteAuthorityStandIn.Permission(
+            _ =>
+            {
+                revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.GrantRemoved);
+                return true;
+            },
+            revocation: revocation).ForTarget(TargetProtection.NotProtected);
+
+        var refusal = await authority.AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal(WriteAuthorityStandIn.Denied, refusal.Message);
+    }
+
+    // ---- a protected target: who may service it is decided again at every ask ---------------------------------
+
+    [Fact]
+    public async Task AProtectedTargetItsOperatorMayService_IsAllowed_WithTheNoteOfTheGrant()
+    {
+        using var h = new AttributeEditorHarness();
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        var authority = ServicerPermission().ForTarget(Protected(h));
+
+        Assert.Null(await authority.AskAsync());
+        Assert.Equal(
+            $"Protected principal serviced by an authorised operator - matched rules: {Rule}; authorised by {AttributeEditorHarness.ServicerSid}",
+            authority.ServicedNote);
+    }
+
+    // The realistic withdrawal: an administrator edits the module's servicer entry between two asks. The operator is
+    // the same, and holds every policy; only an ask that decides the grant again refuses.
+    [Fact]
+    public async Task TheServicerEntryRemovedBetweenTwoAsks_RefusesTheSecond_InTheProtectedTargetsWords()
+    {
+        using var h = new AttributeEditorHarness();
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        var authority = ServicerPermission().ForTarget(Protected(h));
+        Assert.Null(await authority.AskAsync());
+
+        h.SetServicers();
+        var refusal = await authority.AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal(NotServiced.Message, refusal.Message);
+        Assert.Equal(NotServiced.Recorded, refusal.Recorded);
+        Assert.Equal(WriteRefusal.ProtectedPrincipalStep, refusal.RefusedAt);
+        Assert.True(refusal.AtRecheck);
+    }
+
+    // The entry changed to another group the operator is in: still serviced, and the note is the last ask's.
+    [Fact]
+    public async Task TheServicerEntryChangedBetweenTwoAsks_AllowsBoth_AndTheNoteNamesTheGrantOfTheLastAsk()
+    {
+        using var h = new AttributeEditorHarness();
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        var authority = ServicerPermission().ForTarget(Protected(h));
+        Assert.Null(await authority.AskAsync());
+
+        h.SetServicers(AttributeEditorHarness.OperatorSid);
+        Assert.Null(await authority.AskAsync());
+
+        Assert.EndsWith($"authorised by {AttributeEditorHarness.OperatorSid}", authority.ServicedNote, StringComparison.Ordinal);
+    }
+
+    // An unreadable servicer entry says nothing about the grant: refused.
+    [Fact]
+    public async Task AServicerEntryThatCannotBeRead_Refuses()
+    {
+        using var h = new AttributeEditorHarness();
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        var authority = ServicerPermission().ForTarget(Protected(h));
+        h.SectionStore.ReadsFail = true;
+
+        var refusal = await authority.AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal(WriteRefusal.ProtectedPrincipalStep, refusal.RefusedAt);
+        Assert.Null(authority.ServicedNote);
+    }
+
+    [Fact]
+    public async Task ATargetThatIsNotProtected_NeedsNoGrant()
+    {
+        var authority = WriteAuthorityStandIn.Permission(_ => true).ForTarget(TargetProtection.NotAPrincipal("the test writes no principal"));
+
+        Assert.Null(await authority.AskAsync());
+        Assert.Throws<ArgumentException>(() => TargetProtection.NotAPrincipal(" "));
+    }
+
+    /// <summary>A permission whose operator holds every policy and is in the operator and servicer groups.</summary>
+    private static WritePermission ServicerPermission()
+    {
+        var servicer = AttributeEditorHarness.Operator(AttributeEditorHarness.OperatorSid, AttributeEditorHarness.ServicerSid);
+        return WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => servicer);
+    }
+
+    private static TargetProtection Protected(AttributeEditorHarness h) =>
+        TargetProtection.Protected(h.Servicers, "ADAttributeEditor", [Rule], qualifier: null, NotServiced);
 
     [Theory]
     [InlineData(true)]
@@ -70,5 +310,70 @@ public sealed class AuthorizationRecheckTests
 
         // What the stalled check ends with afterwards is not read as an answer, and its fault is observed.
         never.SetException(new InvalidOperationException("answered too late"));
+    }
+
+    // ---- a stall before the ask first yields ------------------------------------------------------------------
+
+    // How long a blocked read is held when the test does not let it go: far beyond the bound it is to be refused at.
+    private static readonly TimeSpan Stall = TimeSpan.FromSeconds(20);
+
+    // A shipped ask never yields: it decides from the operator's token and from reads of the stores, and every one of
+    // those answers synchronously. One that blocks there hands back no task until it is let go - so only an ask that
+    // was started off its caller can be bounded at all.
+    [Fact]
+    public async Task ACheckThatBlocksBeforeItFirstYields_IsRefusedAtItsBound_AndItsLateAnswerIsNotRead()
+    {
+        using var letGo = new ManualResetEventSlim();
+        Task<string?> Blocking()
+        {
+            letGo.Wait(Stall);
+            return Task.FromResult<string?>(null);
+        }
+
+        var asking = AuthorizationRecheck.RefusalAsync(Blocking, _logger, "a test write", Short);
+        var settled = await Task.WhenAny(asking, Task.Delay(Watchdog, TestContext.Current.CancellationToken));
+        var refusal = settled == asking ? await asking : "the wait did not end";
+        letGo.Set();
+
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refusal);
+        Assert.True(Warned());
+    }
+
+    // The same of an authority, where what blocks is the read of the servicer entry. It is refused at the bound as a
+    // check that could not be made. Let go afterwards, the abandoned ask ends "serviced" - and nothing takes that for
+    // an answer: the authority carries no note of a grant.
+    [Fact]
+    public async Task AnAuthorityWhoseAskBlocksOnAStoreRead_IsRefusedAtItsBound_AndWhatTheAbandonedAskEndsWithChangesNothing()
+    {
+        using var h = new AttributeEditorHarness();
+        h.SetServicers(AttributeEditorHarness.ServicerSid);
+        using var letGo = new ManualResetEventSlim();
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.SectionStore.BeforeRead = () =>
+        {
+            blocked.TrySetResult();
+            letGo.Wait(Stall);
+        };
+        var authority = ServicerPermission().WithBound(Short).ForTarget(Protected(h));
+
+        var asking = authority.AskAsync();
+        var settled = await Task.WhenAny(asking, Task.Delay(Watchdog, TestContext.Current.CancellationToken));
+        var refusal = settled == asking ? await asking : null;
+
+        Assert.NotNull(refusal);
+        Assert.True(refusal.CouldNotBeMade);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refusal.Message);
+        Assert.Null(authority.ServicedNote);
+
+        // The abandoned ask is held at the read. Let go, it reads the entry, finds the operator may service the
+        // target, and ends.
+        await blocked.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        letGo.Set();
+        await Task.Delay(Short * 2, TestContext.Current.CancellationToken);
+        Assert.Null(authority.ServicedNote);
+
+        // An ask made afterwards is its own: it reads the entry as it stands and carries the note.
+        Assert.Null(await authority.AskAsync());
+        Assert.NotNull(authority.ServicedNote);
     }
 }

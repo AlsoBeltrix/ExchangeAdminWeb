@@ -141,11 +141,18 @@ public sealed class GraphTokenClient
     /// PatchWithStatusAsync, so callers can distinguish a 403 (missing permission) from a 404
     /// (already gone) from a 5xx - a bare bool collapses all three into "failed" (idm-1).
     /// </summary>
-    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> DeleteWithStatusAsync(string endpoint, CancellationToken cancellationToken = default)
+    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> DeleteWithStatusAsync(string endpoint, CancellationToken cancellationToken = default) =>
+        await DeleteWithStatusAsync(endpoint, await TakeTokenAsync(cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// <see cref="DeleteWithStatusAsync(string, CancellationToken)"/> sent with a token already in hand
+    /// (<see cref="TakeTokenAsync"/>): nothing is fetched first, so what throws here is the request itself.
+    /// </summary>
+    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> DeleteWithStatusAsync(
+        string endpoint, TokenInHand token, CancellationToken cancellationToken = default)
     {
-        var token = await GetAccessTokenAsync(cancellationToken);
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"{GraphBaseUrl}{endpoint}");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Bearer(token));
 
         var response = await _httpClient.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode)
@@ -166,11 +173,18 @@ public sealed class GraphTokenClient
     /// Graph error, the same shape as PatchWithStatusAsync, so callers can distinguish a 403 from
     /// a 404 from a 5xx instead of a bare bool (idm-1).
     /// </summary>
-    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> PostNoContentWithStatusAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
+    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> PostNoContentWithStatusAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default) =>
+        await PostNoContentWithStatusAsync(endpoint, body, await TakeTokenAsync(cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// <see cref="PostNoContentWithStatusAsync(string, object?, CancellationToken)"/> sent with a token already in
+    /// hand (<see cref="TakeTokenAsync"/>): nothing is fetched first, so what throws here is the request itself.
+    /// </summary>
+    public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> PostNoContentWithStatusAsync(
+        string endpoint, object? body, TokenInHand token, CancellationToken cancellationToken = default)
     {
-        var token = await GetAccessTokenAsync(cancellationToken);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphBaseUrl}{endpoint}");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Bearer(token));
 
         if (body != null)
         {
@@ -264,11 +278,36 @@ public sealed class GraphTokenClient
     }
 
     /// <summary>
-    /// Has an access token in hand - asking for one when there is none that will last - so that the request sent
-    /// next has nothing to fetch first. For a caller with something to do immediately before its write (the
-    /// authorization re-check): it calls this, does that, then sends.
+    /// An access token taken from a client, for a write with something to do immediately before it is sent (the
+    /// authorization re-check): the caller takes the token, does that, then sends with it. A request sent with a token
+    /// in hand fetches nothing, so nothing but the request follows what was done - and a sign-in that fails, fails
+    /// here, before anything was sent.
     /// </summary>
-    public Task EnsureTokenAsync(CancellationToken cancellationToken = default) => GetAccessTokenAsync(cancellationToken);
+    public sealed class TokenInHand
+    {
+        internal TokenInHand(GraphTokenClient client, string value)
+        {
+            Client = client;
+            Value = value;
+        }
+
+        internal GraphTokenClient Client { get; }
+
+        internal string Value { get; }
+    }
+
+    /// <summary>
+    /// Takes an access token - asking for one when there is none that will last five minutes - to send the next
+    /// request with. The token lasts far longer than the re-check that is made between taking it and sending.
+    /// </summary>
+    public async Task<TokenInHand> TakeTokenAsync(CancellationToken cancellationToken = default) =>
+        new(this, await GetAccessTokenAsync(cancellationToken));
+
+    // A token is sent only by the client it was taken from: it is that client's sign-in.
+    private string Bearer(TokenInHand token) =>
+        ReferenceEquals(token.Client, this)
+            ? token.Value
+            : throw new ArgumentException("The token was taken from another Graph client.", nameof(token));
 
     private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {

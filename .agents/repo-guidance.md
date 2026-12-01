@@ -215,8 +215,12 @@ only the new module's own version is set (Constitution "Deployment And Versionin
 - Reviewer verification rounds are CRITICAL-only and each needs an explicit owner go
   (`.agents/decisions.md` 2026-08-31); all other findings close on the coder-side
   guard proof. Generation passes are unchanged.
-- **Review is blind, and says what it is** (owner rulings 2026-11-12, `.agents/decisions.md`). No cross-family
-  reviewer is available, so each merged range is reviewed by a fresh Claude agent on a different Claude model from
+- **Review is blind, and says what it is** (owner rulings 2026-11-12 and 2026-12-01, `.agents/decisions.md`).
+  OWNER RULING 2026-12-01: plans and code are reviewed with the cross-family harness `codex-commercial.cmd`,
+  model `gpt-6.2-astra` (the owner's "GPT-6.2-Astra"; the harness accepts only the lower-case id), effort
+  xhigh, read-only, through the `codereview` playbook's dispatch; record each as `cross-family`. The Claude
+  arrangement that follows is the fallback when that harness cannot run, and is then recorded `same-family`:
+  each merged range is reviewed by a fresh Claude agent on a different Claude model from
   the author's, read-only, given only the commit range, the repository and the defect-hunt mandate. It must not
   read `.agents/state.md`, the token log, any `docs/*-Plan.md`, or another reviewer's result. A range that writes
   to AD, Exchange, Graph or the vault gets a second narrow pass that looks only for misreported success or
@@ -235,8 +239,8 @@ prints is an estimate at first-party list rates, scoped to this machine's transc
 - **Model per phase (D1 2026-08-14, amended 2026-08-27, 2026-10-21 and 2026-12-01 - `.agents/decisions.md`):**
   OWNER RULING 2026-12-01, which replaces the default that follows: CODING agents run on Opus 5.5
   (`model: "opus"`); only PLANNING runs on Fable 5.2 at xhigh effort (`model: "fable"`, `effort: "xhigh"`);
-  a blind reviewer runs on a model different from the one that wrote the commits it reads and never on
-  Fable (Opus for commits Fable wrote before the ruling; Sonnet 5.5 for commits Opus wrote). The supervising
+  reviews run on the Codex harness named under "Review is blind" (GPT-6.2-Astra, xhigh), not on a Claude
+  model. The supervising
   session is the owner's own choice of model. Superseded default, kept for history:
   when the owner names no arrangement, Fable implements end to end, one fresh
   session per slice. The owner may instead name implementation agents dispatched from a

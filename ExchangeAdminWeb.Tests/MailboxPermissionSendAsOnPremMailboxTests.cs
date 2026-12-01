@@ -187,7 +187,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal([SendAsSide.OnPremises, SendAsSide.ExchangeOnline], result.SendAsSides!.Select(side => side.Side));
         Assert.All(result.SendAsSides!, side => Assert.Equal(SendAsSideState.Confirmed, side.State));
         Assert.Equal(grant
-            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed."
+            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead}"
             : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises). Send As - on-premises: removed and confirmed; Exchange Online: removed and confirmed.",
             result.Message);
         Assert.Equal(1, service.CredentialRequests);
@@ -582,7 +582,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(SendAsSideState.NotAttempted, cloud.State);
         Assert.Equal(unknown
             ? "whether the on-premises half took is unknown, so the Exchange Online half was not attempted"
-            : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
+            : how == "not shown"
+                ? "the on-premises half was accepted and is not confirmed, so the Exchange Online half was not attempted"
+                : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
         Assert.Equal(unknown, result.Unconfirmed);
         Assert.Contains("Nothing was written in Exchange Online", result.Message, StringComparison.Ordinal);
         Assert.Empty(result.HalfAppliedRights);
@@ -624,15 +626,19 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(result.AppliedRights ?? []);
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
         Assert.Equal(grant
-            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but NOT in Exchange Online: Exchange Online accepted the grant, but reading it back "
-              + "does not show it, so Send As is NOT confirmed in Exchange Online. Senders whose mailbox is in Exchange Online will be refused until this is fixed. "
+            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the grant, but reading it back "
+              + "does not show it, so Send As is NOT confirmed in Exchange Online. The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show. "
+              + "Senders whose mailbox is in Exchange Online may be refused until this is checked. "
               + "The on-premises grant was left in place"
-            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but NOT in Exchange Online: Exchange Online accepted the removal, but reading it back "
-              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. An Exchange Online entry that is still there lets "
+            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the removal, but reading it back "
+              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. The removal was written: check the mailbox's Send As entries in Exchange Online, "
+              + "where the entry may yet go. An Exchange Online entry that is still there lets "
               + $"{Trustee} send as this mailbox from Exchange Online until it is removed. The on-premises removal was left in place",
             result.Message);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
-        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+
+        // Exchange Online refused nothing: the write was accepted, and that side is not confirmed - never failed.
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry)); // the on-premises half stands
         Assert.Empty(_h.CallsTo(Write(!grant, cloud: false)));
 
@@ -835,7 +841,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var done = await Change(new Service(_h), grant, Synced(), Bound(grantee: CloudOnlyGrantee));
 
         Assert.Equal(grant
-            ? $"{Trustee} has been granted SendAs on {Typed}. Send As - {notNeeded}; Exchange Online: granted and confirmed."
+            ? $"{Trustee} has been granted SendAs on {Typed}. Send As - {notNeeded}; Exchange Online: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead}"
             : $"SendAs removed for {Trustee} on {Typed}. Send As - {notNeeded}; Exchange Online: removed and confirmed.", done.Message);
 
         _h.SendAsEntries.Clear();
@@ -1544,7 +1550,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(cloud.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
         Assert.Equal(Trustee, cloud.GetProperty("affectedUser").GetString());
 
-        Assert.Equal($"SendAs (Send As - on-premises: {(grant ? "granted" : "removed")} and confirmed; Exchange Online: {(grant ? "granted" : "removed")} and confirmed.)",
+        Assert.Equal($"SendAs (Send As - on-premises: {(grant ? "granted" : "removed")} and confirmed; Exchange Online: {(grant ? "granted" : "removed")} and confirmed.{(grant ? " " + SendAsSide.WhatAConfirmedGrantRead : "")})",
             MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant));
     }
 
@@ -1818,7 +1824,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(cloud.Attempted);
         Assert.Equal($"{TypedTrustee} {NotInExchangeOnline}", cloud.Reason);
         Assert.Equal(grant
-            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline})."
+            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline}). {SendAsSide.WhatAConfirmedGrantRead}"
             : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises). Send As - on-premises: removed and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline}).",
             result.Message);
     }

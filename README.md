@@ -425,11 +425,22 @@ is refused with nothing written.
   entry's SID in the User box, as the mailbox shows it (`S-1-5-21-...`). A removal typed that way names that entry
   exactly: no lookup is made, and it is written on the side the mailbox lives on alone - a Send As removal on a
   synced mailbox does not go to the other side. Only a removal reads a SID, and only a SID a domain issues to its
-  accounts. A removal refused for a grantee that was not found says this.
-- **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case) name no
-  account, so nothing is bound or looked up for them - on a mailbox that lives on-premises the write names the entry
-  as it is, except that a grant to one is refused while Prevent Self-Grant is on (it grants to everyone, the
-  operator included), and in Exchange Online the module does not change them and says so.
+  accounts. A removal refused for a grantee that was not found says this. On Calendar Permissions the entry may
+  also be typed as its folder shows it, `NT User:S-1-5-21-...` or `NT:S-1-5-21-...`: the removal sends it exactly as
+  typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not
+  documented: Microsoft's page for `Get-MailboxFolderPermission` lists the forms `-User` takes and says nothing of
+  how an orphaned entry is shown. Which form Exchange accepts is a dev check.
+- **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case, white space
+  round them aside; on Calendar Permissions only) name no account, so nothing is bound or looked up for them. On
+  either side - a mailbox in Exchange Online or one that lives on-premises, single change or CSV row - the command
+  names the entry by Exchange's own spelling (`-User Default`), the row keeps the user as typed and records no
+  directory object, and Exchange's answer is reported as for any change. Every calendar holds both, so a grant is
+  the ordinary Set. Prevent Self-Grant does not apply to them (owner ruling 2026-12-01); the authorization re-check,
+  the ticket rule and the protected-principal check on the target mailbox do. No grantee notice is sent for one -
+  there is no person to tell - and the administrators' mail says so (the owner is still told). Microsoft's
+  documentation of `Remove-MailboxFolderPermission` does not say whether a built-in entry can be removed; to take
+  its access away, set it to `None`. A removal Exchange refuses is reported in Exchange's words. On Mailbox
+  Permissions these names are ordinary grantee names, checked as any other.
 - **Records**: a row keeps the grantee as typed and, once a command was sent, names who it was sent for:
   `writtenGrantee` (the recipient's GUID) on a row written in Exchange Online, `writtenGranteeDirectoryObject` (the
   account's objectGUID, or the SID a removal was typed as) on a row written on-premises - Full Access, Send As and
@@ -460,9 +471,16 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   Binding a group reads `GET /groups/{id}` with the Graph Directory Read Credential, whose app registration needs
   `Group.Read.All` for it.
 - **Read-back**: each side is read back after its write (`Get-RecipientPermission` in Exchange Online, the account's
-  Send As entries on-premises). The grantee's entries are weighed in the order Windows weighs an object's - a Deny
-  written on the object, an allow written on it, an inherited Deny, an inherited allow - by the one weighing Mailbox
-  Migrations' listing of a mailbox's Send As holders reads too. So a Deny written on the mailbox or account itself
+  Send As entries on-premises). What is read is the grantee's own entries - the read names the grantee - so an
+  entry for a group the grantee belongs to is not read: a Deny on such a group can still stop the grantee, and a
+  confirmed grant says so ("Confirmed from the grantee's own entries; a Deny on a group the grantee belongs to is
+  not read."). The grantee's entries are weighed in the order Windows weighs an object's - a Deny
+  written on the object, an allow written on it, an inherited Deny, an inherited allow - one weighing for the read
+  before a write and the read-back. On-premises a Deny counts by whichever way it
+  carries Send As: one that names Send As, and one that denies full control of the
+  account or every extended right on it without naming any. An allow counts only when it names Send As, the entry
+  this change writes: a grantee who holds full control of the account is not "already in place", and the named
+  entry is still written. So a Deny written on the mailbox or account itself
   overrides a grant: a grant with one is not confirmed, the message names it, and it is not read again. A grant
   whose own entry stands beside an inherited Deny is confirmed - "deny on the container, allow the exception on the
   mailbox". Where every allowing entry shown is inherited beside an inherited Deny, or a Deny's row does not say
@@ -470,7 +488,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   override it", "a Deny whose inheritance was not reported may override it"). A read that does not yet show the write is repeated, up to three reads about two
   seconds apart; the write is never repeated. A grant that still does not show, or a removal that still shows, is
   not confirmed. On-premises, a grant reads the account's entries before it writes, as a removal does: an entry of
-  the grantee's own that is already in place is "nothing changed" for that side and is not written again. If that
+  the grantee's own that is already in place is "nothing changed" for that side and is not written again. "In
+  place" is the read-back's own test - the grant is in effect - so an entry that a Deny leaves in doubt is not
+  in place: the grant is written and read back. If that
   read fails, the grant is written and read back as usual - unless it failed because the on-premises session
   itself is gone: then the grant is not sent, and that side is "NOT attempted", nothing written, rather than a write
   whose outcome is unknown. On-premises, both reads count only entries that apply
@@ -480,13 +500,22 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
   in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
-  attempted. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
+  attempted. A half a side accepted and whose read-back does not confirm - not shown, or left in doubt by a Deny -
+  is "NOT confirmed" on either side, never "FAILED": nothing refused it, the entry was written, and the message
+  says so and what to check. Its row is filed Failed with `sendAsSideState` `NotConfirmed`, as the on-premises
+  side's always was, and the other half is then not attempted, whichever side came first. On a cloud-only mailbox
+  the change's own row carries that one side. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
   is said as that, in the message and in the administrators' follow-up email, never as granted, removed or confirmed
   by this change.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
   failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
   away: when one still grants Send As on a side after the removal, the message says so for that side, and the
-  removal is not failed for it.
+  removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
+  "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
+  with the side when only one has such an entry - never only "removed"; the administrators' email and the row
+  carry the side's note, on a cloud-only mailbox too. An inherited entry beside a Deny that may override it - an
+  inherited Deny, or one whose inheritance is not reported - is said as the doubt it is: "an inherited entry may
+  still grant Send As (an inherited Deny may override it)", and the people are told it "may still allow" sending.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
   from the cloud, so only Exchange Online is written and the right is not failed for it. The on-premises side is
   "not needed" whatever becomes of Exchange Online: if that write fails or cannot be confirmed, the message, the
@@ -511,6 +540,15 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   is applied, and only for what the run changed: a run that completes the missing side after a half-applied change
   names that side (for example "SendAs (completed on-premises; already in place in Exchange Online)"), and a run that
   changes nothing on either side emails them nothing.
+- **What the mails say of the half that is not settled** - three states, each in its own words. Not written
+  (refused, or never sent): "NOT completed", the change recorded as failed, complete it by hand or run the change
+  again. Outcome not known (the write was sent and its answer or its read-back never came): "is NOT known", the
+  change recorded as undetermined, check that side's entries before anything else - the mail never says it failed
+  and never says to run the change again. Written and not confirmed (accepted; not shown yet, or left in doubt by a
+  Deny): "it was written ... where it is NOT confirmed", check the entries against the reason, and the grantee and
+  the owner are told that part "has been written as well, and IT is checking that it is in effect". The change's
+  own message follows the same three: senders "will be refused until this is fixed" only when nothing was written;
+  otherwise they "may be refused until this is checked".
 - **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
   also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
   owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
@@ -734,18 +772,37 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - Lists all registered authentication methods for a user (phone, FIDO2, authenticator app, etc.)
 - Confirmation step before deletion
 - One reset deletes the user's non-password authentication methods one at a time, each with its own request to
-  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which
+  Graph. It is not all-or-nothing: a reset can end with some methods removed and others not, and says which. Phones
+  go first, the alternate mobile before the mobile: a user cannot have an alternate mobile number without a mobile
+  one
 - Before the reset, the user is read from Graph and the protected-principal check is of that object (see "Entra
   users" under Security & Compliance)
 - The module permission is checked when the reset starts, again after the protected-principal check, and then as the
-  last step before each method's delete is sent: the reset signs in to Graph once, before its first delete, so nothing
-  is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
-  removed and the refusal is recorded. If it goes between deletes the reset stops part-way
+  last step before each method's delete is sent: each delete goes out under a Graph sign-in the reset took before that
+  delete's check, renewing it then if it had run out, so nothing is fetched between a check and its delete - and a
+  sign-in that cannot be had leaves its method never attempted, not outcome unknown. An operator who lost it before
+  the first delete is refused, nothing is
+  removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
+  made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
+  recorded as "Authorization could not be re-checked", never as a denial. The audit record of such a refusal says what
+  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a check after the first
+  found it, `foundAtRecheck: true`
+- For a protected user, who may service them is decided again at each of those checks after the first, from the
+  module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
+  reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
+  stops the reset part-way. The audit record names the
+  grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
-  deletes, stops the reset part-way the same way, with the cause. The page, the audit record and the administrators'
+  deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408) is not a refusal - the answer does not say whether the delete was
+  applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
+  is not known could not be confirmed, and is not a failed one: it says so, with the advice to list the methods
+  again, its audit record is filed Undetermined, and the administrators' mail carries an Outcome row saying so (the
+  mail's subject line has only SUCCESS and FAILED). The page, the audit record and the administrators'
   mail say what became of every method, each group apart: removed, outcome unknown (no answer came back to its
-  delete, so it may or may not be gone), never attempted, refused by Graph (with Graph's status), already gone (Graph
+  delete, or the answer does not say whether it was applied, so it may or may not be gone), never attempted, refused
+  by Graph (with Graph's status), already gone (Graph
   answered 404), and not deletable here. The audit record carries one field per group (`removedMethods`,
   `outcomeUnknownMethods`, `notAttemptedMethods`, `refusedByGraphMethods`, `alreadyGoneMethods`,
   `undeletableMethods`). Each method is named by its type, for a phone
@@ -889,11 +946,20 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   and judges by the values' own types, as before (a warning is logged)
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
-  permission, the level of the attributes actually being changed, and - for a protected account - the servicer grant.
-  An operator who lost any of them meanwhile is refused: nothing is written, the refusal is recorded and nobody is
-  mailed. An undo from the Event Log is checked the same way, on everything it was allowed on: the Event Log's own
-  two permissions, the module still being enabled, the operator's level for the attributes being restored, and the
-  servicer grant of a protected account
+  permission, the level of the attributes actually being changed - by the levels the Editable Attributes table gives
+  them at that moment, so an attribute raised above the operator's level, or taken off the table, while the save was
+  under way is not written - and, for a protected account, the servicer grant.
+  An operator who lost any of them meanwhile is refused and nothing is written. The refusal is recorded and announced
+  by what refused, the same way whether the first check or the last found it: the module permission as the page's own
+  authorization refusal, which mails nobody; an attribute above the operator's level, or a protected account, as the
+  save records and announces them when it begins. A refusal the last check found says so in its record
+  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read, or it did not
+  answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
+  filed as a failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the
+  Event Log's own two permissions, the module still being enabled, the operator's level for the attributes being
+  restored, and the servicer grant of a protected account. Its refused record says which of them refused. The record
+  of an undo of a protected account names the servicer grant that held at that last check, and a refused undo's names
+  none
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
 
 ### Licensing Updates (`/licensing-updates`)
@@ -1211,8 +1277,19 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   override applies
 - The remediate permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
-  the final step before the request is sent; an operator who lost it meanwhile is
-  refused, nothing is sent and the refusal is recorded
+  the final step before the request is sent under that sign-in - nothing is fetched in
+  between; an operator who lost it meanwhile is
+  refused, nothing is sent and the refusal is recorded. A check that could not be made -
+  the access settings could not be read, or it did not answer in time - refuses the same
+  way and is told and recorded as "Authorization could not be re-checked", never as a
+  denial. The audit record of such a refusal says what refused (`refusedAt`), that
+  nothing was attempted (`mutationAttempted: false`) and, when a check after the first
+  found it, `foundAtRecheck: true`
+- For a protected user, who may service them is decided again at each of those checks
+  after the first, from the module's servicer group as it is configured at that moment:
+  a grant withdrawn meanwhile refuses the action as a protected user's is, recorded and
+  announced to administrators the same way, and the audit record of an action that was
+  sent names the grant that held at the last check
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1288,9 +1365,22 @@ wipe a device via Microsoft Graph API.
   user, with the `ProtectedServicer:IntuneDevices` override
 - The action's permission is checked when the action starts, again after the
   protected-principal check, and a last time once the app holds its Graph sign-in, as
-  the final step before the request is sent; an operator who lost it meanwhile is
+  the final step before the request is sent under that sign-in - nothing is fetched in
+  between; an operator who lost it meanwhile is
   refused, nothing is sent and the refusal is recorded. The Entra ID removal checks its
-  own permission the same way, as the final step before its own request
+  own permission the same way, as the final step before its own request. A check that
+  could not be made - the access settings could not be read, or it did not answer in
+  time - refuses the same way and is told and recorded as "Authorization could not be
+  re-checked", never as a denial. The audit record of such a refusal - the Entra ID
+  removal's too - says what refused (`refusedAt`), that nothing was attempted
+  (`mutationAttempted: false`) and, when a check after the first found it,
+  `foundAtRecheck: true`
+- Where the device's primary user is protected, who may service them is decided again
+  at each of those checks after the first - the Entra ID removal's included - from the
+  module's servicer group as it is configured at that moment: a grant withdrawn
+  meanwhile refuses that request as a protected user's is, recorded and announced to
+  administrators the same way, and the audit record of a request that was sent names the
+  grant that held at its last check
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and
@@ -1401,9 +1491,18 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   protected-principal check, and a last time once the app holds its Exchange Online
   connection - waiting for one can take minutes - as the final step before the unblock
   command is sent, and again if that connection proves dead and a fresh one is used; an
-  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded
+  operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded.
+  A check that could not be made - the access settings could not be read, or it did not
+  answer in time - refuses the same way and is told and recorded as "Authorization could
+  not be re-checked", never as a denial. The audit record of such a refusal says what
+  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and,
+  when a check after the first found it, `foundAtRecheck: true`
 - A configurable protected-principal servicer group can be granted access to unblock
-  otherwise-protected senders for this module only (see Protected Users / Excluded Users)
+  otherwise-protected senders for this module only (see Protected Users / Excluded Users).
+  Who may service a protected sender is decided again at each permission check after the
+  first, from that group as it is configured at that moment: a grant withdrawn meanwhile
+  refuses the unblock as a protected sender's is, recorded the same way, and the audit
+  record of an unblock that was sent names the grant that held at the last check
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
 - **Requires:** Exchange Online connection (no module-specific Delinea secret)
 - Section access key: `BlockedSenders` (granular: `BlockedSendersUnblock`)

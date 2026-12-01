@@ -150,6 +150,7 @@ public sealed class BlockedSendersSubmittedUnblockTests : IDisposable
         Set(page, "Audit", _audit);
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", _authorization);
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", @"CONTOSO\operator");
