@@ -12,6 +12,7 @@
 @inject TicketGate Tickets
 @inject ProtectedPrincipalService ProtectedPrincipalService
 @inject ProtectedPrincipalServicerService Servicers
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject ILogger<IntuneDevices> Logger
 
 <PageTitle>Intune Devices</PageTitle>
@@ -1018,34 +1019,33 @@
             // 1. Granular authorization (T6). The page-load check hides the buttons; it is not the
             //    decision, because a grant can be revoked while the page is open. Asked here first,
             //    so an operator without the grant is refused before a ticket or the device's user
-            //    is looked up on their behalf, and again at step 4, immediately before the write.
-            //    Each ask reads the operator afresh and answers with them, or with null when the
-            //    grant is not held.
+            //    is looked up on their behalf, and again at step 4 and by the service, immediately
+            //    before the write. What the write is allowed on is stated once, here; every ask of it
+            //    reads the operator afresh, and one that throws or does not answer is a refusal -
+            //    nothing was written - not an exception for the catch below to file as a failed action.
             var policy = PolicyFor(action);
-            async Task<System.Security.Claims.ClaimsPrincipal?> ActingOperatorAsync()
+            var grantRefused = $"Authorization denied. {ActionLabel(action)} requires the {PermissionLabel(action)} permission.";
+            var protectedRefused = $"The primary user of this device is a protected principal. {ActionLabel(action)} is not permitted.";
+
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an Intune device action")
+                .Requiring(policy, grantRefused, $"Authorization denied - {policy}");
+
+            // A refusal of the write's authorization, by what refused and the same way wherever it was found.
+            // Its row says where it was refused and that nothing was attempted. A protected primary user's is an
+            // attempt against that user and is announced to administrators; a refused grant, or one that could
+            // not be checked, is announced to nobody.
+            void RefuseAs(WriteRefusal refusal)
             {
-                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var actionCheck = await AuthorizationService.AuthorizeAsync(authState.User, policy);
-                return actionCheck.Succeeded ? authState.User : null;
+                SetOutcome(deviceId, deviceName, false, refusal.Message, null);
+                SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "IntuneDevices", target, false, ticket,
+                    errorDetail: refusal.Recorded, extra: refusal.Extra()));
+                notifyAdmins = refusal.OfTheTarget;
             }
 
-            var grantRefused = $"Authorization denied. {ActionLabel(action)} requires the {PermissionLabel(action)} permission.";
-            var grantRefusedAudit = $"Authorization denied - {policy}";
-
-            // Every ask goes through the shared re-check, so one that throws or does not answer is a
-            // refusal - nothing was written - and not an exception for the catch below to file as a
-            // failed action.
-            Task<OperatorRecheck> AskGrantAsync() =>
-                AuthorizationRecheck.OperatorAsync(ActingOperatorAsync, grantRefused, Logger, "an Intune device action");
-
-            // What a refused grant is recorded as: the policy when it is not held, the refusal itself
-            // when the check could not be made.
-            string GrantAuditOf(string refusal) => refusal == grantRefused ? grantRefusedAudit : refusal;
-
-            var firstAsk = await AskGrantAsync();
+            var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                Refuse(firstAsk.Refusal, GrantAuditOf(firstAsk.Refusal));
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -1076,10 +1076,16 @@
             //    user is resolved by its Entra object id, so a synced user's account is checked by its
             //    on-premises SID in whatever domain holds it.
             //    Intune gives an all-zero user id for "none": the user is then named by the UPN alone.
+            //    What it finds joins what the write is allowed on: a protected user's device is acted
+            //    on only while the operator may service it, and every later ask decides that again
+            //    from the servicer entry as it stands then.
+            TargetProtection primaryUser;
             try
             {
                 if (EntraIds.IsUnset(device.UserId) && string.IsNullOrWhiteSpace(upn))
                 {
+                    primaryUser = TargetProtection.NotAPrincipal("the device has no primary user");
+
                     // A device with no primary user (shared, kiosk, or Autopilot pre-provisioned) is
                     // a DETERMINATE answer - there is no principal to protect, so the action
                     // proceeds (T4 / AC10). This is not the failed-read case: `device` came from a
@@ -1093,24 +1099,25 @@
                     // A user id with no UPN listed still names a user: it is checked by that id.
                     var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
                         ProtectedPrincipalService, Servicers, device.UserId, upn, actingOperator, ServicerModuleId);
+                    if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.Protected)
+                    {
+                        RefuseAs(protection.ProtectedRefusal(protectedRefused));
+                        return;
+                    }
+
                     if (!protection.Allowed)
                     {
                         var reason = protection.Refusal switch
                         {
                             ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous => "The device's primary user is ambiguous - the identity matches multiple directory users.",
                             ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => $"Protection check failed: {protection.FailReason}",
-                            ProtectedPrincipalServicing.CloudUserRefusal.Protected => $"The primary user of this device is a protected principal. {ActionLabel(action)} is not permitted.",
                             _ => "Protection check unavailable for the device's primary user.",
                         };
-                        Refuse(reason, protection.Refusal switch
-                        {
-                            ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => reason,
-                            ProtectedPrincipalServicing.CloudUserRefusal.Protected => protection.ProtectedAuditDetail,
-                            _ => $"{reason} - blocked",
-                        });
+                        Refuse(reason, protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed ? reason : $"{reason} - blocked");
                         return;
                     }
-                    servicedAuditDetail = protection.ServicedNote;
+
+                    primaryUser = protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused);
                 }
             }
             catch (Exception ex)
@@ -1122,40 +1129,41 @@
                 return;
             }
 
-            // 4. The grant again, as the last thing awaited before the write: the protection check
-            //    above reads Graph and the directory, and an operator whose grant went while it ran
-            //    must not write. Refused in step 1's words and, like step 1, with no administrator
-            //    notification.
-            if ((await AskGrantAsync()).Refusal is { } refusedBeforeTheWrite)
+            // 4. Everything again, before the service is called: the protection check above reads
+            //    Graph and the directory, and an operator whose grant went while it ran must not
+            //    write. Refused by what refused, as step 1 or step 3 would have refused it.
+            var authority = permission.ForTarget(primaryUser);
+            if (await authority.AskAsync() is { } refusedBeforeTheWrite)
             {
-                Refuse(refusedBeforeTheWrite, GrantAuditOf(refusedBeforeTheWrite));
-                notifyAdmins = false;
+                RefuseAs(refusedBeforeTheWrite);
                 return;
             }
 
-            // 5. The write. Reachable only with every gate above passed. The service asks the grant
+            // 5. The write. Reachable only with every gate above passed. The service asks everything
             //    once more itself, with its Graph client and token in hand, as the last thing it
             //    awaits before the request; a refusal there sent nothing and is recorded as step
             //    4's is.
-            var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId,
-                async () => await ActingOperatorAsync() is null ? grantRefused : null);
+            var applied = await PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId, authority);
             if (applied.RecheckRefusal is { } refusedByTheService)
             {
-                Refuse(refusedByTheService, GrantAuditOf(refusedByTheService));
-                notifyAdmins = false;
+                RefuseAs(refusedByTheService);
                 return;
             }
 
+            // The servicer note of the last ask: the grant that held when the request was sent.
+            servicedAuditDetail = authority.ServicedNote;
             result = applied;
 
             // 6. The Entra ID device object, SECOND and only when the Intune action actually
             //    succeeded - the operator's intent was conditional on the first step, and removing
             //    the directory object after a failed retire would leave a device that cannot
             //    authenticate and still holds company data. It cannot throw (see
-            //    RemoveEntraObjectAsync), so the audit writes below stay reachable. It reads the
-            //    operator for itself: the Intune write above took time.
+            //    RemoveEntraObjectAsync), so the audit writes below stay reachable. It is a second
+            //    write with its own permission, of the same device: it asks that permission, and
+            //    the primary user's servicer grant, for itself - the Intune write above took time.
+            var entraAuthority = EntraRemovalPermission().ForTarget(primaryUser);
             if (removeEntraObject && applied.Success)
-                entraResult = await RemoveEntraObjectAsync(entraDeviceId);
+                entraResult = await RemoveEntraObjectAsync(entraDeviceId, entraAuthority);
 
             // 7. The affected-user notification (S6 / D2), attempted BEFORE the audit write so the
             //    audit event records what actually happened - "was the user told?" is an audit
@@ -1201,7 +1209,11 @@
                     AuditActionFor(IntuneDeviceAction.EntraDelete), "IntuneDevices",
                     EntraAuditTarget(deviceName, entraDeviceId), entraOutcome.Success, ticket,
                     errorDetail: entraOutcome.Success ? null : entraOutcome.Message,
-                    extra: ActionAuditExtra(IntuneDeviceAction.EntraDelete, null, servicedAuditDetail)));
+                    // The servicer note of the ask that let the removal go. A removal that was refused carries none:
+                    // its row says where it was refused and that nothing was attempted, as every refusal's does.
+                    extra: entraOutcome.RecheckRefusal is { } entraRefusal
+                        ? entraRefusal.Extra()
+                        : ActionAuditExtra(IntuneDeviceAction.EntraDelete, null, entraAuthority.ServicedNote)));
             }
 
             Logger.LogInformation("User {Admin} ran {Action} against Intune device {Target} (ticket {Ticket}): {Result}",
@@ -1281,33 +1293,35 @@
     /// T6 applies to this write on its own terms: IntuneDevicesEntraDelete is re-checked immediately
     /// before it, never inherited from the Intune action's check at step 1. Device.ReadWrite.All is a
     /// directory scope and the widest grant in the module, so an operator who may delete an Intune
-    /// record must not reach this by ticking a box. The check is of the operator as the circuit holds
-    /// them at that moment (<see cref="EntraGrantRefusalAsync"/>): the Intune write before it fetched a
-    /// credential and a token and waited on Graph, and a circuit revoked meanwhile removes nothing here.
-    /// The service is handed the same check and asks it once more, with its Graph client and token in
-    /// hand, as the last thing it awaits before the DELETE.
+    /// record must not reach this by ticking a box. <paramref name="authority"/> is everything this
+    /// second write is allowed on - its own permission (<see cref="EntraRemovalPermission"/>) and the
+    /// servicer grant of the device's primary user - asked of the operator as the circuit holds them at
+    /// that moment: the Intune write before it fetched a credential and a token and waited on Graph, and
+    /// a circuit revoked meanwhile removes nothing here. The service is handed the same authority and
+    /// asks it once more, with its Graph client and token in hand, as the last thing it awaits before
+    /// the DELETE.
     ///
     /// Never throws. An exception escaping here would reach ExecuteActionAsync's catch, which calls
     /// Refuse and would report the WHOLE action as failed - including an Intune half that already
     /// succeeded - and would skip the Intune audit write entirely (Known Failure Class 1). It
     /// becomes this half's own failed outcome instead, which is the honest report.
     /// </remarks>
-    private async Task<IntuneDeviceActionResult> RemoveEntraObjectAsync(string? entraDeviceId)
+    private async Task<IntuneDeviceActionResult> RemoveEntraObjectAsync(string? entraDeviceId, WriteAuthority authority)
     {
-        // This half's own failed outcome for a refused grant: said in full, since it is shown beside
-        // an Intune action that did happen.
-        static IntuneDeviceActionResult Refused(string refusal) => new(false,
-            refusal == AuthorizationRecheck.UnreadableNothingWritten
+        // This half's own failed outcome for a refusal: said in full, since it is shown beside an
+        // Intune action that did happen.
+        static IntuneDeviceActionResult Refused(WriteRefusal refusal) => new(false,
+            refusal.CouldNotBeMade
                 ? $"{AuthorizationRecheck.Unreadable} The Entra ID device object was not removed; the Intune action above was unaffected."
-                : refusal,
-            null);
+                : refusal.Message,
+            null, RecheckRefusal: refusal);
 
         try
         {
-            if (await AuthorizationRecheck.RefusalAsync(EntraGrantRefusalAsync, Logger, "an Entra ID device removal") is { } refusal)
+            if (await authority.AskAsync() is { } refusal)
                 return Refused(refusal);
 
-            var removed = await IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, EntraGrantRefusalAsync);
+            var removed = await IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, authority);
             return removed.RecheckRefusal is { } refusedByTheService ? Refused(refusedByTheService) : removed;
         }
         catch (Exception ex)
@@ -1319,18 +1333,14 @@
     }
 
     /// <summary>
-    /// The Entra-removal grant of the operator as the circuit holds them now: null while it is held,
-    /// otherwise the refusal. Reads the operator afresh on every ask.
+    /// What the Entra ID removal run beside an Intune action needs of the operator: its own grant,
+    /// read afresh at every ask.
     /// </summary>
-    private async Task<string?> EntraGrantRefusalAsync()
-    {
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var entraCheck = await AuthorizationService.AuthorizeAsync(authState.User, PolicyFor(IntuneDeviceAction.EntraDelete));
-        return entraCheck.Succeeded
-            ? null
-            : "Authorization denied. Removing the Entra ID device object requires the "
-              + $"{PermissionLabel(IntuneDeviceAction.EntraDelete)} permission; the Intune action above was unaffected.";
-    }
+    private WritePermission EntraRemovalPermission() =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an Entra ID device removal")
+            .Requiring(PolicyFor(IntuneDeviceAction.EntraDelete),
+                "Authorization denied. Removing the Entra ID device object requires the "
+                + $"{PermissionLabel(IntuneDeviceAction.EntraDelete)} permission; the Intune action above was unaffected.");
 
     /// <summary>
     /// Decides, attempts, and REPORTS the affected-user notification for one action (S6 / D2 /
@@ -1428,19 +1438,19 @@
     /// <summary>
     /// The single Graph write for this action. A switch rather than a direct call so each action
     /// keeps its own service method and no action can be run through another's endpoint. Each is
-    /// handed <paramref name="reauthorize"/>, the action's own grant, to ask as its last step.
+    /// handed <paramref name="authority"/>, everything the action is allowed on, to ask as its last step.
     /// </summary>
     private Task<IntuneDeviceActionResult> PerformActionAsync(IntuneDeviceAction action, string deviceId,
-        IntuneWipeOptions? wipeOptions, string? entraDeviceId, Func<Task<string?>> reauthorize) => action switch
+        IntuneWipeOptions? wipeOptions, string? entraDeviceId, WriteAuthority authority) => action switch
     {
-        IntuneDeviceAction.Delete => IntuneDeviceService.DeleteDeviceAsync(deviceId, reauthorize),
-        IntuneDeviceAction.Retire => IntuneDeviceService.RetireDeviceAsync(deviceId, reauthorize),
+        IntuneDeviceAction.Delete => IntuneDeviceService.DeleteDeviceAsync(deviceId, authority),
+        IntuneDeviceAction.Retire => IntuneDeviceService.RetireDeviceAsync(deviceId, authority),
         IntuneDeviceAction.Wipe => IntuneDeviceService.WipeDeviceAsync(deviceId,
             wipeOptions ?? throw new ArgumentNullException(nameof(wipeOptions), "A wipe must carry an explicit flag set."),
-            reauthorize),
+            authority),
         // The standalone Entra removal (S5). It reaches this only after step 1 re-checked
         // IntuneDevicesEntraDelete, which PolicyFor maps this action to.
-        IntuneDeviceAction.EntraDelete => IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, reauthorize),
+        IntuneDeviceAction.EntraDelete => IntuneDeviceService.RemoveEntraDeviceAsync(entraDeviceId, authority),
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unknown Intune device action.")
     };
 

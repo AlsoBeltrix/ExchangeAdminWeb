@@ -13,6 +13,7 @@
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ILogger<ADAttributeEditor> Logger
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 
 <PageTitle>AD Attribute Editor</PageTitle>
 
@@ -563,30 +564,27 @@
 
             activity.Step("checking your permission");
 
-            // The operator's permission to edit, read afresh each time it is asked: the operator while it
-            // holds, null when it does not. Asked here first, so an operator without it is refused before
-            // the save looks the account up on their behalf and tells them whether it is protected; and
-            // asked again for SaveAsync once the account has been re-read and verified, as the last thing
-            // awaited before the write - with the level they hold at that moment, so SaveAsync can hold the
-            // attributes it is about to change, and a protected account's servicer grant, to the operator
-            // as they are then.
-            async Task<System.Security.Claims.ClaimsPrincipal?> EditingOperatorAsync()
-            {
-                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "ADAttributeEditor");
-                return authCheck.Succeeded ? authState.User : null;
-            }
+            // What the save needs of its operator, stated once: the permission to edit. Every ask of it reads
+            // the operator afresh, and one that throws or does not answer is a refusal - nothing was written -
+            // not an exception for the catch below to file as a failed save. Asked here first, so an operator
+            // without it is refused before the save looks the account up on their behalf and tells them
+            // whether it is protected; SaveAsync adds its own to it - the level of the attributes it is about
+            // to change, a protected account's servicer grant - and asks all of it again once the account has
+            // been re-read and verified, as the last thing awaited before the write.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an attribute write")
+                .Requiring("ADAttributeEditor", "Authorization denied.");
 
-            const string notAuthorized = "Authorization denied.";
-
-            if (await EditingOperatorAsync() is not { } editingOperator)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                operationResult = (false, notAuthorized);
+                operationResult = (false, firstAsk.Refusal.Message);
                 // aud-a28g. This first check stays here because the page holds the principal, so the
                 // page records its refusal: SaveAsync is never reached.
-                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, "Authorization", notAuthorized);
+                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, firstAsk.Refusal.RefusedAt, firstAsk.Refusal.Message);
                 return;
             }
+
+            var editingOperator = firstAsk.Operator;
 
             // The level is worked out here and enforced by SaveAsync. The corrupt-allowlist and
             // above-level refusals the page used to make itself, with no record, are SaveAsync's
@@ -604,9 +602,7 @@
             activity.Step("writing the attributes to Active Directory and notifying administrators");
             var result = await EditorService.SaveAsync(target, proposedValues, currentUser, clientIpAddress, ticket,
                 actingUser: editingOperator,
-                reauthorize: async () => await EditingOperatorAsync() is { } operatorNow
-                    ? new AttributeEditAuthority(operatorNow, await MaxLevelOfAsync(operatorNow))
-                    : AttributeEditAuthority.Refused(notAuthorized),
+                permission,
                 maxLevel: saveMaxLevel);
 
             if (result.Success)

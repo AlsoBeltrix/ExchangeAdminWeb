@@ -1,31 +1,68 @@
+using System.Collections.Immutable;
+using System.Security.Claims;
+using ExchangeAdminWeb.Authorization;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>
-/// The authorization re-check a service asks immediately before it sends a write. The caller that holds the operator
-/// hands the service a delegate that answers null while the operator may still make the change, otherwise the refusal
-/// the operator is shown; the service asks it through <see cref="RefusalAsync"/> as the last thing before the send.
+/// The authorization re-check a write makes immediately before it is sent: everything the write was allowed on, asked
+/// again, afresh, as one call. A page states what its write is allowed on as a <see cref="WritePermission"/>; once the
+/// write's target has been put through the protected-principal check that becomes a <see cref="WriteAuthority"/>, which
+/// the service that sends the write asks as its last step (<see cref="RefusalAsync(WriteAuthority?, ILogger, string)"/>).
 /// </summary>
+/// <remarks>
+/// Every ask is bounded and fail closed: one that is missing, throws or does not answer within <see cref="Bound"/>
+/// refuses, and none is ever read as "still authorized". An ask decides from the operator's token and from reads of
+/// the stores, all of which answer synchronously, so it is started on the thread pool: run inline, one that blocks
+/// would hand back no task for the bound to apply to. An ask only reads - the authentication state, the authorization
+/// service, the section-access store - and its answer is taken by the caller that waited for it, so one abandoned at
+/// the bound ends on its own, late, and changes nothing. None of what it reads belongs to the circuit's dispatcher:
+/// the authentication state is a task the provider holds and hands back as it is, and the authorization handler is a
+/// singleton over singleton stores.
+/// </remarks>
 public static class AuthorizationRecheck
 {
-    /// <summary>That the re-check itself could not be made: no delegate was handed over, it threw, or it did not answer in time.</summary>
+    /// <summary>That the re-check itself could not be made: nothing was handed over, it threw, or it did not answer in time.</summary>
     public const string Unreadable = "Authorization could not be re-checked.";
 
     /// <summary>The refusal a write that had sent nothing gives when the re-check could not be made.</summary>
     public const string UnreadableNothingWritten = Unreadable + " Nothing was written.";
 
     /// <summary>
-    /// How long a re-check may take. It decides from the operator's token and a cached read of the section-access
-    /// store, so a healthy one answers in milliseconds; a service asks it holding what the write needs - a throttle
-    /// slot, an open session, a pooled connection - and must not hold those behind a check that has stalled. Thirty
-    /// seconds is far beyond any healthy answer and short beside the two minutes others may already be waiting for
-    /// the slot. A check that has not answered by then refuses.
+    /// How long a re-check may take. It decides from the operator's token and reads of the section-access store, so a
+    /// healthy one answers in milliseconds; a service asks it holding what the write needs - a throttle slot, an open
+    /// session, a pooled connection - and must not hold those behind a check that has stalled. Thirty seconds is far
+    /// beyond any healthy answer and short beside the two minutes others may already be waiting for the slot. A check
+    /// that has not answered by then refuses.
     /// </summary>
     public static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// Null when the operator may still make the change, otherwise the refusal. Fail closed: a missing delegate
-    /// refuses, one that throws refuses and one that does not answer within the bound refuses - none is ever read as
-    /// "still authorized".
+    /// A service's last step before a write: null when the write may go, otherwise the refusal. An authority that was
+    /// not handed over refuses.
+    /// </summary>
+    /// <param name="authority">Everything the write was allowed on, from the page that holds the operator.</param>
+    /// <param name="logger">Where an authority that was not handed over is logged.</param>
+    /// <param name="write">What is about to be written, as the log line names it: "an unblock".</param>
+    public static async Task<WriteRefusal?> RefusalAsync(WriteAuthority? authority, ILogger logger, string write)
+    {
+        if (authority is null)
+        {
+            Report(() => logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write));
+            return WriteRefusal.NotMade(atRecheck: true);
+        }
+
+        // A service's ask is the re-check whatever was asked before it: the write's first check was made by whoever
+        // called the service.
+        return await authority.AskAsync() is { } refusal ? refusal with { AtRecheck = true } : null;
+    }
+
+    /// <summary>
+    /// The re-check of a caller that still hands over a delegate: null when the operator may still make the change,
+    /// otherwise the refusal. Fail closed as every ask here is. The delegate is run on the thread pool, off the
+    /// caller's context, so it must only read.
     /// </summary>
     /// <param name="reauthorize">The caller's re-check: null while the operator is authorized, otherwise the refusal.</param>
     /// <param name="logger">Where a re-check that could not be made is logged.</param>
@@ -35,7 +72,7 @@ public static class AuthorizationRecheck
     {
         if (reauthorize is null)
         {
-            logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write);
+            Report(() => logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write));
             return UnreadableNothingWritten;
         }
 
@@ -43,58 +80,367 @@ public static class AuthorizationRecheck
         return made ? refusal : UnreadableNothingWritten;
     }
 
-    /// <summary>
-    /// A page's own ask, which needs the operator it read as well as the answer: the operator as
-    /// <paramref name="permittedOperator"/> read them when they hold the permission; otherwise the refusal -
-    /// <paramref name="denied"/> when they do not hold it, <see cref="UnreadableNothingWritten"/> when the check
-    /// threw or did not answer within the bound. Fail closed, as <see cref="RefusalAsync"/> is.
-    /// </summary>
-    /// <param name="permittedOperator">Reads the operator afresh: the operator while they hold the permission, null when they do not.</param>
-    /// <param name="denied">The page's words for an operator who does not hold the permission.</param>
-    public static async Task<OperatorRecheck> OperatorAsync(
-        Func<Task<System.Security.Claims.ClaimsPrincipal?>> permittedOperator, string denied, ILogger logger, string write, TimeSpan? bound = null)
-    {
-        var (made, permitted) = await AskAsync(permittedOperator, logger, write, bound ?? Bound);
-        if (!made)
-            return new OperatorRecheck(null, UnreadableNothingWritten);
-        return permitted is null ? new OperatorRecheck(null, denied) : new OperatorRecheck(permitted, null);
-    }
-
     /// <summary>The answer, or that it could not be had: the ask threw, or the bound ran out.</summary>
-    private static async Task<(bool Made, T? Answer)> AskAsync<T>(Func<Task<T>> ask, ILogger logger, string write, TimeSpan bound)
+    internal static async Task<(bool Made, T? Answer)> AskAsync<T>(Func<Task<T>> ask, ILogger logger, string write, TimeSpan bound)
     {
-        Task<T>? asking = null;
+        // On the pool, never inline. Run inline, an ask that stalls before its first await - a store read that blocks -
+        // never hands back a task for the bound to apply to, and holds its caller for as long as the stall lasts.
+        var asking = Task.Run(ask);
         try
         {
-            asking = ask();
             return (true, await asking.WaitAsync(bound));
         }
-        catch (TimeoutException) when (asking is { IsCompleted: false })
+        catch (TimeoutException) when (!asking.IsCompleted)
         {
             // The check runs on behind the refusal; what it ends with is nobody's to act on, and must not go unobserved.
             _ = asking.ContinueWith(late => _ = late.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            logger.LogWarning("The authorization re-check before {Write} did not answer within {Seconds} seconds - refusing", write, bound.TotalSeconds);
+            Report(() => logger.LogWarning("The authorization re-check before {Write} did not answer within {Seconds} seconds - refusing", write, bound.TotalSeconds));
             return (false, default);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "The authorization re-check before {Write} could not be made - refusing", write);
+            Report(() => logger.LogWarning(ex, "The authorization re-check before {Write} could not be made - refusing", write));
             return (false, default);
+        }
+    }
+
+    // A logging provider that throws decides nothing here: the refusal stands, and is not turned into an exception
+    // for its caller to file as something else.
+    private static void Report(Action log)
+    {
+        try
+        {
+            log();
+        }
+        catch (Exception)
+        {
         }
     }
 }
 
 /// <summary>
-/// What a page's ask answered: the operator, read afresh, when they hold the permission; otherwise the refusal to show.
+/// A refusal of a write's authorization check: what the operator is shown, what refused, and what the refusal's row
+/// records. It is recorded by what refused, the same way wherever in the flow it was found.
 /// </summary>
-public readonly record struct OperatorRecheck(System.Security.Claims.ClaimsPrincipal? Operator, string? Refusal)
+/// <param name="Message">What the operator is shown.</param>
+/// <param name="RefusedAt">The step that refused, as the row's <c>refusedAt</c> names it.</param>
+/// <param name="AuditDetail">What the row records as its error; <paramref name="Message"/> when not given.</param>
+/// <param name="AtRecheck">The refusal was found at a re-check, after the write's first check had passed.</param>
+public sealed record WriteRefusal(string Message, string RefusedAt, string? AuditDetail = null, bool AtRecheck = false)
 {
-    /// <summary>The operator holds the permission.</summary>
+    /// <summary>The step of a refused policy, and of a check that could not be made.</summary>
+    public const string AuthorizationStep = "Authorization";
+
+    /// <summary>The step of a protected target the operator may not service.</summary>
+    public const string ProtectedPrincipalStep = "ProtectedPrincipalCheck";
+
+    /// <summary>The row field that says a refusal was found at the re-check rather than at the write's first check.</summary>
+    public const string AtRecheckKey = "foundAtRecheck";
+
+    /// <summary>What the row records as its error.</summary>
+    public string Recorded => AuditDetail ?? Message;
+
+    /// <summary>The refusal is that the check could not be made, not that something the write needs is not held.</summary>
+    public bool CouldNotBeMade => Message == AuthorizationRecheck.UnreadableNothingWritten;
+
+    /// <summary>
+    /// What refused is the write's target - a protected principal the operator may not service - and not the
+    /// operator's own permission. A module announces a refusal by this, the same way wherever it was found.
+    /// </summary>
+    public bool OfTheTarget => RefusedAt == ProtectedPrincipalStep;
+
+    /// <summary>
+    /// The refusal row's extra fields: where it was refused, that nothing was attempted, and - for one found at a
+    /// re-check - that it was.
+    /// </summary>
+    public Dictionary<string, object?> Extra()
+    {
+        var extra = SelfGrantRefusalRecord.RefusalExtra(RefusedAt);
+        if (AtRecheck)
+            extra[AtRecheckKey] = true;
+        return extra;
+    }
+
+    internal static WriteRefusal NotMade(bool atRecheck) =>
+        new(AuthorizationRecheck.UnreadableNothingWritten, AuthorizationStep, AtRecheck: atRecheck);
+}
+
+/// <summary>
+/// What a page's own ask answered, before the write's target is known: the operator, read afresh, when everything the
+/// write needs of them is held; otherwise the refusal.
+/// </summary>
+public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRefusal? Refusal)
+{
+    /// <summary>The operator holds what the write needs.</summary>
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Operator))]
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(false, nameof(Refusal))]
-    public bool Granted => Operator is not null;
+    public bool Granted => Operator is not null && Refusal is null;
+}
 
-    /// <summary>The refusal is that the check could not be made, not that the operator lacks the permission.</summary>
-    public bool CouldNotBeMade => Refusal == AuthorizationRecheck.UnreadableNothingWritten;
+/// <summary>What a requirement added with <see cref="WritePermission.Also"/> is asked with: the operator as read for this ask.</summary>
+/// <param name="Operator">The operator the circuit holds now.</param>
+/// <param name="Holds">Whether that operator holds the policy named, asked when called.</param>
+public sealed record WriteAsk(ClaimsPrincipal Operator, Func<string, Task<bool>> Holds);
+
+/// <summary>
+/// What a write needs of its operator: the policies, and whatever else a module adds. Built once, by the page, from
+/// what its first check uses. It answers a page's own asks (<see cref="AskOperatorAsync"/>); the ask that authorizes a
+/// write is its <see cref="WriteAuthority"/>'s, which exists only once the write's target is accounted for
+/// (<see cref="ForTarget"/>). A module's enablement needs no entry of its own: a policy fails while its module is
+/// disabled (<c>GroupAuthorizationHandler</c>).
+/// </summary>
+public sealed class WritePermission
+{
+    private readonly AuthenticationStateProvider _authState;
+    private readonly IAuthorizationService _authorization;
+    private readonly CircuitRevocation _revocation;
+    private readonly ILogger _logger;
+    private readonly string _write;
+    private readonly ImmutableList<Policy> _policies;
+    private readonly ImmutableList<Func<WriteAsk, Task<WriteRefusal?>>> _also;
+    private readonly AskCounter _asks;
+
+    private sealed record Policy(string Name, string Denied, string? AuditDetail);
+
+    // Counted across a permission and everything built from it: the first ask is the write's check, each later one a re-check.
+    private sealed class AskCounter
+    {
+        private int _count;
+
+        public bool NextIsARecheck() => Interlocked.Increment(ref _count) > 1;
+    }
+
+    /// <param name="authState">The circuit's authentication state, read afresh at every ask.</param>
+    /// <param name="authorization">The authorization service every policy is asked of.</param>
+    /// <param name="revocation">The circuit's revocation: an ask on a circuit marked revoked refuses, whatever principal it still holds.</param>
+    /// <param name="logger">Where an ask that could not be made is logged.</param>
+    /// <param name="write">What is to be written, as the log line names it: "an MFA reset".</param>
+    public WritePermission(
+        AuthenticationStateProvider authState, IAuthorizationService authorization, CircuitRevocation revocation, ILogger logger, string write)
+        : this(authState, authorization, revocation, logger, write, [], [], new AskCounter(), AuthorizationRecheck.Bound)
+    {
+    }
+
+    private WritePermission(
+        AuthenticationStateProvider authState, IAuthorizationService authorization, CircuitRevocation revocation, ILogger logger, string write,
+        ImmutableList<Policy> policies, ImmutableList<Func<WriteAsk, Task<WriteRefusal?>>> also, AskCounter asks, TimeSpan bound)
+    {
+        _authState = authState;
+        _authorization = authorization;
+        _revocation = revocation;
+        _logger = logger;
+        _write = write;
+        _policies = policies;
+        _also = also;
+        _asks = asks;
+        Bound = bound;
+    }
+
+    /// <summary>How long an ask may take; <see cref="AuthorizationRecheck.Bound"/> unless <see cref="WithBound"/> says otherwise.</summary>
+    internal TimeSpan Bound { get; }
+
+    /// <summary>The same permission with another bound. A test seam, because a test cannot wait thirty seconds for a stall.</summary>
+    internal WritePermission WithBound(TimeSpan bound) =>
+        new(_authState, _authorization, _revocation, _logger, _write, _policies, _also, _asks, bound);
+
+    /// <summary>The write also needs <paramref name="policy"/>.</summary>
+    /// <param name="policy">The policy the operator must hold.</param>
+    /// <param name="denied">What an operator who does not hold it is shown.</param>
+    /// <param name="auditDetail">What that refusal's row records; <paramref name="denied"/> when not given.</param>
+    public WritePermission Requiring(string policy, string denied, string? auditDetail = null) =>
+        new(_authState, _authorization, _revocation, _logger, _write, _policies.Add(new Policy(policy, denied, auditDetail)), _also, _asks, Bound);
+
+    /// <summary>
+    /// The write also needs what <paramref name="requirement"/> decides of the operator as read at each ask: null while
+    /// it holds, otherwise the refusal. For what a module allows a write on beyond its policies - a level, a kill switch
+    /// of another module. It runs on the thread pool and must only read.
+    /// </summary>
+    public WritePermission Also(Func<WriteAsk, Task<WriteRefusal?>> requirement) =>
+        new(_authState, _authorization, _revocation, _logger, _write, _policies, _also.Add(requirement), _asks, Bound);
+
+    /// <summary>
+    /// A page's own ask, made before the write's target is known or before the service is called: the operator when
+    /// everything stated here holds, otherwise the refusal. It does not authorize a write - only a
+    /// <see cref="WriteAuthority"/> does - so no service asks it.
+    /// </summary>
+    public async Task<OperatorRecheck> AskOperatorAsync()
+    {
+        var atRecheck = _asks.NextIsARecheck();
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null), _logger, _write, Bound);
+        if (!made)
+            return new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck));
+
+        return answer.Refusal is { } refusal
+            ? new OperatorRecheck(null, refusal with { AtRecheck = atRecheck })
+            : new OperatorRecheck(answer.Operator, null);
+    }
+
+    /// <summary>
+    /// Everything the write was allowed on: this permission, and the protected-principal decision for the write's
+    /// target. What a service takes and asks last.
+    /// </summary>
+    /// <param name="target">
+    /// What the protected-principal check found of the write's target. It has to be stated: a write whose target the
+    /// check does not cover says so with <see cref="TargetProtection.NotAPrincipal"/>.
+    /// </param>
+    public WriteAuthority ForTarget(TargetProtection target) => new(this, target);
+
+    internal async Task<(bool Made, Decision Answer, bool AtRecheck)> AskAsync(TargetProtection target)
+    {
+        var atRecheck = _asks.NextIsARecheck();
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(target), _logger, _write, Bound);
+        return (made, answer, atRecheck);
+    }
+
+    internal readonly record struct Decision(ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal);
+
+    // One ask, all of it, of the operator as read here. Reads only: it may be abandoned at the bound and finish late.
+    private async Task<Decision> DecideAsync(TargetProtection? target)
+    {
+        if (_policies.IsEmpty)
+            throw new InvalidOperationException("A write permission that names no policy cannot be asked.");
+
+        // A circuit marked revoked keeps its principal until the revocation has been logged and audited. The mark is
+        // read first, and again last for a revocation that lands while this ask runs.
+        if (_revocation.IsRevoked)
+            return Refused(_policies[0]);
+
+        var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
+        foreach (var policy in _policies)
+        {
+            if (!await HoldsAsync(operatorNow, policy.Name))
+                return Refused(policy);
+        }
+
+        var ask = new WriteAsk(operatorNow, policy => HoldsAsync(operatorNow, policy));
+        foreach (var requirement in _also)
+        {
+            if (await requirement(ask) is { } refusal)
+                return new Decision(null, null, refusal);
+        }
+
+        string? servicedNote = null;
+        if (target is not null)
+        {
+            var (note, refusal) = target.Decide(operatorNow);
+            if (refusal is not null)
+                return new Decision(null, null, refusal);
+            servicedNote = note;
+        }
+
+        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null);
+
+        static Decision Refused(Policy policy) =>
+            new(null, null, new WriteRefusal(policy.Denied, WriteRefusal.AuthorizationStep, policy.AuditDetail));
+    }
+
+    // Whether the operator holds the policy. One that failed because the store deciding it could not be read is not
+    // a refusal of the operator - nothing is known of their access - so it throws: the ask is one that could not be
+    // made, which refuses as every such ask does and says so in those words.
+    private async Task<bool> HoldsAsync(ClaimsPrincipal operatorNow, string policy)
+    {
+        var result = await _authorization.AuthorizeAsync(operatorNow, policy);
+        if (!result.Succeeded && AuthorizationStoreUnreadable.IsWhy(result))
+            throw new InvalidOperationException($"The store that decides the {policy} permission could not be read.");
+
+        return result.Succeeded;
+    }
+}
+
+/// <summary>
+/// What the protected-principal check found of a write's target, in the form the re-check needs: whether the target is
+/// protected and, when it is, how to decide again who may service it. The target's protection is decided once, by the
+/// check the write makes of it; who may service a protected target is decided again at every ask, from the servicer
+/// entry as it stands then.
+/// </summary>
+public sealed class TargetProtection
+{
+    private readonly Func<ClaimsPrincipal, string?>? _servicedNote;
+    private readonly WriteRefusal? _notServiced;
+
+    private TargetProtection(Func<ClaimsPrincipal, string?>? servicedNote, WriteRefusal? notServiced)
+    {
+        _servicedNote = servicedNote;
+        _notServiced = notServiced;
+    }
+
+    /// <summary>The check ran and the target is not protected: nothing of it is asked again.</summary>
+    public static TargetProtection NotProtected { get; } = new(null, null);
+
+    /// <summary>
+    /// The write has no target the protected-principal check covers. <paramref name="why"/> is for the reader: it is
+    /// the statement that the check does not apply, where leaving the target out would be an omission.
+    /// </summary>
+    public static TargetProtection NotAPrincipal(string why)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(why);
+        return NotProtected;
+    }
+
+    /// <summary>
+    /// The target is protected, and the write goes only for an operator who may service it in
+    /// <paramref name="moduleId"/>. Asked again at every ask, of the operator as read then and the servicer entry as it
+    /// stands then; the note it answers with names the grant that holds at that ask.
+    /// </summary>
+    /// <param name="matchedRules">The protection rules the target matched.</param>
+    /// <param name="qualifier">The note's qualifier, as the first check's note carries it.</param>
+    /// <param name="notServiced">The refusal of an operator who may not service it, in the first check's own words.</param>
+    public static TargetProtection Protected(
+        ProtectedPrincipalServicerService servicers, string moduleId, IEnumerable<string> matchedRules, string? qualifier,
+        WriteRefusal notServiced)
+    {
+        var rules = matchedRules.ToArray();
+        return new TargetProtection(
+            operatorNow => ProtectedPrincipalServicing.NoteFor(servicers, operatorNow, moduleId, rules, qualifier), notServiced);
+    }
+
+    /// <summary>The note of the grant that holds now, or the refusal; neither for a target that is not protected.</summary>
+    internal (string? Note, WriteRefusal? Refusal) Decide(ClaimsPrincipal operatorNow)
+    {
+        if (_servicedNote is null)
+            return (null, null);
+
+        var note = _servicedNote(operatorNow);
+        return note is null ? (null, _notServiced) : (note, null);
+    }
+}
+
+/// <summary>
+/// Everything one write was allowed on - what it needs of the operator, and the protected-principal decision for its
+/// target - asked again, afresh, as one call. A service asks it as the last thing it awaits before it sends the write
+/// (<see cref="AuthorizationRecheck.RefusalAsync(WriteAuthority?, ILogger, string)"/>), before each write when it sends
+/// several, and again before a retry.
+/// </summary>
+public sealed class WriteAuthority
+{
+    private readonly WritePermission _permission;
+    private readonly TargetProtection _target;
+
+    internal WriteAuthority(WritePermission permission, TargetProtection target)
+    {
+        _permission = permission;
+        _target = target;
+    }
+
+    /// <summary>
+    /// The servicer note of the last ask that let a write go: who may service the protected target, by the grant that
+    /// held at that ask. Null for a target that is not protected, and until an ask has allowed a write. The row of a
+    /// write that was sent carries this one; the row of a refusal that sent nothing carries none.
+    /// </summary>
+    public string? ServicedNote { get; private set; }
+
+    /// <summary>Null when the write may go, otherwise the refusal. Fail closed: an ask that could not be made refuses.</summary>
+    public async Task<WriteRefusal?> AskAsync()
+    {
+        var (made, answer, atRecheck) = await _permission.AskAsync(_target);
+        if (!made)
+            return WriteRefusal.NotMade(atRecheck);
+        if (answer.Refusal is { } refusal)
+            return refusal with { AtRecheck = atRecheck };
+
+        // Taken here, by the caller that waited, never by the ask itself: one abandoned at the bound must not set it late.
+        ServicedNote = answer.ServicedNote;
+        return null;
+    }
 }

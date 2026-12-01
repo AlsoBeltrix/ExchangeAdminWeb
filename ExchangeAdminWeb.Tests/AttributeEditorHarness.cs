@@ -117,10 +117,6 @@ internal sealed class AttributeEditorHarness : IDisposable
         new(_credentials, Protection, Servicers, Trace, Audit, Email, ModuleConfig,
             new AttributeEditorRepository(TestConfigStore.Create(_root)), Env, NullLogger<ADAttributeEditorService>.Instance);
 
-    /// <summary>The service over this harness's directory, waiting no longer than <paramref name="bound"/> for a save's authorization re-check.</summary>
-    public HarnessService CreateServiceWithRecheckBound(TimeSpan bound) =>
-        new(this, _credentials, Protection, Servicers, Trace, Audit, Email, ModuleConfig, Allowlist, Env, Logger) { RecheckBound = bound };
-
     public IConfiguration Config { get; }
     public IWebHostEnvironment Env { get; }
     public ModuleConfigService ModuleConfig { get; }
@@ -168,26 +164,30 @@ internal sealed class AttributeEditorHarness : IDisposable
     }
 
     /// <summary>
-    /// The authorization re-check of an operator who still holds the permission when the save asks, immediately
-    /// before its write: the answer every test gives that is not about the re-check. The operator it answers with is
-    /// <see cref="Operator"/>, at the highest level.
+    /// What a save needs of an operator who still holds it when the save asks, immediately before its write: what
+    /// every test hands over that is not about the re-check. The operator is <see cref="Operator"/>, at the highest
+    /// level.
     /// </summary>
-    public static Func<Task<AttributeEditAuthority>> StillAuthorized { get; } = StillAuthorizedAs(null);
+    public static WritePermission StillAuthorized => StillAuthorizedAs(null);
 
     /// <summary>
     /// <see cref="StillAuthorized"/> for a save made as <paramref name="actingUser"/> and held to
-    /// <paramref name="maxLevel"/>: the re-check answers with that same operator at that same level.
+    /// <paramref name="maxLevel"/>: every ask reads that same operator, holding that same level.
     /// </summary>
-    public static Func<Task<AttributeEditAuthority>> StillAuthorizedAs(ClaimsPrincipal? actingUser, int? maxLevel = 3) =>
-        () => Task.FromResult(new AttributeEditAuthority(actingUser ?? Operator(), maxLevel));
+    public static WritePermission StillAuthorizedAs(ClaimsPrincipal? actingUser, int? maxLevel = 3)
+    {
+        var holder = actingUser ?? Operator();
+        return WriteAuthorityStandIn.Permission(
+            policy => !policy.StartsWith("ADAttributeEditorLevel", StringComparison.Ordinal) || policy == $"ADAttributeEditorLevel{maxLevel}",
+            operatorNow: () => holder);
+    }
 
     /// <summary>
-    /// The event log's authorization re-check of an operator who may still undo when the reversal's save asks: the
-    /// answer every undo test gives that is not about the re-check. The operator it answers with is
-    /// <see cref="Operator"/>, holding every policy asked of them.
+    /// What the event log's undo needs of an operator who may still undo when the reversal's save asks: what every
+    /// undo test hands over that is not about the re-check. The operator is <see cref="Operator"/>, holding every
+    /// policy asked of them.
     /// </summary>
-    public static Func<Task<UndoAuthority>> StillAuthorizedToUndo { get; } =
-        () => Task.FromResult(new UndoAuthority(Operator(), _ => Task.FromResult(true)));
+    public static WritePermission StillAuthorizedToUndo => WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => Operator());
 
     /// <summary>The principal a lookup of <paramref name="user"/> would have resolved.</summary>
     public static ResolvedDirectoryPrincipal PrincipalFor(LocalAd.User user) =>
@@ -218,11 +218,17 @@ internal sealed class AttributeEditorHarness : IDisposable
     }
 
     /// <summary>Authorises <see cref="ServicerSid"/> to service protected principals in this module.</summary>
-    public void GrantServicer() =>
+    public void GrantServicer() => SetServicers(ServicerSid);
+
+    /// <summary>
+    /// Sets the module's servicer entry in the section-access store, as an administrator editing it does: the groups
+    /// that may service a protected principal from now on, none when none is given.
+    /// </summary>
+    public void SetServicers(params string[] groups) =>
         _sections.SaveAll(new Dictionary<string, string[]>
         {
             ["ADAttributeEditor"] = [OperatorSid],
-            [ProtectedPrincipalServicerService.SectionKeyFor("ADAttributeEditor")] = [ServicerSid],
+            [ProtectedPrincipalServicerService.SectionKeyFor("ADAttributeEditor")] = groups,
         });
 
     /// <summary>

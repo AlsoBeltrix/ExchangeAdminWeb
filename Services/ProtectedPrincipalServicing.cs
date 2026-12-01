@@ -99,6 +99,26 @@ public static class ProtectedPrincipalServicing
         /// <summary>The audit detail of a <see cref="CloudUserRefusal.Protected"/> refusal, naming the rules that matched.</summary>
         public string ProtectedAuditDetail =>
             $"Protected principal{(Unresolved ? " (directory-unresolved)" : "")} - matched rules: {string.Join(", ", MatchedRules)}";
+
+        /// <summary>
+        /// What this decision found of the user, for the write's re-check: not protected, or protected and written only
+        /// while the operator may service it in <paramref name="moduleId"/> - decided again at every ask, with the note
+        /// and the refusal this gate gives.
+        /// </summary>
+        /// <param name="protectedRefusal">What an operator who may not service the user is shown, in the caller's words.</param>
+        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal) =>
+            MatchedRules.Count == 0
+                ? TargetProtection.NotProtected
+                : TargetProtection.Protected(servicers, moduleId, MatchedRules, Unresolved ? "directory-unresolved" : null,
+                    ProtectedRefusal(protectedRefusal));
+
+        /// <summary>
+        /// The refusal of a protected user the operator may not service: one refusal, shown and recorded the same way
+        /// whether this gate found it or a later re-check did.
+        /// </summary>
+        /// <param name="shown">What the operator is shown, in the caller's words.</param>
+        public WriteRefusal ProtectedRefusal(string shown) =>
+            new(shown, WriteRefusal.ProtectedPrincipalStep, ProtectedAuditDetail);
     }
 
     /// <summary>

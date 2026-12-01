@@ -171,12 +171,12 @@ public class ADAttributeEditorUndoService : IUndoableModule
         // REQUIRED: undo reverses a change to a principal that may since have become protected,
         // so it needs the same servicer decision as a forward edit. Null refuses.
         System.Security.Claims.ClaimsPrincipal? actingUser,
-        // REQUIRED: the event log's own authorization re-check, asked for the save as the last thing awaited
-        // before the reversal is written. Everything this undo was allowed on is asked again then: the event
-        // log's permissions, by its answer; that this module is still switched on; and the level the operator
-        // holds at that moment, which the save holds the reversal's attributes to. Null, or one that throws,
-        // refuses.
-        Func<Task<UndoAuthority>>? reauthorize)
+        // REQUIRED: what the event log's undo needs of its operator. Everything this undo was allowed on is asked
+        // again, as one call, as the last thing awaited before the reversal is written: the event log's
+        // permissions; that this module is still switched on, which is added here; and what the save adds - the
+        // level the operator holds at that moment and, for a protected account, the servicer grant. Null, or an
+        // ask that throws or does not answer, refuses.
+        WritePermission? permission)
     {
         var target = GetString(auditEvent, "target");
         var originalOperationId = GetString(auditEvent, "operationId");
@@ -242,18 +242,17 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 scope.Complete(false, protCheck.Reason);
                 return new UndoResult(false, checkFailed, null);
             }
-            // The note is BOUND, not tested and dropped. This is a write path: allowing the undo
-            // while discarding the note would leave a successful modification of a protected
-            // principal with nothing in the audit record naming who permitted it (pps-3). The
-            // helper returns a nullable note precisely so the permission and the record cannot be
-            // separated, and `NoteFor(...) is null` as a bare condition defeats that by design.
-            string? servicedNote = null;
+            // This check only refuses early: an operator who may not service a protected account is
+            // turned away before the save prepares anything. It allows nothing by itself. The save
+            // decides the grant again as the last thing before its write, and the note that reaches
+            // this undo's record is the one of that ask (pps-3: a serviced write is never recorded
+            // without the grant that permitted it) - never this one, which may be gone by then.
             if (protCheck.IsProtected)
             {
-                servicedNote = ProtectedPrincipalServicing.NoteFor(
+                var servicedWhenTheUndoBegan = ProtectedPrincipalServicing.NoteFor(
                     _servicers, actingUser, ServicerModuleId, protCheck.MatchedRules);
 
-                if (servicedNote is null)
+                if (servicedWhenTheUndoBegan is null)
                 {
                     const string protectedTarget = "Target is a protected principal and cannot be modified.";
                     LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, protectedTarget, servicedNote: null, refusedAt: "ProtectedPrincipalCheck");
@@ -315,24 +314,29 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 ip,
                 ticket,
                 actingUser,
-                reauthorize is null ? null : () => AuthorityNowAsync(reauthorize),
+                // The event log's policies are not this module's, so its kill switch is not inside them: asked here.
+                permission?.Also(_ => Task.FromResult(
+                    _moduleEnablement.IsModuleEnabled("ADAttributeEditor") ? null : new WriteRefusal(ModuleDisabled, "ModuleEnablement"))),
                 maxLevel,
                 reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
 
             if (!saveResult.Success)
             {
                 // The SaveAsync already audits failure internally, but we also need the undo-specific audit. A save
-                // the authorization re-check refused sent nothing, so its undo record is the refused one the event
-                // log writes for its own authorization refusal - and the only record of it: the save leaves that
-                // refusal of a reversal for this one to record.
-                LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error, servicedNote,
-                    refusedAt: saveResult.ReauthorizationRefused ? "Authorization" : null);
+                // the authorization re-check refused sent nothing, so its undo record is a refused one, saying what
+                // refused. Where that was the event log's permission, or this module's kill switch, it is the only
+                // record of it: the save leaves that refusal of a reversal for this one to record.
+                // The servicer note is the save's: of the ask that let a write go that then failed, and none for a
+                // save that was refused or ended before it wrote.
+                LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error,
+                    saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
 
             // Log the undo-specific audit event (the SaveAsync already logged a standard ADAttributeEditor_Update)
-            LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, true, null, servicedNote);
+            // The servicer note is the save's: of the grant that held at the last ask before the reversal was written.
+            LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, true, null, saveResult.ServicedNote);
 
             var reversalOperationId = _operationTrace.CurrentOperationId;
             scope.Complete(true);
@@ -368,26 +372,6 @@ public class ADAttributeEditorUndoService : IUndoableModule
     }
 
     private const string ModuleDisabled = "ADAttributeEditor module is not enabled.";
-
-    /// <summary>
-    /// The reversal's answer to its save's re-check, immediately before the write: the event log's answer first,
-    /// then - of the operator that answer names - what this module allowed the undo on. The module must still be
-    /// switched on, and the level is the one the operator holds now, read as the editor reads it.
-    /// </summary>
-    private async Task<AttributeEditAuthority> AuthorityNowAsync(Func<Task<UndoAuthority>> reauthorize)
-    {
-        var now = await reauthorize();
-        if (now.Refusal is { } refusal)
-            return AttributeEditAuthority.Refused(refusal);
-
-        if (!_moduleEnablement.IsModuleEnabled("ADAttributeEditor"))
-            return AttributeEditAuthority.Refused(ModuleDisabled);
-
-        // An answer that names no operator, or cannot be asked what they hold, is left for the save to refuse.
-        return now.Granted
-            ? new AttributeEditAuthority(now.Operator, await ADAttributeEditorService.MaxLevelAsync(now.Holds))
-            : new AttributeEditAuthority(null, null);
-    }
 
     /// <summary>The undo's trace operation (aud-a28o).</summary>
     /// <remarks>
@@ -488,7 +472,9 @@ public class ADAttributeEditorUndoService : IUndoableModule
         string? errorDetail,
         string? servicedNote,
         // Set only for a refusal before the save (aud-a28d): nothing reached the directory.
-        string? refusedAt = null)
+        string? refusedAt = null,
+        // Set only for a save refused at its authorization re-check: nothing reached the directory either.
+        WriteRefusal? recheckRefusal = null)
     {
         var extra = new Dictionary<string, object?>
         {
@@ -508,6 +494,10 @@ public class ADAttributeEditorUndoService : IUndoableModule
             extra["refusedAt"] = refusedAt;
             extra["mutationAttempted"] = false;
         }
+
+        // The same two fields by what refused, and that it was found at the re-check.
+        foreach (var (key, value) in recheckRefusal?.Extra() ?? [])
+            extra[key] = value;
 
         foreach (var attr in changedAttributes)
         {

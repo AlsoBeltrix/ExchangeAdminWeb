@@ -396,11 +396,7 @@ public sealed class SharedPieceTripwireTests
             "the dismissible success-or-failure banner drawn on the page",
             "<ResultBanner Success=\"...\" Message=\"...\" OnDismiss=\"...\" /> (Components/Shared/ResultBanner.razor)",
             homes: ["Components/Shared/ResultBanner.razor"],
-            allowed:
-            [
-                new("Components/Pages/MfaReset.razor", 1,
-                    $"the same element eight columns deeper, inside a row: the white space the page draws differs, so the bytes differ ({".agents/review/ui-banner-survey.md"} R1 sibling; {Plan} ledger B15)"),
-            ],
+            allowed: [],
             scope: InComponents);
     }
 
