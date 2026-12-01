@@ -71,6 +71,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool?[]? _cloudEnabledByRead;
     private int _cloudReads;
 
+    // The read of the account, counted within a run, from which it carries another account's SID, or is no longer synced.
+    private int? _anotherSidFromRead;
+    private int? _notSyncedFromRead;
+
     // A directory sync carries the on-premises disable to the cloud the moment the revoke has been taken: every read
     // after it finds the account disabled.
     private bool _syncLandsRightAfterTheRevoke;
@@ -1153,6 +1157,47 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal(Account.ObjectGuid, result.Target!.ObjectGuid);
         Assert.Equal(Account.ObjectGuid, result.Snapshot!.TargetObjectGuid);
+    }
+
+    [Fact]
+    public async Task ACloudAccountThatCarriesAnotherSid_WhenReadJustBeforeTheRevoke_IsSentNothing_AndASignOutIsOwed()
+    {
+        // The lookup reads it as this account's; the read after the on-premises disable finds another account's SID on it.
+        _anotherSidFromRead = 2;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "RevokeEntraSessions").Status);
+        Assert.Equal(new DisableStepResult("CloudAccount", "NOT TOUCHED", null) with { Detail = result.CloudDetail },
+            Assert.Single(result.Steps, step => step.Step == "CloudAccount"));
+        Assert.StartsWith("Read again just before the revoke, the cloud account", result.CloudDetail, StringComparison.Ordinal);
+        Assert.False(result.Success);
+        Assert.True(result.IncompleteInTheCloud);
+        Assert.Equal(SecondSignOutState.OwedNow, result.SecondSignOut);
+        Assert.StartsWith(CloudLookupText.OwedAfterAContradiction, Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Detail, StringComparison.Ordinal);
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+    }
+
+    [Fact]
+    public async Task ACloudAccountNoLongerSynced_WhenReadJustBeforeTheRevoke_IsSignedOut_NotDisabled_AndNothingSaysToWaitForASync()
+    {
+        _notSyncedFromRead = 2;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        Assert.DoesNotContain("PATCH user", _graphCalls);
+        Assert.Equal(
+            new DisableStepResult("DisableEntra", "NOT MADE", CloudLookupText.NoLongerSyncedAtTheRevoke),
+            Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        Assert.False(result.Success);
+        Assert.False(result.CloudSynced);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        var owed = Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Detail!;
+        Assert.StartsWith(SecondSignOutText.NotSyncedLeftEnabled, owed, StringComparison.Ordinal);
+        Assert.DoesNotContain("directory sync the cloud", owed, StringComparison.Ordinal);
+        Assert.All(Mails(), mail => Assert.DoesNotContain("propagates to Entra on next directory sync", mail.Details["DisableEntra"], StringComparison.Ordinal));
     }
 
     [Fact]
@@ -4601,12 +4646,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["userPrincipalName"] = _cloudUpn ?? Account.UserPrincipalName,
             ["createdDateTime"] = "2019-03-04T09:30:00Z",
         };
-        if (CloudSid is { } reported)
+        // From the read a test names on, counted within a run: the object carries another account's SID, or is no
+        // longer synced.
+        var reportedSid = _anotherSidFromRead is { } rebound && _cloudReads >= rebound ? AnotherSid : CloudSid;
+        var syncedNow = _synced && !(_notSyncedFromRead is { } stopped && _cloudReads >= stopped);
+        if (reportedSid is { } reported)
             user["onPremisesSecurityIdentifier"] = reported;
-        if (_synced && _cloudSourceDn != "")
+        if (syncedNow && _cloudSourceDn != "")
             user["onPremisesDistinguishedName"] = _cloudSourceDn ?? Account.DistinguishedName;
         if (_syncStateUnanswered is null)
-            user["onPremisesSyncEnabled"] = _synced ? true : null;
+            user["onPremisesSyncEnabled"] = syncedNow ? true : null;
         else if (_syncStateUnanswered != "absent")
             user["onPremisesSyncEnabled"] = _syncStateUnanswered;
         return Json(JsonSerializer.Serialize(user));

@@ -609,6 +609,22 @@ public static class CloudLookupText
             : "and Entra ID does not report which on-premises account it is synced from")
         + ": it could not be put to the protection check, so it is NOT touched.";
 
+    /// <summary>The cloud account read again just before the revoke, and no longer shown to be this account's: nothing is sent to it.</summary>
+    public static string ContradictedBeforeTheRevoke(CloudAccount found, string? why) =>
+        $"Read again just before the revoke, the cloud account ({found.Named}; object id {found.ObjectId}) is no longer shown to be this account's"
+        + (string.IsNullOrWhiteSpace(why) ? "" : $" ({why.Trim().TrimEnd('.')})")
+        + ", so its sessions were NOT revoked and nothing was written in the cloud.";
+
+    /// <summary>What is owed after such a read: this person's sessions were not revoked anywhere.</summary>
+    public const string OwedAfterAContradiction =
+        "A sign-out is OWED NOW: find this person's cloud account in Entra ID and revoke its sessions there, or look the account up again and use "
+        + SecondSignOutText.Control + ".";
+
+    /// <summary>The cloud disable of an account shown synced and found no longer synced just before the revoke: not made, and why.</summary>
+    public const string NoLongerSyncedAtTheRevoke =
+        "Not made: read again just before the revoke, the cloud account is no longer synced from on-premises, so no directory sync will disable it, "
+        + "and the direct disable it now needs was not what was confirmed. It is still ENABLED until it is disabled in Entra ID.";
+
     public const string NotTheBoundObject =
         "The cloud account found for this account is not the one its lookup bound it to, so it is NOT touched.";
 
@@ -1434,6 +1450,28 @@ public class EmergencyDisableService
             // the one that leaves a sign-out owed for an account that turns out enabled is the safe one.
             var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed;
 
+            // Whether a synced account's window is open is read BEFORE the revoke, after the on-premises disable.
+            // The window is shut only if the cloud already showed the account disabled when the revoke was
+            // made: no sign-in can then follow it. Read after the revoke, a sync landing between the two
+            // would read as "no window" for a run whose revoke was made while sign-in was still possible -
+            // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
+            // The same read is held to the account again: identifiers that now say the object is not this
+            // account's withhold the revoke, and an object no longer synced is a plan that changed.
+            var cloudEnabledAtTheRevoke = preEntraEnabled;
+            string? contradicted = null;
+            var syncStopped = false;
+            if (cloud is not null && graphClient is not null && isSynced && possiblyDisabledOnPremises)
+            {
+                BetweenSteps("CloudStateBeforeTheRevoke");
+                (cloudEnabledAtTheRevoke, contradicted, syncStopped) = await ReadCloudBeforeTheRevokeAsync(target, cloud, graphClient);
+                if (contradicted is not null)
+                {
+                    lookup = new CloudLookup(CloudLookupKind.NotTouched, null, contradicted);
+                    cloud = null;
+                    steps.Add(CloudAccountStep(lookup)!);
+                }
+            }
+
             if (cloud is null || graphClient is null)
             {
                 // No cloud write: there is no cloud account of this one to write, or none could be read. The two
@@ -1447,23 +1485,18 @@ public class EmergencyDisableService
 
                 // Nothing written is not always nothing owed: accounts under this account's own SID keep their
                 // sessions, which is owed by hand, and an account not shown to be this one's leaves it not known.
-                secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises);
+                // A cloud account whose identifiers contradicted it just before the revoke was sent nothing: its
+                // sessions, and this person's, stand - a sign-out is owed.
+                secondSignOut = contradicted is not null && possiblyDisabledOnPremises
+                    ? SecondSignOutState.OwedNow
+                    : CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises);
                 if (secondSignOut is SecondSignOutState.OwedByHand or SecondSignOutState.OwedNow)
                     steps.Add(new DisableStepResult("SecondSignOut", "OWED",
-                        OwedWithNothingWrittenText(secondSignOut, lookup.Kind) + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
+                        (contradicted is not null ? CloudLookupText.OwedAfterAContradiction : OwedWithNothingWrittenText(secondSignOut, lookup.Kind))
+                        + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
             }
             else
             {
-                // Whether a synced account's window is open is read BEFORE the revoke, after the on-premises disable.
-                // The window is shut only if the cloud already showed the account disabled when the revoke was
-                // made: no sign-in can then follow it. Read after the revoke, a sync landing between the two
-                // would read as "no window" for a run whose revoke was made while sign-in was still possible -
-                // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
-                BetweenSteps("CloudStateBeforeTheRevoke");
-                var cloudEnabledAtTheRevoke = isSynced && possiblyDisabledOnPremises
-                    ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
-                    : preEntraEnabled;
-
                 // 6c/6d. The revoke of sign-in sessions and the cloud disable, in the order the account calls for.
                 if (ShouldSkipEntraDisable(isSynced))
                 {
@@ -1478,8 +1511,14 @@ public class EmergencyDisableService
                     var skipReason = SyncedCloudDisableSkipped(
                         disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName, disableNotConfirmed);
                     _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
-                    disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
+                    // No longer synced when it was read again: no sync will disable it, and the direct disable it now
+                    // needs was not what the operator confirmed - it is not made, and the run says so.
+                    disableEntraResult = syncStopped
+                        ? new DisableStepResult("DisableEntra", "NOT MADE", CloudLookupText.NoLongerSyncedAtTheRevoke)
+                        : new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
                     steps.Add(disableEntraResult);
+                    if (syncStopped)
+                        isSynced = false;
                 }
                 else
                 {
@@ -2280,16 +2319,27 @@ public class EmergencyDisableService
     /// and before the revoke, for the decision on the second sign-out. A read that cannot be made answers
     /// "still enabled": of the two mistakes, the one that leaves a sign-out owed is the safe one.
     /// </summary>
-    private async Task<bool> IsCloudStillEnabledAsync(ResolvedDirectoryPrincipal target, CloudAccount cloud, GraphTokenClient graphClient)
+    /// <remarks>
+    /// The read is held to the account as the first lookup was: classified again on what it carries, it must still be
+    /// this object, shown this account's the same way - otherwise <c>Contradicted</c> says why, and nothing is sent to
+    /// it. <c>NoLongerSynced</c>: it is not synced now, so no sync will disable it.
+    /// </remarks>
+    private async Task<(bool Enabled, string? Contradicted, bool NoLongerSynced)> ReadCloudBeforeTheRevokeAsync(
+        ResolvedDirectoryPrincipal target, CloudAccount cloud, GraphTokenClient graphClient)
     {
         var again = await ReadCloudObjectAsync(graphClient, cloud.ObjectId, target.UserPrincipalName);
         if (again.Object is { } now)
-            return now.Account.Enabled;
+        {
+            var heldTo = ClassifyCloudObject(target, now.Account, now.OnPremisesSid);
+            if (heldTo.Account is null || !string.Equals(heldTo.Account.ObjectId, cloud.ObjectId, StringComparison.OrdinalIgnoreCase))
+                return (true, CloudLookupText.ContradictedBeforeTheRevoke(now.Account, heldTo.Detail), false);
+            return (now.Account.Enabled, null, !now.Account.IsSynced);
+        }
 
         _logger.LogWarning(
             "The cloud state of {Upn} could not be read after the on-premises disable ({Status}: {Problem}); a second sign-out is taken as owed",
             target.UserPrincipalName, again.Status, again.Problem);
-        return true;
+        return (true, null, false);
     }
 
     /// <summary>
@@ -2370,7 +2420,7 @@ public class EmergencyDisableService
     /// </remarks>
     /// <param name="cloudStillEnabled">
     /// The cloud state this run's revoke was made in: for a synced account the read made AFTER the on-premises
-    /// disable and BEFORE the revoke (<see cref="IsCloudStillEnabledAsync"/>), true when that read could not be
+    /// disable and BEFORE the revoke (<see cref="ReadCloudBeforeTheRevokeAsync"/>), true when that read could not be
     /// made; for an account that is not synced, whether this run's own cloud disable left it enabled.
     /// </param>
     /// <param name="revokeConfirmed">Whether Entra ID answered that this run's revoke was made.</param>

@@ -1325,7 +1325,11 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   session obtained in that window is not covered by the revoke made at the disable. Whether that window is open is
   decided on the cloud state read again after the on-premises disable and before the revoke - only an account the
   cloud already showed disabled when the revoke was made has no window, so a sync landing after the revoke leaves
-  the second sign-out owed; a read that fails counts as open
+  the second sign-out owed; a read that fails counts as open. That read is held to the account as the lookup was:
+  identifiers that now show the object is not this account's (another SID, another object) send it nothing - the
+  run is INCOMPLETE (`cloudAccount: NotTouched`) with a sign-out owed now; an object no longer synced gets its
+  revoke and NOT the direct disable it would now need, which was not confirmed (`DisableEntra` NOT MADE), and
+  what is owed says no sync will disable it
 - **A run that leaves a sign-out owed is not reported as finished.** The steps carry a `SecondSignOut` row marked
   OWED; the page shows a warning in place of the green banner; the audit log gets an
   `EmergencyDisable_SecondSignOutOwed` row beside the disable's own. The disable's own row is still filed Success
