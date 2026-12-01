@@ -270,7 +270,9 @@
                         }
                         else if (disableResult.OutcomeNotConfirmed)
                         {
-                            <p class="text-warning"><strong>Not confirmed: no step failed, and whether some were made is not known.</strong></p>
+                            <p class="text-warning"><strong>@(disableResult.Steps.Any(step => step is { Step: "LockdownStamp", Status: "FAILED" })
+                                ? "Not confirmed: whether some steps were made is not known, and the previous-OU stamp FAILED (the snapshot holds the previous OU)."
+                                : "Not confirmed: no step failed, and whether some were made is not known.")</strong></p>
                             <p class="text-muted">@disableResult.Error @DisableNoticeSentence A snapshot has been saved for potential re-enablement.</p>
                         }
                         else

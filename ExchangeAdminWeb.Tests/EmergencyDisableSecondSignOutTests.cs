@@ -975,6 +975,26 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task ThePage_ForAnUnconfirmedRunWhoseStampFailed_NamesTheFailedStamp_NeverSaysNoStepFailed()
+    {
+        // The reset is not answered, the move is made, and the stamp's write is refused: its Notes read back as they were.
+        ConfigureTheLockdownOu();
+        _passwordResetIsNotAnswered = true;
+        _stampEndsInAnError = "not made";
+        var page = PageFor();
+        SetField(page, "moveToLockdownOu", true);
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.True(result.OutcomeNotConfirmed);
+        Assert.Contains(result.Steps, step => step is { Step: "LockdownStamp", Status: "FAILED" });
+
+        var drawn = await Drawn(page);
+        Assert.DoesNotContain("no step failed", drawn, StringComparison.Ordinal);
+        Assert.Contains("the previous-OU stamp FAILED", drawn, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ThePage_AfterTheSignOutOwedByAnUnreadCloudIsDone_NoLongerSaysItIsOwedNow()
     {
         // The disable cannot read the cloud: its warning says a sign-out is OWED NOW.
