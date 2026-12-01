@@ -320,14 +320,24 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// A Set that names no entry beside a session that failed is followed by nothing: whether it took is unknown, and an
     /// Add would go out on that session.
     /// </remarks>
-    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set)
+    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set) =>
+        AnsweredNoPermissionEntry(setFailure, set, []);
+
+    /// <summary>
+    /// <see cref="AnsweredNoPermissionEntry(Exception, ConnectionErrorTracker)"/> for a caller that holds other names
+    /// Exchange may quote the user by than the value the command sent - the display name of a group the command named
+    /// by its address. Each is left out of the failure's words exactly, as what the command sent is, so that a full
+    /// stop or a dead session's word inside the name is not read as the failure's own.
+    /// </summary>
+    /// <param name="echoedAs">Those names; none changes nothing.</param>
+    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set, IReadOnlyCollection<string> echoedAs)
     {
         if (!NamesNoPermissionEntry(setFailure))
             return false;
 
         var reading = ReadFailure(setFailure, set);
         return reading != FailureReading.AnswerLost
-            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure, set.Sent));
+            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure, echoedAs.Count == 0 ? set.Sent : [.. set.Sent, .. echoedAs]));
     }
 
     // Whether the failure's own words say its session failed - a dead session's words, the pre-flight error's - in every

@@ -1,6 +1,6 @@
 # Hybrid completeness: a change is done on both sides, or the page says which side is missing
 
-Status: In progress - slice 1 merged 390da741 2026-11-12 (owner: "fix this", P0), not deployed; slices 2 to 8 approved 2026-11-13 by the owner's ruling "do the correct thing, regardless of time or effort" (`.agents/decisions.md`); slice 2 merged 767d77ef 2026-11-13 (single changes; CSV routing is slice 3), not deployed; slice 3 merged a6256ab8 and reviewed; review repairs for slices 2 and 3 merged bce60b6a and b1582384 (reviewed), a third round ec08796f (reviewed) and its repairs d9b5a43e 2026-11-17 (review in progress); slice 4 merged 0b3d7bc3, its review repairs 7601bd71, a synced room's mail tip through on-premises Exchange f1e971d4 (owner ruling 2026-11-16) and a third repair round bef471c5 2026-11-17 (reviewed), a fourth 8d0d20c7 2026-11-17 and a fifth in progress (their review to follow); slice 7 merged 6de95b05 (reviewed; repairs in progress); slice 6 merged 7dd04d11, reviewed, its repairs merged 2026-11-16 (reviewed) and a second repair round 6f3fe979 2026-11-17 (reviewed) and a third 7e524c89 2026-11-17 (one owner decision on the Send As list is open); slice 5 merged e23c9d06, reviewed, its repairs merged 2026-11-16; slice 8 not started. Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
+Status: In progress - slice 1 merged 390da741 2026-11-12 (owner: "fix this", P0), not deployed; slices 2 to 8 approved 2026-11-13 by the owner's ruling "do the correct thing, regardless of time or effort" (`.agents/decisions.md`); slice 2 merged 767d77ef 2026-11-13 (single changes; CSV routing is slice 3), not deployed; slice 3 merged a6256ab8 and reviewed; review repairs for slices 2 and 3 merged bce60b6a and b1582384 (reviewed), a third round ec08796f (reviewed) and its repairs d9b5a43e 2026-11-17 (review in progress); slice 4 merged 0b3d7bc3, its review repairs 7601bd71, a synced room's mail tip through on-premises Exchange f1e971d4 (owner ruling 2026-11-16) and a third repair round bef471c5 2026-11-17 (reviewed), a fourth 8d0d20c7 2026-11-17 and a fifth 40266ab1 2026-12-01 (both reviewed 2026-12-01: nothing above LOW; a small follow-up queued); slice 7 merged 6de95b05 (reviewed; repairs in progress); slice 6 merged 7dd04d11, reviewed, its repairs merged 2026-11-16 (reviewed) and a second repair round 6f3fe979 2026-11-17 (reviewed) and a third 7e524c89 2026-11-17, and the Send As listing withdrawn by the owner and removed bf82300f 2026-12-01 (reviewed: nothing above LOW); slice 5 merged e23c9d06, reviewed, its repairs merged 2026-11-16; slice 8 not started. Owner rulings 2026-11-12 are in `.agents/decisions.md` and bind this plan.
 Owner: Michael
 Last verified against code: `e359aa12` / 2026-11-12
 Evidence: `.agents/review/hybrid-gaps-survey.md` (13 gaps, each with file and line; what is proven from code and what
@@ -27,7 +27,9 @@ other places: 1 critical, 2 high, 6 medium, 4 low.
    on-premises Exchange is gone).
 5. Out of Office says plainly that a mailbox is on-premises, and can set the reply there when the module is given
    an on-premises account.
-6. Migration warns, before a move, who holds Send As on the mailbox, because the move does not carry it.
+6. Withdrawn by the owner on 2026-12-01: Migration was to warn, before a move, who holds Send As on the mailbox, on
+   the premise that the move does not carry it. The premise is untrue, so the warning is gone and nothing tells an
+   admin to grant Send As again after a move.
 7. Emergency Disable says that a synced account stays enabled in the cloud until the next sync, and signs the
    person out a second time once the cloud shows the account disabled.
 8. Small items: the auto-mapping box on an on-premises grant, a migration batch that was created but not started,
@@ -70,7 +72,8 @@ object keeps working with no on-premises server configured.
 ## 2. Non-goals
 
 - No Send on Behalf feature (the app has none).
-- No automatic re-grant of Send As after a migration (slice 6 warns only).
+- No re-grant of Send As after a migration. Slice 6's Send As warning was withdrawn by the owner on 2026-12-01: its
+  premise, that a move does not carry Send As, is untrue.
 - No repair of permissions granted before this change; the Delegation Report change (slice 8) lets an operator find them.
 - No change to the three protected-principal exemptions or to credential isolation: each module uses its own secret.
 - No change to modules the survey found single-sided by nature.
@@ -132,7 +135,7 @@ entry is removed with the module's own revoke.
 | 3 | CSV rows by location, Mailbox and Calendar Permissions | 4 | both, patch |
 | 4 | Conference Rooms: room type on a synced room written on-premises; the "decommissioned" text removed | 6 | Conference Rooms minor |
 | 5 | Out of Office: location read; plain refusal or on-premises write per decision 3 | 7 | Out of Office minor |
-| 6 | Migration: Send As holders shown as a warning at eligibility; batch created but not started reported as partial | 8, 11 | Migration patch |
+| 6 | Migration: batch created but not started reported as partial (the Send As warning at eligibility was withdrawn by the owner on 2026-12-01: its premise is untrue) | 8, 11 | Migration patch |
 | 7 | Emergency Disable: lag stated; second sign-out when the cloud shows the account disabled, or recorded as owed | 9 | Emergency Disable patch |
 | 8 | Sync-delay line on the four on-premises-only writers; Delegation Report on-premises Send As read or a plain note | 12, 13 | each, patch |
 

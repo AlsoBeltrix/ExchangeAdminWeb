@@ -444,6 +444,141 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("second.editor@contoso.test: The permission could not be removed.", removal.Error);
     }
 
+    // ---- what Exchange Online answers is already in place is listed apart: not written by this apply, not left unwritten ----
+
+    private const string AlreadyInPlace = "Exchange answered that it is already in place:";
+
+    /// <summary>Takes a user's entry off the room's calendar folder behind the apply's back, as an earlier try of the same request would.</summary>
+    private void TheFolderLoses(string user)
+    {
+        static object? Unwrapped(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+        var folder = (IDictionary)Unwrapped(_h.FolderPermissionFolders.Values.Cast<object>().Single())!;
+        ((IList)Unwrapped(folder["Users"])!).Remove(user);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARemovalAnsweredNoEntry_OfAnEntryTheFolderNoLongerHolds_IsListedAsAlreadyInPlace_NotAsNotWritten(bool theApplyStopsLater)
+    {
+        // The entry goes between the folder's listing and its removal - as when the Exchange Online module's own first
+        // try of the request removed it - so Exchange Online answers the removal that the user holds no entry, in the
+        // shape recorded from production. Listed again, the folder no longer holds the entry.
+        _h.AtCall = command =>
+        {
+            if (command == "Remove-MailboxFolderPermission")
+                TheFolderLoses(PreviousEditor);
+        };
+        if (theApplyStopsLater)
+            _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The regional settings could not be saved.");
+        var gone = $"{AlreadyInPlace} no calendar permission of {PreviousEditor} ({NoEntryFor(PreviousEditor).TrimEnd('.')}).";
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        // The removal is no failed step and stops nothing: the entry is not there, which is what was asked for.
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.True(removal.Success);
+        Assert.Equal(gone, removal.Error);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+        // The folder was listed for the removals, and again after Exchange Online's answer.
+        Assert.Equal(2, _h.CallsTo("Get-MailboxFolderPermission").Count(c => ExchangeWriteHarness.Bound(c, "User") is null));
+        Assert.False(result.Undetermined);
+        if (!theApplyStopsLater)
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.Equal($"Configured as CEO. {gone}", result.Message);
+            return;
+        }
+
+        // Apart from what was written before the stop, and from what was not written.
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
+            + $"Written before that: the booking policy, the room type tag, the calendar permissions. {gone} "
+            + "Not written: the time zone, the working hours. Re-run after fixing the cause.",
+            result.Message);
+    }
+
+    [Fact]
+    public async Task ARemovalAnsweredNoEntry_OfAnEntryTheFolderStillHolds_IsARemovalThatFailed_AndNeverAlreadyInPlace()
+    {
+        // Exchange Online answers that a user holds no entry, and the folder, listed again, still holds the one that
+        // was to be removed: the answer was about someone else. An earlier holder keeps the entry, so the removal failed.
+        const string Answered = "There is no existing permission entry found for user: Previous Editor.";
+        _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{PreviousEditor}"] = ExchangeWriteHarness.RecordedRefusal(Answered);
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(removal.Success);
+        Assert.Equal($"{PreviousEditor}: ||{Answered} Listed again, the folder still holds the entry.", removal.Error);
+        Assert.DoesNotContain(AlreadyInPlace, result.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Partially configured as CEO. 1 step(s) failed: Remove existing permissions. ", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARemovalAnsweredNoEntry_OnAFolderThatCannotBeListedAgain_IsARemovalThatFailed_NotOneKnownToBeGone()
+    {
+        // Exchange Online answers that the user holds no entry, and the folder cannot be listed again: whether the entry
+        // is gone is not known, so it is not told as gone.
+        const string Answered = "There is no existing permission entry found for user: Previous Editor.";
+        _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{PreviousEditor}"] = ExchangeWriteHarness.RecordedRefusal(Answered);
+        _h.AtCall = command =>
+        {
+            if (command == "Remove-MailboxFolderPermission")
+                _h.Failures["Get-MailboxFolderPermission"] = ExchangeWriteHarness.ServiceError("The folder could not be opened.");
+        };
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
+        Assert.False(removal.Success);
+        Assert.Equal($"{PreviousEditor}: ||{Answered} The folder could not be listed again, so whether the entry is gone is not known.", removal.Error);
+        Assert.DoesNotContain(AlreadyInPlace, result.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAddExchangeOnlineRefuses_ThatTheReadShowsInPlace_IsListedAsAlreadyInPlace_NotAsWrittenOrNotWritten(bool theApplyStopsLater)
+    {
+        // The Set finds no entry; the entry is made - as by the Exchange Online module's own first try of the Add - and
+        // Exchange Online refuses the Add because the entry is there. Read back, the rights asked for are in place.
+        const string Answered = $"An existing permission entry was found for user: {Coordinators}.";
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.Refused(Answered, ErrorCategory.ResourceExists);
+        if (theApplyStopsLater)
+            _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The calendar settings are locked.");
+        var inPlace = $"{AlreadyInPlace} the calendar permission of {Coordinators} ({Answered.TrimEnd('.')}).";
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        // Its step is done, and says by what: Exchange Online's answer and the read, not this apply's write.
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal(
+            $"Add-MailboxFolderPermission was refused: {Answered} Read back, the permission is in place: it is not counted as written by this apply."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+        Assert.Equal("Editor", Folder[Coordinators]);
+        if (!theApplyStopsLater)
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.Equal($"Configured as Standard. {inPlace}", result.Message);
+            return;
+        }
+
+        Assert.Equal(
+            "Partial: the Exchange Online changes stopped at the working hours: The calendar settings are locked. "
+            + $"Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone. {inPlace} "
+            + "Not written: the working hours. Re-run after fixing the cause.",
+            result.Message);
+    }
+
     [Fact]
     public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_AreCounted_OnBothSidesOfTheLedger()
     {
@@ -495,7 +630,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.True(result.Undetermined);
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: ||The permission could not be set. "
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||The permission could not be set.") + " "
             + "Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions. "
             + "Outcome not known: the calendar permission of Default. Not written: the other 4 calendar permission(s), the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
@@ -547,25 +682,25 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
     [Theory]
     [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, false,
-        "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + SessionBroke
+        "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + NotReceived
         + " Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test."
         + " Not written: the booking policy, the room type tag, " + TheRest + ".")]
     [InlineData("Set-CalendarProcessing", RoomType.Standard, false,
-        "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+        "The Exchange Online changes stopped at the booking policy: " + NotReceived
         + " Outcome not known: the booking policy. Not written: the room type tag, " + TheRest + ".")]
     [InlineData("Set-Mailbox", RoomType.Video, true,
-        "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + NotReceived
         + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: " + TheRest + ".")]
     [InlineData("Set-MailboxFolderPermission", RoomType.Standard, true,
-        "Partial: the Exchange Online changes stopped at the calendar permissions: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the calendar permissions: " + NotReceived
         + " Written before that: the booking policy, the room type tag."
         + " Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.")]
     [InlineData("Set-MailboxRegionalConfiguration", RoomType.Video, true,
-        "Partial: the Exchange Online changes stopped at the time zone: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the time zone: " + NotReceived
         + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions."
         + " Outcome not known: the time zone. Not written: the working hours.")]
     [InlineData("Set-MailboxCalendarConfiguration", RoomType.Video, true,
-        "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+        "Partial: the Exchange Online changes stopped at the working hours: " + NotReceived
         + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions, the time zone."
         + " Outcome not known: the working hours.")]
     public async Task AnExchangeOnlineWriteSentAndNotAnswered_IsListedAsOutcomeNotKnown_TheApplyUndetermined_AndNothingIsSentAfterIt(
@@ -581,9 +716,10 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(said + CheckTheRoom, result.Message);
         Assert.Equal(unanswered, _h.Writes[^1]);
         Assert.Single(_h.CallsTo(unanswered));
+        // The stop says why the outcome is not known - no answer came back - with the failure's words, as its step does.
         var stopped = Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal));
         Assert.False(stopped.Success);
-        Assert.Equal(SessionBroke, stopped.Error);
+        Assert.Equal(NotReceived, stopped.Error);
     }
 
     [Theory]
@@ -599,7 +735,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.Equal(
-            "The Exchange Online changes stopped at the booking policy: " + SessionBroke
+            "The Exchange Online changes stopped at the booking policy: " + NotReceived
             + $" Outcome not known: the booking policy. Not written: {planned}, {TheRest}.{CheckTheRoom}",
             result.Message);
     }
@@ -689,7 +825,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.Empty(_h.CallsTo("Set-ADUser"));
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the working hours: " + SessionBroke
+            "Partial: the Exchange Online changes stopped at the working hours: " + NotReceived
             + " Written before that: the booking policy, the calendar permissions, the time zone. Outcome not known: the working hours."
             + " The room type was not written on-premises, because the Exchange Online changes did not complete." + CheckTheRoom,
             result.Message);
@@ -980,6 +1116,29 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(GrantedByAdd, PermissionSteps(result)[^1].Error);
     }
 
+    [Fact]
+    public async Task AFirstGrantToTheArbiterGroup_WhoseDisplayNameHoldsAFullStopAndADeadSessionsWord_IsAdded_ByTheNameTheApplyReadForIt()
+    {
+        // The arbiter group is the one grantee the apply reads from Exchange Online: it holds the group's display name
+        // from that read and hands it to the recogniser. Exchange Online quotes the group by that name - which the
+        // command, naming the group by its address, did not send - in its answer that the group holds no entry.
+        const string DisplayName = "Dr. Session Host";
+        _h.AddMailbox(Arbiter, Guid.Parse("0a0a0a0a-1111-4222-8333-999999999999"), recipientTypeDetails: "MailUniversalSecurityGroup");
+        ((Hashtable)_h.Mailboxes[Arbiter]!)["DisplayName"] = DisplayName;
+        _h.FolderPermissionDisplayNames[Arbiter] = DisplayName;
+        TheStandardGroupsHoldEntries(without: Arbiter);
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        var step = Assert.Single(PermissionSteps(result), s => s.Stage == $"Permission: {Arbiter} -> Editor");
+        Assert.True(step.Success);
+        Assert.Equal(GrantedByAdd, step.Error);
+        Assert.Equal(new[] { $"Add {Arbiter}" }, FolderWrites().Where(write => write.StartsWith("Add ", StringComparison.Ordinal)));
+        Assert.Equal("Editor", Folder[Arbiter]);
+    }
+
     // ---- read back, "the user holds no entry" is told from "the folder could not be read" by reading the folder ----
 
     [Theory]
@@ -1010,8 +1169,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     public async Task ANoEntryAnswerThatIsNotRecognised_IsFollowedByNoAdd_AndTheStepSaysTheFolderWasRead_AndWhoseEntriesItHolds(string named, string? worded)
     {
         // Exchange Online answers that the user holds no entry in words the recognition does not take - its own sentence
-        // about a name that is cut short at "Dr.", or another sentence altogether - to the Set and to the read of the
-        // user's entry alike.
+        // about a display name that is cut short at "Dr.", or another sentence altogether - to the Set and to the read of
+        // the user's entry alike. The coordinators' group is sent by its configured address and never read, so the apply
+        // holds no display name to hand over for it, as it does for the arbiter group.
         TheStandardGroupsHoldEntries(without: Coordinators);
         _h.FolderPermissionDisplayNames[Coordinators] = named;
         if (worded is not null)
@@ -1092,7 +1252,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: ||Exchange Online refused the change. "
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||Exchange Online refused the change.") + " "
             + "Written before that: the booking policy, the room type tag. "
             + "Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
@@ -1275,7 +1435,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.True(result.Undetermined);
         Assert.Equal(
-            "Partial: the Exchange Online changes stopped at the calendar permissions: ||The group cannot be given calendar permissions. "
+            "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||The group cannot be given calendar permissions.") + " "
             + "Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions. "
             + $"Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
