@@ -1069,6 +1069,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (p) The delegate-settings planning agent is NOT started: the owner interrupted the step that makes its
   worktree; his three answers are in - the module covers any mailbox (executives matter only as the requesters
   and as protected principals), the list of delegate settings put to him is right, both directions.
+  (q) SESSION RE-CHECK THIRD ROUND MERGED 35b8bcec, app 2.37.32 at 84390091 (2026-12-01). Fable wrote E1-E6
+  (da4880ab, d8635038, 2ca11b7a, b3189798); an Opus agent made the remaining guard proofs, repaired one decision
+  (a forced discovery its caller gave up stays under way until its command returns, so two cannot fall in one
+  window: 9c3f7317), merged master and gated: 11193 xUnit (11140 + 53), 19 warnings, format, diff-check, ASCII
+  clean, AGENT-RUN; master's tree identical to the gated tree (verified by diff); worktree and branch removed;
+  the plan record is Implemented. The first controller asked is never abandoned before the read's 60 s; at 30 s
+  a second is asked AS WELL; the first's answer stands whenever it answers; the second decides only when the
+  first did not answer or stayed silent to the bound (its held answer is then taken). The two MEDIUM defects
+  the last review found on master are closed by it. One blind review dispatched (Opus; a Sonnet pass on the one
+  Opus-written commit is owed). (r) THE SWAP: an Opus agent built slices 1-3 on `feat/promotion-swap` to
+  d49c46d1 (814 Pester = 703 - 1 + 112, agent-reported): the plan amended for the owner's ruling (everything
+  under `-BackupRoot`, on prod's volume, refused if IIS publishes it - checked at run time), a module
+  `tools/PromotionSwap.psm1`, the promotion rewritten (stage, verify, stop, swap by renames, two levels of
+  `finally` each settling and then starting prod; a dead journal repaired first; `-Repair`), stop and kill tests
+  at every rename under both editions. A second Opus agent has slices 4-6 (`-SwapBack`, the pipeline's new
+  modes, the plan record; new scratchpad `brief-swap-finish.md`). Not merged; two blind reviews first; the
+  plan's exec summary says merging waits for the owner's word.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1135,7 +1152,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.31). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.32). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

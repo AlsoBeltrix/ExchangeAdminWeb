@@ -1031,3 +1031,8 @@ sentence in README's Mailbox Permissions section and a code comment still mentio
 listing-only pieces in `MailboxPermissionService.cs` are dead and untested (both already with the
 permissions agent); no test runs an archive over the limit through the full check any more, and the session
 count of the check is no longer asserted (queued as a two-test follow-up). REVIEWED.
+## Session re-check, third round, merge 35b8bcec - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only, fail-closed lens) of the round's code commits (da4880ab, d8635038,
+2ca11b7a, b3189798 written by Fable; 9c3f7317 written by Opus) dispatched 2026-12-01. Until its result is added
+here the range is recorded as unreviewed; 9c3f7317 also owes a pass on a model other than Opus.

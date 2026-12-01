@@ -587,3 +587,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Conference Rooms rounds 4+5 review: one Opus pass. Nothing above LOW; five LOW queued.
 - 2026-12-01 owner answers: promotion by swap approved (fresh Fable agent, worktree `swap`); Migration Send As listing withdrawn (Migration agent resumed, worktree `mig4`); Default/Anonymous in Exchange Online added to the permissions round.
 - 2026-12-01 model change: coding on Opus from here. Migration listing removal: Fable 609,819 tokens (code), Opus 106,637 tokens (finish); merged bf82300f, app 2.37.31; one Opus review dispatched. Hand-overs to Opus: h7, r4, dc3, d1b; swap built by Opus from the Fable plan.
+- 2026-12-01 session re-check third round: Fable 647,407 tokens (E1-E6), Opus 210,248 tokens (finish); merged 35b8bcec, app 2.37.32; one Opus review dispatched. Swap: Fable plan 293,037 tokens; Opus slices 1-3 446,580 tokens; a second Opus agent on slices 4-6.
