@@ -1338,6 +1338,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   timely answer is not lost to the lock (a timely denial above all); branches of an aggregate failure judged
   apart; a discovery shared only with a waiter of its own domain; one README sentence. An Opus agent in worktree
   `dc7`, branch `fix/session-recheck-dc-retry-7` (scratchpad `brief-dc7.md`).
+  (aq) EMERGENCY DISABLE REPAIRS HANDED BACK at 2af53163 on `fix/hybrid-7-emergency-disable` (merged with master
+  d6f0c3b6; AGENT-GATED: build 19 warnings; 11733 xUnit = master 11447 + 257 + 29; format; diff-check; ASCII):
+  every finding of Codex's two passes repaired, one commit each with a guard proof - the protection check re-made
+  on the account as the GUID read shows it now (name, UPN, SID); a name-only cloud match written only when Entra
+  reports this account's DN as its source; conflicting identifiers leave the cloud untouched; the confirmation
+  carries whether a cloud disable was confirmed; the owed sign-out is tied to the cloud object and tenant; what is
+  owed follows the last observed state on each side; every AD write and read-back goes to one located writable
+  controller, and a lost answer with none located stays NOT CONFIRMED; a revoke counts only on `value: true`
+  (Microsoft's page fetched and quoted); the stamp is read back before it is called missing; a closing audit row
+  that was not written is said on the page and in the notice (`LogModuleAction` now returns the write outcome);
+  one mail per distinct address; five sentences. `Services/EmailService.cs` conflicted with master's NOT
+  CONFIRMED status and was resolved inside the branch's mail builder. NOT DONE, said by the agent: a move found
+  already in place by a LATER run gets no previous-OU stamp; one Graph read-back showing "enabled" is still
+  FAILED while the write may be in flight. Codex re-review of d6f0c3b6..2af53163 running BEFORE merge (general,
+  then writes). (ar) PERMISSIONS, `r6` HANDED BACK at e3e5ffd2 (merged with master d6f0c3b6; AGENT-GATED: build 19
+  warnings; 11473 xUnit = 11447 + 26; format; diff-check; ASCII): Part 1 - the OWNER'S RULING built (the two
+  "OnPrem" permissions removed; `ExecuteOnPrem` re-checks the module's own permission; both CSV loops ask the
+  permission before EACH row, the first refusal refusing the rest - Codex's P1; the stored rows left as they
+  are, and two readers that acted on them now skip `ModuleCatalog.RetiredPolicyAliases`: the group inventory
+  for session revalidation and the SID migration; the installer's seed list and the sample settings drop the two
+  keys; Mailbox Permissions 1.9.0, Calendar Permissions 1.5.0); Part 0a - the FAIL-OPEN HIGH repaired (a Windows
+  principal is selected only by its SID or its full name with the authority; `Everyone` and `CREATOR OWNER` by
+  SID only; a bare word is bound like any grantee, and one that binds nobody is refused with a hint). The
+  installer changed, so the supervisor is running Pester on the branch before merging. NOT DONE: Part 0b (G2-G10
+  of the second permissions review), Part 2 (P2-P12), Part 3 (A9, A10, half of A11, B4-B10, Part C).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
