@@ -94,11 +94,11 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
             });
 
         // The stand-in took the import, so nothing real was loaded; then one re-read BY DN, one write
-        // carrying the replace and the clear together, and the read of what it wrote by the object's
-        // GUID (aud-a26j).
-        Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{alex.Dn}|", $"Set-ADUser|{alex.Dn}", $"Get-ADUser|{alex.Guid}|"], _h.Ad.Calls);
+        // carrying the replace and the clear together, sent by the objectGUID the re-read verified, and
+        // the read of what it wrote by that same GUID (aud-a26j).
+        Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{alex.Dn}|", $"Set-ADUser|{alex.Guid}", $"Get-ADUser|{alex.Guid}|"], _h.Ad.Calls);
         var write = Assert.Single(_h.Ad.Sets);
-        Assert.Equal(alex.Dn, write.Identity);
+        Assert.Equal(alex.Guid.ToString(), write.Identity);
         Assert.Equal("Lead Analyst", Assert.Single(write.Replace, kv => kv.Key == "title").Value);
         Assert.Single(write.Replace);
         Assert.Equal(["department"], write.Clear);
@@ -385,7 +385,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains(refusal, result.Error, StringComparison.Ordinal);
         Assert.Null(result.AppliedChanges);
-        Assert.Contains($"Set-ADUser|{alex.Dn}", _h.Ad.Calls);
+        Assert.Contains($"Set-ADUser|{alex.Guid}", _h.Ad.Calls);
         Assert.Empty(_h.Ad.Sets);
         Assert.Equal("Analyst", alex.Attributes["title"]);
 
@@ -497,7 +497,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         var result = await Save(alex, new() { ["title"] = "Lead Analyst", ["department"] = "" });
 
         Assert.True(result.Success, result.Error);
-        Assert.Equal($"Set-ADUser|{alex.Dn}", _h.Ad.Calls[^2]);
+        Assert.Equal($"Set-ADUser|{alex.Guid}", _h.Ad.Calls[^2]);
         Assert.Equal($"Get-ADUser|{alex.Guid}|", _h.Ad.Calls[^1]);
         var readBack = _h.Ad.Reads[^1];
         Assert.Equal(alex.Guid.ToString(), readBack.Identity);
@@ -594,7 +594,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         read.Properties.Add(new PSNoteProperty("department", ""));
         read.Properties.Add(new PSNoteProperty("company", "contoso"));
 
-        var (unconfirmed, asRead) = ADAttributeEditorService.UnconfirmedWrites(
+        var (unconfirmed, asRead, _) = ADAttributeEditorService.UnconfirmedWrites(
         [
             new AttributeChange("title", "Job Title", "Analyst", "Lead Analyst"),
             new AttributeChange("department", "Department", "Finance", null),
@@ -890,7 +890,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         read.Properties.Add(new PSNoteProperty("company", "Contoso"));
         read.Properties.Add(new PSNoteProperty("legacy", "CC-1"));
 
-        var (unconfirmed, asRead) = ADAttributeEditorService.UnconfirmedWrites(
+        var (unconfirmed, asRead, _) = ADAttributeEditorService.UnconfirmedWrites(
         [
             new AttributeChange("manager", "Manager", null, NewBossAsTyped),       // a DN in another form
             new AttributeChange("assistant", "Assistant", null, "CN=Sam Rivera"), // a prefix of the DN held
@@ -1243,6 +1243,33 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         Assert.True(reversed.Success, reversed.Error);
         Assert.Equal("555-0100", Assert.Single(_h.Ad.Sets).Replace[Phones]);
         Assert.Equal("555-0100", alex.Attributes[Phones]);
+    }
+
+    // A preview whose enablement store, or whose servicer entry for a protected account, cannot be read is a check that
+    // could not be made - said as that, never as a disabled module or a protected refusal.
+    [Theory]
+    [InlineData("enablement")]
+    [InlineData("servicer")]
+    public async Task AnUndoPreviewWhoseSettingsCannotBeRead_SaysTheyCouldNotBeChecked(string unreadable)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var edit = AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst");
+        var undo = _h.CreateUndoService();
+        if (unreadable == "enablement")
+        {
+            _h.EnablementStore!.ReadsFail = true;
+        }
+        else
+        {
+            _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+            _h.GrantServicer();
+            _h.SectionStore.ReadsFail = true;
+        }
+
+        var preview = await undo.PreviewUndoAsync(edit, AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
+
+        Assert.False(preview.CanUndo);
+        Assert.Equal(ADAttributeEditorUndoService.PreviewNotChecked, preview.Error);
     }
 
     [Fact]

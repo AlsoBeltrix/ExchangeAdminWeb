@@ -288,12 +288,18 @@ public sealed class RiskyUsersService
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Risky Users Graph credentials not available.");
         var token = await client.TakeTokenAsync();
 
-        // Sent with the token taken before the ask: nothing is fetched between the ask and the request.
+        // Sent with the token taken before the ask: nothing is fetched between the ask and the request. The request is
+        // built in full - its body serialized - before the ask, so all that follows the last check is handing it over.
+        var request = client.PreparePostNoContent(ActionEndpoint(action), new { userIds = new[] { userId } }, token);
         SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
         try
         {
-            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a risk remediation",
-                () => client.PostNoContentWithStatusAsync(ActionEndpoint(action), new { userIds = new[] { userId } }, token));
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a risk remediation", () => request.SendAsync());
+        }
+        catch (Exception ex) when (GraphTokenClient.ProvablyNotSent(ex))
+        {
+            _logger.LogError(ex, "{Action} for risky user {UserId} was not sent: Graph could not be reached", action, userId);
+            return new RiskyUserActionResult(userId, false, NotSentMessage(action, ex.Message));
         }
         catch (Exception ex)
         {
@@ -318,6 +324,10 @@ public sealed class RiskyUsersService
 
         return new RiskyUserActionResult(userId, false, $"{ActionDisplayName(action)} failed. Graph rejected the request for this user - check the user's current riskState.");
     }
+
+    /// <summary>What an action whose request never left says: a failure, with nothing changed.</summary>
+    internal static string NotSentMessage(RiskyUserAction action, string why) =>
+        $"{ActionDisplayName(action)} failed: the request was not sent, because Graph could not be reached ({why.TrimEnd('.')}). Nothing was changed.";
 
     /// <summary>What an action sent whose outcome is not known says: that, why, and to check before trying again.</summary>
     internal static string UnconfirmedMessage(RiskyUserAction action, string why) =>

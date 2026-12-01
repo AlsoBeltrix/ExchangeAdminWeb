@@ -123,9 +123,56 @@ public class GraphTokenClientTests
     [InlineData("")]
     [InlineData("not json")]
     [InlineData("{\"something\":\"else\"}")]
+    [InlineData("{\"error\":null}")]
+    [InlineData("{\"error\":\"Forbidden\"}")]
+    [InlineData("{\"error\":[1,2]}")]
+    [InlineData("{\"error\":{\"code\":7,\"message\":null}}")]
+    [InlineData("[\"error\"]")]
+    [InlineData("\"error\"")]
     public void ExtractGraphError_UnusableBody_ReturnsNull(string? body)
     {
         Assert.Null(GraphTokenClient.ExtractGraphError(body));
+    }
+
+    // A refusal's status stands whatever its body: a body of an unexpected shape must not turn a 403 into a throw,
+    // which a write's caller reads as a request that may have been applied.
+    [Theory]
+    [InlineData("{\"error\":null}")]
+    [InlineData("{\"error\":\"Forbidden\"}")]
+    [InlineData("[]")]
+    public async Task AWriteRefusedWithABodyOfAnUnexpectedShape_ReturnsTheStatus(string body)
+    {
+        var (client, handler) = CreateClient();
+        handler.GraphResponse = () => new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        };
+
+        var (ok, status, safeError) = await client.PostNoContentWithStatusAsync("/test", new { a = 1 }, TestContext.Current.CancellationToken);
+
+        Assert.False(ok);
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.Null(safeError);
+    }
+
+    [Theory]
+    [InlineData(HttpRequestError.NameResolutionError, true)]
+    [InlineData(HttpRequestError.ConnectionError, true)]
+    [InlineData(HttpRequestError.SecureConnectionError, true)]
+    [InlineData(HttpRequestError.ProxyTunnelError, true)]
+    [InlineData(HttpRequestError.ResponseEnded, false)]
+    [InlineData(HttpRequestError.Unknown, false)]
+    public void ProvablyNotSent_IsATransportErrorFromBeforeTheRequestWasWritten(HttpRequestError error, bool notSent)
+    {
+        Assert.Equal(notSent, GraphTokenClient.ProvablyNotSent(new HttpRequestException(error, "transport")));
+        Assert.Equal(notSent, GraphTokenClient.ProvablyNotSent(new TaskCanceledException("wrapped", new HttpRequestException(error, "transport"))));
+    }
+
+    [Fact]
+    public void ProvablyNotSent_IsNotATimeoutOrAnyOtherThrow()
+    {
+        Assert.False(GraphTokenClient.ProvablyNotSent(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.")));
+        Assert.False(GraphTokenClient.ProvablyNotSent(new InvalidOperationException("anything")));
     }
 
     [Fact]

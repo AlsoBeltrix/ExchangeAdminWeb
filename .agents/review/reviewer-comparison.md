@@ -1506,3 +1506,21 @@ been asked (2026-12-01) whether to KEEP the retry or REMOVE it and has not answe
 most of the code these findings sit in. If he keeps it, the queued items stand as known limits in
 `docs/SessionRecheckDcRetry-Plan.md` and README; if he removes it, the session re-check goes back to the
 deployed behaviour. Not part of the like-for-like tally.
+## Check-on-action plan, 4710017c (branch only) - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base c2eb5148 .. head 4710017c;
+2026-12-01; capability proof passed. Verbatim:
+`.agents/review/session-check-on-action-plan-codex-2026-12-01.md`.
+
+Result: NOT ready - 1 CRITICAL, 8 HIGH, 5 MEDIUM; no owner question. The supervisor's triage (2026-12-01):
+accepted. The core of it: the draft gives one assurance for two things - an action refused before it starts,
+and work already started that can still read or write - and its "unverified" (an anonymous principal handed to
+callers) does not fail closed everywhere (finding 1: a calendar removal reaches Exchange after the check
+failed). The supervisor's own error to record: he told the owner the change was "mostly removal"; without the
+timer nothing cuts off work already admitted unless each write path asks again itself, and not every module is
+on the shared ask yet (the second re-check batch). ONE revision by the planning agent (scratchpad
+`brief-plan-session-check-2.md`): re-examine where the check lives - at the points where the application
+already decides access (the policy handler, the shared ask, the page-request middleware) rather than in front
+of every browser call - and state the limits truthfully. By the supervisor's spend rule the revision is
+verified by the supervisor against the fourteen findings and is NOT reviewed again; then its exec summary goes
+to the owner.

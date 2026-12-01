@@ -15,30 +15,47 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class RevokedAfterTheAskTests : IDisposable
 {
     private readonly CircuitRevocation _revocation = new();
-    private readonly ManualResetEventSlim _granted = new();
+    private readonly ManualResetEventSlim _decided = new();
+    private readonly ManualResetEventSlim _release = new();
     private readonly HeldContinuations _held = new();
     private readonly RecheckBeforeWriteHarness _graph = new();
 
     public void Dispose()
     {
         _graph.Dispose();
-        _granted.Dispose();
+        _decided.Dispose();
+        _release.Dispose();
     }
 
-    /// <summary>A permission whose operator holds everything, and that says when the ask has been answered.</summary>
-    private WritePermission Permission() => WriteAuthorityStandIn.Permission(_ =>
+    /// <summary>
+    /// A permission whose operator holds everything. The ask numbered <paramref name="heldAsk"/> says when it has
+    /// decided and does not answer until it is released: its caller is waiting on it by then, so the answer is posted.
+    /// </summary>
+    private WritePermission Permission(int heldAsk = 1)
     {
-        _granted.Set();
-        return true;
-    }, revocation: _revocation);
+        var asks = 0;
+        return WriteAuthorityStandIn.Permission(_ =>
+        {
+            if (Interlocked.Increment(ref asks) == heldAsk)
+            {
+                _decided.Set();
+                _release.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return true;
+        }, operatorNow: () => AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid), revocation: _revocation);
+    }
 
     private WriteAuthority Authority() => Permission().ForTarget(TargetProtection.NotProtected);
 
-    /// <summary>Starts the call, holds it where it resumes after the ask granted, marks the circuit revoked, and runs it to its end.</summary>
+    /// <summary>
+    /// Starts the call, holds it where it resumes after the ask granted - the decision made, the caller not yet resumed -
+    /// marks the circuit revoked, and runs it to its end.
+    /// </summary>
     private T RevokedWhileTheGrantWaits<T>(Func<Task<T>> call)
     {
         var running = _held.Start(call);
-        _held.RunUntilHeldAfter(_granted);
+        _held.RunUntilHeldAfter(_decided, _release);
         _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
         return _held.RunToEnd(running);
     }
@@ -67,16 +84,32 @@ public sealed class RevokedAfterTheAskTests : IDisposable
         Assert.Null(authority.ServicedNote);
     }
 
+    // The pooled send's worker is queued, its ask granted, and the circuit is revoked on the worker before it claims the
+    // write: nothing is issued. A claim made before the worker was queued would let the write go here.
     [Fact]
-    public void TheSharedSendOnThePool_SendsNothing()
+    public void TheSharedSendOnThePool_RevokedOnTheQueuedWorkerBeforeItIssues_SendsNothing()
     {
         var sends = 0;
+        var askedBeforeTheRevocation = false;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            askedBeforeTheRevocation = _decided.IsSet;
+            _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+        };
+        try
+        {
+            _release.Set();
+            var sent = _held.RunToEnd(_held.Start(() => AuthorizationRecheck.SendOnPoolAsync(Authority(), NullLogger.Instance, "a test write",
+                () => ++sends)));
 
-        var sent = RevokedWhileTheGrantWaits(() => AuthorizationRecheck.SendOnPoolAsync(Authority(), NullLogger.Instance, "a test write",
-            () => ++sends));
-
-        Assert.Equal(0, sends);
-        AssertTheRevocationRefusal(sent.Refusal);
+            Assert.True(askedBeforeTheRevocation);
+            Assert.Equal(0, sends);
+            AssertTheRevocationRefusal(sent.Refusal);
+        }
+        finally
+        {
+            AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = null;
+        }
     }
 
     [Fact]
@@ -119,6 +152,38 @@ public sealed class RevokedAfterTheAskTests : IDisposable
         Assert.True(result.RefusedBeforeAnyDelete);
         Assert.Equal(0, result.DeletesSent);
         AssertTheRevocationRefusal(result.RecheckRefusal);
+    }
+
+    // A protected user's first method is deleted under the servicer grant; the circuit is revoked after the second
+    // delete's ask granted and before that delete is issued. The second delete is not sent, and the reset's result keeps
+    // the grant the first one went under: its row names what authorised the method that was removed.
+    [Fact]
+    public void AnMfaResetStoppedByARevocationAtItsSecondDelete_KeepsTheGrantItsFirstDeleteWentUnder()
+    {
+        const string target = "jo.doe@contoso.com";
+        const string listMethods = $"GET /users/{target}/authentication/methods";
+        const string deleteThePhone = $"DELETE /users/{target}/authentication/phoneMethods/m1";
+        _graph.Graph[listMethods] = (HttpStatusCode.OK, """
+            {"value":[
+              {"@odata.type":"#microsoft.graph.phoneAuthenticationMethod","id":"m1","phoneNumber":"+1 555 0100","phoneType":"mobile"},
+              {"@odata.type":"#microsoft.graph.emailAuthenticationMethod","id":"m3","emailAddress":"jo@contoso.com"}]}
+            """);
+        _graph.Graph[deleteThePhone] = (HttpStatusCode.NoContent, "");
+        _graph.Graph[$"DELETE /users/{target}/authentication/emailMethods/m3"] = (HttpStatusCode.NoContent, "");
+        var service = new MfaResetService(NullLogger<MfaResetService>.Instance, _graph.GraphClientsFor("MfaReset"));
+
+        using var editor = new AttributeEditorHarness();
+        editor.GrantServicer();
+        var authority = Permission(heldAsk: 2).ForTarget(TargetProtection.Protected(editor.Servicers, "ADAttributeEditor",
+            ["User: protected for the test"], null, new WriteRefusal("protected", "ProtectedPrincipalCheck")));
+
+        var result = RevokedWhileTheGrantWaits(() => service.ResetAllMethodsAsync(target, authority));
+
+        Assert.Equal([listMethods, deleteThePhone], _graph.Graph.Requests);
+        Assert.True(result.StoppedPartWay);
+        AssertTheRevocationRefusal(result.RecheckRefusal);
+        Assert.NotNull(result.ServicedNote);
+        Assert.EndsWith($"authorised by {AttributeEditorHarness.ServicerSid}", result.ServicedNote, StringComparison.Ordinal);
     }
 
     [Fact]

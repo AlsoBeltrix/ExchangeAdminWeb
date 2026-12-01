@@ -76,6 +76,17 @@ public class MfaResetService
     /// </param>
     public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName, WriteAuthority? authority)
     {
+        // The servicer note of the ask under which the last delete was issued, taken as it is issued: what a later ask
+        // decides, or a revocation found at the next issue, does not change the grant a delete already sent went under.
+        var issuedUnder = new System.Runtime.CompilerServices.StrongBox<string?>();
+        var result = await ResetAsync(userPrincipalName, authority, issuedUnder);
+        result.ServicedNote = issuedUnder.Value;
+        return result;
+    }
+
+    private async Task<MfaResetResult> ResetAsync(
+        string userPrincipalName, WriteAuthority? authority, System.Runtime.CompilerServices.StrongBox<string?> issuedUnder)
+    {
         GraphTokenClient client;
         List<AuthMethod> methods;
         try
@@ -99,7 +110,8 @@ public class MfaResetService
         // the start, wherever the reset ends; any other the reset never reaches stays never attempted.
         var outcomes = ordered
             .Select(m => new MfaMethodOutcome(NameOf(m),
-                GetDeleteEndpoint(userPrincipalName, m) is null ? MfaMethodFate.CannotDelete : MfaMethodFate.NotAttempted))
+                GetDeleteEndpoint(userPrincipalName, m) is null ? MfaMethodFate.CannotDelete : MfaMethodFate.NotAttempted,
+                Type: m.MethodType))
             .ToArray();
         var deletesSent = 0;
 
@@ -126,13 +138,16 @@ public class MfaResetService
 
             // Asked with the client and its token in hand, as the last thing awaited before this delete is sent: the
             // deletes before it took time, and an operator whose permission went meanwhile removes nothing more.
+            // Built in full before the ask, so all that follows the last check is handing it over.
+            var request = client.PrepareDelete(endpoint, token);
             SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
             try
             {
                 sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an MFA method delete", () =>
                 {
                     deletesSent++;
-                    return client.DeleteWithStatusAsync(endpoint, token);
+                    issuedUnder.Value = authority?.ServicedNote;
+                    return request.SendAsync();
                 });
             }
             catch (Exception ex)
@@ -382,6 +397,12 @@ public class MfaResetResult
     /// <summary>How many deletes had been sent to Graph when the reset ended.</summary>
     public int DeletesSent { get; set; }
 
+    /// <summary>
+    /// The servicer note of the grant under which the last delete was issued: who could service the protected user when
+    /// that delete was sent. Null for a user who is not protected, and when no delete was sent.
+    /// </summary>
+    public string? ServicedNote { get; set; }
+
     /// <summary>The refusal of the authorization re-check that stopped the reset; null when none did.</summary>
     public WriteRefusal? RecheckRefusal { get; set; }
 
@@ -462,4 +483,5 @@ public enum MfaMethodFate
 /// <summary>One method of a reset and what became of it.</summary>
 /// <param name="Method">What the method is called in the result, the audit row and the mail.</param>
 /// <param name="Answer">Graph's answer when it did not delete the method, as "status-code status"; otherwise null.</param>
-public sealed record MfaMethodOutcome(string Method, MfaMethodFate Fate, string? Answer = null);
+/// <param name="Type">The method's type, as the audit row's methodTypes names it.</param>
+public sealed record MfaMethodOutcome(string Method, MfaMethodFate Fate, string? Answer = null, string Type = "");

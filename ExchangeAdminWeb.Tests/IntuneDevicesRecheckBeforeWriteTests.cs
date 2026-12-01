@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using ExchangeAdminWeb.Models;
 using ExchangeAdminWeb.Services;
+using NSubstitute;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 using Page = ExchangeAdminWeb.Components.Pages.IntuneDevices;
 
@@ -97,6 +98,10 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(EntraGrantRefused, Text(entra, "error"));
         AssertRefusalRow(entra, "Authorization", foundAtRecheck: true);
         Assert.Equal(EntraGrantRefused, EntraShown(page));
+
+        // The retire's notice goes; the refused removal's own is sent to nobody, as every permission refusal here is.
+        var (retireAnnounced, _) = Assert.Single(_h.AdminNotices());
+        Assert.True(retireAnnounced);
     }
 
     // An Entra grant that cannot be read removes nothing either, at the page's ask or the service's, and is said in
@@ -136,6 +141,10 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(said, Text(entra, "error"));
         AssertRefusalRow(entra, "Authorization", foundAtRecheck: atTheServicesAsk);
         Assert.Equal(said, EntraShown(page));
+
+        // A check that could not be made is announced to nobody; the accepted retire's notice still goes.
+        var (retireAnnounced, _) = Assert.Single(_h.AdminNotices());
+        Assert.True(retireAnnounced);
     }
 
     // The order is the rule for the second write as for the first: its token in hand, its own grant asked, then
@@ -180,6 +189,77 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.False(success);
         Assert.Contains("could not be confirmed", message, StringComparison.Ordinal);
         Assert.Equal(Page.EntraRemovalNotSent, EntraShown(page));
+
+        // The administrators' mail says what the row says: not confirmed, never failed.
+        var (subject, body) = Assert.Single(_h.AdminMails());
+        Assert.Contains(" - NOT CONFIRMED - ", subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), body, StringComparison.Ordinal);
+    }
+
+    // The retire was accepted and the Entra ID removal beside it was sent and its answer lost: each mail says what its
+    // own row says - the retire a success, the removal not confirmed.
+    [Fact]
+    public async Task AnEntraRemovalWhoseAnswerWasLost_IsMailedAsNotConfirmed_BesideTheRetiresSuccess()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.Faults[RemoveTheEntraObject] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        var rows = _h.AuditRows();
+        Assert.Equal("Success", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_Retire"), "result"));
+        Assert.Equal("Undetermined", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete"), "result"));
+        var mails = _h.AdminMails();
+        Assert.Equal(2, mails.Count);
+        Assert.Contains(" - SUCCESS - ", mails[0].Subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("SUCCESS"), mails[0].Body, StringComparison.Ordinal);
+        Assert.Contains("IntuneDevices_EntraDelete - NOT CONFIRMED - ", mails[1].Subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), mails[1].Body, StringComparison.Ordinal);
+    }
+
+    // A refusal whose body is of a shape Graph does not document is still Graph's refusal, and a request that could not
+    // leave changed nothing: both are failures, never "could not be confirmed".
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusalWithANullErrorBody_OrARetireThatNeverLeft_IsAFailure_NotUndetermined(bool refused)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        if (refused)
+            _h.Graph[Retire] = (HttpStatusCode.Forbidden, "{\"error\":null}");
+        else
+            _h.Graph.Faults[Retire] = new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.DoesNotContain("could not be confirmed", message, StringComparison.Ordinal);
+    }
+
+    // The same lost answer with "Email the user" ticked: Intune may have accepted the retire, so it is not an action that
+    // changed nothing. No mail goes to the user, and the screen and the row say it was withheld for that reason.
+    [Fact]
+    public async Task ARetireWhoseAnswerWasLost_WithTheUserNotificationTicked_WithholdsTheMail_AndSaysWhy()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        SetField(page, "notifyPrimaryUser", true);
+        _h.Graph.Faults[Retire] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.DoesNotContain(_h.Email.ReceivedCalls(),
+            call => call.GetMethodInfo().Name == nameof(EmailService.SendDeviceActionUserNotificationAsync));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(Page.UserMailWithheldUnconfirmed, Text(row, "userNotification"));
+        var outcomes = (System.Collections.IDictionary)typeof(Page).GetField("deviceOutcomes", PrivateInstance)!.GetValue(page)!;
+        var outcome = outcomes[DeviceId]!;
+        Assert.Equal(Page.UserMailWithheldUnconfirmed, (string?)outcome.GetType().GetProperty("NotificationNote")!.GetValue(outcome));
     }
 
     /// <summary>What the page shows for the Entra half of the device's action.</summary>
@@ -475,6 +555,21 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(shown, EntraShown(page));
         Assert.DoesNotContain("not permitted", EntraShown(page), StringComparison.Ordinal);
         Assert.True(Shown(page).Success);
+
+        // A protected primary user's refusal is announced, as it is wherever it is found, beside the retire's notice.
+        Assert.Equal([true, false], _h.AdminNotices().Select(n => n.Success));
+    }
+
+    [Fact]
+    public void TheEntraRemovalsOwnNotice_IsSentForAnythingButARefusalThatIsNotOfItsTarget()
+    {
+        Assert.False(Page.EntraRemovalAnnounced(null));
+        Assert.True(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(true, "removed", null)));
+        Assert.True(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(false, "unknown", null, OutcomeUnknown: true)));
+        Assert.True(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(false, "protected", null,
+            RecheckRefusal: new WriteRefusal("protected", WriteRefusal.ProtectedPrincipalStep))));
+        Assert.False(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(false, "denied", null,
+            RecheckRefusal: new WriteRefusal("denied", WriteRefusal.AuthorizationStep))));
     }
 
     /// <summary>The verdict the page shows for the device.</summary>

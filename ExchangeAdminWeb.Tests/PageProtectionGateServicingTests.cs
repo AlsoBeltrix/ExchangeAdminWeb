@@ -31,8 +31,9 @@ public sealed class PageProtectionGateServicingTests
     {
         var source = ReadPage(page);
 
-        // The page must consult the servicer helper, not merely hold a reference to the service.
-        Assert.Contains("ProtectedPrincipalServicing.NoteFor", source, StringComparison.Ordinal);
+        // The page must consult the servicer helper, not merely hold a reference to the service: the note alone, or
+        // the note with whether the entry could be read.
+        Assert.Matches(@"ProtectedPrincipalServicing\.(NoteFor|Servicing)\(", source);
 
         // With ITS OWN module id. A borrowed id would let a grant in another module authorise this
         // one, and a mismatch against the service's id would let the page allow where the service
@@ -56,11 +57,17 @@ public sealed class PageProtectionGateServicingTests
         Assert.True(branch.Success, "the attribute editor's protected-principal branch was not found");
 
         var body = branch.Groups["body"].Value;
-        Assert.Contains("ProtectedPrincipalServicing.NoteFor", body, StringComparison.Ordinal);
+        Assert.Contains("ProtectedPrincipalServicing.Servicing", body, StringComparison.Ordinal);
         Assert.Contains("protectedBlocked = true", body, StringComparison.Ordinal);
 
         // The refusal must be conditional on the servicer decision, never unconditional.
         Assert.Contains("is null", body, StringComparison.Ordinal);
+
+        // A servicer entry that could not be read is said as that, before - and never as - the protected refusal.
+        var unreadable = body.IndexOf("if (servicerUnreadable)", StringComparison.Ordinal);
+        Assert.True(unreadable >= 0, "the lookup gate does not tell an unreadable servicer entry from a refusal");
+        Assert.True(unreadable < body.IndexOf("protectedBlocked = true", StringComparison.Ordinal));
+        Assert.Contains("searchError = ServicerUnreadableAtLookup;", body[unreadable..body.IndexOf("protectedBlocked = true", StringComparison.Ordinal)], StringComparison.Ordinal);
     }
 
     [Fact]

@@ -228,15 +228,26 @@ public sealed class IntuneDeviceService
     /// <see cref="IntuneDeviceActionResult.RecheckRefusal"/>.
     /// </param>
     private async Task<IntuneDeviceActionResult> WriteAsync(
-        WriteAuthority? authority, string write, Func<GraphTokenClient, GraphTokenClient.TokenInHand, Task<IntuneDeviceActionResult>> send)
+        WriteAuthority? authority, string write,
+        Func<GraphTokenClient, GraphTokenClient.TokenInHand, GraphTokenClient.PreparedWrite> prepare,
+        Func<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError), IntuneDeviceActionResult> read)
     {
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
         var token = await client.TakeTokenAsync();
 
+        // Built in full - its body serialized - before the ask, so all that follows the last check is handing it over.
+        var request = prepare(client, token);
         SentWrite<IntuneDeviceActionResult> sent;
         try
         {
-            sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(client, token));
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, async () => read(await request.SendAsync()));
+        }
+        catch (Exception ex) when (GraphTokenClient.ProvablyNotSent(ex))
+        {
+            _logger.LogError(ex, "{Write} was not sent: Graph could not be reached", write);
+            return new IntuneDeviceActionResult(false,
+                $"The request for {write} was not sent, because Graph could not be reached ({ex.Message.TrimEnd('.')}). "
+                + "Nothing was changed.", null);
         }
         catch (Exception ex)
         {
@@ -260,14 +271,11 @@ public sealed class IntuneDeviceService
     /// authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </summary>
     public Task<IntuneDeviceActionResult> DeleteDeviceAsync(string deviceId, WriteAuthority? authority) =>
-        WriteAsync(authority, "an Intune record delete", async (client, token) =>
-        {
-            var (ok, status, safeError) = await client.DeleteWithStatusAsync($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}", token);
-
-            return ok
+        WriteAsync(authority, "an Intune record delete",
+            (client, token) => client.PrepareDelete($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}", token),
+            answer => answer.Ok
                 ? new IntuneDeviceActionResult(true, DeleteSuccessMessage, null)
-                : BuildActionFailure("delete of the Intune record", ReadWritePermission, status, safeError);
-        });
+                : BuildActionFailure("delete of the Intune record", ReadWritePermission, answer.StatusCode, answer.SafeError));
 
     /// <summary>
     /// T3 / AC11: delete is immediate on the Intune record, and that record is all it removes. The
@@ -288,6 +296,14 @@ public sealed class IntuneDeviceService
         "Deleted the Intune record, and the device's Entra ID object was removed as well - "
         + "company data still stays on the device.";
 
+    /// <summary>
+    /// The delete result when the Entra ID removal was sent alongside it and did not succeed: what is known of the Intune
+    /// record only. Whether the Entra ID object survives is said by the removal's own result, beside this one.
+    /// </summary>
+    internal const string DeleteSuccessMessageEntraReportedSeparately =
+        "Deleted the Intune record. This removes the Intune record only - company data stays on the device. "
+        + "The Entra ID device object's removal is reported separately.";
+
     // ---- write path (S4) ----------------------------------------------------------------------
 
     private const string PrivilegedPermission = "DeviceManagementManagedDevices.PrivilegedOperations.All";
@@ -304,15 +320,11 @@ public sealed class IntuneDeviceService
     /// caller's authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </remarks>
     public Task<IntuneDeviceActionResult> RetireDeviceAsync(string deviceId, WriteAuthority? authority) =>
-        WriteAsync(authority, "an Intune device retire", async (client, token) =>
-        {
-            var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
-                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/retire", body: null, token);
-
-            return ok
+        WriteAsync(authority, "an Intune device retire",
+            (client, token) => client.PreparePostNoContent($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/retire", body: null, token),
+            answer => answer.Ok
                 ? new IntuneDeviceActionResult(true, RetireQueuedMessage, null)
-                : BuildActionFailure("retire", PrivilegedPermission, status, safeError);
-        });
+                : BuildActionFailure("retire", PrivilegedPermission, answer.StatusCode, answer.SafeError));
 
     /// <summary>
     /// Wipes one device - factory reset, with the flag set the operator chose (S4). Behind
@@ -321,15 +333,11 @@ public sealed class IntuneDeviceService
     /// authorization re-check is asked last, as <see cref="WriteAsync"/> describes.
     /// </summary>
     public Task<IntuneDeviceActionResult> WipeDeviceAsync(string deviceId, IntuneWipeOptions options, WriteAuthority? authority) =>
-        WriteAsync(authority, "an Intune device wipe", async (client, token) =>
-        {
-            var (ok, status, safeError) = await client.PostNoContentWithStatusAsync(
-                $"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/wipe", BuildWipeBody(options), token);
-
-            return ok
+        WriteAsync(authority, "an Intune device wipe",
+            (client, token) => client.PreparePostNoContent($"{DevicesEndpoint}/{Uri.EscapeDataString(deviceId)}/wipe", BuildWipeBody(options), token),
+            answer => answer.Ok
                 ? new IntuneDeviceActionResult(true, WipeQueuedMessage, null)
-                : BuildActionFailure("wipe", PrivilegedPermission, status, safeError);
-        });
+                : BuildActionFailure("wipe", PrivilegedPermission, answer.StatusCode, answer.SafeError));
 
     /// <summary>
     /// T3 / AC11: retire and wipe are ASYNCHRONOUS. A 204 is Intune accepting the request, not the
@@ -432,17 +440,14 @@ public sealed class IntuneDeviceService
         if (!IsUsableEntraDeviceId(azureAdDeviceId))
             return Task.FromResult(new IntuneDeviceActionResult(false, NoEntraDeviceIdMessage, null));
 
-        return WriteAsync(authority, "an Entra ID device removal", async (client, token) =>
-        {
-            var (ok, status, safeError) = await client.DeleteWithStatusAsync(EntraDeviceEndpoint(azureAdDeviceId!), token);
-
-            return ok
+        return WriteAsync(authority, "an Entra ID device removal",
+            (client, token) => client.PrepareDelete(EntraDeviceEndpoint(azureAdDeviceId!), token),
+            answer => answer.Ok
                 ? new IntuneDeviceActionResult(true, EntraDeleteSuccessMessage, null)
-                : BuildActionFailure("removal of the Entra ID device object", EntraDeletePermission, status, safeError,
+                : BuildActionFailure("removal of the Entra ID device object", EntraDeletePermission, answer.StatusCode, answer.SafeError,
                     notFoundMessage:
                     "Graph reports no Entra ID device object with this device id (404 Not Found), so nothing was removed. "
-                    + "Any Intune action performed alongside it is unaffected.");
-        });
+                    + "Any Intune action performed alongside it is unaffected."));
     }
 
     /// <summary>

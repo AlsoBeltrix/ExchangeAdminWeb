@@ -538,7 +538,8 @@ internal sealed class LocalAd
     public sealed class User
     {
         public required Guid Guid { get; init; }
-        public required string Dn { get; init; }
+        /// <summary>Settable, so a test can rename the account as the directory would.</summary>
+        public required string Dn { get; set; }
         public required string Upn { get; init; }
         public string? Sam { get; init; }
         public string? Mail { get; init; }
@@ -854,7 +855,8 @@ internal sealed class LocalAd
 
         lock (_users)
         {
-            var user = _users.FirstOrDefault(u => string.Equals(u.Dn, identity, StringComparison.OrdinalIgnoreCase));
+            var user = _users.FirstOrDefault(u => string.Equals(u.Dn, identity, StringComparison.OrdinalIgnoreCase)
+                                                  || string.Equals(u.Guid.ToString(), identity, StringComparison.OrdinalIgnoreCase));
             if (user is null)
                 return;
 
