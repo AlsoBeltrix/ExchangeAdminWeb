@@ -1471,3 +1471,38 @@ written, none declined; evidence to be confirmed finding by finding by the repai
 supervisor. Direction given: the smallest correct change, and "NOT CONFIRMED with the sign-out owed" in
 preference to new machinery. Repairs: an Opus agent on the branch (scratchpad `brief-h7-codex-2.md`); then the
 trial merge, the gates and Codex again. Not part of the like-for-like tally.
+## Session re-check, seventh round, merge ae05a111 - cross-family (Codex), one pass - AND THE LINE IS STOPPED HERE
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base f448e540 .. head
+e48cf3e1; 2026-12-01; capability proof passed. Verbatim: `.agents/review/session-recheck-dc7-codex-2026-12-01.md`.
+
+Result: 3 HIGH (reviewer), 2 MEDIUM, 2 LOW - every one at the edge of the seventh round's own repairs. It is
+the fifth review in a row of which that is true: rounds five, six and seven each repaired the previous
+review's finding about a check at its 60-second bound, and each repair opened the next (decide under the lock
+-> a timely answer lost to the lock -> an arrival time taken before the lock -> an older answer settling after
+a newer one). THE SUPERVISOR STOPS THE ROUNDS HERE (2026-12-01) and records the triage; no eighth round is
+dispatched. Reasons, finding by finding:
+
+- F1 (reviewer HIGH), DECLINED as a defect to repair now: two tabs read the same account; A's "member" arrives
+  just inside its 60 seconds, B's later read records "disabled" first, A settles on its own answer and stays
+  open until its next check. What A keeps is one more interval (five minutes by default) on an answer that was
+  true when it was read. The design's granularity is the interval: a tab whose check completed one second
+  before the disablement keeps the same five minutes. Not a new exposure.
+- F2 (reviewer HIGH), DECLINED likewise: an abandoned page request records a positive answer that arrived
+  inside its bound; later page requests use it within the interval. That is what the answer cache is for; the
+  answer is at most 60 seconds older than one recorded by a live request.
+- F3 (reviewer HIGH), QUEUED LOW, not repaired: an aggregate of a received-reply protocol error and a reset,
+  carried by an error record categorised ConnectionError, reads as "did not answer". No evidence the directory
+  module produces the shape; the consequence is the accepted failover.
+- F4 MEDIUM, QUEUED LOW: a discovery that omits its domain is still shared with a named waiter while the
+  host's learned domain is stale - it needs the server's own domain to change while the app runs.
+- F5 MEDIUM, QUEUED LOW: the classifier's walk can repeat work on aggregates whose children share exceptions.
+- F6, F7 LOW (two sentences): queued; to be corrected with the next change that touches those files.
+
+Why stopping is the correct thing and not a shortcut: four consecutive repair rounds each produced a HIGH in
+the code they had just written; the remaining findings are bounded by one re-check interval or rest on shapes
+not shown to occur; another round would again rewrite the same forty lines of the revalidator. The owner has
+been asked (2026-12-01) whether to KEEP the retry or REMOVE it and has not answered; a removal would delete
+most of the code these findings sit in. If he keeps it, the queued items stand as known limits in
+`docs/SessionRecheckDcRetry-Plan.md` and README; if he removes it, the session re-check goes back to the
+deployed behaviour. Not part of the like-for-like tally.

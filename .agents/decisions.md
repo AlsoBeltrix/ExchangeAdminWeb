@@ -5,6 +5,29 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner: plan a session check made when the operator does something, in place of the five-minute timer
+
+The owner asked how the app knows someone is signed in while a page sits open, and then: "why do needless 5
+minute checks when there's a perfect opportunity to check when the user tries to actually do something?" The
+supervisor answered that he is right: the per-tab timer is the framework's stock pattern, it buys only the
+ending of an idle tab's session (which can do nothing), and it costs a directory read per open tab every
+interval, sign-outs of idle tabs when a controller is down (the whole reason for the domain-controller retry),
+and the timing code that took seven review rounds. Asked "Do you want the session check changed from the
+five-minute timer to checking when the user actually does something? Yes or no. On yes, I write a short plan
+for you to approve before any code changes." Owner: "yes". SCOPE OF THE GO: a PLAN only
+(`docs/SessionCheckOnAction-Plan.md`), written by a Fable xhigh planning agent, reviewed once by Codex, its exec
+summary put to him. No code until he approves that summary. The domain-controller retry stays as built unless
+the plan, approved by him, removes parts of it.
+
+Told to him in the same exchange and not objected to: review spend is the supervisor's to manage - a repair of
+review findings is verified by the test gates and its guard proofs and does NOT get another full Codex pass
+(the 2026-08-31 rule already says reviewer verification rounds are CRITICAL-only with an explicit owner go and
+other findings close on the coder-side guard proof; the supervisor had been giving every repair merge a new
+generation pass, which produced the loops). A NEW change still gets its one blind Codex review. Also: the
+Send on Behalf question (which command he uses on-premises for a cloud mailbox) is asked again only when he
+takes the Delegate Settings plan up; the keep-or-remove question on the retry is withdrawn. LESSON, binding on
+how he is asked: ONE question at a time, in one message; never several open asks spread over messages.
+
 ### 2026-12-01 - Owner rulings: Delegate Settings is built whole; Send on Behalf on both sides always; room booking approvers on the page
 
 After Codex's second review of the plan the supervisor recommended a smaller first version (no Graph app, no

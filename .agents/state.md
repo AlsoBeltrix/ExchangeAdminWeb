@@ -1270,7 +1270,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
-  REVISION 5'S CLOSURE REVIEW BY CODEX: NOT ready, CONVERGING - the three removals stand, most earlier rows are
+  REVISION 6 HANDED BACK at 88de24c8 on `plan/delegate-settings-2` (486 lines added, 206 removed against revision
+  5): the ten findings F1-F10 and the three wordings made; "No decision is waiting on you; one fact is" still
+  true. PARKED BY THE SUPERVISOR 2026-12-01: NOT sent for a sixth Codex review. The owner objected to the spend
+  of the review-and-repair loops ("what specifically are you wasting all these tokens trying to decide?") and
+  was asked for a stop rule (fix only findings that can give or keep access wrongly or tell an admin something
+  false about a write; review each change once; verify repairs with the gates) - NOT ANSWERED. Until he
+  answers, nothing more is spent on this plan: no review, no revision, no build. Stale in the plan, noted by
+  the planner: it still describes the "OnPrem" removal as pending (it is on master since 2.37.40). OWNER ALSO
+  ASKED (2026-12-01) why sessions are re-checked on a five-minute timer instead of when the operator does
+  something; answered that he is right, with what a check-on-action design would be; offered as a plan to write
+  on his "go" - NOT ANSWERED; no code and no plan started. Earlier:  REVISION 5'S CLOSURE REVIEW BY CODEX: NOT ready, CONVERGING - the three removals stand, most earlier rows are
   closed, ten bounded findings F1-F10 remain (`.agents/review/delegate-settings-plan-r5-codex-2026-12-01.md`).
   REVISION 6 (Fable xhigh, scratchpad `brief-plan-delegates-6.md`): those ten and three wordings, nothing else;
   F1 and F4 are decided by recorded rulings. Earlier:
@@ -1394,6 +1404,30 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   CSV, both modules; a CSV whose operator leaves the group mid-run refuses the later rows; prod on the old
   version still reads the old OnPrem groups; `NT AUTHORITY\SELF` and `S-1-1-0` are written as the principal and
   an account named like one as itself.
+  (at) SESSION RE-CHECK SEVENTH ROUND MERGED ae05a111, app 2.37.41 at e48cf3e1 (2026-12-01): branch
+  `fix/session-recheck-dc-retry-7` at 6042d14c - four narrow repairs, one commit each with a guard proof: an
+  answer's arrival time is taken before it waits for the lock, so a timely answer (a denial above all) is the
+  check's result whichever path takes the lock first, and one that arrived after the deadline is never
+  recorded; "did not answer" needs every branch of an aggregate failure to show it; a discovery under way is
+  shared with a named waiter only when its answer's domain is the waiter's; one README sentence. Production
+  lines: revalidator +36/-19, classifier +29/-1, locator +8/-1. AGENT-GATED on 6042d14c, whose tree is the
+  merge's apart from records: build 19 warnings; 11480 xUnit (11473 + 7); format; diff-check; ASCII. REVIEWED BY
+  CODEX (`.agents/review/session-recheck-dc7-codex-2026-12-01.md`): seven findings, all at the edge of this round's
+  own repairs - the fifth review in a row of which that is true. THE SUPERVISOR STOPPED THE ROUNDS HERE: two
+  declined (bounded by one re-check interval, the design's granularity), three queued LOW (shapes not shown to
+  occur), two sentences queued; reasons in `reviewer-comparison.md`. NO eighth round. OWNER ASKED 2026-12-01 what the retry is and whether
+  it compromises the app; answered with the trade-off and the choice KEEP or REMOVE (remove = back to what prod
+  does: a controller down for maintenance can sign operators out after two failed checks); NOT ANSWERED - work
+  continues on "keep".
+  (au) OWNER SAID "yes" (2026-12-01) TO PLANNING A SESSION CHECK MADE WHEN THE OPERATOR ACTS, in place of the
+  five-minute timer (`.agents/decisions.md`, top entry). A PLAN only: a Fable xhigh planning agent writes
+  `docs/SessionCheckOnAction-Plan.md` in worktree `plan-sca`, branch `plan/session-check-on-action` (scratchpad
+  `brief-plan-session-check.md`); one Codex review; then its exec summary to the owner. No code before he
+  approves it. (av) REVIEW SPEND, the supervisor's rule from now (told to the owner, same entry): a repair of
+  review findings is verified by the gates and its guard proofs and gets NO further full Codex pass; a new
+  change still gets its one blind review. So: the repairs now in flight (`r7`, `d1d`, Emergency Disable round
+  two) are merged on gates and guard proofs, without another generation pass. ONE question at a time to the
+  owner.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1460,7 +1494,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.40). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.41). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
