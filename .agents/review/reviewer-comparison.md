@@ -1223,3 +1223,32 @@ the revoke's answer not read (G9); the audit row's failure not reaching the page
 recipient lists and five sentences (G11-G14, W8, W9, W11). Earlier same-family rounds had passed most of this.
 Repairs: an Opus agent on the branch (scratchpad `brief-h7-codex.md`); then a new trial merge, the gates, and
 Codex again before any merge. Not part of the like-for-like tally.
+## Session re-check, fourth round, merge d0c85e40 - cross-family (Codex), one pass with the fail-open lens
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base 8c799105 .. head bd4ef281; 2026-12-01; capability proof passed. Verbatim:
+`.agents/review/session-recheck-dc4-codex-2026-12-01.md`. Code written by Opus.
+
+Result: the round's rule holds (no second attempt and no forced rediscovery on slowness or silence; the held
+answer is gone; a timeout is one charge) - the third round's HIGH is closed. Remaining: 1 HIGH, 3 MEDIUM, 1
+LOW, and one classifier point from the reviewer's table. Triage by the supervisor (2026-12-01): finding 1
+read in the code and found as quoted. All ADMITTED except one half of finding 1:
+
+- F1 HIGH, admitted in its first half: the first lookup's answer is used for its distinguished name only; if it
+  already said the account is disabled and the group read that follows then fails as not answered, the read
+  goes to a second controller, and a stale "enabled, member" from it stands. Repair: what a controller has
+  answered within a read is kept; "disabled" in the first answer is the read's result at once. DECLINED, its
+  second half ("a successful failover must not reset the first controller's failure count"): that is the
+  owner's request itself - "if one call fails, does it try a different one" - with the replication lag it
+  implies, said in README's limits. Reason recorded here; no contested file (a plan-level choice, not a defect).
+- F2 MEDIUM: one physical domain asked unnamed and by its DNS name gets two forced discoveries inside a window;
+  a test requires it; README promises one. (The agent had flagged the cost itself.)
+- F3 MEDIUM: the late-answer test never reaches an account answer; and, older than this range, a check settled
+  as timed out can still publish its late answer to the cache, which the next page request then uses.
+- F4 MEDIUM: the age of a discovery under way is read from the wall clock; a clock step fails a waiting check.
+- F5 LOW: "was not waited for" said of a caller who waited; README's "as it always did".
+- Table: every non-fault `CommunicationException` is read as "did not answer", a protocol error on a received
+  reply included.
+
+Repairs: an Opus agent, worktree `dc5`, branch `fix/session-recheck-dc-retry-5` (scratchpad `brief-dc5.md`).
+Not part of the like-for-like tally.

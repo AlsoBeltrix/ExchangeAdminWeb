@@ -1193,8 +1193,13 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the timer-started attempt and the held answer are gone; silence to the bound is one failed read and forces
   nothing; a discovery is keyed by the domain it was asked for; a discovery under way longer than the window is
   not waited for. AGENT-GATED on 72f6e2ec, whose tree is the merge's apart from records: build 19 warnings;
-  11352 xUnit (11345 + 7); format; diff-check; ASCII. Codex review of 8c799105..bd4ef281 running (one pass, the
-  fail-open lens). Until that review is in, the owner is still told: do not deploy. DEV CHECKS: a real
+  11352 xUnit (11345 + 7); format; diff-check; ASCII. REVIEWED BY CODEX
+  (`.agents/review/session-recheck-dc4-codex-2026-12-01.md`): the rule holds and the third round's HIGH is closed;
+  five findings remain (a first answer of 'disabled' discarded when the group read that follows fails; two forced
+  discoveries for one domain; a timed-out check publishing a late answer; the wall clock for a discovery's age;
+  wording) and one classifier point. FIFTH ROUND: an Opus agent in worktree `dc5`, branch
+  `fix/session-recheck-dc-retry-5` (scratchpad `brief-dc5.md`). Declined with its reason: not resetting the
+  failure count after a successful failover (it is the owner's request itself). DEV CHECKS: a real
   unreachable controller fails in a shape read as "did not answer"; `-ForceDiscover` names a different
   controller; a hung controller costs one failed read and no forced discovery is logged.
   (af) EMERGENCY DISABLE, both Codex passes in: HOLD, twenty distinct findings
