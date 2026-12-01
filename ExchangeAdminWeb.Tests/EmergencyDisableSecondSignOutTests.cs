@@ -96,6 +96,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // What Entra ID answers the revoke: made, or - false - refused with a 403; or the status a test sets instead.
     private bool _revokeAnswers = true;
     private HttpStatusCode? _revokeStatus;
+    private string? _revokeBody;
 
     // What Entra ID answers the cloud disable when it does not make it; unset, it is made.
     private HttpStatusCode? _cloudDisableStatus;
@@ -2902,7 +2903,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal((outcome, said), EmergencyDisableService.ClassifyRevoke(new GraphWriteAttempt(GraphWriteStage.Answered, answered, null, null)));
         Assert.Equal(
             (RevokeOutcome.Revoked, (string?)null),
-            EmergencyDisableService.ClassifyRevoke(new GraphWriteAttempt(GraphWriteStage.Answered, HttpStatusCode.NoContent, null, null)));
+            EmergencyDisableService.ClassifyRevoke(new GraphWriteAttempt(GraphWriteStage.Answered, HttpStatusCode.OK, null, null) { Body = """{"value":true}""" }));
 
         // And through a run: the row is a failure's for a refusal, and filed Undetermined for an answer that does not say.
         _cloudEnabled = false;
@@ -2913,6 +2914,30 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(outcome == RevokeOutcome.Refused ? SecondSignOutOutcome.RevokeFailed : SecondSignOutOutcome.RevokeUndetermined, result.Outcome);
         Assert.Contains(said, result.Message, StringComparison.Ordinal);
         Assert.Equal(outcome == RevokeOutcome.Refused ? "Failed" : "Undetermined", Text(Assert.Single(AuditRows(_h.Root)), "result"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"value":false}""")]
+    [InlineData(HttpStatusCode.OK, null)]
+    [InlineData(HttpStatusCode.OK, "not json")]
+    [InlineData(HttpStatusCode.NoContent, null)]
+    [InlineData(HttpStatusCode.Accepted, "")]
+    public async Task ASuccessStatus_WithoutTheActionsAffirmativeAnswer_IsNotARevoke_AndTheSignOutStaysOwed(HttpStatusCode status, string? body)
+    {
+        Assert.Equal(
+            (RevokeOutcome.Undetermined, SessionRevokeText.SuccessWithoutTrue((int)status)),
+            EmergencyDisableService.ClassifyRevoke(new GraphWriteAttempt(GraphWriteStage.Answered, status, null, null) { Body = body }));
+
+        // Through a run: the cloud shows the account disabled, the revoke is answered with that success - not "done".
+        _cloudEnabled = false;
+        _revokeStatus = status;
+        _revokeBody = body;
+
+        var result = await SignOutAsShown(Account);
+
+        Assert.Equal(SecondSignOutOutcome.RevokeUndetermined, result.Outcome);
+        Assert.False(result.Done);
+        Assert.Contains(SessionRevokeText.SuccessWithoutTrue((int)status), result.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -4280,7 +4305,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             if (_revokeConnectionDrops)
                 throw new HttpRequestException("The connection was closed before an answer was received.");
             if (_revokeStatus is { } status)
-                return new HttpResponseMessage(status);
+                return _revokeBody is { } given
+                    ? new HttpResponseMessage(status) { Content = new StringContent(given, Encoding.UTF8, "application/json") }
+                    : new HttpResponseMessage(status);
             if (_syncLandsRightAfterTheRevoke)
                 _cloudEnabled = false;
             return _revokeAnswers ? Json("""{"value":true}""") : new HttpResponseMessage(HttpStatusCode.Forbidden);

@@ -1318,8 +1318,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   taken before the run: a read back that found the account enabled keeps it owed even if it was read disabled
   before. One whose cloud disable is not confirmed ("A write that ended in an error is read back", below) is owed
   too, and is not said to be still enabled
-- **A run whose own sign-out was not made** (Entra ID refused the revoke, it was never sent, or it was sent and not
-  answered) left the account's refresh tokens and session cookies valid, which no sync changes. The step row, the owed row, the
+- **A run whose own sign-out was not made** (Entra ID refused the revoke, or it was never sent) left the account's
+  refresh tokens and session cookies valid, which no sync changes; one sent and not answered - or answered with a
+  success that does not carry the action's affirmative `value: true`, which Graph documents as its answer - is not
+  confirmed, and they MAY remain valid. The step row, the owed row, the
   notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to
   use Sign out again now, not after the sync. A revoke sent and not answered is an UNDETERMINED step, not a failed
   one, and a run in which only that is in doubt is filed Undetermined; one never sent says so. When another step

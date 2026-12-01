@@ -24,7 +24,11 @@ public enum GraphWriteStage
 /// gave one (never the token or the raw body), and the failure when it was not answered.
 /// </summary>
 public sealed record GraphWriteAttempt(
-    GraphWriteStage Stage, System.Net.HttpStatusCode? Status, string? SafeError, Exception? Failure);
+    GraphWriteStage Stage, System.Net.HttpStatusCode? Status, string? SafeError, Exception? Failure)
+{
+    /// <summary>The body of a successful answer, as it came; null when there was none or it could not be read.</summary>
+    public string? Body { get; init; }
+}
 
 public sealed class GraphTokenClient
 {
@@ -240,7 +244,20 @@ public sealed class GraphTokenClient
         using (response)
         {
             if (response.IsSuccessStatusCode)
-                return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null);
+            {
+                // What the success answered, for a caller that reads an action's result from it. A body that cannot
+                // be read is none: the caller decides what that means for its write.
+                string? answered = null;
+                try
+                {
+                    answered = await response.Content.ReadAsStringAsync(cancellationToken);
+                }
+                catch (Exception)
+                {
+                }
+
+                return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null) { Body = answered };
+            }
 
             string? error = null;
             try

@@ -388,6 +388,9 @@ public static class SessionRevokeText
     public static string Unanswered(string cause) =>
         $"Whether the sessions were revoked could not be confirmed: no answer was received ({cause.Trim().TrimEnd('.')}).";
 
+    public static string SuccessWithoutTrue(int status) =>
+        $"Whether the sessions were revoked could not be confirmed: Entra ID answered {status} without the action's answer that they were (value true).";
+
     public static string AnsweredWithoutSaying(int status, string? graphError) =>
         $"Whether the sessions were revoked could not be confirmed: Entra ID answered {status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $" ({graphError})")}, which does not say whether the revoke was made.";
 }
@@ -2915,7 +2918,7 @@ public class EmergencyDisableService
     /// What a revoke came to, from how far its request got and what was answered. Pure for testing.
     /// </summary>
     /// <remarks>
-    /// Made: a 2xx. Not sent: the request provably never left - nothing can have been revoked. Refused: an
+    /// Made: a 2xx that answers value true. Not sent: the request provably never left - nothing can have been revoked. Refused: an
     /// answered 4xx, which says the request was not carried out. Unknown: no answer at all, and equally a 5xx
     /// (or a 408), which says the service failed and not whether the revoke was made before it did. "Nothing
     /// was revoked" is said only where it is known.
@@ -2931,11 +2934,38 @@ public class EmergencyDisableService
         }
 
         var status = attempt.Status is { } answered ? (int)answered : 0;
+
+        // Microsoft's documentation of user: revokeSignInSessions (Graph v1.0) says: "If successful, this method returns
+        // a 2xx series response code." Its example response is "HTTP/1.1 200 OK" with the body
+        // {"@odata.context": "https://graph.microsoft.com/v1.0/$metadata#Edm.Boolean", "value": true}. The action
+        // answers a Boolean, so a revoke is "revoked" only on its affirmative answer, value true: a success status with
+        // value false, with no body, or with one that cannot be read does not say the sessions were revoked, and is
+        // not confirmed.
         if (status is >= 200 and < 300)
-            return (RevokeOutcome.Revoked, null);
+            return AnsweredTrue(attempt.Body)
+                ? (RevokeOutcome.Revoked, null)
+                : (RevokeOutcome.Undetermined, SessionRevokeText.SuccessWithoutTrue(status));
         if (status is >= 400 and < 500 and not 408)
             return (RevokeOutcome.Refused, SessionRevokeText.Refused(status, attempt.SafeError));
         return (RevokeOutcome.Undetermined, SessionRevokeText.AnsweredWithoutSaying(status, attempt.SafeError));
+    }
+
+    /// <summary>Whether an action's answer is a JSON object whose <c>value</c> is true. Pure.</summary>
+    internal static bool AnsweredTrue(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("value", out var value)
+                && value.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>What a run is told when the module's Graph secret is missing or incomplete.</summary>
