@@ -1016,3 +1016,18 @@ Fourth round sent to the agent (scratchpad `brief-r4.md`), with the queued repai
 GUIDs (the names a bound identity stands for are handed to the shared readings). The Migration round's N6 and
 N8 are covered by these passes: N8's weighing is right for the rows it reads (finding above is about the rows
 it does not read); N6 has one LOW (the word-based stop). Not part of the like-for-like tally.
+## Migration: the Send As listing removed, merge bf82300f - same-family only (no agy run)
+
+One blind review (Claude Opus, read-only; the code commit f61a2391 was written by Fable) dispatched 2026-12-01,
+looking both for anything of the listing left behind and for anything else lost by the removal.
+
+Result (2026-12-01): no CRITICAL, HIGH or MEDIUM. The removal is clean: the eligibility check (single and
+bulk), its verdicts, its audit call and its mail rows, the models and `GetOnPremMailboxSizeAsync` are
+byte-identical to their state before the listing existed (478f2221^); nothing the rounds in between improved
+in that code was lost; no Send As read is sent in either direction; the page, the records, the mails, the
+README's Migration section and the module's help say nothing of Send As; the batch-name check, the create
+outcomes and their tests are intact; the new tests can fail and reach the real read-back. LOW: one stale
+sentence in README's Mailbox Permissions section and a code comment still mention Migration's listing; the
+listing-only pieces in `MailboxPermissionService.cs` are dead and untested (both already with the
+permissions agent); no test runs an archive over the limit through the full check any more, and the session
+count of the check is no longer asserted (queued as a two-test follow-up). REVIEWED.
