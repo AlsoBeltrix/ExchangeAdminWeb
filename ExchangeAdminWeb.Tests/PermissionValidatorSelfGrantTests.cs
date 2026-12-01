@@ -344,10 +344,10 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     [InlineData("anonymous", "Anonymous", true)]
     [InlineData("Default", "Default", false)]
     [InlineData("ANONYMOUS", "Anonymous", false)]
-    public async Task ACalendarGrantToABuiltInEntry_IsRefusedWhileSelfGrantsArePrevented_BecauseItGrantsToEveryone_AndNothingIsLookedUpForIt(string typed, string entry, bool prevented)
+    public async Task ACalendarGrantToABuiltInEntry_IsNotPutToTheSelfGrantCheck_WhateverTheSetting_AndNothingIsLookedUpForIt(string typed, string entry, bool prevented)
     {
-        // The entry stands for everyone, the operator included. With self-grants allowed there is nothing to ask;
-        // either way no directory is asked who it is - it is no account.
+        // Owner ruling 2026-12-01: "prevent self grant does not apply to default or anonymous." No directory is asked
+        // who the entry is - it is no account.
         if (!prevented)
             _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
         var resolver = ExchangeNamesSomebodyElseAs();
@@ -355,9 +355,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         var result = await _h.NothingProtectedValidator(resolver).ValidateCalendarSelfGrantAsync(Jdoe, typed);
 
-        Assert.Equal(prevented
-            ? $"Access denied: '{entry}' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you."
-            : null, result);
+        Assert.True(entry is "Default" or "Anonymous");
+        Assert.Null(result);
         await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
         Assert.Equal(searchesBefore, _h.Forest.Searches.Count);
         Assert.Equal(0, _h.DirectoryReadFetches);
@@ -379,6 +378,22 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         Assert.Equal(ownByTheOrdinaryCheck, ownByTheCalendarCheck);
         Assert.Equal(IncompleteBecause("neither Exchange Online nor the on-premises directory holds 'Default', so whether it is you could not be checked"),
             aMailboxRightToDefault);
+    }
+
+    [Theory]
+    [InlineData("Default User")]
+    [InlineData(@"CONTOSO\Default")]
+    [InlineData("Defaults")]
+    [InlineData("default@contoso.test")]
+    public async Task ACalendarGrantToANameThatIsNotExactlyABuiltInEntry_IsTheOrdinarySelfGrantCheck(string typed)
+    {
+        // The exemption is for the two names exactly: a name beside them is asked as any grantee is.
+        var validator = _h.NothingProtectedValidator(ExchangeNamesSomebodyElseAs());
+
+        var byTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, typed);
+
+        Assert.NotNull(byTheCalendarCheck);
+        Assert.Equal(await validator.ValidateSelfGrantAsync(Jdoe, typed), byTheCalendarCheck);
     }
 
     [Theory]

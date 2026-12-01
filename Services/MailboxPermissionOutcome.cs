@@ -33,6 +33,13 @@ public sealed record RightOutcome(string Right, string? Error, bool Unconfirmed 
     /// </summary>
     public string? Note { get; init; }
 
+    /// <summary>
+    /// A failed right whose write Exchange accepted and whose read-back does not bear it out - not shown, or shown
+    /// beside something that leaves it in doubt. Nothing refused it: the entry was written, and whether it is in
+    /// effect is what is not confirmed. Set only for a right that is read back - Send As in Exchange Online.
+    /// </summary>
+    public bool AcceptedNotConfirmed { get; init; }
+
     public static RightOutcome Ok(string right, bool unchanged = false) => new(right, null, Unchanged: unchanged);
     public static RightOutcome Failed(string right, string error) => new(right, error);
 

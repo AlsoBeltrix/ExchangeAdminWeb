@@ -245,6 +245,52 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "NT User:" + EntrySid)]
+    [InlineData(true, "nt:" + EntrySid)]
+    [InlineData(true, "NT User: " + EntrySid)]
+    [InlineData(false, "NT User:" + EntrySid)]
+    [InlineData(false, "NT:" + EntrySid)]
+    public async Task ACalendarRemovalTypedAsTheFolderShowsAnOrphanedEntry_SendsItAsTyped_AndRecordsTheSid(bool onPrem, string shown)
+    {
+        // The form a folder may show an entry whose holder is gone: sent exactly as typed, the folder's own name for it,
+        // with nothing bound or resolved; the record keeps the SID.
+        _h.FolderPermissionUsers.Add(shown);
+
+        var result = onPrem
+            ? await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), " " + shown + " ", TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), " " + shown + " ", TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(shown, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission")), "User")?.ToString());
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Equal(EntrySid, result.WrittenGrantee);
+    }
+
+    [Theory]
+    [InlineData("NT User:S-1-5-32-544")] // a system principal's SID, not an account's
+    [InlineData("NT User:")]
+    [InlineData("NT User:jdoe")]
+    [InlineData("User:" + EntrySid)]
+    public async Task AnOnPremCalendarRemovalTypedInAnotherForm_IsRefusedUnbound_AndTheRefusalNamesTheFolderForm(string typed)
+    {
+        var result = await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(ExchangeServiceBase.RemovalBySidHint, result.Message, StringComparison.Ordinal);
+        Assert.Contains("NT User:S-1-5-21-...", ExchangeServiceBase.RemovalBySidHint, StringComparison.Ordinal);
+        Assert.Empty(_h.Calls);
+    }
+
+    [Theory]
+    [InlineData("NT User:" + EntrySid, false, true)]
+    [InlineData(EntrySid, false, true)]
+    [InlineData("NT User:" + EntrySid, true, false)] // a grant is never typed as a SID
+    [InlineData("Default", true, true)]
+    [InlineData("jdoe@contoso.test", false, false)]
+    public void ACalendarChangeNamesNoAccount_ForABuiltInEntryOrARemovalTypedAsASid(string typed, bool grant, bool namesNoAccount) =>
+        Assert.Equal(namesNoAccount, CalendarPermissionService.NamesNoAccount(typed, removal: !grant));
+
+    [Theory]
     [InlineData("set")]
     [InlineData("add")]
     [InlineData("remove")]
@@ -427,19 +473,59 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
 
     [Theory]
     [InlineData(true, "Default", "Default")]
+    [InlineData(true, " anonymous ", "Anonymous")]
     [InlineData(false, "anonymous", "Anonymous")]
-    public async Task AnExchangeOnlineChangeToABuiltInEntry_IsRefused_SayingTheModuleDoesNotChangeThemThere_AndNothingIsLookedUp(bool set, string typed, string entry)
+    [InlineData(false, "DEFAULT", "Default")]
+    public async Task AnExchangeOnlineChangeToABuiltInEntry_NamesTheEntryAsItIs_WithNothingLookedUpOrRecordedForIt(bool set, string typed, string entry)
     {
+        // Owner ruling 2026-12-01: changed in Exchange Online as on-premises - by Exchange's own spelling of the entry,
+        // on a folder that holds it as every calendar does; no recipient is looked up and none is recorded as written.
         var result = set
             ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken)
             : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
 
+        Assert.True(result.Success, result.Message);
+        var sent = Assert.Single(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Equal(entry, ExchangeWriteHarness.Bound(sent, "User")?.ToString());
+        Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission")); // the entry exists: the Set is the ordinary path
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Null(result.WrittenGrantee);
+        var held = _h.FolderPermissionEntries().Where(holder => holder.User == entry).ToList();
+        if (set)
+            Assert.Equal([(entry, "Reviewer")], held);
+        else
+            Assert.Empty(held);
+    }
+
+    [Fact]
+    public async Task AnExchangeOnlineSetForABuiltInEntryTheFolderDoesNotHold_IsFollowedByTheAdd_AsForAnyUser()
+    {
+        // The Set-then-Add flow passes through for a built-in entry too: Exchange's answer in the recorded shape.
+        _h.FolderPermissionsWithNoEntry.Add("Anonymous");
+
+        var result = await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "Anonymous", CalendarAccessRight.LimitedDetails, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Anonymous", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-MailboxFolderPermission")), "User")?.ToString());
+        Assert.Contains(("Anonymous", "LimitedDetails"), _h.FolderPermissionEntries());
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARemovalOfABuiltInEntryThatExchangeRefuses_IsExchangesRefusal_InItsWords(bool onPrem)
+    {
+        _h.FolderPermissionRefusals["Remove-MailboxFolderPermission|Default"] = "The stand-in cannot remove the Default entry.";
+
+        var result = onPrem
+            ? await new OnPremService(_h).RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), "Default", TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "Default", TestContext.Current.CancellationToken);
+
         Assert.False(result.Success);
-        Assert.Equal($"Refused: '{entry}' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. Nothing was written.",
-            result.Message);
-        Assert.DoesNotContain("holds no recipient", result.Message, StringComparison.Ordinal);
-        Assert.Empty(_h.Calls);
-        Assert.Equal(0, _h.Connects);
+        Assert.False(result.Unconfirmed);
+        Assert.Contains("The stand-in cannot remove the Default entry", result.Message, StringComparison.Ordinal);
+        Assert.Equal("Default", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission")), "User")?.ToString());
     }
 
     [Theory]

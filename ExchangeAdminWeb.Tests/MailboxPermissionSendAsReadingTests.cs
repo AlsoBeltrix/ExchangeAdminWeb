@@ -49,20 +49,35 @@ public sealed class MailboxPermissionSendAsReadingTests
     [InlineData(null, "not reported", false, DenyOfUnreportedInheritance)]
     public void TheReadBackOfAGrant_WeighsTheGranteesAllowAndDeny_ByWhereEachIsWritten(bool? allowInherited, string deny, bool grants, string? doubt)
     {
-        var rows = new List<PSObject> { OnPremEntry(allowInherited) };
-        if (deny != "none")
-            rows.Add(OnPremEntry(deny switch { "written on the account" => (bool?)false, "inherited" => true, _ => null }, deny: true));
+        // The Deny by each way it carries Send As: naming it, denying full control of the account, denying every extended
+        // right on it. Each is weighed alike; only the named allow is the grant's own entry.
+        var denyInherited = deny switch { "written on the account" => (bool?)false, "inherited" => true, _ => null };
+        PSObject[] denies = deny == "none"
+            ? []
+            : [OnPremEntry(denyInherited, deny: true), DenyBy("GenericAll", denyInherited), DenyBy("ExtendedRight", denyInherited)];
 
-        var reading = MailboxPermissionService.OnPremReading(rows);
+        foreach (var denying in denies.Length == 0 ? [null] : denies.Cast<PSObject?>())
+        {
+            var rows = new List<PSObject> { OnPremEntry(allowInherited) };
+            if (denying is not null)
+                rows.Add(denying);
 
-        Assert.Equal(grants, reading.Grants);
-        Assert.Equal(doubt, reading.Doubt);
-        // A Deny that waiting cannot get past is one written on the account, or one that may be: never an inherited one.
-        Assert.Equal(deny is "written on the account" or "not reported", reading.Denies);
-        // The grantee's own entry is one written on the account, or one whose row does not say it is inherited.
-        Assert.Equal(allowInherited != true, reading.Allows);
-        Assert.Equal(allowInherited == true, reading.InheritedAllows);
+            var reading = MailboxPermissionService.OnPremReading(rows);
+
+            Assert.Equal(grants, reading.Grants);
+            Assert.Equal(doubt, reading.Doubt);
+            // A Deny that waiting cannot get past is one written on the account, or one that may be: never an inherited one.
+            Assert.Equal(deny is "written on the account" or "not reported", reading.Denies);
+            // The grantee's own entry is one written on the account, or one whose row does not say it is inherited.
+            Assert.Equal(allowInherited != true, reading.Allows);
+            Assert.Equal(allowInherited == true, reading.InheritedAllows);
+        }
     }
+
+    // A Deny of the grantee that carries Send As without naming it: of the access right given, with no extended right named.
+    private static PSObject DenyBy(string accessRight, bool? inherited) => inherited is { } reported
+        ? Row(("User", Grantee), ("AccessRights", new[] { accessRight }), ("ExtendedRights", null), ("IsInherited", reported), ("Deny", true), ("InheritanceType", "All"))
+        : Row(("User", Grantee), ("AccessRights", new[] { accessRight }), ("ExtendedRights", null), ("Deny", true), ("InheritanceType", "All"));
 
     // ---- rows as remoting delivers them -----------------------------------------------------------
 
@@ -185,8 +200,10 @@ public sealed class MailboxPermissionSendAsReadingTests
         Assert.True(alone.Outcome.Succeeded, alone.Outcome.Error);
 
         var denied = ReadBackOfAnAcceptedGrant(allow, deny);
-        Assert.Equal("Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online",
+        Assert.Equal("Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online. "
+            + "The grant was written: it is in effect only once that Deny entry is removed.",
             denied.Outcome.Error);
+        Assert.True(denied.Outcome.AcceptedNotConfirmed); // written, not refused
         Assert.Equal(0, denied.Pauses);
     }
 }

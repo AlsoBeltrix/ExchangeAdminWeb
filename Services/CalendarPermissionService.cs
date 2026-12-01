@@ -37,8 +37,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (BuiltInEntry(user) is { } builtIn)
-            return PermissionResult.Fail(BuiltInEntryNotChangedInExchangeOnline(builtIn));
+        var builtIn = BuiltInEntry(user); // an entry of the folder, named as it is: nothing is looked up for it
 
         string? calendarPath = null;
         string? resolvedMailbox = null;
@@ -60,8 +59,9 @@ public class CalendarPermissionService : ExchangeServiceBase
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
 
                 // The one recipient Exchange Online answers the name with, by its own GUID: what the Set and the Add
-                // name, so neither resolves the typed string again for itself.
-                var grantee = BindGranteeByName(ps, tracker, user, removal: false);
+                // name, so neither resolves the typed string again for itself. A built-in entry is named by Exchange's own
+                // spelling of it, as on-premises.
+                var grantee = builtIn ?? BindGranteeByName(ps, tracker, user, removal: false);
 
                 // aud-a2d. The folder identity was built from the primary address the TYPED string
                 // resolved to, and Exchange resolved that address again on write. It is built from the
@@ -86,7 +86,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("AccessRights", level)
                   .AddParameter("ErrorAction", "Stop");
                 submission.Submitting(); // aud-a76: the write command is invoked next
-                named = grantee;
+                named = builtIn is null ? grantee : null; // a built-in entry is no recipient bound for the change
                 // The Set and its Add fallback each read their own failure, on a tracker of their own: carried to the attempt's
                 // tracker, which the pool reads to discard the connection, and asked whether the command's outcome is unknown,
                 // which Unanswered reads.
@@ -166,8 +166,7 @@ public class CalendarPermissionService : ExchangeServiceBase
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        if (BuiltInEntry(user) is { } builtIn)
-            return PermissionResult.Fail(BuiltInEntryNotChangedInExchangeOnline(builtIn));
+        var builtIn = BuiltInEntry(user); // as the Set's
 
         string? calendarPath = null;
         string? resolvedMailbox = null;
@@ -208,8 +207,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 resolvedMailbox = BindValidatedMailbox(ps, tracker, mailbox);
 
                 // As the Set names its grantee: the one recipient the name answers as, by its GUID - or, for a removal
-                // typed as a SID, that entry exactly, with nothing resolved for it.
-                var grantee = TypedSid(user) ?? BindGranteeByName(ps, tracker, user, removal: true);
+                // typed as a SID - alone, or as the folder shows it - that entry as typed, with nothing resolved for it; a
+                // built-in entry as the Set names it.
+                var folderSid = builtIn is null ? TypedFolderSid(user) : null;
+                var grantee = builtIn ?? folderSid?.Named ?? BindGranteeByName(ps, tracker, user, removal: true);
 
                 // The validated mailbox's folder, by its GUID - see SetCalendarPermissionAsync.
                 calendarPath = GetCalendarFolderName(ps, mailbox.Identity);
@@ -235,7 +236,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("User", grantee)
                   .AddParameter("Confirm", false);
                 submission.Submitting(); // aud-a76: the write command is invoked next
-                named = grantee;
+                named = builtIn is null ? folderSid?.Sid ?? grantee : null; // as the Set's; an entry typed by its SID is recorded by the SID
                 try
                 {
                     Invoke(ps, tracker);
@@ -591,8 +592,9 @@ public class CalendarPermissionService : ExchangeServiceBase
 
                 // A row for a mailbox that lives on-premises is written for the grantee's on-premises account, bound here
                 // from the forest: the name in the row is never handed to on-premises Exchange to resolve. A calendar's
-                // built-in entry is no account: nothing is bound or looked up for it.
-                var onPremGrantee = route.OnPrem && BuiltInEntry(row.User) is null ? await validator.BindGranteeInForestAsync(row.User) : null;
+                // built-in entry is no account, and neither is a removal typed as an entry's SID: nothing is bound or looked
+                // up for either.
+                var onPremGrantee = route.OnPrem && !NamesNoAccount(row.User, removal: !isSet) ? await validator.BindGranteeInForestAsync(row.User) : null;
                 step = PermissionChangeFailure.TheWrite;
                 if (route.OnPrem)
                 {
@@ -640,8 +642,9 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var notifyPermType = isSet ? $"Calendar {level}" : "Calendar Access";
                 var changedNothing = result.UnchangedRights is { Count: > 0 };
                 step = PermissionChangeFailure.TellingTheGrantee;
+                var noGrantee = NoGranteeNotified(row.User); // a built-in entry: only the owner is told
                 digest.Record(result.Success && !changedNothing ? [notifyPermType] : [], $"{row.Target} (Calendar)",
-                    row.Target, row.User);
+                    row.Target, row.User, trusteeNotified: noGrantee is null);
                 step = PermissionChangeFailure.Finishing;
 
                 // As the Mailbox Permissions loop: the row is counted once its entry is in the report.
@@ -657,6 +660,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                             ? $"No change: {row.User} already had {level} on the calendar of {row.Target} (Exchange reported nothing to set)."
                             : result.Message) + notRecorded,
                         AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
+                        NoGranteeNotified = changedNothing ? null : noGrantee, // and so is a row for a built-in entry, which has no grantee to tell
                     });
                     successCount++;
                 }
@@ -871,17 +875,56 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// The built-in entry of a calendar that <paramref name="user"/> names - Default or Anonymous - in Exchange's own
     /// spelling, or null. Exactly those two names, in any letter case, white space round them aside: they are entries of
     /// the folder that stand for everyone, not accounts, so no directory answers to them and nothing is bound or looked
-    /// up for them. On a mailbox that lives on-premises the write names the entry as it is; in Exchange Online the
-    /// module does not change them (<see cref="BuiltInEntryNotChangedInExchangeOnline"/>).
+    /// up for them. On either side the write names the entry as it is, a grant to one is not put to the self-grant
+    /// check (owner ruling 2026-12-01), and no grantee is notified (<see cref="NoGranteeNotified"/>).
     /// </summary>
     internal static string? BuiltInEntry(string? user) =>
         user?.Trim() is { Length: > 0 } name
             ? BuiltInEntries.FirstOrDefault(entry => string.Equals(entry, name, StringComparison.OrdinalIgnoreCase))
             : null;
 
-    /// <summary>The refusal of a change to a calendar's built-in entry on a mailbox in Exchange Online. Nothing is written.</summary>
-    internal static string BuiltInEntryNotChangedInExchangeOnline(string entry) =>
-        $"Refused: '{entry}' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. {NothingWritten}";
+    /// <summary>
+    /// The prefixes a calendar folder may show an entry whose holder cannot be found behind, before its SID.
+    /// ASSUMPTION, unverified: Microsoft's documentation of <c>Get-MailboxFolderPermission</c> lists the forms its
+    /// <c>-User</c> takes (UPN, DOMAIN\SamAccountName, name, alias, DN, canonical DN, address, GUID) and says nothing of
+    /// how an orphaned entry is shown, so these two are taken as reported, not as documented.
+    /// </summary>
+    private static readonly string[] FolderSidPrefixes = ["NT User:", "NT:"];
+
+    /// <summary>
+    /// A calendar removal's user typed as an entry that carries an account's SID - the SID alone, or behind a prefix a
+    /// folder shows such an entry with (<see cref="FolderSidPrefixes"/>) - or null. <c>Named</c> is the entry as typed,
+    /// white space round it aside: the folder's own name for it, which the removal sends as it is; <c>Sid</c> is the SID
+    /// (<see cref="ExchangeServiceBase.TypedSid"/>), which the record keeps. Nothing is looked up for it.
+    /// </summary>
+    internal static (string Named, string Sid)? TypedFolderSid(string? user)
+    {
+        var typed = user?.Trim();
+        if (string.IsNullOrEmpty(typed))
+            return null;
+        var prefix = FolderSidPrefixes.FirstOrDefault(prefix => typed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        return TypedSid(prefix is null ? typed : typed[prefix.Length..].Trim()) is { } sid ? (typed, sid) : null;
+    }
+
+    /// <summary>
+    /// Whether a calendar change names an entry that no account is bound for: a built-in entry, or a removal typed as
+    /// an entry's SID (<see cref="TypedFolderSid"/>). The page and the CSV loop ask the forest nothing for it.
+    /// </summary>
+    internal static bool NamesNoAccount(string? user, bool removal) =>
+        BuiltInEntry(user) is not null || (removal && TypedFolderSid(user) is not null);
+
+    /// <summary>
+    /// What the administrators' mail says of a change to a built-in entry, which has no grantee to notify; null for every
+    /// other user, who is notified as ever.
+    /// </summary>
+    internal static string? NoGranteeNotified(string? user) =>
+        BuiltInEntry(user) is { } entry
+            ? $"No grantee was notified: '{entry}' is a built-in entry of the calendar, not a person."
+            : null;
+
+    /// <summary>The permission line of the administrators' mail for a change that succeeded: with <see cref="NoGranteeNotified"/> beside it for a built-in entry.</summary>
+    internal static string AdminMailPermission(string permission, string? user, bool success) =>
+        success && NoGranteeNotified(user) is { } note ? $"{permission} ({note})" : permission;
 
     internal const string OnPremSetScript = "param($Folder, $User, $AccessRights) Set-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremAddScript = "param($Folder, $User, $AccessRights) Add-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
@@ -942,9 +985,10 @@ public class CalendarPermissionService : ExchangeServiceBase
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
         var builtIn = BuiltInEntry(user); // as the Set's: an entry of the folder, named as it is
-        var (grantee, unbound) = builtIn is null
-            ? OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: true)
-            : ((string?)builtIn, (string?)null);
+        var folderSid = builtIn is null ? TypedFolderSid(user) : null; // an entry typed as the folder shows it, by its SID
+        var (grantee, unbound) = builtIn is not null ? ((string?)builtIn, (string?)null)
+            : folderSid is { } entry ? (entry.Named, null)
+            : OnPremGranteeIdentity(targetMailbox, user, CalendarPermissionSaid, onPremGrantee, removal: true);
         if (grantee is null)
             return PermissionResult.Fail(unbound!);
 
@@ -1006,6 +1050,6 @@ public class CalendarPermissionService : ExchangeServiceBase
                 catch { }
             }
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
-        return sent && builtIn is null ? result.WithWrittenGrantee(grantee) : result; // as the Set's
+        return sent && builtIn is null ? result.WithWrittenGrantee(folderSid?.Sid ?? grantee) : result; // as the Set's; an entry typed by its SID is recorded by the SID
     }
 }
