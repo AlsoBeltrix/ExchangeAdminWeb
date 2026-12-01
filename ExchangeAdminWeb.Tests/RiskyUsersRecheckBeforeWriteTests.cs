@@ -54,6 +54,7 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Jo().UserPrincipalName, Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - RiskyUsersRemediate", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
@@ -83,6 +84,7 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Jo().UserPrincipalName, Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - RiskyUsersRemediate", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
@@ -163,6 +165,7 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: atWhichAsk != "first");
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, message);
@@ -210,6 +213,7 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
     // The grant that let the action begin is the module's servicer entry in the section-access store, read at every
     // evaluation. An administrator who removes it while the service gets its token has withdrawn it: nothing is sent.
     // The operator, and every policy they hold, are unchanged - only an ask that decides the grant again refuses.
+    // It is the protected user's refusal, recorded and announced as one.
     [Fact]
     public async Task TheServicerEntryRemovedWhileTheServiceGotItsToken_SendsNothing_AndRecordsTheProtectedRefusal()
     {
@@ -222,13 +226,44 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
 
         Assert.Empty(_h.Graph.Requests);
         Assert.Equal([Policy, ProtectionCheck, Policy, Policy], _h.Asked);
+        AssertTheProtectedRefusal(page, foundAtRecheck: true);
+    }
+
+    // The same refusal found when the action begins - nobody may service the user: the same row, the same sentence
+    // and the same notice, without the field that says it was found at the re-check.
+    [Fact]
+    public async Task AProtectedUserNobodyMayService_IsRefusedWhenTheActionBegins_RecordedAndAnnouncedTheSameWay()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module);
+        var page = PageWithATicket();
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck], _h.Asked);
+        AssertTheProtectedRefusal(page, foundAtRecheck: false);
+    }
+
+    /// <summary>
+    /// A protected user's refusal: one row saying what matched, that the protected-principal check refused and that
+    /// nothing was attempted; the sentence the operator is shown; and one administrator notice, of a failure.
+    /// </summary>
+    private void AssertTheProtectedRefusal(Page page, bool foundAtRecheck)
+    {
         var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("RiskyUsers_Dismiss", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
         Assert.Null(Text(row, "protectedPrincipalServiced"));
+        AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck);
+
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal("This user is a protected principal. Risk remediation is not permitted.", message);
+        var (announcedSuccess, announced) = Assert.Single(_h.AdminNotices());
+        Assert.False(announcedSuccess);
+        Assert.Equal(message, announced);
     }
 
     // Still serviced when the request is sent, but by another entry than the one that held at the page's check: the

@@ -314,14 +314,15 @@ public sealed class EventLogUndoRefusalTests : IDisposable
 
     // What the undo was allowed on beyond the event log's two permissions, withdrawn while the module prepared: the
     // operator's level in the undone module, the module's kill switch, and the circuit itself - which touches no
-    // permission, so only a re-check that reads the operator afresh sees it. Each is refused before the write, with
-    // the undo's own record and nothing announced.
+    // permission, so only a re-check that reads the operator afresh sees it. Each is refused before the write, and
+    // recorded by what refused in the undo's own record. The level is the save's to refuse: the save records and
+    // announces it as it does when its first check refuses a reversal. The others are announced to nobody.
     [Theory]
-    [InlineData("level", "Access denied: you do not have permission to edit title.")]
-    [InlineData("module", "ADAttributeEditor module is not enabled.")]
-    [InlineData("circuit", "Authorization denied.")]
-    public async Task AnUndoNoLongerAllowedByTheTimeItsWriteIsDue_WritesNothing_IsRecordedRefused_AndTheEditKeepsItsUndo(
-        string withdrawn, string shownRefusal)
+    [InlineData("level", "Access denied: you do not have permission to edit title.", "LevelCheck", true)]
+    [InlineData("module", "ADAttributeEditor module is not enabled.", "ModuleEnablement", false)]
+    [InlineData("circuit", "Authorization denied.", "Authorization", false)]
+    public async Task AnUndoNoLongerAllowedByTheTimeItsWriteIsDue_WritesNothing_IsRecordedByWhatRefused_AndTheEditKeepsItsUndo(
+        string withdrawn, string shownRefusal, string refusedAt, bool refusedByTheSaveItself)
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
@@ -351,13 +352,30 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal(shownRefusal, Field<string?>(page, "undoError"));
         Assert.Null(Field<string?>(page, "undoSuccess"));
 
-        var undo = Assert.Single(_h.AuditEvents());
-        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
+        var records = _h.AuditEvents();
+        var undo = Assert.Single(records, r => Text(r, "action") == "ADAttributeEditor_Undo");
         Assert.Equal("Failed", Text(undo, "result"));
-        Assert.Equal("Authorization", Text(undo, "refusedAt"));
+        Assert.Equal(refusedAt, Text(undo, "refusedAt"));
         Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.True(undo.GetProperty("foundAtRecheck").GetBoolean());
         Assert.Equal(shownRefusal, Text(undo, "error"));
-        Assert.Empty(_h.Notices);
+
+        if (refusedByTheSaveItself)
+        {
+            var saves = Assert.Single(records, r => Text(r, "action") == "ADAttributeEdit_Refused");
+            Assert.Equal(refusedAt, Text(saves, "refusedAt"));
+            Assert.True(saves.GetProperty("foundAtRecheck").GetBoolean());
+            Assert.Equal(2, records.Count);
+            var notice = Assert.Single(_h.Notices);
+            Assert.Equal("ADAttributeEditor_Undo", notice.Action);
+            Assert.False(notice.Success);
+        }
+        else
+        {
+            Assert.Single(records);
+            Assert.Empty(_h.Notices);
+        }
+
         AssertNotReversed(page);
     }
 

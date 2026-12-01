@@ -6,8 +6,10 @@ namespace ExchangeAdminWeb.Tests;
 /// <summary>
 /// A save asks the caller's authorization re-check once the object has been re-read and verified and the schema
 /// read - after everything that takes time - as the last thing awaited before Set-ADUser is sent. A refusal there
-/// sends nothing, is recorded as the page's own authorization refusal is, and mails nobody; a re-check that is
-/// missing or throws refuses. The undo reaches the same save and is refused the same way.
+/// sends nothing and is recorded and announced by what refused: the caller's permission as the page's own
+/// authorization refusal is, mailing nobody; the level or a protected account as the save's first check records and
+/// announces them. A re-check that is missing or throws refuses. The undo reaches the same save and is refused the
+/// same way.
 /// </summary>
 /// <remarks>
 /// Driven through <see cref="AttributeEditorHarness"/>: the real service and undo service over a stand-in directory,
@@ -76,17 +78,35 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
     private static string Write(LocalAd.User user) => $"Set-ADUser|{user.Dn}";
 
-    /// <summary>The one record a refused re-check leaves on a forward save: the page's own authorization refusal.</summary>
-    private static void AssertRefusedForAuthorization(JsonElement record, LocalAd.User user, string shown)
+    /// <summary>
+    /// The one record a refused re-check leaves on a forward save: the editor's refusal record, saying what refused -
+    /// the caller's permission unless told otherwise - that nothing was attempted, and that it was found at the re-check.
+    /// </summary>
+    private static void AssertRefusedForAuthorization(JsonElement record, LocalAd.User user, string shown, string refusedAt = "Authorization")
+    {
+        AssertRefused(record, user, shown, refusedAt);
+        Assert.True(record.GetProperty("foundAtRecheck").GetBoolean());
+    }
+
+    /// <summary>The editor's refusal record: what refused, that nothing was attempted, and what the operator was shown.</summary>
+    private static void AssertRefused(JsonElement record, LocalAd.User user, string shown, string refusedAt)
     {
         Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
         Assert.Equal("ADAttributeEditor", Text(record, "category"));
         Assert.Equal("Failed", Text(record, "result"));
-        Assert.Equal("Authorization", Text(record, "refusedAt"));
+        Assert.Equal(refusedAt, Text(record, "refusedAt"));
         Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
         Assert.Equal(shown, Text(record, "error"));
         Assert.Equal(user.Upn, Text(record, "target"));
         Assert.Equal(Ticket, Text(record, "ticket"));
+    }
+
+    /// <summary>The one notice of a refusal the save announces: failed, in the words the operator was shown.</summary>
+    private void AssertAnnouncedAsRefused(string shown)
+    {
+        var notice = Assert.Single(_h.Notices);
+        Assert.False(notice.Success);
+        Assert.Equal(shown, notice.Error);
     }
 
     // ---- the forward save ----------------------------------------------------------------------
@@ -211,8 +231,10 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
     // The level the operator held when the save began let it through; the level they hold when the write is about to
     // be sent does not. The module permission is still held, so only a re-check that asks the level again refuses.
+    // It is the level refusal, and is recorded and announced as one: by what refused, with the field that says it was
+    // found at the re-check.
     [Fact]
-    public async Task LevelWithdrawnWhileTheSavePrepared_SendsNoWrite_IsRefusedInTheLevelsWords_AndMailsNobody()
+    public async Task LevelWithdrawnWhileTheSavePrepared_SendsNoWrite_AndIsRecordedAndAnnouncedAsTheLevelRefusalItIs()
     {
         var alex = _h.Ad.AddAlex();
         DuringTheReRead(() => _levelNow = 0);
@@ -225,8 +247,26 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         Assert.Equal(refused, result.Error);
         Assert.True(result.ReauthorizationRefused);
         Assert.Single(_asks);
-        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused);
-        Assert.Empty(_h.Notices);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "LevelCheck");
+        AssertAnnouncedAsRefused(refused);
+    }
+
+    // The same refusal found by the save's first check: the same record and the same notice, without that field.
+    [Fact]
+    public async Task ALevelRefusalFoundWhenTheSaveBegins_IsRecordedAndAnnouncedTheSameWay_WithoutTheRecheckField()
+    {
+        var alex = _h.Ad.AddAlex();
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 0);
+
+        const string refused = "Access denied: you do not have permission to edit title.";
+        Assert.Equal(refused, result.Error);
+        Assert.False(result.ReauthorizationRefused);
+        Assert.Empty(_asks);
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefused(record, alex, refused, refusedAt: "LevelCheck");
+        Assert.False(record.TryGetProperty("foundAtRecheck", out _));
+        AssertAnnouncedAsRefused(refused);
     }
 
     // The level asked again is the level of the attributes actually being changed. Cost Centre needs level 2 and Job
@@ -256,9 +296,10 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     }
 
     // A protected account is written only by an operator who may service it. The grant that let the save begin is
-    // asked again of the operator as they are when the write is about to be sent.
+    // asked again of the operator as they are when the write is about to be sent. A grant gone by then is the
+    // protected account's refusal, recorded and announced as one.
     [Fact]
-    public async Task ServicerGrantNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_IsRefused_AndMailsNobody()
+    public async Task ServicerGrantNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_AndIsRecordedAndAnnouncedAsTheProtectedRefusalItIs()
     {
         var alex = _h.Ad.AddAlex();
         _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
@@ -274,8 +315,26 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal(refused, result.Error);
         Assert.True(result.ReauthorizationRefused);
-        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused);
-        Assert.Empty(_h.Notices);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "ProtectedPrincipalCheck");
+        AssertAnnouncedAsRefused(refused);
+    }
+
+    // The same refusal found by the save's first check: the same record and the same notice, without that field.
+    [Fact]
+    public async Task AProtectedAccountRefusedWhenTheSaveBegins_IsRecordedAndAnnouncedTheSameWay_WithoutTheRecheckField()
+    {
+        var alex = _h.Ad.AddAlex();
+        _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission());
+
+        const string refused = "Target is a protected principal and cannot be modified.";
+        Assert.Equal(refused, result.Error);
+        Assert.False(result.ReauthorizationRefused);
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefused(record, alex, refused, refusedAt: "ProtectedPrincipalCheck");
+        Assert.False(record.TryGetProperty("foundAtRecheck", out _));
+        AssertAnnouncedAsRefused(refused);
     }
 
     [Fact]
@@ -335,55 +394,77 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     }
 
     /// <summary>
-    /// The undo's own refused record, for a refusal at its save's re-check: nothing reached the directory. It is the
-    /// one record of that refusal - the save writes none of its own for a reversal.
+    /// The undo's own refused record, for a refusal at its save's re-check: nothing reached the directory, and the
+    /// record says what refused and that it was found at the re-check. Where that was the caller's permission or the
+    /// module's kill switch it is the one record of the refusal, announced to nobody. Where the save itself refused -
+    /// the level, a protected account - the save's own record stands beside it and the save announces it, as it does
+    /// when its first check refuses a reversal.
     /// </summary>
-    private JsonElement AssertTheUndoWasRefusedAtItsRecheck(LocalAd.User user, UndoResult result, string shown)
+    private JsonElement AssertTheUndoWasRefusedAtItsRecheck(
+        LocalAd.User user, UndoResult result, string shown, string refusedAt = "Authorization", bool byTheSaveItself = false)
     {
         Assert.Empty(_h.Ad.Sets);
         Assert.False(result.Success);
         Assert.Equal(shown, result.Error);
         Assert.Equal("Lead Analyst", user.Attributes["title"]);
 
-        var undo = Assert.Single(_h.AuditEvents());
-        Assert.Equal("ADAttributeEditor_Undo", Text(undo, "action"));
+        var records = _h.AuditEvents();
+        var undo = Assert.Single(records, r => Text(r, "action") == "ADAttributeEditor_Undo");
         Assert.Equal("Failed", Text(undo, "result"));
-        Assert.Equal("Authorization", Text(undo, "refusedAt"));
+        Assert.Equal(refusedAt, Text(undo, "refusedAt"));
         Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.True(undo.GetProperty("foundAtRecheck").GetBoolean());
         Assert.Equal(shown, Text(undo, "error"));
-        Assert.Empty(_h.Notices);
+
+        if (byTheSaveItself)
+        {
+            Assert.Equal(2, records.Count);
+            AssertRefusedForAuthorization(records.Single(r => Text(r, "action") == "ADAttributeEdit_Refused"), user, shown, refusedAt);
+            var notice = Assert.Single(_h.Notices);
+            Assert.Equal("ADAttributeEditor_Undo", notice.Action);
+            Assert.False(notice.Success);
+        }
+        else
+        {
+            Assert.Single(records);
+            Assert.Empty(_h.Notices);
+        }
+
         return undo;
     }
 
     // Everything the undo was allowed on is asked again before its write. The level the operator held when the undo
-    // began let the reversal through; the level they hold when the write is due does not.
+    // began let the reversal through; the level they hold when the write is due does not. It is the level refusal:
+    // recorded as one by the save and by the undo, and announced as the save announces a reversal it refuses.
     [Fact]
-    public async Task AnUndoWhoseLevelIsWithdrawnWhileItPrepared_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
+    public async Task AnUndoWhoseLevelIsWithdrawnWhileItPrepared_SendsNoWrite_AndIsRecordedAndAnnouncedAsTheLevelRefusalItIs()
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         WhileTheUndosSavePrepares(() => _levelNow = 0);
 
         var result = await UndoTheTitle(alex, Permission());
 
-        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Access denied: you do not have permission to edit title.");
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Access denied: you do not have permission to edit title.",
+            refusedAt: "LevelCheck", byTheSaveItself: true);
         Assert.Single(_asks);
     }
 
     // The module's kill switch, thrown while the undo prepared: the reversal is the module's write, and is not sent.
+    // Recorded as the kill switch's refusal is when the undo begins, and announced to nobody, as that one is.
     [Fact]
-    public async Task AnUndoWhoseModuleIsSwitchedOffWhileItPrepared_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
+    public async Task AnUndoWhoseModuleIsSwitchedOffWhileItPrepared_SendsNoWrite_IsRecordedAsTheKillSwitchsRefusal_AndMailsNobody()
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         WhileTheUndosSavePrepares(() => _h.SwitchTheModule(on: false));
 
         var result = await UndoTheTitle(alex, Permission());
 
-        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "ADAttributeEditor module is not enabled.");
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "ADAttributeEditor module is not enabled.", refusedAt: "ModuleEnablement");
     }
 
     // A protected account's reversal needs the servicer grant, of the operator as they are when the write is due.
     [Fact]
-    public async Task AnUndoWhoseServicerGrantIsNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_IsRecordedRefused_AndMailsNobody()
+    public async Task AnUndoWhoseServicerGrantIsNoLongerHeldWhenTheWriteIsDue_SendsNoWrite_AndIsRecordedAndAnnouncedAsTheProtectedRefusalItIs()
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
@@ -392,7 +473,8 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
         var result = await UndoTheTitle(alex, Permission(), actingUser: AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid));
 
-        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Target is a protected principal and cannot be modified.");
+        AssertTheUndoWasRefusedAtItsRecheck(alex, result, "Target is a protected principal and cannot be modified.",
+            refusedAt: "ProtectedPrincipalCheck", byTheSaveItself: true);
     }
 
     // An ask that cannot be made is not an answer.

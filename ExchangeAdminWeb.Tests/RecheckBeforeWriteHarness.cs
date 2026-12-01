@@ -239,6 +239,18 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     public static string? Text(JsonElement row, string name) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    /// <summary>
+    /// What every refusal's row says of itself: what refused, that nothing was attempted, and - only for one found
+    /// after the write's first check had passed - that it was found at the re-check.
+    /// </summary>
+    public static void AssertRefusalRow(JsonElement row, string refusedAt, bool foundAtRecheck)
+    {
+        Assert.Equal(refusedAt, Text(row, "refusedAt"));
+        Assert.True(row.TryGetProperty("mutationAttempted", out var attempted) && attempted.ValueKind == JsonValueKind.False,
+            "the refusal's row does not say that nothing was attempted");
+        Assert.Equal(foundAtRecheck, row.TryGetProperty("foundAtRecheck", out var found) && found.ValueKind == JsonValueKind.True);
+    }
+
     public void Dispose()
     {
         _progress.Dispose();

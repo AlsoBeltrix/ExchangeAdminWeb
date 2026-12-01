@@ -324,11 +324,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
             if (!saveResult.Success)
             {
                 // The SaveAsync already audits failure internally, but we also need the undo-specific audit. A save
-                // the authorization re-check refused sent nothing, so its undo record is the refused one the event
-                // log writes for its own authorization refusal - and the only record of it: the save leaves that
-                // refusal of a reversal for this one to record.
+                // the authorization re-check refused sent nothing, so its undo record is a refused one, saying what
+                // refused. Where that was the event log's permission, or this module's kill switch, it is the only
+                // record of it: the save leaves that refusal of a reversal for this one to record.
                 LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error, servicedNote,
-                    refusedAt: saveResult.ReauthorizationRefused ? "Authorization" : null);
+                    recheckRefusal: saveResult.RecheckRefusal);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
@@ -470,7 +470,9 @@ public class ADAttributeEditorUndoService : IUndoableModule
         string? errorDetail,
         string? servicedNote,
         // Set only for a refusal before the save (aud-a28d): nothing reached the directory.
-        string? refusedAt = null)
+        string? refusedAt = null,
+        // Set only for a save refused at its authorization re-check: nothing reached the directory either.
+        WriteRefusal? recheckRefusal = null)
     {
         var extra = new Dictionary<string, object?>
         {
@@ -490,6 +492,10 @@ public class ADAttributeEditorUndoService : IUndoableModule
             extra["refusedAt"] = refusedAt;
             extra["mutationAttempted"] = false;
         }
+
+        // The same two fields by what refused, and that it was found at the re-check.
+        foreach (var (key, value) in recheckRefusal?.Extra() ?? [])
+            extra[key] = value;
 
         foreach (var attr in changedAttributes)
         {

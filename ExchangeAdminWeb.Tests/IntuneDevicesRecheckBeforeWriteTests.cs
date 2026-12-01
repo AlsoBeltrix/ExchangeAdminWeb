@@ -65,6 +65,8 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(EntraGrantRefused, Text(entra, "error"));
+        // The removal's own first ask of its own permission: a refusal, and not one found at a re-check.
+        AssertRefusalRow(entra, "Authorization", foundAtRecheck: false);
         Assert.Equal(EntraGrantRefused, EntraShown(page));
     }
 
@@ -93,6 +95,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(EntraGrantRefused, Text(entra, "error"));
+        AssertRefusalRow(entra, "Authorization", foundAtRecheck: true);
         Assert.Equal(EntraGrantRefused, EntraShown(page));
     }
 
@@ -131,6 +134,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var entra = _h.AuditRows().Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(said, Text(entra, "error"));
+        AssertRefusalRow(entra, "Authorization", foundAtRecheck: atTheServicesAsk);
         Assert.Equal(said, EntraShown(page));
     }
 
@@ -183,6 +187,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal($"LAPTOP-FIN-0042 ({DeviceId})", Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
@@ -213,6 +218,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal($"LAPTOP-FIN-0042 ({DeviceId})", Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
 
         var (success, message) = Shown(page);
         Assert.False(success);
@@ -239,6 +245,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal("Authorization denied - IntuneDevicesPrivileged", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal("Authorization denied. Retire requires the Intune Devices Privileged permission.", message);
@@ -296,6 +303,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: atWhichAsk != "first");
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, message);
@@ -322,12 +330,45 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
 
         Assert.Empty(_h.Graph.Requests);
+        AssertTheProtectedRefusal(page, foundAtRecheck: true);
+    }
+
+    // The same refusal found when the action begins - nobody may service the primary user: the same row, the same
+    // sentence and the same notice, without the field that says it was found at the re-check.
+    [Fact]
+    public async Task ADeviceWhosePrimaryUserNobodyMayService_IsRefusedWhenTheActionBegins_RecordedAndAnnouncedTheSameWay()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module);
+        var page = PageConfirmingRetire(device);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck], _h.Asked);
+        AssertTheProtectedRefusal(page, foundAtRecheck: false);
+    }
+
+    /// <summary>
+    /// A protected primary user's refusal: one row saying what matched, that the protected-principal check refused and
+    /// that nothing was attempted; the sentence the operator is shown; and one administrator notice, of a failure.
+    /// </summary>
+    private void AssertTheProtectedRefusal(Page page, bool foundAtRecheck)
+    {
         var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        Assert.Null(Text(row, "protectedPrincipalServiced"));
+        AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck);
+
         var (success, message) = Shown(page);
         Assert.False(success);
         Assert.Equal(ProtectedRefused, message);
+        var (announcedSuccess, announced) = Assert.Single(_h.AdminNotices());
+        Assert.False(announcedSuccess);
+        Assert.Equal(message, announced);
     }
 
     [Fact]
@@ -374,6 +415,7 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Failed", Text(entra, "result"));
         Assert.Equal(ProtectedRefused, Text(entra, "error"));
         Assert.Null(Text(entra, "protectedPrincipalServiced"));
+        AssertRefusalRow(entra, "ProtectedPrincipalCheck", foundAtRecheck: true);
         Assert.Equal(ProtectedRefused, EntraShown(page));
     }
 

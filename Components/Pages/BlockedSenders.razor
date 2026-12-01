@@ -412,15 +412,18 @@
                 .Requiring("BlockedSendersUnblock", "Authorization denied. You do not have permission to unblock senders.",
                     "Authorization denied (BlockedSendersUnblock).");
 
-            // A refusal with nothing sent: recorded and shown the same way wherever it is asked, and
-            // sent to no administrator. A re-check that could not be made at all says so.
+            // A refusal with nothing sent: recorded and shown by what refused, the same way wherever
+            // it is asked, and sent to no administrator - this page announces no refusal. Its row says
+            // where it was refused and that nothing was attempted. A re-check that could not be made at
+            // all says so.
             void RefusePermission(WriteRefusal refusal)
             {
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",
                         "BlockedSenders", address, success: false, ticketNumber: ticket,
-                        errorDetail: refusal.Recorded);
+                        errorDetail: refusal.Recorded,
+                        extra: refusal.Extra());
                 }
                 catch (Exception ex)
                 {
@@ -463,7 +466,9 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",
                         "BlockedSenders", address, success: false, ticketNumber: ticket,
-                        errorDetail: gate.AuditDetail ?? protectedError);
+                        errorDetail: gate.AuditDetail ?? protectedError,
+                        // As the same refusal's row says when a later re-check finds it.
+                        extra: SelfGrantRefusalRecord.RefusalExtra(WriteRefusal.ProtectedPrincipalStep));
                 }
                 catch (Exception ex)
                 {

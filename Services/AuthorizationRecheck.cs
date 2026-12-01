@@ -54,7 +54,9 @@ public static class AuthorizationRecheck
             return WriteRefusal.NotMade(atRecheck: true);
         }
 
-        return await authority.AskAsync();
+        // A service's ask is the re-check whatever was asked before it: the write's first check was made by whoever
+        // called the service.
+        return await authority.AskAsync() is { } refusal ? refusal with { AtRecheck = true } : null;
     }
 
     /// <summary>
@@ -141,6 +143,12 @@ public sealed record WriteRefusal(string Message, string RefusedAt, string? Audi
 
     /// <summary>The refusal is that the check could not be made, not that something the write needs is not held.</summary>
     public bool CouldNotBeMade => Message == AuthorizationRecheck.UnreadableNothingWritten;
+
+    /// <summary>
+    /// What refused is the write's target - a protected principal the operator may not service - and not the
+    /// operator's own permission. A module announces a refusal by this, the same way wherever it was found.
+    /// </summary>
+    public bool OfTheTarget => RefusedAt == ProtectedPrincipalStep;
 
     /// <summary>
     /// The refusal row's extra fields: where it was refused, that nothing was attempted, and - for one found at a

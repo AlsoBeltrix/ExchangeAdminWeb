@@ -1048,9 +1048,12 @@ public class ADAttributeEditorService
     /// did not (aud-a26); a caller now gets the notice by calling this and cannot forget it. An
     /// exception that escapes is not announced here; both callers' catches announce it.
     ///
-    /// One result is not announced: a save refused by the authorization re-check asked immediately
-    /// before the write (<see cref="AttributeSaveResult.ReauthorizationRefused"/>). It is recorded as
-    /// the refusal a page's own authorization check records, and that refusal mails nobody.
+    /// One result is not announced: a save its caller's permission refused at the authorization re-check
+    /// asked immediately before the write (<see cref="AttributeSaveResult.RecheckRefusal"/>) - a policy no
+    /// longer held, or a check that could not be made. It is recorded as the refusal a page's own
+    /// authorization check records, and that refusal mails nobody. What the save refuses itself at that
+    /// re-check - an attribute above the operator's level, a protected account - is announced, as the same
+    /// refusal is when the save's first check finds it.
     /// </remarks>
     public async Task<AttributeSaveResult> SaveAsync(
         ResolvedDirectoryPrincipal target,
@@ -1074,7 +1077,7 @@ public class ADAttributeEditorService
     {
         var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, permission, maxLevel,
             isReversal: reversal is not null);
-        if (!result.ReauthorizationRefused)
+        if (result.RecheckRefusal is not { } refusal || IsTheSavesOwn(refusal))
             await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
         return result;
     }
@@ -1109,13 +1112,21 @@ public class ADAttributeEditorService
     private static string LevelRefusal(IEnumerable<string> aboveLevel) =>
         $"Access denied: you do not have permission to edit {string.Join(", ", aboveLevel)}.";
 
+    /// <summary>The step of an attribute above the operator's level, wherever it is found.</summary>
+    private const string LevelStep = "LevelCheck";
+
     // The level question, asked at the re-check of the operator as read for that ask: the level they hold then,
     // against the attributes the write is about to change.
     private static async Task<WriteRefusal?> LevelRefusalAsync(WriteAsk ask, IReadOnlyCollection<string> changing, List<EditableAttribute> levels)
     {
         var aboveLevelNow = AboveLevel(changing, levels, await MaxLevelAsync(ask.Holds));
-        return aboveLevelNow.Count > 0 ? new WriteRefusal(LevelRefusal(aboveLevelNow), "LevelCheck") : null;
+        return aboveLevelNow.Count > 0 ? new WriteRefusal(LevelRefusal(aboveLevelNow), LevelStep) : null;
     }
+
+    // What this save refuses itself - an attribute above the operator's level, a protected account - as against what
+    // its caller's permission refuses. It is recorded and announced by the save, the same way whether the save's
+    // first check found it or its re-check did.
+    private static bool IsTheSavesOwn(WriteRefusal refusal) => refusal.RefusedAt == LevelStep || refusal.OfTheTarget;
 
     private async Task<AttributeSaveResult> SaveAndAuditAsync(
         ResolvedDirectoryPrincipal target,
@@ -1151,7 +1162,7 @@ public class ADAttributeEditorService
             if (aboveLevel.Count > 0)
             {
                 var levelDenied = LevelRefusal(aboveLevel);
-                LogRefusal(target, performedBy, ip, ticket, "LevelCheck", levelDenied);
+                LogRefusal(target, performedBy, ip, ticket, LevelStep, levelDenied);
                 return new(false, levelDenied, null);
             }
 
@@ -1240,11 +1251,13 @@ public class ADAttributeEditorService
 
                 if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an attribute write") is { } refusal)
                 {
-                    // One record for one refusal. A forward save's is the editor's own, written here; an undo's is
-                    // the undo's refused record, which its caller writes from this result.
-                    if (!isReversal)
+                    // Recorded by what refused, as the same refusal is wherever it is found. What this save refuses
+                    // itself is its own record, as its first check's is - for a reversal too. What the caller's
+                    // permission refuses is one record for one refusal: a forward save's is the editor's own,
+                    // written here; an undo's is the undo's refused record, which its caller writes from this result.
+                    if (!isReversal || IsTheSavesOwn(refusal))
                     {
-                        LogRefusal(target, performedBy, ip, ticket, "Authorization", refusal.Message);
+                        LogRefusal(target, performedBy, ip, ticket, refusal);
                     }
 
                     return new(false, refusal.Message, null, RecheckRefusal: refusal);
@@ -2369,6 +2382,13 @@ public class ADAttributeEditorService
         string step,
         string reason) =>
         RecordRefusal(target.UserPrincipalName, performedBy, ip, ticket, step, reason);
+
+    // A refusal of the authorization check, recorded by what refused: its step and that nothing was attempted, as
+    // every refusal's row says, and - for one found at the re-check - that it was.
+    private void LogRefusal(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, WriteRefusal refusal) =>
+        _audit.LogModuleAction(
+            performedBy, ip, "ADAttributeEdit_Refused", "ADAttributeEditor", target.UserPrincipalName, false, ticket,
+            refusal.Recorded, refusal.Extra());
 
     private void RecordRefusal(string target, string performedBy, string ip, string ticket, string step, string reason)
     {

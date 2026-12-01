@@ -490,7 +490,7 @@ public class RiskyUsersPageTests
         Assert.True(refused < write.IndexOf("result = applied;", StringComparison.Ordinal),
             "the service's refusal must be recorded before the result is taken as an outcome.");
         Assert.Matches(
-            new Regex(@"^\{ Refuse\(refusedByTheService[^{}]*\); notifyAdmins = false; return; \}"),
+            new Regex(@"^\{ RefuseAs\(refusedByTheService\); return; \}"),
             Regex.Replace(write[(refused + "if (applied.RecheckRefusal is { } refusedByTheService)".Length)..], @"\s+", " ").TrimStart());
     }
 
@@ -510,9 +510,10 @@ public class RiskyUsersPageTests
     [Fact]
     public void RiskyUsers_ExecuteAction_EveryEarlyExitBeforeTheWriteIsAnAuditedRefusal()
     {
-        // The shape that makes "every path audits" structural rather than remembered: Refuse() is
-        // the only way to record a failure, it audits as it refuses, and every early exit before
-        // the write goes through it. A refusal that returned without calling Refuse would be a
+        // The shape that makes "every path audits" structural rather than remembered: Refuse() and
+        // RefuseAs() - the second for a refusal of the write's authorization, which it records by what
+        // refused - are the only ways to record a failure, each audits as it refuses, and every early exit
+        // before the write goes through one. A refusal that returned without calling either would be a
         // silent block - a protected principal denied with nothing in the audit trail.
         // Code view, not raw (prog-8 sweep): a comment containing "return;" inflates the census
         // and a comment naming Refuse( satisfies an exit that has none.
@@ -529,19 +530,33 @@ public class RiskyUsersPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
-        // Five: the grant, the ticket, a refused protection check, the fail-closed catch for a throwing check, and the
-        // grant again before the write.
+        // Six: the grant, the ticket, a protected user, a protection check refused otherwise, the fail-closed catch for
+        // a throwing check, and everything again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(5, returns.Count);
+        Assert.Equal(6, returns.Count);
 
-        // Each exit must have its OWN Refuse between it and the previous exit - not merely a
-        // Refuse somewhere nearby, which a neighbouring gate's refusal would satisfy.
+        // Each exit must have its OWN refusal between it and the previous exit - not merely one
+        // somewhere nearby, which a neighbouring gate's refusal would satisfy. The local function
+        // that records a refusal is declared among them and is not a call of itself.
         var previousExit = 0;
         foreach (Match exit in returns)
         {
-            Assert.Contains("Refuse(", gate[previousExit..exit.Index]);
+            Assert.Matches(@"(?<!void )\bRefuse(As)?\(", gate[previousExit..exit.Index]);
             previousExit = exit.Index + exit.Length;
         }
+    }
+
+    [Fact]
+    public void RiskyUsers_RefuseAs_AuditsTheRefusalByWhatRefused_AndAnnouncesOnlyAProtectedUsers()
+    {
+        var body = MethodBody("ExecuteActionAsync");
+        var refuse = Between(body, "void RefuseAs(", "\n            }");
+
+        Assert.Contains("SetOutcome(userId, upn, false, refusal.Message)", refuse);
+        Assert.Matches(
+            new Regex(@"LogModuleAction\([^;]*?""RiskyUsers"",\s*upn,\s*false,\s*ticket,\s*errorDetail: refusal\.Recorded, extra: refusal\.Extra\(\)\)", RegexOptions.Singleline),
+            refuse);
+        Assert.Contains("notifyAdmins = refusal.OfTheTarget;", refuse);
     }
 
     [Fact]

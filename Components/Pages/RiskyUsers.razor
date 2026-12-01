@@ -881,10 +881,22 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a risk remediation")
                 .Requiring("RiskyUsersRemediate", grantRefused, "Authorization denied - RiskyUsersRemediate");
 
+            // A refusal of the write's authorization, by what refused and the same way wherever it was found.
+            // Its row says where it was refused and that nothing was attempted. A protected user's is an attempt
+            // against that user and is announced to administrators; a refused grant, or one that could not be
+            // checked, is announced to nobody.
+            void RefuseAs(WriteRefusal refusal)
+            {
+                SetOutcome(userId, upn, false, refusal.Message);
+                SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "RiskyUsers", upn, false, ticket,
+                    errorDetail: refusal.Recorded, extra: refusal.Extra()));
+                notifyAdmins = refusal.OfTheTarget;
+            }
+
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                Refuse(firstAsk.Refusal.Message, firstAsk.Refusal.Recorded);
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -908,21 +920,21 @@
             {
                 var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
                     ProtectedPrincipalService, Servicers, userId, upn, remediatingOperator, ServicerModuleId);
+                if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.Protected)
+                {
+                    RefuseAs(protection.ProtectedRefusal(protectedRefused));
+                    return;
+                }
+
                 if (!protection.Allowed)
                 {
                     var reason = protection.Refusal switch
                     {
                         ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous => "Identity is ambiguous - it matches multiple directory users.",
                         ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => $"Protection check failed: {protection.FailReason}",
-                        ProtectedPrincipalServicing.CloudUserRefusal.Protected => protectedRefused,
                         _ => "Protection check unavailable.",
                     };
-                    Refuse(reason, protection.Refusal switch
-                    {
-                        ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => reason,
-                        ProtectedPrincipalServicing.CloudUserRefusal.Protected => protection.ProtectedAuditDetail,
-                        _ => $"{reason} - blocked",
-                    });
+                    Refuse(reason, protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed ? reason : $"{reason} - blocked");
                     return;
                 }
 
@@ -939,12 +951,10 @@
 
             // 4. Everything again, before the service is called: the protection check above reads
             //    Graph and the directory, and an operator whose grant went while it ran must not
-            //    write. Refused in the words of what refused and, like step 1, with no administrator
-            //    notification.
+            //    write. Refused by what refused, as step 1 or step 3 would have refused it.
             if (await authority.AskAsync() is { } refusedBeforeTheWrite)
             {
-                Refuse(refusedBeforeTheWrite.Message, refusedBeforeTheWrite.Recorded);
-                notifyAdmins = false;
+                RefuseAs(refusedBeforeTheWrite);
                 return;
             }
 
@@ -956,8 +966,7 @@
             var applied = await RiskyUsersService.ApplyActionAsync(userId, action, authority);
             if (applied.RecheckRefusal is { } refusedByTheService)
             {
-                Refuse(refusedByTheService.Message, refusedByTheService.Recorded);
-                notifyAdmins = false;
+                RefuseAs(refusedByTheService);
                 return;
             }
 

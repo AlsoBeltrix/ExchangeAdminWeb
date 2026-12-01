@@ -249,7 +249,30 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Assert.False(UnblockWasSent(), "a protected sender was unblocked after the operator's servicer grant was removed");
         AssertThePermissionRefusal(page, progress,
             shown: BlockedSenderProtectionGate.ProtectedMessage,
-            recorded: "Protected principal - matched rules: User: spam@fabrikam.test");
+            recorded: "Protected principal - matched rules: User: spam@fabrikam.test",
+            refusedAt: "ProtectedPrincipalCheck");
+    }
+
+    // The same refusal found by the protection gate when the unblock begins - nobody may service the sender: the same
+    // row and the same sentence, without the field that says it was found at the re-check. This page announces no
+    // refusal, wherever it is found.
+    [Fact]
+    public async Task AProtectedSenderNobodyMayService_IsRefusedWhenTheUnblockBegins_RecordedTheSameWay()
+    {
+        using var progress = new ActivityProgressService();
+        _senderIsProtected = true;
+        SetServicers();
+        var page = UnblockPage(progress);
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "a protected sender nobody may service was unblocked");
+        Assert.Equal([UnblockPolicy, "protection"], _asked);
+        AssertThePermissionRefusal(page, progress,
+            shown: BlockedSenderProtectionGate.ProtectedMessage,
+            recorded: "Protected principal - matched rules: User: spam@fabrikam.test",
+            refusedAt: "ProtectedPrincipalCheck",
+            foundAtRecheck: false);
     }
 
     // Still serviced when the command is sent, but by another entry than the one that held at the page's check: the
@@ -319,7 +342,9 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
     /// <summary>Nothing was sent: the refusal an operator without the permission gets - one row, the banner, the page free again.</summary>
     private void AssertThePermissionRefusal(Page page, ActivityProgressService progress,
         string shown = "Authorization denied. You do not have permission to unblock senders.",
-        string recorded = "Authorization denied (BlockedSendersUnblock).")
+        string recorded = "Authorization denied (BlockedSendersUnblock).",
+        string refusedAt = "Authorization",
+        bool foundAtRecheck = true)
     {
         var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders");
         Assert.Equal("UnblockSender_Denied", Text(row, "action"));
@@ -327,6 +352,9 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Sender, Text(row, "target"));
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal(recorded, Text(row, "error"));
+        // What refused, that nothing was attempted, and - for one found after the first check passed - that it was
+        // found at the re-check.
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, refusedAt, foundAtRecheck);
 
         var result = (PermissionResult)typeof(Page).GetField("result", PrivateInstance)!.GetValue(page)!;
         Assert.False(result.Success);

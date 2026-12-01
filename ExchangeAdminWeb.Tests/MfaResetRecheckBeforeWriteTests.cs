@@ -77,7 +77,8 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         await Call(page, "ExecuteReset");
 
         Assert.Empty(_h.Graph.Requests);
-        AssertThePlainRefusal(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+        AssertThePlainRefusal(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten,
+            foundAtRecheck: afterTheProtectionCheck);
     }
 
     // ---- the reset's ask before each delete ----------------------------------------------------------
@@ -226,10 +227,42 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("Failed", Text(row, "result"));
         Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
-        Assert.Equal("ProtectedPrincipalCheck", Text(row, "refusedAt"));
-        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck: true);
         Assert.Null(Text(row, "protectedPrincipalServiced"));
+        AssertTheProtectedRefusalWasShownAndAnnounced(page, row);
+    }
+
+    // The same refusal found when the reset begins - nobody may service the user: the same row, the same sentence and
+    // the same notice, without the field that says it was found at the re-check.
+    [Fact]
+    public async Task AProtectedUserNobodyMayService_IsRefusedWhenTheResetBegins_RecordedAndAnnouncedTheSameWay()
+    {
+        _h.UserIsProtected = true;
+        _h.SetServicers(Policy);
+        var page = PageWithMethodsListed();
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.Equal([Policy, ProtectionCheck], _h.Asked);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}", Text(row, "error"));
+        AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck: false);
+        AssertTheProtectedRefusalWasShownAndAnnounced(page, row);
+    }
+
+    /// <summary>
+    /// What a protected user's refusal carries wherever it was found: the kinds of method the user had, the sentence
+    /// the operator is shown, and one administrator notice, of a failure.
+    /// </summary>
+    private void AssertTheProtectedRefusalWasShownAndAnnounced(Page page, JsonElement row)
+    {
+        Assert.NotEmpty(Strings(row, "methodTypes"));
         Assert.Equal(ProtectedRefused, Shown(page).Message);
+        var (announcedSuccess, announced) = Assert.Single(_h.AdminNotices());
+        Assert.False(announcedSuccess);
+        Assert.Equal(ProtectedRefused, announced);
     }
 
     // Removed between two deletes: the reset stops part-way, and the row carries the note of the grant under which
@@ -407,7 +440,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
     // ---- assertions ----------------------------------------------------------------------------------
 
     /// <summary>Nothing was removed: the refusal an operator without the permission gets, one row, no mail.</summary>
-    private void AssertThePlainRefusal(Page page, string shownMessage, string recorded)
+    private void AssertThePlainRefusal(Page page, string shownMessage, string recorded, bool foundAtRecheck = true)
     {
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("MfaReset_Execute", Text(row, "action"));
@@ -416,9 +449,9 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Ticket, Text(row, "ticket"));
         Assert.Equal(recorded, Text(row, "error"));
         Assert.False(row.TryGetProperty("removedCount", out _));
-        // The refusal's own fields, as the ticket refusal on this page carries them: where, and that nothing was tried.
-        Assert.Equal("Authorization", Text(row, "refusedAt"));
-        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        // The refusal's own fields, as the ticket refusal on this page carries them: where, and that nothing was tried -
+        // and, for one found after the reset's first check had passed, that it was found at the re-check.
+        AssertRefusalRow(row, "Authorization", foundAtRecheck);
 
         var shown = Shown(page);
         Assert.False(shown.Success);

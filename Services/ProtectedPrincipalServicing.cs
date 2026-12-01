@@ -110,7 +110,15 @@ public static class ProtectedPrincipalServicing
             MatchedRules.Count == 0
                 ? TargetProtection.NotProtected
                 : TargetProtection.Protected(servicers, moduleId, MatchedRules, Unresolved ? "directory-unresolved" : null,
-                    new WriteRefusal(protectedRefusal, WriteRefusal.ProtectedPrincipalStep, ProtectedAuditDetail));
+                    ProtectedRefusal(protectedRefusal));
+
+        /// <summary>
+        /// The refusal of a protected user the operator may not service: one refusal, shown and recorded the same way
+        /// whether this gate found it or a later re-check did.
+        /// </summary>
+        /// <param name="shown">What the operator is shown, in the caller's words.</param>
+        public WriteRefusal ProtectedRefusal(string shown) =>
+            new(shown, WriteRefusal.ProtectedPrincipalStep, ProtectedAuditDetail);
     }
 
     /// <summary>

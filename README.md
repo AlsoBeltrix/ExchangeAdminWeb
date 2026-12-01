@@ -716,10 +716,13 @@ Reset user MFA authentication methods via Microsoft Graph API.
   is fetched between a check and its delete. An operator who lost it before the first delete is refused, nothing is
   removed and the refusal is recorded. If it goes between deletes the reset stops part-way. A check that could not be
   made - the access settings could not be read, or it did not answer in time - refuses the same way and is told and
-  recorded as "Authorization could not be re-checked", never as a denial
+  recorded as "Authorization could not be re-checked", never as a denial. The audit record of such a refusal says what
+  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and, when a check after the first
+  found it, `foundAtRecheck: true`
 - For a protected user, who may service them is decided again at each of those checks after the first, from the
   module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
-  reset as a protected user's is; withdrawn between deletes it stops the reset part-way. The audit record names the
+  reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
+  stops the reset part-way. The audit record names the
   grant that held at the last check that let a delete go
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
@@ -870,12 +873,15 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
   permission, the level of the attributes actually being changed, and - for a protected account - the servicer grant.
-  An operator who lost any of them meanwhile is refused: nothing is written, the refusal is recorded and nobody is
-  mailed. A check that could not be made - the access settings could not be read, or it did not answer in time -
-  refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never filed as a
-  failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the Event Log's own
-  two permissions, the module still being enabled, the operator's level for the attributes being restored, and the
-  servicer grant of a protected account
+  An operator who lost any of them meanwhile is refused and nothing is written. The refusal is recorded and announced
+  by what refused, the same way whether the first check or the last found it: the module permission as the page's own
+  authorization refusal, which mails nobody; an attribute above the operator's level, or a protected account, as the
+  save records and announces them when it begins. A refusal the last check found says so in its record
+  (`foundAtRecheck: true`). A check that could not be made - the access settings could not be read, or it did not
+  answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
+  filed as a failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the
+  Event Log's own two permissions, the module still being enabled, the operator's level for the attributes being
+  restored, and the servicer grant of a protected account. Its refused record says which of them refused
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
 
 ### Licensing Updates (`/licensing-updates`)
@@ -1121,11 +1127,14 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   refused, nothing is sent and the refusal is recorded. A check that could not be made -
   the access settings could not be read, or it did not answer in time - refuses the same
   way and is told and recorded as "Authorization could not be re-checked", never as a
-  denial
+  denial. The audit record of such a refusal says what refused (`refusedAt`), that
+  nothing was attempted (`mutationAttempted: false`) and, when a check after the first
+  found it, `foundAtRecheck: true`
 - For a protected user, who may service them is decided again at each of those checks
   after the first, from the module's servicer group as it is configured at that moment:
-  a grant withdrawn meanwhile refuses the action as a protected user's is, and the audit
-  record of an action that was sent names the grant that held at the last check
+  a grant withdrawn meanwhile refuses the action as a protected user's is, recorded and
+  announced to administrators the same way, and the audit record of an action that was
+  sent names the grant that held at the last check
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1206,12 +1215,16 @@ wipe a device via Microsoft Graph API.
   own permission the same way, as the final step before its own request. A check that
   could not be made - the access settings could not be read, or it did not answer in
   time - refuses the same way and is told and recorded as "Authorization could not be
-  re-checked", never as a denial
+  re-checked", never as a denial. The audit record of such a refusal - the Entra ID
+  removal's too - says what refused (`refusedAt`), that nothing was attempted
+  (`mutationAttempted: false`) and, when a check after the first found it,
+  `foundAtRecheck: true`
 - Where the device's primary user is protected, who may service them is decided again
   at each of those checks after the first - the Entra ID removal's included - from the
   module's servicer group as it is configured at that moment: a grant withdrawn
-  meanwhile refuses that request as a protected user's is, and the audit record of a
-  request that was sent names the grant that held at its last check
+  meanwhile refuses that request as a protected user's is, recorded and announced to
+  administrators the same way, and the audit record of a request that was sent names the
+  grant that held at its last check
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and
@@ -1325,13 +1338,15 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   operator who lost it meanwhile is refused, nothing is sent and the refusal is recorded.
   A check that could not be made - the access settings could not be read, or it did not
   answer in time - refuses the same way and is told and recorded as "Authorization could
-  not be re-checked", never as a denial
+  not be re-checked", never as a denial. The audit record of such a refusal says what
+  refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`) and,
+  when a check after the first found it, `foundAtRecheck: true`
 - A configurable protected-principal servicer group can be granted access to unblock
   otherwise-protected senders for this module only (see Protected Users / Excluded Users).
   Who may service a protected sender is decided again at each permission check after the
   first, from that group as it is configured at that moment: a grant withdrawn meanwhile
-  refuses the unblock as a protected sender's is, and the audit record of an unblock that
-  was sent names the grant that held at the last check
+  refuses the unblock as a protected sender's is, recorded the same way, and the audit
+  record of an unblock that was sent names the grant that held at the last check
 - Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
 - **Requires:** Exchange Online connection (no module-specific Delinea secret)
 - Section access key: `BlockedSenders` (granular: `BlockedSendersUnblock`)

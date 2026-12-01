@@ -222,7 +222,7 @@ public class IntuneDevicesPageTests
         Assert.True(refused < write.IndexOf("result = applied;", StringComparison.Ordinal),
             "the service's refusal must be recorded before the result is taken as an outcome.");
         Assert.Matches(
-            new Regex(@"^\{ Refuse\(refusedByTheService[^{}]*\); notifyAdmins = false; return; \}"),
+            new Regex(@"^\{ RefuseAs\(refusedByTheService\); return; \}"),
             Regex.Replace(write[(refused + refusedByTheService.Length)..], @"\s+", " ").TrimStart());
 
         // Every service write is handed that authority, whichever action it is.
@@ -268,17 +268,18 @@ public class IntuneDevicesPageTests
         // The branch logs and proceeds; it must not refuse, or shared devices become unactionable.
         var branchEnd = gate.IndexOf("else", emptyUpnBranch, StringComparison.Ordinal);
         Assert.True(branchEnd > emptyUpnBranch, "Could not bound the branch - update the tripwire.");
-        Assert.DoesNotContain("Refuse(", gate[emptyUpnBranch..branchEnd]);
+        Assert.DoesNotMatch(@"\bRefuse(As)?\(", gate[emptyUpnBranch..branchEnd]);
         Assert.Contains("no principal to protect", body[emptyUpnBranch..branchEnd]);
     }
 
     [Fact]
     public void IntuneDevices_ExecuteAction_EveryEarlyExitBeforeTheWriteIsAnAuditedRefusal()
     {
-        // The shape that makes "every path audits" structural rather than remembered: Refuse() is
-        // the only way to record a failure, it audits as it refuses, and every early exit before the
-        // write goes through it. A refusal that returned without calling Refuse would be a silent
-        // block - a protected principal denied with nothing in the audit trail.
+        // The shape that makes "every path audits" structural rather than remembered: Refuse() and
+        // RefuseAs() - the second for a refusal of the write's authorization, which it records by what
+        // refused - are the only ways to record a failure, each audits as it refuses, and every early exit
+        // before the write goes through one. A refusal that returned without calling either would be a
+        // silent block - a protected principal denied with nothing in the audit trail.
         // Code view, not raw (prog-8 sweep): a comment containing "return;" inflates the census
         // and a comment naming Refuse( satisfies an exit that has none.
         var body = MethodBody("ExecuteActionAsync");
@@ -294,17 +295,31 @@ public class IntuneDevicesPageTests
         var guardReturn = view.IndexOf("return;", guardAt, StringComparison.Ordinal);
         var gate = view[(guardReturn + "return;".Length)..];
 
-        // Six: authorization, the ticket, the typed device name of a wipe, a refused protection check, the
-        // fail-closed catch for a throwing check, and authorization again before the write.
+        // Seven: authorization, the ticket, the typed device name of a wipe, a protected primary user, a protection
+        // check refused otherwise, the fail-closed catch for a throwing check, and everything again before the write.
         var returns = Regex.Matches(gate, @"\breturn;");
-        Assert.Equal(6, returns.Count);
+        Assert.Equal(7, returns.Count);
 
+        // The local function that records a refusal is declared among them and is not a call of itself.
         var previousExit = 0;
         foreach (Match exit in returns)
         {
-            Assert.Contains("Refuse(", gate[previousExit..exit.Index]);
+            Assert.Matches(@"(?<!void )\bRefuse(As)?\(", gate[previousExit..exit.Index]);
             previousExit = exit.Index + exit.Length;
         }
+    }
+
+    [Fact]
+    public void IntuneDevices_RefuseAs_AuditsTheRefusalByWhatRefused_AndAnnouncesOnlyAProtectedUsers()
+    {
+        var body = MethodBody("ExecuteActionAsync");
+        var refuse = Between(body, "void RefuseAs(", "\n            }");
+
+        Assert.Contains("SetOutcome(deviceId, deviceName, false, refusal.Message, null)", refuse);
+        Assert.Matches(
+            new Regex(@"LogModuleAction\([^;]*?""IntuneDevices"",\s*target,\s*false,\s*ticket,\s*errorDetail: refusal\.Recorded, extra: refusal\.Extra\(\)\)", RegexOptions.Singleline),
+            refuse);
+        Assert.Contains("notifyAdmins = refusal.OfTheTarget;", refuse);
     }
 
     [Fact]

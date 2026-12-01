@@ -384,15 +384,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an MFA reset")
                 .Requiring("MfaReset", "Authorization denied.", "Authorization denied");
 
-            // A refusal with nothing removed: shown and recorded the same way wherever it is asked, and sent to no
-            // administrator. A re-check that could not be made at all says so, in the shared piece's words.
+            // A refusal with nothing removed, by what refused and the same way wherever it was found. Its row says where
+            // it was refused and that nothing was attempted. A protected user's is an attempt against that user and is
+            // announced to administrators; a refused permission, or one that could not be checked - which says so, in
+            // the shared piece's words - is announced to nobody.
             void RefusePermission(WriteRefusal refusal)
             {
                 result = new MfaResetResult { Success = false, Message = refusal.Message };
                 Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
                     errorDetail: refusal.Recorded,
+                    methodTypes: refusal.OfTheTarget ? methodTypesBeforeReset : null,
                     extra: refusal.Extra());
-                notifyAdmins = false;
+                notifyAdmins = refusal.OfTheTarget;
             }
 
             // Asked here first, so an operator who may not reset is refused before the user is looked up on their behalf
@@ -417,13 +420,18 @@
             {
                 var protection = await ProtectedPrincipalServicing.ForCloudUserAsync(
                     ProtectedPrincipalService, Servicers, null, upn, resettingOperator, ServicerModuleId);
+                if (protection.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.Protected)
+                {
+                    RefusePermission(protection.ProtectedRefusal(protectedRefused));
+                    return;
+                }
+
                 if (!protection.Allowed)
                 {
                     var reason = protection.Refusal switch
                     {
                         ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous => "Identity is ambiguous — matches multiple AD users.",
                         ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => $"Protection check failed: {protection.FailReason}",
-                        ProtectedPrincipalServicing.CloudUserRefusal.Protected => protectedRefused,
                         ProtectedPrincipalServicing.CloudUserRefusal.NotFound =>
                             $"Could not read MFA methods - nothing was reset. Graph request for {upn} failed: 404 NotFound.",
                         _ => "Protection check unavailable.",
@@ -433,7 +441,6 @@
                         errorDetail: protection.Refusal switch
                         {
                             ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed or ProtectedPrincipalServicing.CloudUserRefusal.NotFound => reason,
-                            ProtectedPrincipalServicing.CloudUserRefusal.Protected => protection.ProtectedAuditDetail,
                             _ => $"{reason} — blocked",
                         },
                         methodTypes: methodTypesBeforeReset);
