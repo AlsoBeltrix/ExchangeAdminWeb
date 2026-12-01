@@ -28,6 +28,9 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     private readonly List<(IReadOnlyList<string> Calls, int SchemaReads)> _asks = [];
     private bool _permitted = true;
 
+    /// <summary>Run as the re-check is made: after the object was re-read and verified, before the write is sent.</summary>
+    private Action? _atTheAsk;
+
     /// <summary>The operator the circuit holds when an ask reads it, and the level they hold then.</summary>
     private System.Security.Claims.ClaimsPrincipal _operatorNow = AttributeEditorHarness.Operator();
     private int _levelNow = 3;
@@ -46,6 +49,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
                 return policy == $"ADAttributeEditorLevel{_levelNow}";
 
             _asks.Add((_h.Ad.Calls, _h.Ad.SchemaReads.Count));
+            _atTheAsk?.Invoke();
             return _permitted;
         },
         Denied,
@@ -76,7 +80,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
 
     private static string ReRead(LocalAd.User user) => $"Get-ADUser|{user.Dn}|";
 
-    private static string Write(LocalAd.User user) => $"Set-ADUser|{user.Dn}";
+    private static string Write(LocalAd.User user) => $"Set-ADUser|{user.Guid}";
 
     /// <summary>
     /// The one record a refused re-check leaves on a forward save: the editor's refusal record, saying what refused -
@@ -155,6 +159,30 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
         Assert.Equal("ADAttributeEditor_Update", Text(record, "action"));
         Assert.Equal("Success", Text(record, "result"));
         Assert.True(Assert.Single(_h.Notices).Success);
+    }
+
+    // The account is renamed and another account given its old name after the re-read verified it and before the write
+    // is sent. The write names the account it verified, not the name it had.
+    [Fact]
+    public async Task TheAccountRenamedAndAnotherGivenItsOldNameBeforeTheWrite_TheOtherAccountIsNotWritten()
+    {
+        var alex = _h.Ad.AddAlex();
+        var oldDn = alex.Dn;
+        LocalAd.User? other = null;
+        _atTheAsk = () =>
+        {
+            alex.Dn = "CN=Alex Morgan-Renamed,OU=Staff,DC=example,DC=test";
+            other = _h.Ad.Add("sam.other@example.test", oldDn, "Alex Morgan", ("title", "Engineer"), ("department", "IT"));
+        };
+
+        var result = await SaveTitle(alex, Permission());
+
+        Assert.NotNull(other);
+        Assert.Equal("Engineer", other.Attributes["title"]);
+        Assert.Equal(alex.Guid.ToString(), Assert.Single(_h.Ad.Sets).Identity);
+        Assert.DoesNotContain($"Set-ADUser|{oldDn}", _h.Ad.Calls);
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("Lead Analyst", alex.Attributes["title"]);
     }
 
     [Fact]

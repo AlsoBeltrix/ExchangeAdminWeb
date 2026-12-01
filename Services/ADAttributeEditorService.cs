@@ -48,7 +48,8 @@ public sealed record AttributeSaveResult(
     string? Error,
     List<AttributeChange>? AppliedChanges,
     WriteRefusal? RecheckRefusal = null,
-    string? ServicedNote = null)
+    string? ServicedNote = null,
+    IReadOnlyList<string>? ConfirmedNames = null)
 {
     /// <summary>The save was refused by the authorization re-check asked immediately before the write.</summary>
     public bool ReauthorizationRefused => RecheckRefusal is not null;
@@ -114,6 +115,12 @@ public sealed record AttributeEditReversal(string Target, string[] RevertedAttri
         if (!success)
             details["Requested"] = string.Join(", ", RevertedAttributes);
         details["Reverted"] = reverted.Count > 0 ? string.Join(", ", reverted) : "None - no attribute was confirmed put back";
+        // A failed undo whose read-back confirmed some of what it put back names the rest, which is what needs attention.
+        if (!success && reverted.Count > 0)
+        {
+            details["Not confirmed"] = string.Join(", ",
+                RevertedAttributes.Where(name => !reverted.Contains(name, StringComparer.OrdinalIgnoreCase)));
+        }
         details["Original operation"] = OriginalOperationId ?? "(unknown)";
 
         if (!success)
@@ -1313,7 +1320,9 @@ public class ADAttributeEditorService
                         new WriteRefusal(ProtectedTargetRefusal, WriteRefusal.ProtectedPrincipalStep))
                     : TargetProtection.NotProtected);
 
-                // The write is issued on the pool, by the same thread that reads the circuit's revocation mark last.
+                // The command is built before the ask; the write is issued on the pool, by the same thread that claims it
+                // is being issued, with nothing built between the claim and the command.
+                BuildTheWrite(prepared);
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "an attribute write",
                     () => WritePrepared(prepared, target, rowsForTheWrite, performedBy, ip, ticket, authority?.ServicedNote));
                 if (sent.Refusal is { } refusal)
@@ -1645,6 +1654,14 @@ public class ADAttributeEditorService
 
         var reReadUser = reReadResult[0];
         var reReadGuid = reReadUser.Properties["ObjectGUID"]?.Value?.ToString();
+        // The write is sent by this objectGUID, so an object that answers with none cannot be written.
+        if (string.IsNullOrEmpty(reReadGuid))
+        {
+            const string noGuidMsg = "The account read before the write carried no objectGUID, so the account to write cannot be established. Nothing was written.";
+            LogAudit(target, [], performedBy, ip, ticket, false, noGuidMsg);
+            return Ended(new(false, noGuidMsg, null));
+        }
+
         if (!string.IsNullOrEmpty(target.ObjectGuid) && !string.Equals(reReadGuid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
         {
             const string mismatchMsg = "Bound-object mismatch: the resolved object no longer matches the lookup snapshot.";
@@ -1690,9 +1707,9 @@ public class ADAttributeEditorService
     }
 
     /// <summary>
-    /// The write half of a save: sends the one write <see cref="PrepareSave"/> worked out, reads it back and records
-    /// the outcome. Run only once the caller's authorization re-check has passed; nothing is read between that
-    /// check and the write this sends.
+    /// The write half of a save: sends the one write <see cref="BuildTheWrite"/> built from what <see cref="PrepareSave"/>
+    /// worked out, reads it back and records the outcome. Run only once the caller's authorization re-check has passed;
+    /// nothing is read or built between that check and the write this sends.
     /// </summary>
     private AttributeSaveResult WritePrepared(
         PreparedSave prepared,
@@ -1704,29 +1721,7 @@ public class ADAttributeEditorService
         string? servicedNote)
     {
         var ps = prepared.Shell;
-        var credential = prepared.Credential;
-        var server = prepared.Server;
         var changes = prepared.Changes;
-
-        var replace = new Dictionary<string, object?>();
-        var clear = new List<string>();
-
-        foreach (var change in changes)
-        {
-            if (string.IsNullOrEmpty(change.NewValue))
-                clear.Add(change.Name);
-            else
-                replace[change.Name] = change.NewValue;
-        }
-
-        // Single Set-ADUser call with both -Replace and -Clear to avoid partial-write risk
-        ps.AddCommand("Set-ADUser")
-          .AddParameter("Identity", target.DistinguishedName)
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop");
-        if (server is not null) ps.AddParameter("Server", server);
-        if (replace.Count > 0) ps.AddParameter("Replace", replace);
-        if (clear.Count > 0) ps.AddParameter("Clear", clear.ToArray());
 
         // -ErrorAction Stop makes real Set-ADUser failures (access denied,
         // constraint violation, unreachable DC) THROW from Invoke(). Catch, audit,
@@ -1759,6 +1754,59 @@ public class ADAttributeEditorService
             ps.Streams.Error.Clear();
         }
 
+        return ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote);
+    }
+
+    /// <summary>
+    /// Builds the one write <see cref="PrepareSave"/> worked out, on the save's shell, without sending it: done before
+    /// the caller's last check, so all that follows that check is handing the command over (<see cref="WritePrepared"/>).
+    /// </summary>
+    private static void BuildTheWrite(PreparedSave prepared)
+    {
+        var ps = prepared.Shell;
+        var credential = prepared.Credential;
+        var server = prepared.Server;
+        var changes = prepared.Changes;
+
+        var replace = new Dictionary<string, object?>();
+        var clear = new List<string>();
+
+        foreach (var change in changes)
+        {
+            if (string.IsNullOrEmpty(change.NewValue))
+                clear.Add(change.Name);
+            else
+                replace[change.Name] = change.NewValue;
+        }
+
+        // Single Set-ADUser call with both -Replace and -Clear to avoid partial-write risk. It names the account by the
+        // objectGUID the re-read verified, as the read-back does: the DN the re-read was sent can name another account by
+        // the time this is sent (the account renamed and another given its old name), the objectGUID cannot. The search
+        // base was checked on the re-read; an account moved out of it after that is still written - what remains.
+        ps.AddCommand("Set-ADUser")
+          .AddParameter("Identity", prepared.ObjectGuid)
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop");
+        if (server is not null) ps.AddParameter("Server", server);
+        if (replace.Count > 0) ps.AddParameter("Replace", replace);
+        if (clear.Count > 0) ps.AddParameter("Clear", clear.ToArray());
+    }
+
+    /// <summary>The read-back half of <see cref="WritePrepared"/>, once the write has been sent and raised nothing.</summary>
+    private AttributeSaveResult ConfirmedOrNot(
+        PreparedSave prepared,
+        ResolvedDirectoryPrincipal target,
+        List<EditableAttribute> allowlist,
+        string performedBy,
+        string ip,
+        string ticket,
+        string? servicedNote)
+    {
+        var ps = prepared.Shell;
+        var credential = prepared.Credential;
+        var server = prepared.Server;
+        var changes = prepared.Changes;
+
         // aud-a26j. Done is the attributes reading back as written, not the write raising no error: a
         // directory that takes a modify and applies nothing, or stores another value, raises none (Known
         // Failure Class 2; aud-a2p, the Conference Rooms twin). "As written" is in the attribute's own
@@ -1766,15 +1814,15 @@ public class ADAttributeEditorService
         // the value written. A save not confirmed is recorded failed with no old/new pair - the event log
         // offers no Undo of a change its record cannot vouch for - and a confirmed one is recorded with the
         // values read: what the directory holds, not what was proposed.
-        var (confirmError, asRead) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes, prepared.Pinned);
+        var (confirmError, asRead, confirmed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes, prepared.Pinned);
         if (confirmError != null)
         {
             // aud-a28o. What it tried is recorded as attempted_<name>, old and proposed, not as old_/new_ pairs:
             // a pair is what the event log offers to undo, and this change is not known to have been made. Without
             // the values a reviewer could see neither what the editor tried to set nor what the attribute held
-            // before the write.
+            // before the write. The names the read-back did confirm go back with the failure, for the notice to name.
             LogAudit(target, [], performedBy, ip, ticket, false, confirmError, attempted: changes);
-            return new(false, confirmError, null);
+            return new(false, confirmError, null, ConfirmedNames: confirmed);
         }
 
         LogAudit(target, asRead, performedBy, ip, ticket, true, null, servicedNote);
@@ -1787,7 +1835,7 @@ public class ADAttributeEditorService
     // has no old/new pair to say it - and, since aud-a26l, the server asked. A value read that is not the
     // one written may be one the domain controller that answered has not been sent yet, which the
     // not-confirmed message says, so an operator saving again knows a second try can read differently.
-    private (string? Error, List<AttributeChange> AsRead) ConfirmWrite(
+    private (string? Error, List<AttributeChange> AsRead, List<string> Confirmed) ConfirmWrite(
         PowerShell ps,
         ResolvedDirectoryPrincipal target,
         string? objectGuid,
@@ -1814,7 +1862,7 @@ public class ADAttributeEditorService
         {
             var failed = readError ?? "nothing was read";
             _logger.LogWarning("Set-ADUser on {Target} could not be confirmed by reading it back by objectGUID {ObjectGuid} from {Server}: {Error}", target.UserPrincipalName, objectGuid, asked, failed);
-            return ($"Set-ADUser on {target.UserPrincipalName} was sent but could not be confirmed: reading {string.Join(", ", written.Select(c => c.Name))} back by objectGUID {objectGuid ?? "(none)"} from {asked} failed: {failed}", written);
+            return ($"Set-ADUser on {target.UserPrincipalName} was sent but could not be confirmed: reading {string.Join(", ", written.Select(c => c.Name))} back by objectGUID {objectGuid ?? "(none)"} from {asked} failed: {failed}", written, []);
         }
 
         // Each row's Type, by name, the first row for a name as everywhere else the allowlist is searched.
@@ -1822,7 +1870,7 @@ public class ADAttributeEditorService
         foreach (var attribute in allowlist)
             types.TryAdd(attribute.Name, attribute.Type);
 
-        var (unconfirmed, asRead) = UnconfirmedWrites(written, read, types, syntaxes);
+        var (unconfirmed, asRead, confirmed) = UnconfirmedWrites(written, read, types, syntaxes);
         if (unconfirmed.Count > 0)
         {
             var detail = string.Join("; ", unconfirmed);
@@ -1831,10 +1879,10 @@ public class ADAttributeEditorService
             var why = pinned
                 ? $"The read-back was answered by {server}, the domain controller the write was sent to."
                 : $"The value may not have replicated yet to {(server is null ? "the default domain controller" : $"the domain controller that answered for {server}")}.";
-            return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written);
+            return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written, confirmed);
         }
 
-        return (null, asRead);
+        return (null, asRead, confirmed);
     }
 
     // aud-a26j. The written attributes, read back by the objectGUID the re-read returned for the DN the
@@ -1879,12 +1927,13 @@ public class ADAttributeEditorService
     // meets the same form. The allowlist arrives as each row's Type, not as the rows:
     // AllowlistConcurrentSaveTests takes a non-private method handed rows for a writer, and this reads one
     // field. Pure, for unit testing.
-    internal static (List<string> Unconfirmed, List<AttributeChange> AsRead) UnconfirmedWrites(
+    internal static (List<string> Unconfirmed, List<AttributeChange> AsRead, List<string> Confirmed) UnconfirmedWrites(
         IReadOnlyList<AttributeChange> written, PSObject read, IReadOnlyDictionary<string, string> allowlistTypes,
         IReadOnlyDictionary<string, ReadBackSyntax>? schemaSyntaxes = null)
     {
         var unconfirmed = new List<string>();
         var asRead = new List<AttributeChange>();
+        var confirmed = new List<string>();
         foreach (var change in written)
         {
             var value = ReadDirectoryValue(read, change.Name);
@@ -1896,11 +1945,15 @@ public class ADAttributeEditorService
                 unconfirmed.Add($"{change.Name} ({change.Label}) {(actual is null ? "is not set" : $"is '{actual}'")}, "
                     + $"not {(expected is null ? "cleared" : $"'{expected}'")} as written");
             }
+            else
+            {
+                confirmed.Add(change.Name);
+            }
 
             asRead.Add(change with { NewValue = actual });
         }
 
-        return (unconfirmed, asRead);
+        return (unconfirmed, asRead, confirmed);
     }
 
     /// <summary>The syntax a value read back is judged in (aud-a26l); see <see cref="SyntaxOf"/>.</summary>
@@ -2609,7 +2662,7 @@ public class ADAttributeEditorService
                 await _email.SendAdminNotificationAsync(
                     performedBy, ip, AttributeEditReversal.NoticeAction, result.Success, ticket,
                     reversal.NoticeDetails(result.Success, error,
-                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : null), error);
+                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : result.ConfirmedNames), error);
                 return;
             }
 

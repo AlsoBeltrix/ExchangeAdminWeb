@@ -127,7 +127,7 @@ public class BlockedSenderProtectionGateTests
     /// A gate whose module HAS an authorised-servicer group, plus a principal in it.
     /// </summary>
     private static (BlockedSenderProtectionGate gate, ScriptedPpService pp, System.Security.Claims.ClaimsPrincipal servicer) CreateWithServicer(
-        string groupSid = "S-1-5-21-1-2-3-4001")
+        string groupSid = "S-1-5-21-1-2-3-4001", bool servicerEntryUnreadable = false)
     {
         var testDir = Path.Combine(Path.GetTempPath(), "eaw-bssvc-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(testDir);
@@ -153,12 +153,14 @@ public class BlockedSenderProtectionGateTests
 
         var pp = new ScriptedPpService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(testDir), delinea);
 
-        var repo = new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(TestConfigStore.Create(testDir));
+        var store = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(testDir));
+        var repo = new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(store);
         var sectionAccess = new SectionAccessService(config, Substitute.For<ILogger<SectionAccessService>>(), env, new ModuleCatalog(), repo);
         sectionAccess.SaveSectionAccess(new Dictionary<string, string[]>
         {
             [ProtectedPrincipalServicerService.SectionKeyFor(BlockedSenderProtectionGate.ModuleId)] = [groupSid]
         });
+        store.ReadsFail = servicerEntryUnreadable;
 
         var servicers = new ProtectedPrincipalServicerService(sectionAccess, Substitute.For<ILogger<ProtectedPrincipalServicerService>>());
         var gate = new BlockedSenderProtectionGate(pp, servicers, Substitute.For<ILogger<BlockedSenderProtectionGate>>());
@@ -182,6 +184,26 @@ public class BlockedSenderProtectionGateTests
 
         Assert.True(decision.Denied);
         Assert.Equal(BlockedSenderProtectionGate.ProtectedMessage, decision.Reason);
+    }
+
+    // A servicer entry that cannot be read says nothing of the operator's grant: refused as a check that could not be
+    // made, in the shared words, and never as the protected sender's refusal - resolved or not.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AServicerEntryThatCannotBeRead_IsACheckNotMade_NotTheProtectedRefusal(bool resolved)
+    {
+        var (gate, pp, servicer) = CreateWithServicer(servicerEntryUnreadable: true);
+        pp.Status = resolved ? ProtectedPrincipalService.ResolutionStatus.Resolved : ProtectedPrincipalService.ResolutionStatus.NotFound;
+        pp.CheckResult = ProtectedPrincipalResult.Protected("protected", "User:ceo@contoso.com");
+
+        var decision = await gate.EvaluateAsync("ceo@contoso.com", servicer);
+
+        Assert.True(decision.Denied);
+        Assert.NotNull(decision.NotMade);
+        Assert.Equal(WriteRefusal.AuthorizationStep, decision.NotMade.RefusedAt);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, decision.Reason);
+        Assert.NotEqual(BlockedSenderProtectionGate.ProtectedMessage, decision.Reason);
     }
 
     [Fact]

@@ -69,19 +69,21 @@ public static class AuthorizationRecheck
     /// lands in between refuses here, and nothing is sent.
     /// </summary>
     /// <param name="send">
-    /// Issues the write. It must hand the request to the transport in its synchronous part - nothing awaited, and no
-    /// other thread, before the request - so that nothing comes between the read of the mark and the request.
+    /// Hands over a request already built in full - serialized, its command made - before the ask. It must hand it to
+    /// the transport in its synchronous part - nothing built, nothing awaited and no other thread before the request -
+    /// so that only the handover follows the claim that the write is being issued.
     /// </param>
     /// <remarks>
-    /// A revocation that lands once <paramref name="send"/> has issued the request is not caught: the request is
-    /// already on its way, and nothing here can call it back.
+    /// The claim (<see cref="WriteAuthority.RefusalAtIssue"/>) is made under the revocation's own lock, so a claim and a
+    /// revocation are ordered: a circuit revoked first refuses. A revocation that lands after the claim is not caught:
+    /// the request is handed over next, and nothing here can call it back.
     /// </remarks>
     public static async Task<SentWrite<T>> SendAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<Task<T>> send)
     {
         if (await RefusalAsync(authority, logger, write) is { } refusal)
             return SentWrite<T>.Refused(refusal);
 
-        // From here to the request, nothing is awaited.
+        // From here to the request, nothing is awaited and nothing is built.
         if (authority!.RefusalAtIssue() is { } revoked)
             return RevokedAtIssue<T>(revoked, logger, write);
 
@@ -93,20 +95,34 @@ public static class AuthorizationRecheck
     /// ask, then, on the pool thread that issues the write and immediately before it, the circuit's revocation mark
     /// read once more. A revocation that lands while the write waits for that thread refuses, and nothing is sent.
     /// </summary>
-    /// <param name="issue">Issues the write, blocking; it is called only once the mark has been read and found not set.</param>
+    /// <param name="issue">
+    /// Issues a write already built in full before the ask, blocking; it is called only once the claim that the write
+    /// is being issued has been made, and builds nothing before it hands the write over.
+    /// </param>
     /// <remarks>
-    /// A revocation that lands once <paramref name="issue"/> has been called is not caught: the write is already being
-    /// issued, and nothing here can call it back.
+    /// A revocation that lands once the claim has been made is not caught: the write is handed over next, and nothing
+    /// here can call it back.
     /// </remarks>
     public static async Task<SentWrite<T>> SendOnPoolAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<T> issue)
     {
         if (await RefusalAsync(authority, logger, write) is { } refusal)
             return SentWrite<T>.Refused(refusal);
 
-        return await Task.Run(() => authority!.RefusalAtIssue() is { } revoked
-            ? RevokedAtIssue<T>(revoked, logger, write)
-            : SentWrite<T>.Sent(issue()));
+        return await Task.Run(() =>
+        {
+            // On the worker, queued and not yet issued: the claim is made here, never before the queueing.
+            WorkerQueuedBeforeTheClaim.Value?.Invoke();
+            return authority!.RefusalAtIssue() is { } revoked
+                ? RevokedAtIssue<T>(revoked, logger, write)
+                : SentWrite<T>.Sent(issue());
+        });
     }
+
+    /// <summary>
+    /// For a test only: run on the worker of <see cref="SendOnPoolAsync{T}"/> once it has been queued and before it
+    /// claims the write, in the flow that set it. Null - nothing run - everywhere else.
+    /// </summary>
+    internal static readonly AsyncLocal<Action?> WorkerQueuedBeforeTheClaim = new();
 
     private static SentWrite<T> RevokedAtIssue<T>(WriteRefusal revoked, ILogger logger, string write)
     {
@@ -468,10 +484,11 @@ public sealed class WritePermission
         new(policy.Denied, WriteRefusal.AuthorizationStep, policy.AuditDetail);
 
     /// <summary>
-    /// The circuit's revocation mark, read now and synchronously: the refusal an ask on a revoked circuit gives, or
-    /// null while the mark is not set.
+    /// The claim that a write is being issued now, made under the revocation's own lock
+    /// (<see cref="CircuitRevocation.TryClaimWrite"/>): null when it is made, otherwise the refusal an ask on a revoked
+    /// circuit gives.
     /// </summary>
-    internal WriteRefusal? RevokedNow() => _revocation.IsRevoked ? PolicyRefusal(_policies[0]) : null;
+    internal WriteRefusal? ClaimTheWrite() => _revocation.TryClaimWrite() ? null : PolicyRefusal(_policies[0]);
 
     // Whether the operator holds the policy. One that failed because the store deciding it could not be read is not
     // a refusal of the operator - nothing is known of their access - so it throws: the ask is one that could not be
@@ -589,13 +606,14 @@ public sealed class WriteAuthority
     }
 
     /// <summary>
-    /// The circuit's revocation mark read once more, synchronously, by the code that issues the write, immediately
-    /// before it: null while the write may still go, otherwise the refusal an ask on a revoked circuit gives. A grant
-    /// the ask answered before the mark was set does not carry the write.
+    /// The claim that the write is being issued, made synchronously by the code that issues it, immediately before it
+    /// hands the request over, under the revocation's own lock: null when it is made and the write may go, otherwise
+    /// the refusal an ask on a revoked circuit gives. A grant the ask answered before the circuit was revoked does not
+    /// carry the write. A revocation that lands after the claim is not caught: the request is handed over next.
     /// </summary>
     internal WriteRefusal? RefusalAtIssue()
     {
-        if (_permission.RevokedNow() is not { } revoked)
+        if (_permission.ClaimTheWrite() is not { } revoked)
             return null;
 
         ServicedNote = null;

@@ -225,6 +225,21 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             .Select(call => ((bool)call.GetArguments()[3]!, (string?)call.GetArguments()[6]))
             .ToList();
 
+    /// <summary>Each administrator notification the page sent, rendered as it is mailed: its subject and its body.</summary>
+    public List<(string Subject, string Body)> AdminMails() =>
+        Email.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync) && call.GetArguments().Length == 8)
+            .Select(call =>
+            {
+                var a = call.GetArguments();
+                return EmailService.ModuleNotificationMail((string)a[0]!, (string)a[1]!, (string)a[2]!, (bool)a[3]!, (string)a[4]!,
+                    (IReadOnlyDictionary<string, string>)a[5]!, (string?)a[6], (bool)a[7]!);
+            })
+            .ToList();
+
+    /// <summary>The status row of a rendered administrator notification, as <see cref="AdminMails"/> gives it.</summary>
+    public static string StatusRow(string status) => $"<tr><td>Status</td><td>{status}</td></tr>";
+
     public List<JsonElement> AuditRows()
     {
         var folder = Path.Combine(_vault.Root, "ExchangeAdminWeb");

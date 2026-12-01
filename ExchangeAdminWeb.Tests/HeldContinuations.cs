@@ -37,22 +37,24 @@ internal sealed class HeldContinuations : SynchronizationContext
     }
 
     /// <summary>
-    /// Runs what the call posts until <paramref name="reached"/> has been set, and holds the first continuation posted
-    /// after that: the call is then stopped where it resumes, until <see cref="RunToEnd{T}"/>.
+    /// Runs what the call posts until <paramref name="decided"/> has been set - an ask that has made its decision and is
+    /// held from answering until <paramref name="release"/> is set, so its caller is already waiting on it - then
+    /// releases it and holds the continuation its answer posts: the call is then stopped where it resumes after the
+    /// ask, until <see cref="RunToEnd{T}"/>. An answer can only come after the caller waits, so it is always posted.
     /// </summary>
-    public void RunUntilHeldAfter(ManualResetEventSlim reached)
+    public void RunUntilHeldAfter(ManualResetEventSlim decided, ManualResetEventSlim release)
     {
-        while (true)
+        var deadline = DateTime.UtcNow + Watchdog;
+        while (!decided.IsSet)
         {
-            var next = Take();
-            if (reached.IsSet)
-            {
-                _held = next;
-                return;
-            }
-
-            Run(next);
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException("The ask was never decided.");
+            if (_posted.TryTake(out var next, TimeSpan.FromMilliseconds(20)))
+                Run(next);
         }
+
+        release.Set();
+        _held = Take();
     }
 
     /// <summary>Runs the held continuation and everything posted after it until the call has ended; its result.</summary>

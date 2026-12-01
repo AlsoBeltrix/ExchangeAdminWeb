@@ -166,6 +166,53 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
         Assert.Equal("op-forward-1", notice.Details["Original operation"]);
     }
 
+    // A two-attribute undo whose read-back finds the title put back and the department holding something else: the undo
+    // failed, and its notice names the title as put back and the department as not confirmed - never "None".
+    [Fact]
+    public async Task AFailedUndoWhoseReadBackConfirmedPartOfIt_NamesWhatWasPutBackAndWhatWasNot()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        alex.Attributes["department"] = "Sales";
+        _h.Ad.SetStoresAs = value => value == "Finance" ? "Finance (moved)" : value;
+        var edit = AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst");
+        edit["changedAttributes"] = new[] { "title", "department" };
+        edit["old_department"] = "Finance";
+        edit["new_department"] = "Sales";
+        var undo = _h.CreateUndoService();
+
+        var result = await undo.ExecuteUndoAsync(
+            edit, "EXAMPLE\\operator", "10.0.0.5", "CHG0004", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+        Assert.False(result.Success);
+        var write = Assert.Single(_h.Ad.Sets);
+        Assert.Equal("Analyst", write.Replace["title"]);
+        Assert.Equal("Finance", write.Replace["department"]);
+        var notice = Assert.Single(_h.Notices);
+        Assert.Equal("ADAttributeEditor_Undo", notice.Action);
+        Assert.False(notice.Success);
+        Assert.Equal("title, department", notice.Details["Requested"]);
+        Assert.Equal("title", notice.Details["Reverted"]);
+        Assert.Equal("department", notice.Details["Not confirmed"]);
+    }
+
+    // A read-back that could not be made established nothing: no attribute is named as put back.
+    [Fact]
+    public async Task AFailedUndoWhoseReadBackCouldNotBeMade_NamesNoneAsPutBack()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        _h.Ad.ReadBackFailure = "The server is not operational";
+        var undo = _h.CreateUndoService();
+
+        var result = await undo.ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0005", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+        Assert.False(result.Success);
+        var notice = Assert.Single(_h.Notices);
+        Assert.Equal("None - no attribute was confirmed put back", notice.Details["Reverted"]);
+        Assert.False(notice.Details.ContainsKey("Not confirmed"));
+    }
+
     [Fact]
     public async Task AnUnsendableNotice_DoesNotFailTheSave()
     {
