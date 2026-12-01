@@ -862,19 +862,38 @@ public class MembershipReadSecondControllerTests
             CancellationToken.None), Ct);
         Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first discovery never began.");
 
+        // A second caller, on a thread of its own so that it can be seen to wait before its time is ended.
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var asked = 0;
-        var second = Task.Run(() => limit.Rediscover(
-            "contoso.test", clock,
-            _ =>
+        Exception? ended = null;
+        var waiter = new Thread(() =>
+        {
+            try
             {
-                Interlocked.Increment(ref asked);
-                return new LocatedController(Account2, StandInDomain.Dns, null, null);
-            },
-            caller.Token), Ct);
+                limit.Rediscover(
+                    "contoso.test", clock,
+                    _ =>
+                    {
+                        Interlocked.Increment(ref asked);
+                        return new LocatedController(Account2, StandInDomain.Dns, null, null);
+                    },
+                    caller.Token);
+            }
+            catch (OperationCanceledException ex)
+            {
+                ended = ex;
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        await WaitUntil(() => waiter.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), "the second caller is waiting");
+
         await caller.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The second caller went on waiting after its time was ended.");
+        Assert.NotNull(ended);
         Assert.Equal(0, asked);
 
         letGo.Set();
