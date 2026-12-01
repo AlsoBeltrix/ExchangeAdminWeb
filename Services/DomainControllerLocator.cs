@@ -153,8 +153,10 @@ internal static class DomainControllerLocator
 internal sealed class ForcedRediscoveryLimit(TimeSpan window)
 {
     private readonly object _sync = new();
-    private readonly Dictionary<string, DateTimeOffset> _lastForced = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (TaskCompletionSource<LocatedController?> Discovery, DateTimeOffset Began)> _underWay = new(StringComparer.OrdinalIgnoreCase);
+    // When, as timestamps of the caller's clock: elapsed time, never the wall clock, so a step of the system clock
+    // neither ages a discovery under way nor ends or reopens a window.
+    private readonly Dictionary<string, long> _lastForced = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (TaskCompletionSource<LocatedController?> Discovery, long Began)> _underWay = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How long after a forced rediscovery of a domain has named a controller the next is refused.</summary>
     internal TimeSpan Window { get; } = window;
@@ -180,13 +182,13 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
             var waitFor = TimeSpan.Zero;
             lock (_sync)
             {
-                var now = clock.GetUtcNow();
+                var now = clock.GetTimestamp();
                 if (_underWay.TryGetValue(domain, out var running))
                 {
                     theirs = running.Discovery.Task;
-                    waitFor = running.Began + Window - now;
+                    waitFor = Window - clock.GetElapsedTime(running.Began, now);
                 }
-                else if (!RefreshedInsideTheWindow(domain, now))
+                else if (!RefreshedInsideTheWindow(domain, now, clock))
                 {
                     mine = new TaskCompletionSource<LocatedController?>(TaskCreationOptions.RunContinuationsAsynchronously);
                     _underWay[domain] = (mine, now);
@@ -234,11 +236,11 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
     // counted under its name, or one counted under the empty name - a domain not known by name, which could be any -
     // or, for this caller's domain not known by name, any at all. Sharing a discovery's controller is decided apart
     // from this, by the name alone.
-    private bool RefreshedInsideTheWindow(string domain, DateTimeOffset now)
+    private bool RefreshedInsideTheWindow(string domain, long now, TimeProvider clock)
     {
         foreach (var (key, last) in _lastForced)
         {
-            if (now - last < Window
+            if (clock.GetElapsedTime(last, now) < Window
                 && (key.Length == 0 || domain.Length == 0 || string.Equals(key, domain, StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
@@ -275,7 +277,7 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
                 _underWay.Remove(domain);
 
             if (named is not null)
-                _lastForced[domain] = clock.GetUtcNow();
+                _lastForced[domain] = clock.GetTimestamp();
         }
 
         discovery.TrySetResult(named);

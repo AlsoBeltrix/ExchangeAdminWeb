@@ -878,6 +878,64 @@ public class MembershipReadSecondControllerTests
         Assert.Equal([true, false, false, true, false, true, false], forced);
     }
 
+    [Fact]
+    public void TheLimit_ACorrectionOfTheSystemClock_NeitherEndsTheWindowNorStretchesIt()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        LocatedController Locate(bool force) => new(Dc2, StandInDomain.Dns, null, null);
+
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+
+        // The wall clock jumps two minutes ahead five seconds later: the window is not over.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        clock.StepWallClock(TimeSpan.FromMinutes(2));
+        Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+
+        // It is corrected five minutes back: the window still ends sixty seconds after the discovery.
+        clock.StepWallClock(TimeSpan.FromMinutes(-5));
+        clock.Advance(TimeSpan.FromSeconds(55));
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("contoso.test", clock, Locate, Ct).How);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheLimit_ACorrectionOfTheSystemClock_DoesNotMakeAYoungDiscoveryUnderWayLookStalled()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var first = Task.Run(() => limit.Rediscover(
+            "contoso.test", clock,
+            _ =>
+            {
+                underWay.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
+                return new LocatedController(Dc2, StandInDomain.Dns, null, null);
+            },
+            CancellationToken.None), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The first discovery never began.");
+
+        // Five seconds in, the wall clock jumps a minute ahead. A caller that comes now waits for the discovery.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        clock.StepWallClock(TimeSpan.FromMinutes(1));
+        (LocatedController Answer, Rediscovery How)? waited = null;
+        var waiter = new Thread(() => waited = limit.Rediscover(
+            "contoso.test", clock, _ => new LocatedController(Account2, StandInDomain.Dns, null, null), CancellationToken.None))
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        Assert.False(waiter.Join(TimeSpan.FromMilliseconds(300)), "A discovery five seconds old was taken as stalled.");
+
+        // It returns, and the waiting caller is handed what it named.
+        letGo.Set();
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The caller never came back.");
+        Assert.Equal(Rediscovery.Shared, waited!.Value.How);
+        Assert.Equal(Dc2, waited.Value.Answer.Host);
+        Assert.Equal(Rediscovery.Forced, (await first).How);
+    }
+
     [Theory]
     [InlineData("", "contoso.test")]
     [InlineData("contoso.test", "")]

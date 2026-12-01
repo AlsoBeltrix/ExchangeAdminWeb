@@ -427,6 +427,10 @@ the first controller's revocation bound past its outage is not built.
   (`Publish`), and a timeout settles the check in every case. Tests: the group read held past the bound (a late
   "member" and a late "no such account" change nothing) and a directory answer delivered after the bound settled a
   check with no prior answer (nothing recorded; the next page request reads).
+- **G4** - elapsed time, not the wall clock. Real as described: the age of a discovery under way and the window
+  were `clock.GetUtcNow()` differences. Both are now `GetTimestamp()` / `GetElapsedTime()`. The test clock
+  (`D7Clock`) gained elapsed timestamps and a wall-clock step that moves neither them nor its timers; its
+  Defender users read neither.
 
 ## Callers of the shared pieces to move later (not edited here)
 
