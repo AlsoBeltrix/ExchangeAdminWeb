@@ -1230,6 +1230,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   existing on-premises account's secret id. NO owner decision is open on the plan. REVISION 3 under way: a Fable
   xhigh planning agent in worktree `plan-ds2` (scratchpad `brief-plan-delegates-3.md`, plus a relayed message
   with the last two answers); then Codex again; then the exec summary to the owner for approval.
+  (ak) PERMISSIONS ROUND, SECOND PART MERGED 019a0854, app 2.37.36 at 30364225 (2026-12-01; Mailbox Permissions
+  1.8.13, Calendar Permissions 1.4.26): branch `fix/hybrid-review-repairs-5` at 34fc16b2 - B3 (well-known
+  principals granted and removed on-premises again, named by their full name, nothing bound, no grantee notice;
+  refused for a Send As grant on a synced mailbox and by Prevent Self-Grant), A6 (binding refusals recorded as
+  refused before a write), A7 (the written identity only for a side where a command was sent), A8 (the not-sent
+  list names exactly the notices owed). AGENT-GATED on 34fc16b2, whose tree is the merge's apart from records:
+  build 19 warnings; 11386 xUnit (11352 + 34); format; diff-check; ASCII. The agent edited two test files while
+  a run was going (self-reported; the build and the green run were made afterwards from clean). Codex review of
+  10be8937..30364225 running (general, then writes). DEV CHECK: on-premises Exchange accepts the full names
+  (`NT AUTHORITY\SELF`, `Everyone`, `BUILTIN\...`) for `-User` - an unverified assumption, labelled. NEXT, an
+  Opus agent in worktree `r6`, branch `fix/hybrid-review-repairs-6` (scratchpad `brief-r6.md`), in this order:
+  (1) the owner's ruling - the "OnPrem" permission removed from both modules, the CSV row loop asking the main
+  permission before each row (Codex's P1), the stored rows left in the shared database; (2) Codex's P2-P12;
+  (3) what is left of the earlier list: A9, A10, the first half of A11, B4-B10, Part C. `GroupManagementOnPrem`
+  was checked: it is that module's write permission, not an on-premises/cloud split - untouched.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1296,7 +1311,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.35). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.36). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
