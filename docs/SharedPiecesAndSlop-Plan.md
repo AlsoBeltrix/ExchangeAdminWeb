@@ -289,6 +289,7 @@ status `open`, `done <commit>`, or `declined <reason>`. Names are one line each;
 | S12 | User-facing text | open |
 | S13 | Version noise | open |
 | S5-ldap | LDAP filter escaper: four copies of one behaviour | done merged e664c1a0 - the three copies in AD Attribute Editor, BitLocker and Self-Service Groups deleted, every caller on `ProtectedPrincipalService.EscapeLdapFilter`; none left. Survey, with the filters built without the escaper: `.agents/review/ldap-escape-survey.md`. |
+| D1 | Re-check before write: the last ask does not cover everything the write was allowed on | partly - branch `fix/recheck-before-write-b`, not yet merged: one shared re-check (`WritePermission` / `TargetProtection` / `WriteAuthority`, `Services/AuthorizationRecheck.cs`) asks policies, module extras and the protected target's servicer grant afresh as one bounded, revocation-aware call; an unreadable authorization store is told apart from a denial; refusal rows carry `refusedAt`, `mutationAttempted`, `foundAtRecheck`; Graph writes send with the token taken before the ask. On it: Blocked Senders, MFA Reset, Risky Users, Intune Devices, AD Attribute Editor and its Event Log undo. Recipe: `docs/AdminModuleDeveloperGuide.md`, "Bringing a write to the rule". Every other mutating module open (`.agents/review/recheck-survey-2026-11-17.md`). |
 
 ## 9. Versions
 
