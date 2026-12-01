@@ -260,7 +260,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // What the relay does with one copy of a notice: the administrators' copy as a test set it, any other as _mailDispatch.
     private NotificationDispatch? _administratorsMailDispatch;
     private NotificationDispatch DispatchTo(string recipients) =>
-        recipients == Administrators && _administratorsMailDispatch is { } theirs ? theirs : _mailDispatch;
+        _dispatchByAddress.TryGetValue(recipients, out var given) ? given
+        : recipients == Administrators && _administratorsMailDispatch is { } theirs ? theirs : _mailDispatch;
+
+    // What the relay does with a copy to one address, when a test says so for that address.
+    private readonly Dictionary<string, NotificationDispatch> _dispatchByAddress = new(StringComparer.OrdinalIgnoreCase);
 
     // The audit rows of a run that cannot be written, by name: "closing" (a disable's), "signOut" (a sign-out's own),
     // "gap" (a notice that did not go). Writing one of them throws.
@@ -656,6 +660,43 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
+
+    [Fact]
+    public async Task OverlappingRecipientLists_GetOneMailPerAddress_AndEachAudiencesOutcomeIsOverItsWholeMembership()
+    {
+        // An administrator who is also on the security team, and one who is not. The one who is not does not get it.
+        const string shared = "shared@example.test";
+        const string adminOnly = "admin-only@example.test";
+        _email.AdminRecipients.Returns([shared, adminOnly]);
+        _h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string>
+        {
+            ["DelineaSecretId"] = "7",
+            ["GraphDelineaSecretId"] = "42",
+            ["NotifySecurityTeam"] = shared,
+        });
+        _dispatchByAddress[adminOnly] = new NotificationDispatch(1, 0, "smtp refused");
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal([shared, adminOnly], Mails().Select(mail => mail.Recipients));
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        var gap = Assert.Single(AuditRows(_h.Root), row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal));
+        Assert.Equal("administrators", Text(gap, "recipients"));
+        Assert.Equal("PartiallySent", Text(gap, "notification"));
+
+        // Every administrator on the security team, and the shared address fails: both audiences are not notified.
+        _email.ClearReceivedCalls();
+        _email.AdminRecipients.Returns([shared]);
+        _dispatchByAddress[shared] = new NotificationDispatch(1, 0, "smtp refused");
+        var before = AuditRows(_h.Root).Count;
+
+        var both = await DisableAsShown(Account);
+
+        Assert.Equal([shared], Mails().Select(mail => mail.Recipients));
+        Assert.Equal(SecurityNotificationOutcome.Failed, both.Notification);
+        Assert.Contains(AuditRows(_h.Root).Skip(before),
+            row => (Text(row, "action") ?? "").EndsWith("_NotificationGap", StringComparison.Ordinal) && Text(row, "recipients") == "administrators");
+    }
 
     [Fact]
     public async Task TheRecoverySnapshot_RecordsAnUnreadCloudAccountAsNotKnown_AndAnExcludedOneAsItWasRead()
@@ -2640,8 +2681,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(1, "ADMINISTRATORS ONLY PARTIALLY NOTIFIED of the disable and the sign-out it leaves owed: some addresses did not receive it.", "PartiallySent")]
     public async Task TheAdministratorsCopyThatDidNotGo_LeavesAGapRowOfItsOwn_AsTheSecurityTeamsDoes(int delivered, string said, string recorded)
     {
-        // The security team's copy goes; the administrators' does not, or not to every address.
-        _administratorsMailDispatch = new NotificationDispatch(2, delivered, "smtp refused");
+        // The security team's copy goes; the administrators' does not, or not to every address: two administrators,
+        // one mail each, and the first `delivered` of them receive it.
+        const string secondAdministrator = "admins-2@example.test";
+        _email.AdminRecipients.Returns([Administrators, secondAdministrator]);
+        _dispatchByAddress[Administrators] = delivered >= 1 ? new NotificationDispatch(1, 1, null) : new NotificationDispatch(1, 0, "smtp refused");
+        _dispatchByAddress[secondAdministrator] = new NotificationDispatch(1, 0, "smtp refused");
 
         var result = await DisableAsShown(Account);
 

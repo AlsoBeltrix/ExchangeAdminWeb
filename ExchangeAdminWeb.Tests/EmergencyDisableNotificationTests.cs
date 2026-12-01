@@ -78,12 +78,21 @@ public class EmergencyDisableNotificationTests : IDisposable
     [InlineData(2, 1, SecurityNotificationOutcome.PartiallySent)]
     [InlineData(2, 2, SecurityNotificationOutcome.Sent)]
     public async Task TheOutcomeFollowsWhatWasActuallyDelivered(
-        int requested, int delivered, SecurityNotificationOutcome expected)
+        int addresses, int delivered, SecurityNotificationOutcome expected)
     {
         // Known Failure Class 2. A send to two recipients that reached one is not a success,
-        // and the operator is the one who has to make up the difference.
-        var service = CreateService(SecurityTeam);
-        Dispatch(new NotificationDispatch(requested, delivered, delivered == requested ? null : "smtp refused"));
+        // and the operator is the one who has to make up the difference. One mail per address; the first
+        // `delivered` of them reach it.
+        var team = Enumerable.Range(1, addresses).Select(i => $"soc{i}@contoso.com").ToList();
+        var service = CreateService(string.Join(";", team));
+        var reached = team.Take(delivered).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _email.SendModuleNotificationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string?>())
+            .Returns(call => Task.FromResult(reached.Contains(call.ArgAt<string>(0))
+                ? new NotificationDispatch(1, 1, null)
+                : new NotificationDispatch(1, 0, "smtp refused")));
 
         Assert.Equal(expected, await Notify(service));
     }
@@ -163,7 +172,7 @@ public class EmergencyDisableNotificationTests : IDisposable
 
         await Notify(service);
 
-        Assert.Equal([AdminList, $"{SecurityTeam};ir@contoso.com"], Recipients());
+        Assert.Equal([AdminList, SecurityTeam.ToUpperInvariant(), "ir@contoso.com"], Recipients());
     }
 
     [Fact]
@@ -194,10 +203,10 @@ public class EmergencyDisableNotificationTests : IDisposable
     public async Task ASemicolonList_IsEverySecurityAddress_NotOneMalformedOne()
     {
         var service = CreateService("soc@contoso.com;ir@contoso.com");
-        Dispatch(new NotificationDispatch(2, 2, null));
+        Dispatch(new NotificationDispatch(1, 1, null));
 
         Assert.Equal(SecurityNotificationOutcome.Sent, await Notify(service));
-        Assert.Equal(["soc@contoso.com;ir@contoso.com"], Recipients());
+        Assert.Equal(["soc@contoso.com", "ir@contoso.com"], Recipients());
     }
 
     [Fact]

@@ -1407,8 +1407,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   not an error with no row. A missing Graph credential or an unreadable cloud state is not a refusal: it is the
   incomplete run above
 - Notice on every disable and on every sign-out that sent a revoke, to the security team (`NotifySecurityTeam`) and
-  to the administrators (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list
-  may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
+  to the administrators (`Email:AdminNotificationEmail`), both, one mail per distinct address (sweep-d item 32): an
+  address on both lists gets one mail, and counts for both audiences - each audience's outcome is over its whole
+  membership. Either list may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
   that the security team is not notified; the administrators are. A notice that is not sent leaves a gap row of its
   own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it was. The
   administrators' copy that does not go to every address leaves a gap row too (`recipients: administrators`). A

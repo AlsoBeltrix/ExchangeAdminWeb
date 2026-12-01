@@ -4034,24 +4034,43 @@ public class EmergencyDisableService
             // administrators), and in doing so the administrators stopped receiving the notice at all.
             // They are sent it again, separately, so the outcome below stays about the security team
             // alone and an address in both lists gets one mail.
+            // One send per distinct address - the administrators' first, then the security team's that are not also
+            // theirs - and each audience's outcome over its FULL membership: an address on both lists counts for both.
             var securityTeam = EmailService.SplitAddresses(notifyEmail);
-            var administrators = _email.AdminRecipients
-                .Where(admin => !securityTeam.Contains(admin, StringComparer.OrdinalIgnoreCase))
-                .ToList();
+            var administrators = _email.AdminRecipients.ToList();
+            var delivered = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var address in administrators.Concat(securityTeam))
+            {
+                if (delivered.ContainsKey(address))
+                    continue;
+                bool went;
+                try
+                {
+                    went = (await SendTo(address)).AllDelivered;
+                }
+                catch (Exception sendFailure)
+                {
+                    _logger.LogError(sendFailure, "The {Action} notice for {Target} could not be sent to one address", action, target.UserPrincipalName);
+                    went = false;
+                }
+                delivered[address] = went;
+            }
+
+            static SecurityNotificationOutcome Over(IReadOnlyCollection<string> audience, Dictionary<string, bool> delivered) =>
+                audience.All(address => delivered[address]) ? SecurityNotificationOutcome.Sent
+                : audience.Any(address => delivered[address]) ? SecurityNotificationOutcome.PartiallySent
+                : SecurityNotificationOutcome.Failed;
+
             if (administrators.Count > 0)
             {
-                var adminDispatch = await SendTo(string.Join(";", administrators));
-                if (!adminDispatch.AllDelivered)
+                var adminOutcome = Over(administrators, delivered);
+                if (adminOutcome != SecurityNotificationOutcome.Sent)
                 {
-                    _logger.LogWarning(
-                        "{Action} notice for {Target}: {Delivered} of {Requested} administrator address(es) received it",
-                        action, target.UserPrincipalName, adminDispatch.Delivered, adminDispatch.Requested);
+                    _logger.LogWarning("{Action} notice for {Target}: not every administrator address received it", action, target.UserPrincipalName);
 
                     // The administrators' copy that did not go is on record as the security team's is: a gap row of
                     // its own, saying whose copy it was.
-                    TryLogNotificationGap(target, performedBy, ip, ticket,
-                        adminDispatch.AnyDelivered ? SecurityNotificationOutcome.PartiallySent : SecurityNotificationOutcome.Failed,
-                        action, notice, administrators: true);
+                    TryLogNotificationGap(target, performedBy, ip, ticket, adminOutcome, action, notice, administrators: true);
                 }
             }
             else if (securityTeam.Count == 0)
@@ -4066,14 +4085,7 @@ public class EmergencyDisableService
                 return SecurityNotificationOutcome.NotConfigured;
             }
 
-            var dispatch = await SendTo(string.Join(";", securityTeam));
-
-            if (dispatch.AllDelivered)
-                return SecurityNotificationOutcome.Sent;
-
-            return dispatch.AnyDelivered
-                ? SecurityNotificationOutcome.PartiallySent
-                : SecurityNotificationOutcome.Failed;
+            return Over(securityTeam, delivered);
         }
         catch (Exception ex)
         {
