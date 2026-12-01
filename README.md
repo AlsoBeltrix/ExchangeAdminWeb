@@ -881,7 +881,9 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   answer in time - refuses the same way wherever it is asked, as "Authorization could not be re-checked", and is never
   filed as a failed save. An undo from the Event Log is checked the same way, on everything it was allowed on: the
   Event Log's own two permissions, the module still being enabled, the operator's level for the attributes being
-  restored, and the servicer grant of a protected account. Its refused record says which of them refused
+  restored, and the servicer grant of a protected account. Its refused record says which of them refused. The record
+  of an undo of a protected account names the servicer grant that held at that last check, and a refused undo's names
+  none
 - Section access keys: `ADAttributeEditor`, `ADAttributeEditorLevel1`, `ADAttributeEditorLevel2`, `ADAttributeEditorLevel3`
 
 ### Licensing Updates (`/licensing-updates`)

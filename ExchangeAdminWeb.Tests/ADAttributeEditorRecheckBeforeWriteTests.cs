@@ -477,6 +477,57 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
             refusedAt: "ProtectedPrincipalCheck", byTheSaveItself: true);
     }
 
+    // ---- the servicer note on the undo's own record ------------------------------------------------
+
+    /// <summary>
+    /// The account is protected, the module's servicer entry names <paramref name="servicers"/>, and the operator -
+    /// the one every ask reads - is in the module's access group and in the servicer group.
+    /// </summary>
+    private System.Security.Claims.ClaimsPrincipal AProtectedAccountServicedBy(params string[] servicers)
+    {
+        _h.Protection.Decide = _ => ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+        _h.SetServicers(servicers);
+        return _operatorNow = AttributeEditorHarness.Operator(AttributeEditorHarness.OperatorSid, AttributeEditorHarness.ServicerSid);
+    }
+
+    // A refused undo wrote nothing under any grant, so its record names none. The operator may still service the
+    // account; what refuses is the module's kill switch, thrown while the undo prepared.
+    [Fact]
+    public async Task AnUndoRefusedAtItsRecheck_CarriesNoServicerNote_ThoughTheOperatorMayStillServiceTheAccount()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var servicer = AProtectedAccountServicedBy(AttributeEditorHarness.ServicerSid);
+        WhileTheUndosSavePrepares(() => _h.SwitchTheModule(on: false));
+
+        var result = await UndoTheTitle(alex, Permission(), actingUser: servicer);
+
+        var undo = AssertTheUndoWasRefusedAtItsRecheck(alex, result, "ADAttributeEditor module is not enabled.", refusedAt: "ModuleEnablement");
+        Assert.False(undo.TryGetProperty(ProtectedPrincipalServicing.AuditKey, out _));
+    }
+
+    // The servicer entry changed while the undo prepared, to another group the operator is in: the reversal is still
+    // permitted, and its record names the grant that held when it was written, not the one that held at the click.
+    [Fact]
+    public async Task AnUndoWhoseServicerEntryChangedWhileItPrepared_IsWritten_AndItsRecordNamesTheGrantOfTheLastAsk()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var servicer = AProtectedAccountServicedBy(AttributeEditorHarness.ServicerSid);
+        WhileTheUndosSavePrepares(() => _h.SetServicers(AttributeEditorHarness.OperatorSid));
+
+        var result = await UndoTheTitle(alex, Permission(), actingUser: servicer);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("Analyst", Assert.Single(_h.Ad.Sets).Replace["title"]);
+        var records = _h.AuditEvents();
+        var undo = records.Single(r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.EndsWith($"authorised by {AttributeEditorHarness.OperatorSid}",
+            Text(undo, ProtectedPrincipalServicing.AuditKey), StringComparison.Ordinal);
+
+        // The save's own record of the write names the same grant.
+        var update = records.Single(r => Text(r, "action") == "ADAttributeEditor_Update");
+        Assert.Equal(Text(undo, ProtectedPrincipalServicing.AuditKey), Text(update, ProtectedPrincipalServicing.AuditKey));
+    }
+
     // An ask that cannot be made is not an answer.
     [Fact]
     public async Task AnUndoWhoseRecheckCannotBeMade_IsRefused_AndSendsNoWrite()

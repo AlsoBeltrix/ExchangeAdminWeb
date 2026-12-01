@@ -38,11 +38,17 @@ public sealed record AttributeLegendEntry(string Description, string? Note = nul
 /// Set when the save was refused by the authorization re-check asked immediately before the write: the object had
 /// been re-read and nothing was sent.
 /// </param>
+/// <param name="ServicedNote">
+/// Who was authorised to service a protected account, for a save that went on under that grant: the note of the
+/// ask that let its write go - whatever became of the write - or, where it found nothing to change, of its first
+/// check. Null for an account that is not protected, and for a save that was refused or ended before it wrote.
+/// </param>
 public sealed record AttributeSaveResult(
     bool Success,
     string? Error,
     List<AttributeChange>? AppliedChanges,
-    WriteRefusal? RecheckRefusal = null)
+    WriteRefusal? RecheckRefusal = null,
+    string? ServicedNote = null)
 {
     /// <summary>The save was refused by the authorization re-check asked immediately before the write.</summary>
     public bool ReauthorizationRefused => RecheckRefusal is not null;
@@ -1265,7 +1271,8 @@ public class ADAttributeEditorService
 
                 // The note of the ask that just let the write go: who may service a protected account now.
                 var noteForTheWrite = authority?.ServicedNote;
-                return await Task.Run(() => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, noteForTheWrite));
+                var written = await Task.Run(() => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, noteForTheWrite));
+                return written with { ServicedNote = noteForTheWrite };
             }
         }
         finally
@@ -1617,7 +1624,7 @@ public class ADAttributeEditorService
         {
             // aud-a26d: SaveAsync announces this result too, so it needs a record to answer to.
             LogNoChangeAudit(target, performedBy, ip, ticket, servicedNote);
-            return Ended(new(true, "No changes to apply.", changes));
+            return Ended(new(true, "No changes to apply.", changes, ServicedNote: servicedNote));
         }
 
         return (null, new PreparedSave(session.HandOn(), credential, server, pinned, reReadGuid, changes, syntaxes));

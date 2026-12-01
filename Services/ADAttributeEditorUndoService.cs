@@ -242,18 +242,17 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 scope.Complete(false, protCheck.Reason);
                 return new UndoResult(false, checkFailed, null);
             }
-            // The note is BOUND, not tested and dropped. This is a write path: allowing the undo
-            // while discarding the note would leave a successful modification of a protected
-            // principal with nothing in the audit record naming who permitted it (pps-3). The
-            // helper returns a nullable note precisely so the permission and the record cannot be
-            // separated, and `NoteFor(...) is null` as a bare condition defeats that by design.
-            string? servicedNote = null;
+            // This check only refuses early: an operator who may not service a protected account is
+            // turned away before the save prepares anything. It allows nothing by itself. The save
+            // decides the grant again as the last thing before its write, and the note that reaches
+            // this undo's record is the one of that ask (pps-3: a serviced write is never recorded
+            // without the grant that permitted it) - never this one, which may be gone by then.
             if (protCheck.IsProtected)
             {
-                servicedNote = ProtectedPrincipalServicing.NoteFor(
+                var servicedWhenTheUndoBegan = ProtectedPrincipalServicing.NoteFor(
                     _servicers, actingUser, ServicerModuleId, protCheck.MatchedRules);
 
-                if (servicedNote is null)
+                if (servicedWhenTheUndoBegan is null)
                 {
                     const string protectedTarget = "Target is a protected principal and cannot be modified.";
                     LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, protectedTarget, servicedNote: null, refusedAt: "ProtectedPrincipalCheck");
@@ -327,14 +326,17 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 // the authorization re-check refused sent nothing, so its undo record is a refused one, saying what
                 // refused. Where that was the event log's permission, or this module's kill switch, it is the only
                 // record of it: the save leaves that refusal of a reversal for this one to record.
-                LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error, servicedNote,
-                    recheckRefusal: saveResult.RecheckRefusal);
+                // The servicer note is the save's: of the ask that let a write go that then failed, and none for a
+                // save that was refused or ended before it wrote.
+                LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error,
+                    saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
 
             // Log the undo-specific audit event (the SaveAsync already logged a standard ADAttributeEditor_Update)
-            LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, true, null, servicedNote);
+            // The servicer note is the save's: of the grant that held at the last ask before the reversal was written.
+            LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, true, null, saveResult.ServicedNote);
 
             var reversalOperationId = _operationTrace.CurrentOperationId;
             scope.Complete(true);
