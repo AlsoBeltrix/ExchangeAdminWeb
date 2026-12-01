@@ -126,16 +126,14 @@ public class MfaResetService
 
             // Asked with the client and its token in hand, as the last thing awaited before this delete is sent: the
             // deletes before it took time, and an operator whose permission went meanwhile removes nothing more.
-            if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an MFA method delete") is { } refusal)
-                return StoppedByTheRecheck(userPrincipalName, refusal, outcomes, deletesSent);
-
-            deletesSent++;
-            bool deleted;
-            System.Net.HttpStatusCode status;
-            string? graphError;
+            SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
             try
             {
-                (deleted, status, graphError) = await client.DeleteWithStatusAsync(endpoint, token);
+                sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an MFA method delete", () =>
+                {
+                    deletesSent++;
+                    return client.DeleteWithStatusAsync(endpoint, token);
+                });
             }
             catch (Exception ex)
             {
@@ -147,6 +145,10 @@ public class MfaResetService
                     $"no answer came back to the delete of {outcomes[i].Method}", ex, outcomes, deletesSent);
             }
 
+            if (sent.Refusal is { } refusal)
+                return StoppedByTheRecheck(userPrincipalName, refusal, outcomes, deletesSent);
+
+            var (deleted, status, graphError) = sent.Result;
             if (deleted)
             {
                 outcomes[i] = outcomes[i] with { Fate = MfaMethodFate.Removed };

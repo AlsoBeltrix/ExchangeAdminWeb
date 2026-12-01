@@ -1273,7 +1273,10 @@ public class ADAttributeEditorService
                         new WriteRefusal(ProtectedTargetRefusal, WriteRefusal.ProtectedPrincipalStep))
                     : TargetProtection.NotProtected);
 
-                if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an attribute write") is { } refusal)
+                // The write is issued on the pool, by the same thread that reads the circuit's revocation mark last.
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "an attribute write",
+                    () => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, authority?.ServicedNote));
+                if (sent.Refusal is { } refusal)
                 {
                     // Recorded by what refused, as the same refusal is wherever it is found. What this save refuses
                     // itself is its own record, as its first check's is - for a reversal too. What the caller's
@@ -1287,10 +1290,8 @@ public class ADAttributeEditorService
                     return new(false, refusal.Message, null, RecheckRefusal: refusal);
                 }
 
-                // The note of the ask that just let the write go: who may service a protected account now.
-                var noteForTheWrite = authority?.ServicedNote;
-                var written = await Task.Run(() => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, noteForTheWrite));
-                return written with { ServicedNote = noteForTheWrite };
+                // The note of the ask that let the write go: who may service a protected account now.
+                return sent.Result! with { ServicedNote = authority?.ServicedNote };
             }
         }
         finally

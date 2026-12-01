@@ -219,7 +219,8 @@ public sealed class IntuneDeviceService
     /// <summary>
     /// How every write here is sent: the Graph client first, with an access token taken from it, then the caller's
     /// authorization re-check as the last thing awaited before <paramref name="send"/> issues the request - with that
-    /// token, so nothing is fetched between the ask and the request.
+    /// token, so nothing is fetched between the ask and the request - and the circuit's revocation mark read once more
+    /// immediately before it (<see cref="AuthorizationRecheck.SendAsync{T}"/>).
     /// </summary>
     /// <param name="authority">
     /// Everything the write was allowed on, from the page that holds the operator. REQUIRED: none handed over, or one
@@ -232,10 +233,10 @@ public sealed class IntuneDeviceService
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
         var token = await client.TakeTokenAsync();
 
-        if (await AuthorizationRecheck.RefusalAsync(authority, _logger, write) is { } refusal)
-            return new IntuneDeviceActionResult(false, refusal.Message, null, RecheckRefusal: refusal);
-
-        return await send(client, token);
+        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(client, token));
+        return sent.Refusal is { } refusal
+            ? new IntuneDeviceActionResult(false, refusal.Message, null, RecheckRefusal: refusal)
+            : sent.Result!;
     }
 
     /// <summary>

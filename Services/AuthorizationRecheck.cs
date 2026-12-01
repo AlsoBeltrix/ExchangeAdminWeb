@@ -10,7 +10,9 @@ namespace ExchangeAdminWeb.Services;
 /// The authorization re-check a write makes immediately before it is sent: everything the write was allowed on, asked
 /// again, afresh, as one call. A page states what its write is allowed on as a <see cref="WritePermission"/>; once the
 /// write's target has been put through the protected-principal check that becomes a <see cref="WriteAuthority"/>, which
-/// the service that sends the write asks as its last step (<see cref="RefusalAsync(WriteAuthority?, ILogger, string)"/>).
+/// the service that sends the write asks as its last step, and sends through: <see cref="SendAsync{T}"/>,
+/// <see cref="SendOnPoolAsync{T}"/>, or for a pooled Exchange connection <see cref="CommandRecheck"/>. Each reads the
+/// circuit's revocation mark once more, synchronously, immediately before the write is issued.
 /// </summary>
 /// <remarks>
 /// Every ask is bounded and fail closed: one that is missing, throws or does not answer within <see cref="Bound"/>
@@ -57,6 +59,59 @@ public static class AuthorizationRecheck
         // A service's ask is the re-check whatever was asked before it: the write's first check was made by whoever
         // called the service.
         return await authority.AskAsync() is { } refusal ? refusal with { AtRecheck = true } : null;
+    }
+
+    /// <summary>
+    /// A service's last step and its write, as one: the ask (<see cref="RefusalAsync(WriteAuthority?, ILogger, string)"/>),
+    /// then - in the continuation that resumes after it, with no await between - the circuit's revocation mark read
+    /// once more, synchronously, and <paramref name="send"/> called at once when it is not set. The ask is answered on
+    /// the thread pool, and its caller may resume only later, when the circuit's dispatcher is free: a revocation that
+    /// lands in between refuses here, and nothing is sent.
+    /// </summary>
+    /// <param name="send">
+    /// Issues the write. It must hand the request to the transport in its synchronous part - nothing awaited, and no
+    /// other thread, before the request - so that nothing comes between the read of the mark and the request.
+    /// </param>
+    /// <remarks>
+    /// A revocation that lands once <paramref name="send"/> has issued the request is not caught: the request is
+    /// already on its way, and nothing here can call it back.
+    /// </remarks>
+    public static async Task<SentWrite<T>> SendAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<Task<T>> send)
+    {
+        if (await RefusalAsync(authority, logger, write) is { } refusal)
+            return SentWrite<T>.Refused(refusal);
+
+        // From here to the request, nothing is awaited.
+        if (authority!.RefusalAtIssue() is { } revoked)
+            return RevokedAtIssue<T>(revoked, logger, write);
+
+        return SentWrite<T>.Sent(await send());
+    }
+
+    /// <summary>
+    /// <see cref="SendAsync{T}"/> for a write that blocks while it is issued, and so is issued on the thread pool: the
+    /// ask, then, on the pool thread that issues the write and immediately before it, the circuit's revocation mark
+    /// read once more. A revocation that lands while the write waits for that thread refuses, and nothing is sent.
+    /// </summary>
+    /// <param name="issue">Issues the write, blocking; it is called only once the mark has been read and found not set.</param>
+    /// <remarks>
+    /// A revocation that lands once <paramref name="issue"/> has been called is not caught: the write is already being
+    /// issued, and nothing here can call it back.
+    /// </remarks>
+    public static async Task<SentWrite<T>> SendOnPoolAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<T> issue)
+    {
+        if (await RefusalAsync(authority, logger, write) is { } refusal)
+            return SentWrite<T>.Refused(refusal);
+
+        return await Task.Run(() => authority!.RefusalAtIssue() is { } revoked
+            ? RevokedAtIssue<T>(revoked, logger, write)
+            : SentWrite<T>.Sent(issue()));
+    }
+
+    private static SentWrite<T> RevokedAtIssue<T>(WriteRefusal revoked, ILogger logger, string write)
+    {
+        Report(() => logger.LogWarning("The circuit was revoked after the authorization re-check before {Write} had answered - refusing", write));
+        return SentWrite<T>.Refused(revoked);
     }
 
     /// <summary>
@@ -107,7 +162,7 @@ public static class AuthorizationRecheck
 
     // A logging provider that throws decides nothing here: the refusal stands, and is not turned into an exception
     // for its caller to file as something else.
-    private static void Report(Action log)
+    internal static void Report(Action log)
     {
         try
         {
@@ -116,6 +171,53 @@ public static class AuthorizationRecheck
         catch (Exception)
         {
         }
+    }
+}
+
+/// <summary>
+/// What became of a write handed to <see cref="AuthorizationRecheck.SendAsync{T}"/>: refused before anything was sent,
+/// or sent, with what sending it returned.
+/// </summary>
+/// <param name="Refusal">The refusal; null when the write was sent.</param>
+/// <param name="Result">What sending the write returned; the default when it was refused.</param>
+public readonly record struct SentWrite<T>(WriteRefusal? Refusal, T? Result)
+{
+    internal static SentWrite<T> Refused(WriteRefusal refusal) => new(refusal, default);
+
+    internal static SentWrite<T> Sent(T result) => new(null, result);
+}
+
+/// <summary>
+/// The last check of a write a pooled connection issues: the ask, awaited with the connection held
+/// (<see cref="AskAsync"/>), and the circuit's revocation mark, read on the thread that issues the write's first
+/// command, immediately before it (<see cref="AtTheCommand"/>). Each answers null when the write may go and otherwise
+/// the refusal's message; the refusal itself is <see cref="Refusal"/>. Asked again in full on every attempt.
+/// </summary>
+public sealed class CommandRecheck(WriteAuthority? authority, ILogger logger, string write)
+{
+    private WriteRefusal? _refusal;
+
+    /// <summary>The refusal of the last attempt's check; null while none refused.</summary>
+    public WriteRefusal? Refusal => Volatile.Read(ref _refusal);
+
+    internal async Task<string?> AskAsync()
+    {
+        var refusal = await AuthorizationRecheck.RefusalAsync(authority, logger, write);
+        Volatile.Write(ref _refusal, refusal);
+        return refusal?.Message;
+    }
+
+    // Synchronous, on the thread that issues the command. A revocation that lands once the command has been issued is
+    // not caught: it is already on its way to the far end, and nothing here can call it back.
+    internal string? AtTheCommand()
+    {
+        if (authority?.RefusalAtIssue() is not { } revoked)
+            return null;
+
+        Volatile.Write(ref _refusal, revoked);
+        AuthorizationRecheck.Report(() => logger.LogWarning(
+            "The circuit was revoked after the authorization re-check before {Write} had answered - refusing", write));
+        return revoked.Message;
     }
 }
 
@@ -331,9 +433,17 @@ public sealed class WritePermission
 
         return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null);
 
-        static Decision Refused(Policy policy) =>
-            new(null, null, new WriteRefusal(policy.Denied, WriteRefusal.AuthorizationStep, policy.AuditDetail));
+        static Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy));
     }
+
+    private static WriteRefusal PolicyRefusal(Policy policy) =>
+        new(policy.Denied, WriteRefusal.AuthorizationStep, policy.AuditDetail);
+
+    /// <summary>
+    /// The circuit's revocation mark, read now and synchronously: the refusal an ask on a revoked circuit gives, or
+    /// null while the mark is not set.
+    /// </summary>
+    internal WriteRefusal? RevokedNow() => _revocation.IsRevoked ? PolicyRefusal(_policies[0]) : null;
 
     // Whether the operator holds the policy. One that failed because the store deciding it could not be read is not
     // a refusal of the operator - nothing is known of their access - so it throws: the ask is one that could not be
@@ -409,8 +519,8 @@ public sealed class TargetProtection
 /// <summary>
 /// Everything one write was allowed on - what it needs of the operator, and the protected-principal decision for its
 /// target - asked again, afresh, as one call. A service asks it as the last thing it awaits before it sends the write
-/// (<see cref="AuthorizationRecheck.RefusalAsync(WriteAuthority?, ILogger, string)"/>), before each write when it sends
-/// several, and again before a retry.
+/// (<see cref="AuthorizationRecheck.SendAsync{T}"/> and its kin, which read the circuit's revocation mark once more
+/// immediately before the write is issued), before each write when it sends several, and again before a retry.
 /// </summary>
 public sealed class WriteAuthority
 {
@@ -442,5 +552,19 @@ public sealed class WriteAuthority
         // Taken here, by the caller that waited, never by the ask itself: one abandoned at the bound must not set it late.
         ServicedNote = answer.ServicedNote;
         return null;
+    }
+
+    /// <summary>
+    /// The circuit's revocation mark read once more, synchronously, by the code that issues the write, immediately
+    /// before it: null while the write may still go, otherwise the refusal an ask on a revoked circuit gives. A grant
+    /// the ask answered before the mark was set does not carry the write.
+    /// </summary>
+    internal WriteRefusal? RefusalAtIssue()
+    {
+        if (_permission.RevokedNow() is not { } revoked)
+            return null;
+
+        ServicedNote = null;
+        return revoked with { AtRecheck = true };
     }
 }
