@@ -1271,6 +1271,9 @@ public abstract class ExchangeServiceBase
     {
         private string? _refusal;
 
+        /// <summary>The refusal the run already holds, asking nothing: a row arriving after it is refused at its entry, before anything is looked up for it.</summary>
+        internal string? Held => _refusal;
+
         /// <summary>Null while the operator may still make the change; otherwise the refusal, for this row and every later one.</summary>
         internal async Task<string?> RefusalAsync()
         {

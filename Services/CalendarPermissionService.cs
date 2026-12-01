@@ -519,6 +519,27 @@ public class CalendarPermissionService : ExchangeServiceBase
                     continue;
                 }
 
+                // A run that already holds a refusal refuses this row at its entry, in the run's words, before its target
+                // is validated or anything is looked up for it.
+                if (permission.Held is { } runRefused)
+                {
+                    var unrecorded = Unrecorded(() => audit.LogCalendarPermission(
+                        currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar", row.Target, row.User,
+                        isSet ? row.AccessRight : null, false, ticketNumber,
+                        extra: CsvRowRefusalExtra(null, SelfGrantRefusalRecord.AuthorizationRefusalStep),
+                        errorDetail: runRefused));
+                    errors.Add($"{row.Target}/{row.User}: {runRefused}{unrecorded}");
+                    entries.Add(new BulkOperationEntry
+                    {
+                        Target = row.Target,
+                        User = row.User,
+                        Permission = isSet ? row.AccessRight ?? "" : "Remove",
+                        Status = "FAILED",
+                        Message = runRefused + unrecorded
+                    });
+                    continue;
+                }
+
                 // The servicing overload with an explicit module id: the back-compat overload
                 // cannot service by construction, and a borrowed id would let a Mailbox grant
                 // authorise Calendar - the validator serves three modules (pps-1).

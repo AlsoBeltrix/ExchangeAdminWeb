@@ -1817,6 +1817,25 @@ public class MailboxPermissionService : ExchangeServiceBase
                 if (sendAs) permissions.Add("SendAs");
                 var permType = string.Join("+", permissions);
 
+                // A run that already holds a refusal refuses this row at its entry, in the run's words, before its target
+                // is validated or anything is looked up for it.
+                if (permission.Held is { } runRefused)
+                {
+                    var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
+                        currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_{permType}", row.Target, row.User, permType, false, ticketNumber,
+                        errorDetail: runRefused, extra: CsvRowRefusalExtra(null, SelfGrantRefusalRecord.AuthorizationRefusalStep)));
+                    errors.Add($"{row.Target}/{row.User}: {runRefused}{unrecorded}");
+                    entries.Add(new BulkOperationEntry
+                    {
+                        Target = row.Target,
+                        User = row.User,
+                        Permission = permType,
+                        Status = "FAILED",
+                        Message = runRefused + unrecorded
+                    });
+                    continue;
+                }
+
                 // Validate target is not excluded. The servicing overload with an explicit module
                 // id: the back-compat overload cannot service by construction, which is what made
                 // a servicer's CSV row refuse while their single-target submit succeeded (pps-1).

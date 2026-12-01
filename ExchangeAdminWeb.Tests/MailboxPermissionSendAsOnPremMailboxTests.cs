@@ -2762,9 +2762,12 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     /// account, Exchange Online the mail user that stands for it and a synced grantee, and - for a second row - a cloud
     /// mailbox. Returns the validator and the Send As entries the two sides are written with.
     /// </summary>
+    private IIdentityResolver? _csvResolver; // the CSV world's Exchange Online resolver, for a test that counts its lookups
+
     private async Task<(PermissionValidator Validator, string ExoEntry, string OnPremEntry)> CsvWorld()
     {
         var (validator, resolver) = ValidatorForAnOnPremisesMailbox(OnPremBoxCloudObject);
+        _csvResolver = resolver;
         _h.AddOnPremMailbox(OnPremBox, OnPremBoxGuid);
         _h.Mailboxes[OnPremBoxCloudObject.ToString("D")] = new Hashtable
         {
@@ -3043,6 +3046,30 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Null(result.WrittenGrantee);
         Assert.Empty(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
         Assert.Equal(onPremises ? 1 : 0, service.Connects); // asked with the session open, before anything was sent on it
+    }
+
+    [Fact]
+    public async Task ARowAfterTheRunHoldsARefusal_IsRefusedAtItsEntry_InTheRunsWords_WithNothingLookedUpForIt()
+    {
+        var (validator, _, _) = await CsvWorld();
+
+        // The first row is refused as it is routed; the next names a target nobody holds, the one after a real mailbox.
+        var bulk = await RunCsv(new Service(_h), validator, Mail(), isAdd: true,
+            MailboxCsv($"{OnPremBox},{SyncedGrantee},True,False,False", $"ghost@contoso.test,{SyncedGrantee},True,False,False", $"{CsvCloudBox},{SyncedGrantee},True,False,False"),
+            () => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied));
+
+        // Nothing was asked of Exchange Online, the forest or Graph for the later rows' targets.
+        Assert.DoesNotContain(_csvResolver!.ReceivedCalls(), call => call.GetArguments().Any(argument =>
+            argument?.ToString() is "ghost@contoso.test" or CsvCloudBox));
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => call.Values.Cast<object?>().Any(value => value?.ToString() is "ghost@contoso.test" or CsvCloudBox));
+
+        Assert.Equal(["FAILED", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+        var later = RowsOf("BulkAdd_FullAccess");
+        Assert.Equal(3, later.Count); // every row, each as the row's own change - the later ones never an excluded target
+        Assert.All(later, row => Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString()));
+        Assert.Empty(RowsOf("BulkAdd_ExcludedTarget"));
+        Assert.Empty(_h.Writes);
     }
 
     [Fact]

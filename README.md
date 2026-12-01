@@ -345,8 +345,8 @@ What a run does, row by row:
 - **Permission, per row**: the module's permission is asked before each row is sent to Exchange, cloud and
   on-premises rows alike, and again immediately before the row's first command - after the location read, the binding
   and any wait for a connection, a session or a throttle slot; a single change is asked there too. A row it refuses, or one it cannot be asked for, is refused with nothing sent (`refusedAt`
-  `Authorization`, `mutationAttempted` false), and every later row of the run is refused in the same words without
-  being sent or asked again.
+  `Authorization`, `mutationAttempted` false), and every later row of the run is refused in the same words at its
+  entry - before its target is validated or anything is looked up for it - without being sent or asked again.
 - **On-premises rows**: there is no per-row confirmation prompt: uploading the file is the confirmation. The row runs the single on-premises write itself, for the grantee's bound
   on-premises account - for Mailbox Permissions including auto-mapping and, on a directory-synced mailbox, Send As
   on both sides with read-back.
