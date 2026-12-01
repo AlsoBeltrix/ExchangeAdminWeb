@@ -355,7 +355,7 @@ public class IntuneDevicesPageTests
         var body = MethodBody("ExecuteActionAsync");
         var successAudit = body[WriteIndex(body)..];
 
-        Assert.Contains("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note)", successAudit);
+        Assert.Contains("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)", successAudit);
         Assert.DoesNotContain("errorDetail: ActionAuditExtra", successAudit);
         Assert.DoesNotContain("errorDetail: servicedAuditDetail", successAudit);
         // ActionAuditExtra is the one place the serviced note is wrapped, so the note still travels.
@@ -864,7 +864,7 @@ public class IntuneDevicesPageTests
 
         // Two distinct outcome fields on the record, not one message with text appended.
         Assert.Contains("string? EntraMessage = null, bool? EntraSuccess = null", text);
-        Assert.Contains("entraResult?.Message, entraResult?.Success", body);
+        Assert.Contains("entraResult?.Message ?? entraNotSent, entraResult?.Success", body);
 
         // Two audit events after the write: the Intune action's own name, and the Entra one's.
         var afterWrite = body[WriteIndex(body)..];
@@ -1049,7 +1049,7 @@ public class IntuneDevicesPageTests
         // And it reaches that audit event: the notification is attempted BEFORE the audit write.
         var body = MethodBody("ExecuteActionAsync");
         var notifyIndex = body.IndexOf("await NotifyPrimaryUserAsync(", StringComparison.Ordinal);
-        var auditIndex = body.IndexOf("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note)",
+        var auditIndex = body.IndexOf("extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)",
             StringComparison.Ordinal);
         Assert.True(notifyIndex >= 0 && auditIndex > notifyIndex,
             "the audit event is written before the notification outcome exists, so it cannot record it.");

@@ -156,6 +156,32 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(entra, "result"));
     }
 
+    // The retire was sent and its answer was lost: whether the device is queued is not known. Filed Undetermined with
+    // the grant that held at the last ask, said as could not be confirmed, and the Entra ID removal selected beside it
+    // is not sent - which the screen and the row both say.
+    [Fact]
+    public async Task ARetireSentWhoseAnswerWasLost_IsUndetermined_CarriesTheGrant_AndSaysTheEntraRemovalWasNotSent()
+    {
+        var device = Laptop();
+        _h.UserIsProtected = true;
+        _h.SetServicers(Module, ServicerGroup);
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        _h.Graph.Faults[Retire] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(ServicedBy(ServicerGroup), Text(row, "protectedPrincipalServiced"));
+        Assert.Equal(Page.EntraRemovalNotSent, Text(row, "entraRemoval"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.Contains("could not be confirmed", message, StringComparison.Ordinal);
+        Assert.Equal(Page.EntraRemovalNotSent, EntraShown(page));
+    }
+
     /// <summary>What the page shows for the Entra half of the device's action.</summary>
     private static string? EntraShown(Page page)
     {

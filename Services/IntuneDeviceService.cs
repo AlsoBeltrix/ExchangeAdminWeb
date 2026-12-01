@@ -233,7 +233,20 @@ public sealed class IntuneDeviceService
         var client = await _graphClientFactory() ?? throw new InvalidOperationException("Intune Devices Graph credentials not available.");
         var token = await client.TakeTokenAsync();
 
-        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(client, token));
+        SentWrite<IntuneDeviceActionResult> sent;
+        try
+        {
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(client, token));
+        }
+        catch (Exception ex)
+        {
+            // Sent with the token in hand, so what throws is the request itself: it may have reached Graph.
+            _logger.LogError(ex, "No answer came back to {Write}", write);
+            return new IntuneDeviceActionResult(false,
+                $"Whether {write} was applied could not be confirmed: no answer came back from Graph ({ex.Message.TrimEnd('.')}). "
+                + "Check the device before trying again.", null, OutcomeUnknown: true);
+        }
+
         return sent.Refusal is { } refusal
             ? new IntuneDeviceActionResult(false, refusal.Message, null, RecheckRefusal: refusal)
             : sent.Result!;
@@ -553,12 +566,15 @@ public sealed class IntuneDeviceService
                 (notFoundMessage
                  ?? $"Graph reports this device is no longer in Intune (404 Not Found), so no {actionDescription} was performed.")
                 + detail,
+            _ when GraphTokenClient.LeavesTheOutcomeUnknown(status) =>
+                $"Whether the {actionDescription} was applied could not be confirmed: Graph answered {(int)status} {status}, "
+                + $"which does not say. Check the device before trying again.{detail}",
             _ when (int)status >= 500 =>
                 $"Intune was unavailable for the {actionDescription} ({(int)status} {status}) - nothing was performed; retry.{detail}",
             _ => $"Graph rejected the {actionDescription} ({(int)status} {status}).{detail}"
         };
 
-        return new IntuneDeviceActionResult(false, message, safeError);
+        return new IntuneDeviceActionResult(false, message, safeError, OutcomeUnknown: GraphTokenClient.LeavesTheOutcomeUnknown(status));
     }
 
     private static InvalidOperationException BuildFailure(HttpStatusCode status, string context)

@@ -1254,8 +1254,14 @@ Review and act on Microsoft Entra ID Protection risky users via Microsoft Graph 
   after the first, from the module's servicer group as it is configured at that moment:
   a grant withdrawn meanwhile refuses the action as a protected user's is, recorded and
   announced to administrators the same way, and the audit record of an action that was
-  sent names the grant that held at the last check. A servicer group that cannot be read
+  sent - including one whose outcome is not known - names the grant that held at the last
+  check. A servicer group that cannot be read
   is a check that could not be made, told and recorded as such and announced to nobody
+- A request sent whose answer was lost, or that Graph answered with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
+  could not be confirmed. It is said so, with the advice to check the user's risk state
+  before trying again, and its audit record is filed Undetermined. A failure before the
+  request was sent is a failure, with nothing sent
 - Every remediation action produces a named per-user outcome and an admin
   notification
 - Reads are audited but never alert-emailed (owner ruling 2026-08-31): a triage
@@ -1345,11 +1351,17 @@ wipe a device via Microsoft Graph API.
   at each of those checks after the first - the Entra ID removal's included - from the
   module's servicer group as it is configured at that moment: a grant withdrawn
   meanwhile refuses that request as a protected user's is, recorded and announced to
-  administrators the same way, and the audit record of a request that was sent names the
-  grant that held at its last check. An Entra ID removal refused this way says both
+  administrators the same way, and the audit record of a request that was sent - including
+  one whose outcome is not known - names the grant that held at its last check. An Entra ID removal refused this way says both
   facts - the Intune action was accepted, the removal was refused before its request was
   sent - and its record keeps the rules that matched. A servicer group that cannot be read is a check that
   could not be made, told and recorded as such and announced to nobody
+- A request sent whose answer was lost, or that Graph answered with a server or gateway
+  error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
+  could not be confirmed. It is said so, with the advice to check the device before trying
+  again, and its audit record is filed Undetermined; an Entra ID removal selected beside it
+  is not sent, which the screen and the record say. A failure before the request was sent
+  is a failure, with nothing sent
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
   `DeviceManagementManagedDevices.Read.All`, `.ReadWrite.All`, and

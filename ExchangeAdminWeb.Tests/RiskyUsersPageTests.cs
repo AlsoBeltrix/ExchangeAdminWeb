@@ -580,7 +580,8 @@ public class RiskyUsersPageTests
         var body = MethodBody("ExecuteActionAsync");
         var successAudit = body[WriteIndex(body)..];
 
-        Assert.Contains("extra: ServicedExtra(servicedAuditDetail)", successAudit);
+        Assert.Contains("extra: OutcomeExtra(servicedAuditDetail, applied.OutcomeUnknown)", successAudit);
+        Assert.Contains("var extra = ServicedExtra(note);", MethodBody("OutcomeExtra"));
         Assert.DoesNotContain("errorDetail: ServicedExtra", successAudit);
         Assert.DoesNotContain("errorDetail: servicedAuditDetail", successAudit);
     }

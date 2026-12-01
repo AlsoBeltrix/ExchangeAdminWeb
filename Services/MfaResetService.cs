@@ -161,7 +161,7 @@ public class MfaResetService
                 var answer = $"{(int)status} {status}";
                 outcomes[i] = status == System.Net.HttpStatusCode.NotFound
                     ? outcomes[i] with { Fate = MfaMethodFate.AlreadyGone }
-                    : LeavesTheOutcomeUnknown(status)
+                    : GraphTokenClient.LeavesTheOutcomeUnknown(status)
                         ? outcomes[i] with { Fate = MfaMethodFate.OutcomeUnknown, Answer = answer }
                         : outcomes[i] with { Fate = MfaMethodFate.RefusedByGraph, Answer = answer };
                 _logger.LogWarning("Failed to remove {Type} ({Id}) for {User}: {Status} {GraphError}",
@@ -190,18 +190,6 @@ public class MfaResetService
                 : "MFA reset finished without removing every method.",
             outcomes, deletesSent);
     }
-
-    /// <summary>
-    /// The answers to a delete that do not say whether it was applied: a server or gateway error, or a request
-    /// timeout, can come back once Graph has acted on the request as well as before it has. The method may be gone.
-    /// Every other failure is Graph refusing the delete, and the method is still registered.
-    /// </summary>
-    internal static bool LeavesTheOutcomeUnknown(System.Net.HttpStatusCode status) => status is
-        System.Net.HttpStatusCode.InternalServerError
-        or System.Net.HttpStatusCode.BadGateway
-        or System.Net.HttpStatusCode.ServiceUnavailable
-        or System.Net.HttpStatusCode.GatewayTimeout
-        or System.Net.HttpStatusCode.RequestTimeout;
 
     /// <summary>
     /// The result of a reset the authorization re-check stopped. Before any delete was sent it is the refusal itself

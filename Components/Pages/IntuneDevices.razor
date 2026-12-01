@@ -1179,6 +1179,10 @@
             if (removeEntraObject && applied.Success)
                 entraResult = await RemoveEntraObjectAsync(entraDeviceId, entraAuthority);
 
+            // Selected, and not sent because whether the Intune action was applied is not known: said on the screen and
+            // in the Intune action's row.
+            var entraNotSent = removeEntraObject && applied.OutcomeUnknown ? EntraRemovalNotSent : null;
+
             // 7. The affected-user notification (S6 / D2), attempted BEFORE the audit write so the
             //    audit event records what actually happened - "was the user told?" is an audit
             //    question and a silent no is indistinguishable from a failure. It cannot throw and
@@ -1198,7 +1202,7 @@
                 applied.Success ? wipeOptions?.MacOsUnlockCode : null,
                 // Separate fields, never text merged into the Intune message: two acts against two
                 // objects report two verdicts (Known Failure Class 2).
-                entraResult?.Message, entraResult?.Success,
+                entraResult?.Message ?? entraNotSent, entraResult?.Success ?? (entraNotSent is null ? null : false),
                 // AC19: a suppressed send is stated on screen, never reported as a send.
                 notification.Note, notification.Sent);
 
@@ -1210,7 +1214,7 @@
             // anyone will ask about afterwards (AC21).
             SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "IntuneDevices", target, applied.Success, ticket,
                 errorDetail: applied.Success ? null : applied.Message,
-                extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note)));
+                extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)));
 
             // The Entra half's OWN audit event, under its own action name and against a target naming
             // the deviceId the DELETE actually used (S5 / AC23). Two events, never one merged
@@ -1229,7 +1233,8 @@
                     // its row says where it was refused and that nothing was attempted, as every refusal's does.
                     extra: entraOutcome.RecheckRefusal is { } entraRefusal
                         ? entraRefusal.Extra()
-                        : ActionAuditExtra(IntuneDeviceAction.EntraDelete, null, entraAuthority.ServicedNote)));
+                        : ActionAuditExtra(IntuneDeviceAction.EntraDelete, null, entraAuthority.ServicedNote,
+                            outcomeUnknown: entraOutcome.OutcomeUnknown)));
             }
 
             Logger.LogInformation("User {Admin} ran {Action} against Intune device {Target} (ticket {Ticket}): {Result}",
@@ -1347,6 +1352,10 @@
                 $"The Entra ID device object could not be removed: {ex.Message}", null);
         }
     }
+
+    /// <summary>What the screen and the Intune action's row say of an Entra ID removal selected and not sent.</summary>
+    internal const string EntraRemovalNotSent =
+        "The Entra ID device object removal was not sent: whether the Intune action was applied could not be confirmed.";
 
     /// <summary>
     /// What an operator who may not service the device's protected primary user is shown when the Entra ID removal is
@@ -1510,9 +1519,16 @@
     /// </remarks>
     internal static Dictionary<string, object?>? ActionAuditExtra(
         IntuneDeviceAction action, IntuneWipeOptions? wipeOptions, string? servicedNote,
-        string? userNotificationNote = null)
+        string? userNotificationNote = null, bool outcomeUnknown = false, string? entraRemovalNotSent = null)
     {
         var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? [];
+
+        // A request sent whose answer does not say whether it was applied is filed Undetermined, not Failed, so the
+        // event log's filter finds it; a second step selected beside it, and not sent, says so.
+        if (outcomeUnknown)
+            extra["result"] = nameof(AuditResult.Undetermined);
+        if (entraRemovalNotSent is not null)
+            extra["entraRemoval"] = entraRemovalNotSent;
 
         if (action == IntuneDeviceAction.Wipe && wipeOptions != null)
             extra["wipeFlags"] = SummarizeWipeFlags(wipeOptions);
