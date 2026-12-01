@@ -619,3 +619,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Delegate Settings plan revision 6: Fable xhigh (ten bounded changes); parked, no sixth review dispatched pending the owner's answer on a stop rule.
 - 2026-12-01 check-on-action plan: Fable xhigh 403K tokens; one Codex review dispatched.
 - 2026-12-01 re-check repairs, second round: Opus agent; merged, app 2.37.42; no further review pass (repair).
+- 2026-12-01 Codex review of the check-on-action plan: 3.58M in (3.42M cached), 16.6K out; not ready; one revision (Fable xhigh), to be verified by the supervisor.
