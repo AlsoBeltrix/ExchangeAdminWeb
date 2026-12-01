@@ -764,6 +764,7 @@ public class MembershipReadSecondControllerTests
     [InlineData("names a controller")]
     [InlineData("names none")]
     [InlineData("is given up by its caller")]
+    [InlineData("is given up by its caller, and its command names a controller all the same")]
     public async Task TheLimit_ACallerThatComesWhileADiscoveryIsUnderWay_WaitsForIt_AndNeverAsksUnforcedMeanwhile(string theOneUnderWay)
     {
         var clock = new D7Clock();
@@ -771,16 +772,21 @@ public class MembershipReadSecondControllerTests
         using var underWay = new ManualResetEventSlim();
         using var letGo = new ManualResetEventSlim();
         using var firstCaller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var givenUp = theOneUnderWay.StartsWith("is given up", StringComparison.Ordinal);
+        var namesOne = theOneUnderWay is "names a controller" or "is given up by its caller, and its command names a controller all the same";
 
-        // The first caller's forced discovery, held where a test can end it as it likes.
+        // The first caller's forced discovery, held where a test can end it as it likes. A command its caller gave up
+        // either stops or, asked to stop, completes all the same.
         var first = Task.Run(() => limit.Rediscover(
             "contoso.test", clock,
             _ =>
             {
                 underWay.Set();
                 letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None);
-                firstCaller.Token.ThrowIfCancellationRequested();
-                return theOneUnderWay == "names a controller"
+                if (!namesOne)
+                    firstCaller.Token.ThrowIfCancellationRequested();
+
+                return namesOne
                     ? new LocatedController(Dc2, StandInDomain.Dns, null, null)
                     : new LocatedController(null, null, "none", null);
             },
@@ -816,18 +822,26 @@ public class MembershipReadSecondControllerTests
         lock (asked)
             Assert.Empty(asked);
 
-        if (theOneUnderWay == "is given up by its caller")
+        if (givenUp)
+        {
+            // Given up, the first caller's discovery is still under way while its command has not returned: forced
+            // now, a second discovery could fall inside the window of the first, should that command complete.
             await firstCaller.CancelAsync();
-        else
-            letGo.Set();
+            Assert.False(waiter.Join(TimeSpan.FromMilliseconds(500)), "The second caller went on while the discovery given up had not returned.");
+            lock (asked)
+                Assert.Empty(asked);
+        }
+
+        letGo.Set();
 
         Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The second caller never came back.");
-        if (theOneUnderWay == "names a controller")
+        if (namesOne)
         {
-            // Handed what the first named, with no discovery of its own.
+            // Handed what the first named, with no discovery of its own; and the window is started.
             Assert.Equal(Rediscovery.Shared, how);
             Assert.Equal(Dc2, handed);
             Assert.Empty(asked);
+            Assert.Equal(Rediscovery.Unforced, limit.Rediscover("contoso.test", clock, _ => new LocatedController(Dc2, StandInDomain.Dns, null, null), Ct).How);
         }
         else
         {
@@ -837,11 +851,10 @@ public class MembershipReadSecondControllerTests
             Assert.Equal([true], asked);
         }
 
-        letGo.Set();
-        if (theOneUnderWay == "is given up by its caller")
+        if (givenUp && !namesOne)
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         else
-            await first;
+            Assert.Equal(Rediscovery.Forced, (await first).How);
     }
 
     [Fact(Timeout = 20000)]

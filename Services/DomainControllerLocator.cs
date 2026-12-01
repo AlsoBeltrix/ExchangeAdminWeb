@@ -132,11 +132,13 @@ internal static class DomainControllerLocator
 /// <para>
 /// That holds only once the forced discovery has ended. A caller that comes while one is under way waits for it -
 /// asking without forcing before then would be handed the controller that is being replaced - and is handed what it
-/// named. A forced discovery that names no controller, or that its caller gave up, has refreshed nothing: it does
-/// not start the window, and a caller that waited for it makes the forced discovery itself. One that its caller gave
-/// up stops counting as under way at once, whether or not its command has returned, so a command that never returns
-/// cannot keep every later caller waiting. So a forced discovery of a domain is never begun while another that has
-/// not been given up is under way, nor within the window of one that named a controller.
+/// named. A forced discovery that names no controller, or whose command was stopped by its caller giving it up, has
+/// refreshed nothing: it does not start the window, and a caller that waited for it makes the forced discovery
+/// itself. A discovery its caller gave up is under way until its command has returned, because a command asked to
+/// stop may still complete and replace what Windows remembers; one that does and names a controller starts the
+/// window and is handed over like any other. A caller waits for it only inside its own time, so a command that never
+/// returns costs a waiting caller its second controller, never more. So a forced discovery of a domain is never begun
+/// while another is under way, nor within the window of one that named a controller.
 /// </para>
 /// </remarks>
 internal sealed class ForcedRediscoveryLimit(TimeSpan window)
@@ -194,10 +196,10 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
             if (mine is null)
                 return (locate(false), Rediscovery.Unforced);
 
-            // The caller giving it up ends it for everyone waiting, at once.
+            // Ended when the command returns, however its caller has fared meanwhile: a command asked to stop may still
+            // have replaced what Windows remembers.
             var discovery = mine;
             LocatedController? named = null;
-            using var givenUp = cancellationToken.Register(() => End(domain, discovery, null, clock));
             try
             {
                 var answer = locate(true);
@@ -213,8 +215,8 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
         }
     }
 
-    // The forced discovery of one caller is over. Only one that named a controller starts the window, and only the
-    // discovery still recorded as under way is taken off the record: one given up earlier may have been replaced.
+    // The forced discovery of one caller is over: its command has returned. Only one that named a controller starts
+    // the window.
     private void End(string domain, TaskCompletionSource<LocatedController?> discovery, LocatedController? named, TimeProvider clock)
     {
         lock (_sync)

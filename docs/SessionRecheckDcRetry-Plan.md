@@ -162,10 +162,12 @@ the wording in README, and the tests. Nothing else.
     It asks the locator nothing meanwhile: asked unforced before the discovery ends it would be handed the
     controller that is being replaced;
   - inside the window of one that named a controller, the locator is asked without forcing;
-  - a forced discovery that named no controller, or that its caller gave up, starts no window: the next caller
-    forces its own. One its caller gave up stops counting as under way at once, whether or not its command has
-    returned, so a discovery command that never returns cannot keep every later read waiting. (Such a command
-    may still complete in Windows, so two forced discoveries of a domain can then fall inside one window.)
+  - a forced discovery that named no controller, or whose command was stopped by its caller giving it up,
+    starts no window: the next caller forces its own. One its caller gave up is under way until its command has
+    returned, since a command asked to stop may still complete and replace what Windows remembers; if it then
+    names a controller it starts the window and is handed to whoever waited. So two forced discoveries of a
+    domain never fall inside one window. A discovery command that never returns costs each read that waits for
+    it its second controller, inside that read's own time - the read is then as it was before this work.
 - The domain is counted under the name the locator gave for the controller's domain. Where the locator gives
   none, every domain is counted as one: the host's own domain and the same domain asked by its name cannot be
   told apart, and would otherwise be counted twice. The cost, in that case only, is that a forest of several
