@@ -27,7 +27,9 @@ other places: 1 critical, 2 high, 6 medium, 4 low.
    on-premises Exchange is gone).
 5. Out of Office says plainly that a mailbox is on-premises, and can set the reply there when the module is given
    an on-premises account.
-6. Migration warns, before a move, who holds Send As on the mailbox, because the move does not carry it.
+6. Withdrawn by the owner on 2026-12-01: Migration was to warn, before a move, who holds Send As on the mailbox, on
+   the premise that the move does not carry it. The premise is untrue, so the warning is gone and nothing tells an
+   admin to grant Send As again after a move.
 7. Emergency Disable says that a synced account stays enabled in the cloud until the next sync, and signs the
    person out a second time once the cloud shows the account disabled.
 8. Small items: the auto-mapping box on an on-premises grant, a migration batch that was created but not started,
@@ -70,7 +72,8 @@ object keeps working with no on-premises server configured.
 ## 2. Non-goals
 
 - No Send on Behalf feature (the app has none).
-- No automatic re-grant of Send As after a migration (slice 6 warns only).
+- No re-grant of Send As after a migration. Slice 6's Send As warning was withdrawn by the owner on 2026-12-01: its
+  premise, that a move does not carry Send As, is untrue.
 - No repair of permissions granted before this change; the Delegation Report change (slice 8) lets an operator find them.
 - No change to the three protected-principal exemptions or to credential isolation: each module uses its own secret.
 - No change to modules the survey found single-sided by nature.
@@ -132,7 +135,7 @@ entry is removed with the module's own revoke.
 | 3 | CSV rows by location, Mailbox and Calendar Permissions | 4 | both, patch |
 | 4 | Conference Rooms: room type on a synced room written on-premises; the "decommissioned" text removed | 6 | Conference Rooms minor |
 | 5 | Out of Office: location read; plain refusal or on-premises write per decision 3 | 7 | Out of Office minor |
-| 6 | Migration: Send As holders shown as a warning at eligibility; batch created but not started reported as partial | 8, 11 | Migration patch |
+| 6 | Migration: batch created but not started reported as partial (the Send As warning at eligibility was withdrawn by the owner on 2026-12-01: its premise is untrue) | 8, 11 | Migration patch |
 | 7 | Emergency Disable: lag stated; second sign-out when the cloud shows the account disabled, or recorded as owed | 9 | Emergency Disable patch |
 | 8 | Sync-delay line on the four on-premises-only writers; Delegation Report on-premises Send As read or a plain note | 12, 13 | each, patch |
 
