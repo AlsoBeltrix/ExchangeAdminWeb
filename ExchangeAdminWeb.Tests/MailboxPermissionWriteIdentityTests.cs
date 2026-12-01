@@ -330,7 +330,7 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         // aud-a43: run as the harness's signed-in operator - the self-grant check refuses a row it cannot say who granted.
         var bulk = await Service().ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes(csv)), isAdd: true, _h.NothingProtectedValidator(resolver), ExchangeWriteHarness.OperatorLogonName,
-            _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
+            _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
 
         Assert.Equal(1, bulk.SuccessCount);
         Assert.Equal(1, bulk.FailedCount);

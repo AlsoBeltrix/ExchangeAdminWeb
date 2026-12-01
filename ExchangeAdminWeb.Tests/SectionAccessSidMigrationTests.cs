@@ -154,6 +154,27 @@ public class SectionAccessSidMigrationTests : IDisposable
     }
 
     [Fact]
+    public void LeavesARetiredAliasesRowsAsStored_AndAGroupOnlyItNamesHaltsNothing()
+    {
+        // A retired alias's rows are kept, unchanged, for an older version sharing the database: neither converted
+        // (IAM stays a name there) nor allowed to hold back the live aliases (Ghost resolves to nothing).
+        Seed(new()
+        {
+            ["SelfServiceGroups"] = ["IAM"],
+            ["MailboxPermissionsOnPrem"] = ["IAM", "Ghost"],
+            ["CalendarPermissionsOnPrem"] = ["Ghost"],
+        });
+
+        var status = CreateMigration(Directory2()).Run();
+
+        Assert.Equal(SectionAccessMigrationStatus.Migrated, status);
+        var after = Read();
+        Assert.Equal([IamSid], after["SelfServiceGroups"]);
+        Assert.Equal(["Ghost", "IAM"], after["MailboxPermissionsOnPrem"].Order(StringComparer.Ordinal));
+        Assert.Equal(["Ghost"], after["CalendarPermissionsOnPrem"]);
+    }
+
+    [Fact]
     public void KeepsTheStoreMarkedConfigured()
     {
         Seed(new() { ["SelfServiceGroups"] = ["IAM"] });
