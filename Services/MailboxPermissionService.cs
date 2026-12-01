@@ -68,9 +68,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         OnPremHalf? onPremHalf = null;
         if (bothSides)
         {
-            (onPremHalf, var notReady) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
+            (onPremHalf, var notReady, var notReadyAt) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
             if (notReady is not null)
-                return RefusedAt(IdentityBindingRefusalStep, notReady);
+                return RefusedAt(notReadyAt, notReady);
             if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
                 return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, denied);
         }
@@ -204,9 +204,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         OnPremHalf? onPremHalf = null;
         if (bothSides)
         {
-            (onPremHalf, var notReady) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
+            (onPremHalf, var notReady, var notReadyAt) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
             if (notReady is not null)
-                return RefusedAt(IdentityBindingRefusalStep, notReady);
+                return RefusedAt(notReadyAt, notReady);
             if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
                 return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, denied);
         }
@@ -454,23 +454,24 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <summary>
     /// Settles what can be known before the first write: the on-premises server is set and the module's own on-premises
     /// credential is in hand. Either missing refuses, with nothing written on either side. A grantee with no on-premises
-    /// account needs neither. The operator's cancel during the credential fetch leaves as a write never submitted.
+    /// account needs neither. The operator's cancel during the credential fetch leaves as a write never submitted. A
+    /// refusal comes with the step its record names: the credential's own for a credential not to be had.
     /// </summary>
-    private async Task<(OnPremHalf? half, string? refusal)> PrepareOnPremHalfAsync(string target, ValidatedMailbox mailbox, SendAsOnPrem onPrem,
+    private async Task<(OnPremHalf? half, string? refusal, string step)> PrepareOnPremHalfAsync(string target, ValidatedMailbox mailbox, SendAsOnPrem onPrem,
         CancellationToken cancellationToken)
     {
         var mailboxAccount = MailboxAccount(mailbox, onPrem)!;
         if (onPrem.Grantee.CloudOnly)
-            return (new OnPremHalf(mailboxAccount, null, null), null);
+            return (new OnPremHalf(mailboxAccount, null, null), null, IdentityBindingRefusalStep);
 
         if (string.IsNullOrWhiteSpace(_onPremServerUri))
-            return (null, SendAsOnPremNotReady(target, OnPremNotConfigured));
+            return (null, SendAsOnPremNotReady(target, OnPremNotConfigured), IdentityBindingRefusalStep);
 
         var creds = await new PermissionWriteSubmission().TrackAsync(
             () => GetModuleCredentialsAsync("on-premises Send As for a directory-synced cloud mailbox", cancellationToken));
         return creds is null
-            ? (null, SendAsOnPremNotReady(target, $"{OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)"))
-            : (new OnPremHalf(mailboxAccount, onPrem.Grantee.DirectoryObjectGuid!, creds), null);
+            ? (null, SendAsOnPremNotReady(target, $"{OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)"), OnPremCredentialRefusalStep)
+            : (new OnPremHalf(mailboxAccount, onPrem.Grantee.DirectoryObjectGuid!, creds), null, IdentityBindingRefusalStep);
     }
 
     /// <summary>How many times a side is read back before a write it accepted is reported as not confirmed.</summary>
