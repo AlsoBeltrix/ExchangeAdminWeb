@@ -5,6 +5,43 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
+
+Given in one message, answering nine numbered questions. His words are quoted.
+
+- **Prod is always started.** Asked whether a promotion whose rollback failed or never ran should leave prod
+  stopped: "what? prod cannot EVER fail or not start. it's fucking PROD." Rule for every deploy script: whatever
+  a promotion met - a failure, a failed or missing rollback, an interruption - prod's app pool is started again
+  at the end, and the run says what state the folder is in. This is what the promotion script on master does
+  (its `finally` restarts prod whenever the run had stopped it). The unmerged deploy branch had added outcomes
+  that leave prod stopped (interrupted run, interrupted rollback, another run's marker, a held-back rollback);
+  those were the supervisor's decisions and are WRONG by this rule: they are to be reworked before that branch
+  can merge, and `$StartProdAfterFailedRollback` is settled as true, not pending. Open, proposed to the owner
+  the same day and not yet answered: making "prod can never be left broken" true by construction - the new
+  build is staged in a folder beside prod, verified, and swapped in by renaming, with the old folder kept to
+  swap back - instead of mirroring into the live folder.
+- **On-premises and cloud are never permissioned apart.** Asked whether Out of Office should have a separate
+  on-premises gate: "on-prem and cloud? those are never split permissioned. stop asking about that without
+  telling me why you're violating that basic rule." One permission covers both sides of a module, always. A
+  review finding that proposes a separate on-premises or cloud permission is closed against this rule by the
+  supervisor and is not taken to the owner. Out of Office stays as built.
+- **Emergency Disable, cloud state unreadable:** answered "yes" to "disable on-premises anyway and say so
+  (recommended), or refuse?" - taken as the recommendation: the on-premises steps run, nothing is written in
+  the cloud, the run is INCOMPLETE and says a sign-out is owed. **Cloud account matched by name only:** "1" -
+  the operator is shown the account and includes it only by ticking a box.
+- **Deploy timing is never a question for the owner:** "why is this a question from you to me? I deploy when I
+  want to." The supervisor reports what is on master and what is still in flight; it does not ask when to deploy.
+- **CI is the supervisor's:** "I don't care about CIs. that's for you. do what you need." CI workflow edits need
+  no owner question. (Applied the same day: the backup module added to the Windows PowerShell 5.1 parse step, on
+  the deploy branch.)
+- **Clean-up:** "clean up all of your trash." Stale test folders and scratch copies left by agents are removed
+  by the supervisor without asking, after looking at them (no links, nothing in use).
+- **How the owner is asked.** Two questions came back "not enough context ... I will NEVER read full plans.
+  exec summary isn't here, so no idea" and "in what context? wtf is this?". Every question to the owner stands
+  on its own each time it is put: the page it is about, what the admin sees today, what the choice changes, the
+  recommendation - in plain words, never a label carried over from an earlier message. A question that a
+  standing rule already answers is not asked.
+
 ### 2026-11-16 - Owner ruling: implementation agents run in parallel
 
 Owner, told the remaining work is about 100 machine-hours and that he has three weeks left this year with prod

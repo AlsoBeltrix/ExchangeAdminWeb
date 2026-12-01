@@ -997,6 +997,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`. The session scratchpad moved to
   `...\claude\a3b5ad4477e11f11\<session>\scratchpad`; the older briefs and `gated.ps1` stay at the old path,
   which still exists.
+- OWNER RULINGS 2026-12-01 (`.agents/decisions.md`, top entry) and what they changed in flight:
+  (a) PROD IS ALWAYS STARTED. The deploy branch's "leave prod stopped" outcomes are wrong by that rule and
+  must be reworked before it can merge; master's promotion script already restarts prod on every path.
+  DEPLOY BRANCH PAUSED at b8c05a8f (packet B, the locks, done and merged into the branch by fast-forward: 974
+  Pester, agent-reported; `dep-b` removed; its four departures from the brief are in its hand-back and are
+  for the review: a stop CAN cut a running `finally`'s next command, so "never open and unrecorded" rests on
+  one statement and one window remains between the second open and the caller's assignment; the under-way
+  test is the taking script being on the call stack; `-Except` became `-TakenAfter`; a holder now locks the
+  lock file's first byte and the probe reads that byte). Packet C was STOPPED by the supervisor with two
+  commits in `dep-c` (d1ced1d5 on 3800f43e: the restore's pre-copy marks; the promotion's interrupted notes) -
+  its subject, the wording of verdicts that leave prod stopped, changes with the rule. NEXT for that branch
+  waits on the owner's answer to the staged-swap proposal; whichever way, the always-start rule goes in
+  first. The CI parse step now lists the backup module (commit on the branch).
+  (b) Emergency Disable: unreadable cloud = on-premises steps run, INCOMPLETE; name-only match = offered by a
+  tick. Both sent to the agent in `h7`.
+  (c) Out of Office stays one permission (closed). (d) STILL WITH THE OWNER, re-asked with context: the
+  Migration Send As list (named grants only, or also full-control holders); whether Calendar Permissions should
+  change the built-in Default and Anonymous rows on cloud mailboxes as it does on-premises.
+  (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
+  sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
+  logs are kept while agents run and go in a last sweep.
   OWNER DECISION ASKED 2026-11-16, not answered (P0, held): after a failed promotion whose rollback cannot be confirmed,
   leave prod STOPPED (recommended) or start it as today. Agent decisions told to the owner: refuse-and-print rather than
   auto-restore; unrecorded older prod backups are never swept; the promotion did not get the incomplete-mirror record and
