@@ -1270,6 +1270,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (worktree `plan-ds2`, scratchpad `brief-plan-delegates-4.md`) - only what a finding requires, the smaller
   stricter answer, no promise beyond what the shared pieces deliver; the next Codex pass reads the diff. One
   fact asked of the owner: which command he uses on-premises to set Send on Behalf on a cloud mailbox.
+  REVISION 5 HANDED BACK at 1fee14ad (2198 lines; exec summary 167 lines): the write journal with its file and
+  recovery pass, the web-services address override and the directory-attribute route for Send on Behalf are
+  REMOVED and the limit each leaves is stated; the rest of the fourth review closed (one Send on Behalf contract
+  table; both lists read before the second write; evidence per kind of row; the directory-read step made
+  explicit; the Exchange Online role list completed from the call paths; the room approver limit in the summary).
+  Thirteen slices, four of them shared-code; no new file. Blockers named, not built round: B1 (the remote-mailbox
+  command refused on a cloud mailbox's on-premises record), B3 (the server's certificate not valid for the name
+  the instance was installed with), B4 (a side returning Send on Behalf or approver members as text only - found
+  by the first, read-only slice). The planner also reports, about EXISTING pages: the 2026-10-26 directory-read
+  ruling is enforced on Mailbox and Calendar Permissions only while Prevent Self-Grant is on; AppliesToTheAccount`n  counts a row with no readable scope as applying to the account. Codex closure review of 29456a0e..1fee14ad
+  running. Earlier:
   REVISION 4'S CLOSURE REVIEW BY CODEX: NOT ready - 4 of 18 closed, 13 in part, 1 open, 8 regressions
   (`.agents/review/delegate-settings-plan-r4-codex-2026-12-01.md`). The findings that return sit in machinery the
   owner never asked for (a journal of writes in flight, an override for the web-services address, a second route
