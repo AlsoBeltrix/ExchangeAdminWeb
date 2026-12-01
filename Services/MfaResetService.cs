@@ -76,6 +76,17 @@ public class MfaResetService
     /// </param>
     public async Task<MfaResetResult> ResetAllMethodsAsync(string userPrincipalName, WriteAuthority? authority)
     {
+        // The servicer note of the ask under which the last delete was issued, taken as it is issued: what a later ask
+        // decides, or a revocation found at the next issue, does not change the grant a delete already sent went under.
+        var issuedUnder = new System.Runtime.CompilerServices.StrongBox<string?>();
+        var result = await ResetAsync(userPrincipalName, authority, issuedUnder);
+        result.ServicedNote = issuedUnder.Value;
+        return result;
+    }
+
+    private async Task<MfaResetResult> ResetAsync(
+        string userPrincipalName, WriteAuthority? authority, System.Runtime.CompilerServices.StrongBox<string?> issuedUnder)
+    {
         GraphTokenClient client;
         List<AuthMethod> methods;
         try
@@ -132,6 +143,7 @@ public class MfaResetService
                 sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an MFA method delete", () =>
                 {
                     deletesSent++;
+                    issuedUnder.Value = authority?.ServicedNote;
                     return client.DeleteWithStatusAsync(endpoint, token);
                 });
             }
@@ -381,6 +393,12 @@ public class MfaResetResult
 
     /// <summary>How many deletes had been sent to Graph when the reset ended.</summary>
     public int DeletesSent { get; set; }
+
+    /// <summary>
+    /// The servicer note of the grant under which the last delete was issued: who could service the protected user when
+    /// that delete was sent. Null for a user who is not protected, and when no delete was sent.
+    /// </summary>
+    public string? ServicedNote { get; set; }
 
     /// <summary>The refusal of the authorization re-check that stopped the reset; null when none did.</summary>
     public WriteRefusal? RecheckRefusal { get; set; }

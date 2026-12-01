@@ -490,8 +490,8 @@
                 return;
             }
 
-            // The servicer note of the last ask that let a delete go: the grant that held when it was sent.
-            servicedAuditDetail = authority.ServicedNote;
+            // The servicer note of the grant the last delete issued went under, kept with the reset's result.
+            servicedAuditDetail = reset.ServicedNote;
             result = reset;
 
             // The serviced note rides `extra`, never errorDetail: this call is the SUCCESS path,

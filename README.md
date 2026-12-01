@@ -804,7 +804,7 @@ Reset user MFA authentication methods via Microsoft Graph API.
   reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
   stops the reset part-way. A servicer group that cannot be read, at any of the checks, is a check that could not be
   made - "Authorization could not be re-checked", announced to nobody - not a protected user's refusal. The audit record names the
-  grant that held at the last check that let a delete go
+  grant the last delete sent went under, whatever a later check found
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
   deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway

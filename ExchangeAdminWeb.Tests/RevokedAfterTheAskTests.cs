@@ -121,6 +121,46 @@ public sealed class RevokedAfterTheAskTests : IDisposable
         AssertTheRevocationRefusal(result.RecheckRefusal);
     }
 
+    // A protected user's first method is deleted under the servicer grant; the circuit is revoked after the second
+    // delete's ask granted and before that delete is issued. The second delete is not sent, and the reset's result keeps
+    // the grant the first one went under: its row names what authorised the method that was removed.
+    [Fact]
+    public void AnMfaResetStoppedByARevocationAtItsSecondDelete_KeepsTheGrantItsFirstDeleteWentUnder()
+    {
+        const string target = "jo.doe@contoso.com";
+        const string listMethods = $"GET /users/{target}/authentication/methods";
+        const string deleteThePhone = $"DELETE /users/{target}/authentication/phoneMethods/m1";
+        _graph.Graph[listMethods] = (HttpStatusCode.OK, """
+            {"value":[
+              {"@odata.type":"#microsoft.graph.phoneAuthenticationMethod","id":"m1","phoneNumber":"+1 555 0100","phoneType":"mobile"},
+              {"@odata.type":"#microsoft.graph.emailAuthenticationMethod","id":"m3","emailAddress":"jo@contoso.com"}]}
+            """);
+        _graph.Graph[deleteThePhone] = (HttpStatusCode.NoContent, "");
+        _graph.Graph[$"DELETE /users/{target}/authentication/emailMethods/m3"] = (HttpStatusCode.NoContent, "");
+        var service = new MfaResetService(NullLogger<MfaResetService>.Instance, _graph.GraphClientsFor("MfaReset"));
+
+        using var editor = new AttributeEditorHarness();
+        editor.GrantServicer();
+        var asks = 0;
+        var permission = WriteAuthorityStandIn.Permission(_ =>
+            {
+                if (Interlocked.Increment(ref asks) == 2)
+                    _granted.Set();
+                return true;
+            },
+            operatorNow: () => AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid), revocation: _revocation);
+        var authority = permission.ForTarget(TargetProtection.Protected(editor.Servicers, "ADAttributeEditor",
+            ["User: protected for the test"], null, new WriteRefusal("protected", "ProtectedPrincipalCheck")));
+
+        var result = RevokedWhileTheGrantWaits(() => service.ResetAllMethodsAsync(target, authority));
+
+        Assert.Equal([listMethods, deleteThePhone], _graph.Graph.Requests);
+        Assert.True(result.StoppedPartWay);
+        AssertTheRevocationRefusal(result.RecheckRefusal);
+        Assert.NotNull(result.ServicedNote);
+        Assert.EndsWith($"authorised by {AttributeEditorHarness.ServicerSid}", result.ServicedNote, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnAttributeWrite_SendsNothing()
     {
