@@ -279,6 +279,41 @@ public class MembershipReadSecondControllerTests
         Assert.True(dc2.Accounts.ContainsKey(OperatorSid));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailureThatCarriesAReceivedReplyBesideALostConnection_IsUnrecognised_AndNoSecondControllerIsAsked(bool replyFirst)
+    {
+        var (domain, dc1, dc2) = TwoControllers();
+        var directory = Create(domain);
+        await directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+        var before = domain.Calls.Count;
+        var sessionsBefore = domain.Sessions.Count;
+
+        // The first controller's failure carries, in one child of an aggregate, a protocol error raised over a reply it
+        // received, and a reset connection in another. The second has not heard of a removal and would answer.
+        domain.Discovers = call => call.Forced ? Dc2 : null;
+        domain.OnCommand = call =>
+        {
+            if (call.Command != "Get-ADUser" || call.Server != Dc1)
+                return;
+
+            Exception reply = new System.ServiceModel.ProtocolException("The content type of the response message does not match the binding.");
+            Exception reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+            throw new System.Management.Automation.CmdletInvocationException(
+                "The command failed.", new AggregateException(replyFirst ? [reply, reset] : [reset, reply]));
+        };
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => directory.GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.Contains("not recognised as a domain controller not answering", ex.Message, StringComparison.Ordinal);
+        Assert.Single(domain.Sessions.Skip(sessionsBefore));
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Forced);
+        Assert.DoesNotContain(domain.Calls.Skip(before), c => c.Server == Dc2);
+        Assert.True(dc1.Accounts.ContainsKey(OperatorSid));
+    }
+
     [Fact]
     public async Task AControllerThatSaysTheAccountIsDisabled_HasGivenTheReadsAnswer_AndItsLaterFailureSendsTheReadNowhere()
     {
@@ -1064,6 +1099,57 @@ public class MembershipReadSecondControllerTests
         clock.Advance(TimeSpan.FromSeconds(30));
         Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, Locate, Ct).How);
         Assert.Equal([true, true, false, false, true, true], forced);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheLimit_ADiscoveryUnderTheLearnedHostNameThatTurnsOutToBeOfAnotherDomain_HandsANamedWaiterNothing()
+    {
+        var clock = new D7Clock();
+        var limit = new ForcedRediscoveryLimit(TimeSpan.FromSeconds(60));
+
+        // The host's own domain, asked by no name, is answered as corp.test: the limit learns that name.
+        Assert.Equal(Rediscovery.Forced, limit.Rediscover("", clock, _ => new LocatedController(Route2, StandInDomain.HostDns, null, null), Ct).How);
+        clock.Advance(TimeSpan.FromSeconds(60));
+
+        // A later discovery by no name is under way - counted under the learned name - and its answer will be of
+        // another domain.
+        using var underWay = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var implicitOne = Task.Run(() => limit.Rediscover(
+            "", clock,
+            _ =>
+            {
+                underWay.Set();
+                Assert.True(letGo.Wait(TimeSpan.FromSeconds(15), CancellationToken.None), "The discovery was never let go.");
+                return new LocatedController(Account2, "other.test", null, null);
+            },
+            CancellationToken.None), Ct);
+        Assert.True(underWay.Wait(TimeSpan.FromSeconds(10), Ct), "The discovery by no name never began.");
+
+        // A caller that asks for the host's domain by name waits for it.
+        var ownLocate = 0;
+        (LocatedController Answer, Rediscovery How)? waited = null;
+        var waiter = new Thread(() => waited = limit.Rediscover(
+            StandInDomain.HostDns, clock,
+            _ =>
+            {
+                Interlocked.Increment(ref ownLocate);
+                return new LocatedController(Dc2, StandInDomain.HostDns, null, null);
+            },
+            CancellationToken.None))
+        {
+            IsBackground = true,
+        };
+        waiter.Start();
+        Assert.False(waiter.Join(TimeSpan.FromMilliseconds(300)), "The named caller did not wait for the discovery under way.");
+
+        // The discovery names a controller of other.test: the named caller is handed no controller from it.
+        letGo.Set();
+        Assert.True(waiter.Join(TimeSpan.FromSeconds(10)), "The named caller never came back.");
+        Assert.Equal(Rediscovery.Forced, (await implicitOne).How);
+        Assert.Equal(Rediscovery.Shared, waited!.Value.How);
+        Assert.Null(waited.Value.Answer.Host);
+        Assert.Equal(0, ownLocate);
     }
 
     [Theory]
