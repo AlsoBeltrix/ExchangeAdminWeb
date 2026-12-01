@@ -108,10 +108,21 @@ public static class AuthorizationRecheck
         if (await RefusalAsync(authority, logger, write) is { } refusal)
             return SentWrite<T>.Refused(refusal);
 
-        return await Task.Run(() => authority!.RefusalAtIssue() is { } revoked
-            ? RevokedAtIssue<T>(revoked, logger, write)
-            : SentWrite<T>.Sent(issue()));
+        return await Task.Run(() =>
+        {
+            // On the worker, queued and not yet issued: the claim is made here, never before the queueing.
+            WorkerQueuedBeforeTheClaim.Value?.Invoke();
+            return authority!.RefusalAtIssue() is { } revoked
+                ? RevokedAtIssue<T>(revoked, logger, write)
+                : SentWrite<T>.Sent(issue());
+        });
     }
+
+    /// <summary>
+    /// For a test only: run on the worker of <see cref="SendOnPoolAsync{T}"/> once it has been queued and before it
+    /// claims the write, in the flow that set it. Null - nothing run - everywhere else.
+    /// </summary>
+    internal static readonly AsyncLocal<Action?> WorkerQueuedBeforeTheClaim = new();
 
     private static SentWrite<T> RevokedAtIssue<T>(WriteRefusal revoked, ILogger logger, string write)
     {

@@ -15,30 +15,47 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class RevokedAfterTheAskTests : IDisposable
 {
     private readonly CircuitRevocation _revocation = new();
-    private readonly ManualResetEventSlim _granted = new();
+    private readonly ManualResetEventSlim _decided = new();
+    private readonly ManualResetEventSlim _release = new();
     private readonly HeldContinuations _held = new();
     private readonly RecheckBeforeWriteHarness _graph = new();
 
     public void Dispose()
     {
         _graph.Dispose();
-        _granted.Dispose();
+        _decided.Dispose();
+        _release.Dispose();
     }
 
-    /// <summary>A permission whose operator holds everything, and that says when the ask has been answered.</summary>
-    private WritePermission Permission() => WriteAuthorityStandIn.Permission(_ =>
+    /// <summary>
+    /// A permission whose operator holds everything. The ask numbered <paramref name="heldAsk"/> says when it has
+    /// decided and does not answer until it is released: its caller is waiting on it by then, so the answer is posted.
+    /// </summary>
+    private WritePermission Permission(int heldAsk = 1)
     {
-        _granted.Set();
-        return true;
-    }, revocation: _revocation);
+        var asks = 0;
+        return WriteAuthorityStandIn.Permission(_ =>
+        {
+            if (Interlocked.Increment(ref asks) == heldAsk)
+            {
+                _decided.Set();
+                _release.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return true;
+        }, operatorNow: () => AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid), revocation: _revocation);
+    }
 
     private WriteAuthority Authority() => Permission().ForTarget(TargetProtection.NotProtected);
 
-    /// <summary>Starts the call, holds it where it resumes after the ask granted, marks the circuit revoked, and runs it to its end.</summary>
+    /// <summary>
+    /// Starts the call, holds it where it resumes after the ask granted - the decision made, the caller not yet resumed -
+    /// marks the circuit revoked, and runs it to its end.
+    /// </summary>
     private T RevokedWhileTheGrantWaits<T>(Func<Task<T>> call)
     {
         var running = _held.Start(call);
-        _held.RunUntilHeldAfter(_granted);
+        _held.RunUntilHeldAfter(_decided, _release);
         _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
         return _held.RunToEnd(running);
     }
@@ -67,16 +84,32 @@ public sealed class RevokedAfterTheAskTests : IDisposable
         Assert.Null(authority.ServicedNote);
     }
 
+    // The pooled send's worker is queued, its ask granted, and the circuit is revoked on the worker before it claims the
+    // write: nothing is issued. A claim made before the worker was queued would let the write go here.
     [Fact]
-    public void TheSharedSendOnThePool_SendsNothing()
+    public void TheSharedSendOnThePool_RevokedOnTheQueuedWorkerBeforeItIssues_SendsNothing()
     {
         var sends = 0;
+        var askedBeforeTheRevocation = false;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            askedBeforeTheRevocation = _decided.IsSet;
+            _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+        };
+        try
+        {
+            _release.Set();
+            var sent = _held.RunToEnd(_held.Start(() => AuthorizationRecheck.SendOnPoolAsync(Authority(), NullLogger.Instance, "a test write",
+                () => ++sends)));
 
-        var sent = RevokedWhileTheGrantWaits(() => AuthorizationRecheck.SendOnPoolAsync(Authority(), NullLogger.Instance, "a test write",
-            () => ++sends));
-
-        Assert.Equal(0, sends);
-        AssertTheRevocationRefusal(sent.Refusal);
+            Assert.True(askedBeforeTheRevocation);
+            Assert.Equal(0, sends);
+            AssertTheRevocationRefusal(sent.Refusal);
+        }
+        finally
+        {
+            AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = null;
+        }
     }
 
     [Fact]
@@ -141,15 +174,7 @@ public sealed class RevokedAfterTheAskTests : IDisposable
 
         using var editor = new AttributeEditorHarness();
         editor.GrantServicer();
-        var asks = 0;
-        var permission = WriteAuthorityStandIn.Permission(_ =>
-            {
-                if (Interlocked.Increment(ref asks) == 2)
-                    _granted.Set();
-                return true;
-            },
-            operatorNow: () => AttributeEditorHarness.Operator(AttributeEditorHarness.ServicerSid), revocation: _revocation);
-        var authority = permission.ForTarget(TargetProtection.Protected(editor.Servicers, "ADAttributeEditor",
+        var authority = Permission(heldAsk: 2).ForTarget(TargetProtection.Protected(editor.Servicers, "ADAttributeEditor",
             ["User: protected for the test"], null, new WriteRefusal("protected", "ProtectedPrincipalCheck")));
 
         var result = RevokedWhileTheGrantWaits(() => service.ResetAllMethodsAsync(target, authority));
