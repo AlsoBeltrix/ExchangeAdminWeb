@@ -430,7 +430,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // sync will disable it: each says it is not known, and what to do if the sync does not.
         const string notKnown =
             "The cloud account was matched by name only, so whether the next directory sync disables it is NOT known: if it is still "
-            + "enabled after the next sync, it is not synced from this account - disable it in Entra ID and sign it out there.";
+            + "enabled after the next sync, check which on-premises account it is synced from and that account's sync (export) result before deciding "
+            + "where to disable it - a delayed or failed export looks the same, and Entra ID refuses a direct disable of a synced account.";
+        // One sync cycle is not proof of whose the account is: no text concludes that from it.
+        Assert.DoesNotContain("it is not synced from this account", SecondSignOutText.SyncNotKnownForNameOnly, StringComparison.Ordinal);
         Assert.Equal(
             $"Skipped: the cloud account is synced, and Entra ID refuses a direct disable of a synced account. {notKnown}",
             Assert.Single(result.Steps, step => step.Step == "DisableEntra").Detail);

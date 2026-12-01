@@ -244,7 +244,8 @@ public static class SecondSignOutText
     /// </summary>
     public const string SyncNotKnownForNameOnly =
         "The cloud account was matched by name only, so whether the next directory sync disables it is NOT known: if it is still enabled "
-        + "after the next sync, it is not synced from this account - disable it in Entra ID and sign it out there.";
+        + "after the next sync, check which on-premises account it is synced from and that account's sync (export) result before deciding where to disable it - "
+        + "a delayed or failed export looks the same, and Entra ID refuses a direct disable of a synced account.";
 
     /// <summary>What is owed when several cloud accounts carry this account's SID and none was touched.</summary>
     public const string OwedByHand =
