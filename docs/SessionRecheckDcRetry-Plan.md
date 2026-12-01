@@ -380,6 +380,24 @@ two MEDIUM findings both come from the abandonment in D3.
 Not in this round: moving Conference Rooms, AD Attribute Editor and DHCP Authorization onto
 `DomainControllerLocator`.
 
+### Open at the hand-over of the branch (2026-12-01)
+
+The code and tests for E1-E6 are on the branch `fix/session-recheck-dc-retry-3`. What was not done before the
+branch changed hands, and has to be before this record can say `Implemented`:
+
+- Guard proofs still to make (each: change the code by hand, see the named tests fail, change it back): a later
+  answer of the first ignored where the second holds one; the second attempt never started beside the first; the
+  re-check not taking a held answer at its bound; a held answer not dropped when the first answers; a silent
+  read by the domain's own name asked by that name a second time; an attempt's token not linked to the caller's.
+  Made and seen to bite: the first attempt abandoned at 30 seconds; the second's answer returned while the first
+  runs; an attempt writing the report after its read closed; a failed forced discovery using up the window; a
+  read asking unforced while a discovery is under way; a mixed failure read as "did not answer"; and the limit's
+  key, the domain's own name in a second attempt, the slot wording, and a failure of no recognised kind said as
+  an answer.
+- Master merged into the branch, and the gates run on the merged tree: none of that has been done. The last
+  measurement was a filtered run, not the whole suite.
+- This record's `Status` and the first line under it.
+
 ## Callers of the shared pieces to move later (not edited here)
 
 - `Services/ConferenceRoomService.cs`, `LocateDomainController`; its private `ExceptionsCarriedBy` is the same
