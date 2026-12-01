@@ -1867,20 +1867,24 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
     [Theory]
     [InlineData("Default", "Default", false, false)]
+    [InlineData(" Anonymous ", "Anonymous", false, true)]
     [InlineData("anonymous", "Anonymous", true, false)]
     [InlineData("DEFAULT", "Default", true, true)]
-    public async Task TheOnPremCalendarWrite_ForABuiltInEntry_NamesTheEntryAsItIs_AsItDidBeforeEveryWriteNamedABoundAccount(
+    public async Task TheOnPremCalendarWrite_ForABuiltInEntry_NamesTheEntryAsItIs_WhateverPreventSelfGrantSays(
         string typed, string entry, bool removal, bool selfGrantsPrevented)
     {
-        // A grant with self-grants allowed, and a removal whatever that setting says (a removal is never asked the
-        // check): written on-premises under the entry's own name, with no account bound and no directory asked.
+        // Owner ruling 2026-12-01: a grant is not put to the self-grant check, whatever the setting (a removal never
+        // is). Written on-premises under the entry's own name, with no account bound and no directory asked; no
+        // grantee is told, and the administrators' mail says why.
         if (!selfGrantsPrevented)
             AllowSelfGrants();
         var resolver = ExchangeNamesTheAliasAsTheOperator();
+        var email = EmailWhere(null);
 
-        var (result, warnings) = await ConfirmOnPrem(CalendarPage, typed, resolver, _h.Audit, removal: removal);
+        var (result, warnings) = await ConfirmOnPrem(CalendarPage, typed, resolver, _h.Audit, email: email, removal: removal);
 
         Assert.True(result.Success, result.Message);
+        AssertNoGranteeWasTold(email, entry);
         var write = Assert.Single(_h.CallsTo(removal ? "Remove-MailboxFolderPermission" : "Set-MailboxFolderPermission"));
         Assert.Equal(entry, ExchangeWriteHarness.Bound(write, "User")?.ToString());
         var record = Assert.Single(_h.AuditRows());
@@ -1893,48 +1897,51 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Empty(warnings);
     }
 
-    [Fact]
-    public async Task TheOnPremCalendarGrant_ToABuiltInEntry_WhileSelfGrantsArePrevented_IsRefused_BecauseItGrantsToEveryone()
+    /// <summary>A change to a built-in entry told the owner and the administrators - their mail saying why no grantee was - and no grantee.</summary>
+    private static void AssertNoGranteeWasTold(EmailService email, string entry)
     {
-        // Refused before this too - as a grantee no directory holds. The refusal now says why.
-        const string refusal = "Access denied: 'Default' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you.";
+        email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
+        email.Received(1).SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
+        email.Received(1).SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Is<string>(permission => permission.EndsWith($"(No grantee was notified: '{entry}' is a built-in entry of the calendar, not a person.)", StringComparison.Ordinal)),
+            true, Arg.Any<string>(), Arg.Any<string?>());
+    }
 
-        var (result, warnings) = await ConfirmOnPrem(CalendarPage, "default", ExchangeNamesTheAliasAsTheOperator(), _h.Audit);
+    [Fact]
+    public async Task TheOnPremCalendarGrant_ToTheOperator_WhileSelfGrantsArePrevented_IsStillRefused()
+    {
+        // The exemption is the built-in entries' alone: the operator's own address is the self-grant it always was.
+        var (result, _) = await ConfirmOnPrem(CalendarPage, CloudAlias, ExchangeNamesTheAliasAsTheOperator(), _h.Audit);
 
         Assert.False(result.Success);
-        Assert.StartsWith(refusal, result.Message, StringComparison.Ordinal);
-        var record = Assert.Single(_h.AuditRows());
-        Assert.Equal("SetCalendar_SelfGrantAttemptAtWrite", Text(record, "action"));
-        Assert.Equal(refusal, Text(record, "error"));
-        Assert.Empty(_h.CallsTo("Invoke-Command"));
+        Assert.Equal("SetCalendar_SelfGrantAttemptAtWrite", Text(Assert.Single(_h.AuditRows()), "action"));
         Assert.Empty(_h.Writes);
-        Assert.Empty(warnings);
     }
 
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
+    [InlineData(true, true)]
     [InlineData(false, true)]
-    public async Task ASingleCalendarChange_ToABuiltInEntry_OfAMailboxInExchangeOnline_IsRefused_AndSaysWhatIsTrue(bool selfGrantsPrevented, bool removal)
+    public async Task ASingleCalendarChange_ToABuiltInEntry_OfAMailboxInExchangeOnline_IsWrittenByTheEntrysOwnName_WhateverPreventSelfGrantSays(bool selfGrantsPrevented, bool removal)
     {
-        // Exchange Online is as it was: these entries are not changed there. While self-grants are prevented a grant is
-        // refused by the check, for the reason the on-premises one is; otherwise the refusal says the module does not
-        // change them there - not that Exchange Online "holds no recipient" for the name.
+        // Owner rulings 2026-12-01: changed in Exchange Online as on-premises, and not put to the self-grant check.
         if (!selfGrantsPrevented)
             AllowSelfGrants();
+        var email = EmailWhere(null);
 
-        var (result, _) = await Submit(CalendarPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: "Default", removal: removal);
+        var (result, _) = await Submit(CalendarPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: "Default", email: email, removal: removal);
 
-        Assert.False(result.Success);
-        Assert.Equal(selfGrantsPrevented
-            ? "Access denied: 'Default' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you."
-            : "Refused: 'Default' is a built-in entry of the calendar, and this module does not change the built-in Default and Anonymous entries of a mailbox in Exchange Online. Nothing was written.",
-            result.Message);
+        Assert.True(result.Success, result.Message);
         var record = Assert.Single(_h.AuditRows());
-        Assert.Equal(selfGrantsPrevented ? "SetCalendar_SelfGrantAttempt" : removal ? "RemoveCalendar" : "SetCalendar", Text(record, "action"));
-        Assert.Equal("Failed", Text(record, "result"));
-        Assert.Empty(_h.Writes);
+        Assert.Equal(removal ? "RemoveCalendar" : "SetCalendar", Text(record, "action"));
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("Default", Text(record, "affectedUser"));
+        Assert.False(record.TryGetProperty(MailboxPermissionService.GranteeAuditKey, out _));
+        var write = Assert.Single(_h.CallsTo(removal ? "Remove-MailboxFolderPermission" : "Set-MailboxFolderPermission"));
+        Assert.Equal("Default", ExchangeWriteHarness.Bound(write, "User")?.ToString());
         Assert.Empty(_h.CallsTo("Get-Recipient"));
+        AssertNoGranteeWasTold(email, "Default");
     }
 
     // ---- aud-a70 (17): a banner is one line, whatever lines its cause spans ----------------------------------------------

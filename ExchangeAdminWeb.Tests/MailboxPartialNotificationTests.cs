@@ -163,8 +163,15 @@ public class MailboxPartialNotificationTests
         Assert.Contains("result.Success || applied.Contains(\"SendAs\")", rows, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"\.\s*Detail\b", RazorSyntax.CodeView(rows));
         Assert.Contains("var isPartial = !opResult.Success && applied.Count > 0;", body, StringComparison.Ordinal);
-        Assert.Contains("if (opResult.Success || applied.Count > 0)", body, StringComparison.Ordinal);
-        Assert.Contains("string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType })", body, StringComparison.Ordinal);
+        // The notification gate and the rights the notice names are one answer, read from the applied set.
+        Assert.Contains("var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);", body, StringComparison.Ordinal);
+        Assert.Contains("if (notifyPerm.Length > 0)", body, StringComparison.Ordinal);
+        var told = AuditCategoryFilingTests.MethodBody(
+            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "MailboxPermissionService.cs")), "internal static string PeopleToTellOf(");
+        Assert.Contains("var applied = result.AppliedRights ?? [];", told, StringComparison.Ordinal);
+        Assert.Contains("if (!result.Success && applied.Count == 0)", told, StringComparison.Ordinal);
+        Assert.Contains("string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType })", told, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\.\s*Detail\b", RazorSyntax.CodeView(told));
 
         // And the handler's CODE never touches Detail at all. Comments and literals are blanked,
         // so a remark explaining why does not count, and a parse re-spelled so that it no longer

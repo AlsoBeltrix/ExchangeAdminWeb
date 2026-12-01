@@ -524,9 +524,8 @@ public class PageRequestRevalidationTests
     private const string Dc2 = "dc2.contoso.test";
 
     // The re-check over the real membership read and a stand-in domain of two controllers. Nothing is substituted between
-    // the check and the controllers, so what is counted is what the read itself reports. The read's own clock - when
-    // a second controller is sought beside the first, and the window between forced rediscoveries - is a stand-in
-    // the test moves.
+    // the check and the controllers, so what is counted is what the read itself reports. The read's own clock - the
+    // window between forced rediscoveries, and how long a slot has been held - is a stand-in the test moves.
     private static (Harness Harness, StandInDomain Domain, StandInDomain.Controller Dc1, StandInDomain.Controller Dc2, D7Clock ReadClock)
         TwoControllers(TimeSpan lookupTimeout)
     {
@@ -690,76 +689,58 @@ public class PageRequestRevalidationTests
     }
 
     [Fact(Timeout = 30000)]
-    public async Task AFirstControllerThatStaysSilent_TheCheckIsAnsweredFromTheSecondWhenItsTimeIsUp_AndNothingIsCharged()
+    public async Task AFirstControllerThatStaysSilent_TimesTheCheckOut_AsOneFailedRead_AndTwoInARowEndTheSession_WithNothingRediscovered()
     {
-        // The check's own time is short and real; the read's clock, which decides when a second controller is
-        // sought, is the stand-in the test moves.
-        var (h, domain, dc1, dc2, readClock) = TwoControllers(TimeSpan.FromSeconds(8));
+        // The check's own time is short and real; the read's clock, which bounds the window between forced
+        // rediscoveries, is the stand-in the test moves - past where any second controller could have been sought.
+        var (h, domain, dc1, _, readClock) = TwoControllers(TimeSpan.FromSeconds(3));
         using var harness = h;
         var user = Operator(SectionGroupSid, DomainUsersSid);
-        var captured = new HashSet<AuthorizationGrant>();
-        Assert.True((await h.Revalidator.RevalidateAsync(user, captured, Ct)).IsValid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+        var discoveries = domain.Discoveries.Count;
 
-        // First a failed read: neither controller can be contacted. It is the first in a row, and is forgiven.
-        StandInDomain.TakeDown(dc1);
-        dc2.Down = true;
-        h.Clock.Advance(h.Options.Interval);
-        var forgiven = await h.Revalidator.RevalidateAsync(user, captured, Ct);
-        Assert.True(forgiven.IsValid);
-        Assert.True(forgiven.FromRecordedAnswer);
-        Assert.Equal(1, h.Revalidator.FallbackCount);
-
-        // Now the controller the locator hands out - the one that read's rediscovery named - neither answers nor
-        // refuses, and the other is back.
-        StandInDomain.BringUp(dc1);
-        dc2.Down = false;
-        dc2.Hangs = true;
-        dc2.AnswersLocator = false;
-        readClock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
-        var timers = readClock.TimerCount;
+        // The controller the locator hands out neither answers nor refuses, and a fresh discovery would name the
+        // other - which still holds the account as it was.
+        dc1.Hangs = true;
+        dc1.AnswersLocator = false;
         h.Clock.Advance(h.Options.Interval);
 
-        var check = h.Revalidator.RevalidateAsync(user, captured, Ct);
+        var check = provider.ValidateAsync(user, "Interval", Ct);
         Assert.True(domain.Hung.Wait(TimeSpan.FromSeconds(10), Ct), "The read never reached the first controller.");
-        while (readClock.TimerCount == timers)
-            await Task.Delay(10, Ct);
-        readClock.Advance(CircuitRevalidationSettings.LookupTimeout / 2);
+        readClock.Advance(TimeSpan.FromSeconds(59));
 
-        // Half the read's bound in, a second controller is asked as well and answers. The check does not end on
-        // that: the first is waited for until the check's own time is up, and only then, with the first still
-        // silent, is the second's answer the read's - a fresh answer, compared as any other.
-        var verdict = await check.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-        Assert.True(verdict.IsValid);
-        Assert.False(verdict.FromRecordedAnswer, "The recorded answer stood in for a read a second controller had answered.");
+        // The check's own bound ends it: one failed read, forgiven from the recorded answer as the first in a row.
+        Assert.True(await check.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.False(revocation.IsRevoked);
         Assert.Equal(1, h.Revalidator.FallbackCount);
-        Assert.EndsWith(
-            "(From the second domain controller asked: the first had not answered within 8 seconds. "
-            + $"Asked: {Dc2} for the route to the account's domain, which had not answered yet; "
-            + $"{Dc1} for the route to the account's domain, which answered; {Dc1} for the account, which answered. "
-            + $"30 seconds into the read {Dc2}, asked for the route to the account's domain, had not answered, "
-            + "so a second domain controller was sought as well.)",
-            verdict.Detail, StringComparison.Ordinal);
 
-        // It was recorded as the account's answer, and no failed read was charged for it: the count starts again.
-        // The next read, answered by neither controller, is forgiven as a FIRST failed read. Had the held answer
-        // not been recorded, it would be the second in a row and would end the session.
-        StandInDomain.TakeDown(dc1);
-        StandInDomain.BringUp(dc2);
-        dc2.Down = true;
+        // Nothing was rediscovered, so what Windows remembers is as it was, and no other controller was asked.
+        Assert.All(domain.Discoveries.Skip(discoveries), discovery => Assert.False(discovery.Forced));
+        Assert.Equal(Dc1, domain.Cached);
+        Assert.DoesNotContain(Dc2, domain.AccountReadServers);
+
+        // The next check asks the same controller, which is still silent: the second failed read in a row ends the
+        // session, as before a second controller was ever asked. (Moments later, so the recorded answer is still within
+        // the fallback window and what ends the session is the count, not the answer's age.)
+        h.Clock.Advance(TimeSpan.FromSeconds(1));
         readClock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
-        h.Clock.Advance(h.Options.Interval);
-
-        var next = await h.Revalidator.RevalidateAsync(user, captured, Ct);
-        Assert.True(next.IsValid);
-        Assert.True(next.FromRecordedAnswer);
-        Assert.Equal(2, h.Revalidator.FallbackCount);
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct).WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
+        var error = Assert.Single(h.AuditEvents()).RootElement.GetProperty("error").GetString();
+        Assert.Contains("could not be read for 2 access re-checks in a row", error, StringComparison.Ordinal);
+        Assert.Contains($"The directory did not answer within 3 seconds. Asked: {Dc1} for the account, which had not answered yet.", error, StringComparison.Ordinal);
+        Assert.All(domain.Discoveries.Skip(discoveries), discovery => Assert.False(discovery.Forced));
+        Assert.Equal(Dc1, domain.Cached);
+        Assert.DoesNotContain(Dc2, domain.AccountReadServers);
     }
 
     [Theory(Timeout = 30000)]
     [InlineData("no such account")]
     [InlineData("the account disabled")]
     [InlineData("a group the session came through taken away")]
-    public async Task ASlowFirstController_WhoseAnswerComesAfterTheSeconds_DecidesTheCheck_AndTheSecondNeverKeepsTheSessionOpen(string firstAnswers)
+    public async Task ASlowFirstController_DecidesTheCheck_AndASecondThatStillSaysMemberIsNeverAsked(string firstAnswers)
     {
         var (h, domain, dc1, _, readClock) = TwoControllers(SlowReadLookupTimeout);
         using var harness = h;
@@ -785,35 +766,35 @@ public class PageRequestRevalidationTests
 
         dc1.Slow = true;
         dc1.AnswersLocator = false;
-        var timers = readClock.TimerCount;
+        var discoveries = domain.Discoveries.Count;
         h.Clock.Advance(h.Options.Interval);
 
         var check = provider.ValidateAsync(user, "Interval", Ct);
-        while (domain.Hanging < 1 || readClock.TimerCount == timers)
+        while (domain.Hanging < 1)
             await Task.Delay(10, Ct);
-        readClock.Advance(CircuitRevalidationSettings.LookupTimeout / 2);
-
-        // The second controller has answered both of its reads, with the membership as it was.
-        while (domain.AccountReadServers.Count(server => server == Dc2) < 2)
-            await Task.Delay(10, Ct);
+        readClock.Advance(TimeSpan.FromSeconds(50));
         await Task.Delay(100, Ct);
-        Assert.False(check.IsCompleted, "The check ended on the second controller's answer while the first could still answer.");
+        Assert.False(check.IsCompleted);
 
-        // The first answers at last, and what it says decides the check.
+        // The first answers fifty seconds in, and what it says decides the check. No other controller was asked.
         dc1.LetGo();
         var kept = await check.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.DoesNotContain(Dc2, domain.AccountReadServers);
+        Assert.All(domain.Discoveries.Skip(discoveries), discovery => Assert.False(discovery.Forced));
 
         if (firstAnswers == "no such account")
         {
-            // One failed read, forgiven from the recorded answer. The second controller's answer did not start the
-            // count again: the same read once more is the second failed read in a row, and ends the session.
+            // One failed read, forgiven from the recorded answer. Nothing was rediscovered for it, so the next check
+            // asks the same controller Windows remembers - nothing here sets it - and that is the second failed read
+            // in a row, which ends the session.
             Assert.True(kept);
             Assert.Equal(1, h.Revalidator.FallbackCount);
+            Assert.Equal(Dc1, domain.Cached);
             h.Clock.Advance(h.Options.Interval);
             readClock.Advance(OperatorMembershipDirectory.RediscoveryWindow);
-            domain.Cached = Dc1;
 
             Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+            Assert.DoesNotContain(Dc2, domain.AccountReadServers);
             Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
             var error = Assert.Single(h.AuditEvents()).RootElement.GetProperty("error").GetString();
             Assert.Contains("could not be read for 2 access re-checks in a row", error, StringComparison.Ordinal);
@@ -830,27 +811,22 @@ public class PageRequestRevalidationTests
     }
 
     [Fact(Timeout = 30000)]
-    public async Task WhenNeitherControllersCommandEverReturns_TheCheckStillEndsAtItsBound_AndTheReadIsCountedOnce()
+    public async Task WhenTheSecondControllersCommandNeverReturns_TheCheckStillEndsAtItsBound_AndTheReadIsCountedOnce()
     {
-        var (h, domain, dc1, dc2, readClock) = TwoControllers(TimeSpan.FromSeconds(3));
+        var (h, domain, dc1, dc2, _) = TwoControllers(TimeSpan.FromSeconds(3));
         using var harness = h;
         var user = Operator(SectionGroupSid, DomainUsersSid);
         var revocation = new CircuitRevocation();
         using var provider = h.Provider(revocation);
         Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
 
-        // Neither controller's command returns, asked to stop or not.
-        dc1.Hangs = dc1.NeverReturns = true;
-        dc1.AnswersLocator = false;
+        // The first cannot be contacted, so a second is asked; its command never returns, asked to stop or not.
+        StandInDomain.TakeDown(dc1);
         dc2.Hangs = dc2.NeverReturns = true;
-        var timers = readClock.TimerCount;
         h.Clock.Advance(h.Options.Interval);
 
         var check = provider.ValidateAsync(user, "Interval", Ct);
-        while ((domain.Hanging < 1 || readClock.TimerCount == timers) && !check.IsCompleted)
-            await Task.Delay(10, Ct);
-        readClock.Advance(CircuitRevalidationSettings.LookupTimeout / 2);
-        while (domain.Hanging < 2 && !check.IsCompleted)
+        while (domain.Hanging < 1 && !check.IsCompleted)
             await Task.Delay(10, Ct);
 
         // The check's own bound ends it, whatever its read is waiting on: one failed read, forgiven from the recorded

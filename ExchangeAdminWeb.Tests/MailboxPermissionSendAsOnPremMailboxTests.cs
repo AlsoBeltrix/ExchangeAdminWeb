@@ -187,7 +187,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal([SendAsSide.OnPremises, SendAsSide.ExchangeOnline], result.SendAsSides!.Select(side => side.Side));
         Assert.All(result.SendAsSides!, side => Assert.Equal(SendAsSideState.Confirmed, side.State));
         Assert.Equal(grant
-            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed."
+            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead}"
             : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises). Send As - on-premises: removed and confirmed; Exchange Online: removed and confirmed.",
             result.Message);
         Assert.Equal(1, service.CredentialRequests);
@@ -279,15 +279,13 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     }
 
     [Theory]
-    [InlineData("S-1-5-10")]
-    [InlineData("S-1-1-0")]
-    [InlineData("S-1-5-32-544")]
-    [InlineData("BA")]
     [InlineData("S-1-5-21-notasid")]
+    [InlineData("S-1-5-21")]
+    [InlineData("BA")]
     public async Task OnlyAnAccountsSid_IsReadAsOne_AndAGrantTypedAsASidIsBoundLikeAnyOtherName(string typed)
     {
-        // The system's own principals are never named this way, and neither is a string that only looks like a SID: such
-        // a removal is held to the binding, as a grant typed as a SID always is.
+        // A string that only looks like a SID is no entry's SID: such a removal is held to the binding, as a grant typed
+        // as a SID always is. (The system's own principals' SIDs are well-known principals, below.)
         var service = new Service(_h);
 
         var removal = await service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), typed, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
@@ -299,6 +297,65 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(grant.Success);
         Assert.StartsWith(FullAccessOnlyForAnAccount + "none was bound for this change.", removal.Message, StringComparison.Ordinal);
         Assert.Equal(FullAccessOnlyForAnAccount + "none was bound for this change. Nothing was written.", grant.Message);
+        Assert.Empty(_h.Calls);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, removal.RefusedBeforeWrite); // refused before anything was sent
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, grant.RefusedBeforeWrite);
+    }
+
+    // ---- a well-known principal is named by its own name, and nothing is bound for it ---------------------------------------
+
+    [Theory]
+    [InlineData("S-1-5-10", @"NT AUTHORITY\SELF", true, false, true)]
+    [InlineData("Everyone", "Everyone", true, true, true)]
+    [InlineData(@"nt authority\authenticated users", @"NT AUTHORITY\Authenticated Users", false, true, true)]
+    [InlineData("S-1-5-32-544", @"BUILTIN\Administrators", true, true, false)]
+    public async Task ARemovalOfAWellKnownPrincipal_NamesItByItsOwnName_OnPremisesAlone_WithNothingBoundAndNothingAskedOfExchangeOnline(
+        string typed, string named, bool fullAccess, bool sendAs, bool synced)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        var service = new Service(_h);
+
+        var result = await service.RemoveMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), typed,
+            fullAccess, sendAs, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.SendAsSides);
+        Assert.Null(result.WrittenGrantee); // no directory object is recorded for it
+        Assert.Empty(SentToExchangeOnline());
+        var writes = _h.CallsTo("Remove-MailboxPermission").Concat(_h.CallsTo("Remove-ADPermission")).ToList();
+        Assert.Equal((fullAccess ? 1 : 0) + (sendAs ? 1 : 0), writes.Count);
+        Assert.All(writes, write => Assert.Equal(named, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
+        Assert.Empty(_h.CallsTo("Get-User"));
+    }
+
+    [Theory]
+    [InlineData(true, false, true)] // Full Access lives on-premises alone, on a synced mailbox too
+    [InlineData(false, true, false)] // Send As on a mailbox that is not synced is written on-premises alone
+    public async Task AGrantToAWellKnownPrincipal_IsWrittenByItsOwnName_WhereTheChangeIsWrittenOnPremisesAlone(bool fullAccess, bool sendAs, bool synced)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), "self",
+            fullAccess, sendAs, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(SentToExchangeOnline());
+        var write = Assert.Single(_h.CallsTo("Add-MailboxPermission").Concat(_h.CallsTo("Add-ADPermission")));
+        Assert.Equal(@"NT AUTHORITY\SELF", ExchangeWriteHarness.Bound(write, "User")?.ToString());
+    }
+
+    [Fact]
+    public async Task ASendAsGrantToAWellKnownPrincipal_OnASyncedMailbox_IsRefused_WithNothingWritten()
+    {
+        var service = new Service(_h);
+
+        var result = await service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), "Everyone", fullAccess: true, sendAs: true, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal($"Refused: 'Everyone' is a well-known principal, which Exchange Online holds no recipient for, and Send As on '{Typed}' is written in "
+            + "Exchange Online as well as on-premises. Nothing was written.", result.Message);
         Assert.Empty(_h.Calls);
     }
 
@@ -582,7 +639,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(SendAsSideState.NotAttempted, cloud.State);
         Assert.Equal(unknown
             ? "whether the on-premises half took is unknown, so the Exchange Online half was not attempted"
-            : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
+            : how == "not shown"
+                ? "the on-premises half was accepted and is not confirmed, so the Exchange Online half was not attempted"
+                : "the on-premises half did not succeed, so the Exchange Online half was not attempted", cloud.Reason);
         Assert.Equal(unknown, result.Unconfirmed);
         Assert.Contains("Nothing was written in Exchange Online", result.Message, StringComparison.Ordinal);
         Assert.Empty(result.HalfAppliedRights);
@@ -624,15 +683,19 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(result.AppliedRights ?? []);
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
         Assert.Equal(grant
-            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but NOT in Exchange Online: Exchange Online accepted the grant, but reading it back "
-              + "does not show it, so Send As is NOT confirmed in Exchange Online. Senders whose mailbox is in Exchange Online will be refused until this is fixed. "
+            ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the grant, but reading it back "
+              + "does not show it, so Send As is NOT confirmed in Exchange Online. The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show. "
+              + "Senders whose mailbox is in Exchange Online may be refused until this is checked. "
               + "The on-premises grant was left in place"
-            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but NOT in Exchange Online: Exchange Online accepted the removal, but reading it back "
-              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. An Exchange Online entry that is still there lets "
+            : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the removal, but reading it back "
+              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. The removal was written: check the mailbox's Send As entries in Exchange Online, "
+              + "where the entry may yet go. An Exchange Online entry that is still there lets "
               + $"{Trustee} send as this mailbox from Exchange Online until it is removed. The on-premises removal was left in place",
             result.Message);
         Assert.Equal(SendAsSideState.Confirmed, Side(result, SendAsSide.OnPremises).State);
-        Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.ExchangeOnline).State);
+
+        // Exchange Online refused nothing: the write was accepted, and that side is not confirmed - never failed.
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.ExchangeOnline).State);
         Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry)); // the on-premises half stands
         Assert.Empty(_h.CallsTo(Write(!grant, cloud: false)));
 
@@ -835,7 +898,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var done = await Change(new Service(_h), grant, Synced(), Bound(grantee: CloudOnlyGrantee));
 
         Assert.Equal(grant
-            ? $"{Trustee} has been granted SendAs on {Typed}. Send As - {notNeeded}; Exchange Online: granted and confirmed."
+            ? $"{Trustee} has been granted SendAs on {Typed}. Send As - {notNeeded}; Exchange Online: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead}"
             : $"SendAs removed for {Trustee} on {Typed}. Send As - {notNeeded}; Exchange Online: removed and confirmed.", done.Message);
 
         _h.SendAsEntries.Clear();
@@ -1303,6 +1366,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-ADPermission")); // the entry is read as in place, and not written again
         Assert.Equal(MailboxPermissionService.OnPremSendAsReadScript, Assert.Single(_h.CallsTo("Invoke-Command"))["Script"]);
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.NotNull(first.WrittenGrantee); // the first run's on-premises write named the account
+        Assert.Null(again.WrittenGrantee); // the on-premises side was only read: no command there named the account
         Assert.Contains("Send As - on-premises: already in place, nothing changed; Exchange Online: granted and confirmed.", again.Message, StringComparison.Ordinal);
         Assert.Equal(["SendAs (completed in Exchange Online; already in place on-premises)"],
             MailboxPermissionService.RightsToTellPeopleOf(again.AppliedRights!, again, grant: true));
@@ -1544,7 +1609,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(cloud.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
         Assert.Equal(Trustee, cloud.GetProperty("affectedUser").GetString());
 
-        Assert.Equal($"SendAs (Send As - on-premises: {(grant ? "granted" : "removed")} and confirmed; Exchange Online: {(grant ? "granted" : "removed")} and confirmed.)",
+        Assert.Equal($"SendAs (Send As - on-premises: {(grant ? "granted" : "removed")} and confirmed; Exchange Online: {(grant ? "granted" : "removed")} and confirmed.{(grant ? " " + SendAsSide.WhatAConfirmedGrantRead : "")})",
             MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant));
     }
 
@@ -1818,7 +1883,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.False(cloud.Attempted);
         Assert.Equal($"{TypedTrustee} {NotInExchangeOnline}", cloud.Reason);
         Assert.Equal(grant
-            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline})."
+            ? $"{TypedTrustee} has been granted SendAs on {Typed} (on-premises). Send As - on-premises: granted and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline}). {SendAsSide.WhatAConfirmedGrantRead}"
             : $"SendAs removed for {TypedTrustee} on {Typed} (on-premises). Send As - on-premises: removed and confirmed; Exchange Online: not needed ({TypedTrustee} {NotInExchangeOnline}).",
             result.Message);
     }
@@ -2799,8 +2864,9 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);", onPrem, StringComparison.Ordinal);
 
         // The person mails still go only for the rights the result names as applied.
-        Assert.Contains("if (opResult.Success || applied.Count > 0)", onPrem, StringComparison.Ordinal);
-        Assert.Contains("var notifyPerm = string.Join(\"+\", applied.Count > 0 ? applied : new[] { permType });", onPrem, StringComparison.Ordinal);
+        // (what they are told is PeopleToTellOf's one answer, held by its own test).
+        Assert.Contains("var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);", onPrem, StringComparison.Ordinal);
+        Assert.Contains("if (notifyPerm.Length > 0)", onPrem, StringComparison.Ordinal);
 
         // The re-check before the Exchange Online side asks for both permissions the change is made under.
         var recheck = page[page.IndexOf("private async Task<string?> ReauthorizeOnPremAsync()", StringComparison.Ordinal)..];

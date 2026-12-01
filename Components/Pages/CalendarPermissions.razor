@@ -54,7 +54,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a SID to remove an entry whose holder cannot be found, and Default or Anonymous for the built-in entries of a calendar on an on-premises mailbox.</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal such as Everyone on an on-premises mailbox, a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
                         </div>
 
                         <div class="mb-3">
@@ -108,7 +108,7 @@
                         <p class="text-muted">Upload a CSV file with the following columns:</p>
                         <ul class="small text-muted">
                             <li><code>Target</code> - Mailbox (SMTP, UPN, or SamAccountName). Calendar folder auto-detected.</li>
-                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName; for a removal, also the entry's SID)</li>
+                            <li><code>User</code> - User to grant/revoke access (SMTP, UPN, or SamAccountName, Default or Anonymous, or a well-known principal on an on-premises mailbox; for a removal, also the entry's SID, alone or as NT User:S-1-5-21-...)</li>
                             @if (bulkIsSet)
                             {
                                 <li><code>AccessRight</code> - Permission level (Owner, Editor, Reviewer, etc.)</li>
@@ -153,7 +153,7 @@
         <div class="row mt-3">
             <div class="col-md-8">
                 <div class="alert alert-warning" role="alert">
-                    <strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. The permission is written for the one on-premises account or group the User box names, or refused.
+                    <strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. The permission is written for the one on-premises account or group the User box names, or the calendar's Default or Anonymous entry, or refused.
                     <div class="mt-2">
                         <button class="btn btn-warning btn-sm me-2" @onclick="ConfirmOnPrem" disabled="@IsBusy">
                             @* No spinner: the on-prem write reports to the status bar. *@
@@ -518,15 +518,15 @@
                     currentUser, ipAddress, action, target, user, level,
                     opResult.Success, ticket,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
-                        validation.Mailbox), opResult, onPrem: false)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
+                    extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox), opResult, onPrem: false), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
                 ownRecordWritten = rowWritten;
 
                 // Send admin notification
                 step = PermissionChangeFailure.TellingTheAdministrators;
                 try { await Email.SendAdminNotificationAsync(
                     currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                    level ?? "Remove", opResult.Success, ticket,
+                    CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success), opResult.Success, ticket,
                     opResult.Success ? null : opResult.Message);
                 }
                 catch (Exception notifyEx)
@@ -539,11 +539,12 @@
                 {
                     var isGrant = isSet;
                     var permType = isGrant ? $"Calendar {level}" : "Calendar Access";
-                    // Notify the user being granted/removed access
+                    // Notify the user being granted/removed access - none for a built-in entry, which is no person
                     step = PermissionChangeFailure.TellingTheGrantee;
                     try
                     {
-                        await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
+                        if (CalendarPermissionService.NoGranteeNotified(user) is null)
+                            await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
                     }
                     catch (Exception notifyEx)
                     {
@@ -605,7 +606,7 @@
                         filedAs: filedAs),
                     said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                         laterAction, target, user, isSet ? access.ToString() : "Remove", ticket, said, Logger),
-                    Logger, target);
+                    Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user) is null); // a built-in entry's grantee is owed nothing
                 result = shown;
                 try
                 {
@@ -833,8 +834,8 @@
                 onPremValidation.Mailbox);
             // The grantee's on-premises account, bound here from the forest before anything is written: the name typed is
             // never handed to on-premises Exchange to resolve. A calendar's built-in entry (Default, Anonymous) is no
-            // account: nothing is bound or looked up for it.
-            var onPremGrantee = CalendarPermissionService.BuiltInEntry(user) is null ? await Validator.BindGranteeInForestAsync(user) : null;
+            // account, and neither is a removal typed as an entry's SID: nothing is bound or looked up for either.
+            var onPremGrantee = !CalendarPermissionService.NamesNoAccount(user, removal: !isSet) ? await Validator.BindGranteeInForestAsync(user) : null;
             step = PermissionChangeFailure.TheWrite;
             PermissionResult opResult;
             if (isSet) // kd-59, kd-58 A7: the activity's token, the one the navigation guard cancels, to every step before the write's command - its credential fetch, the server's queue, the session's open and the connect
@@ -846,13 +847,13 @@
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,
-                extra: MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
+                extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), opResult), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
             ownRecordWritten = rowWritten;
 
             step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                level ?? "Remove", opResult.Success, ticket,
+                CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success), opResult.Success, ticket,
                 opResult.Success ? null : opResult.Message);
             }
             catch (Exception notifyEx)
@@ -867,7 +868,8 @@
                 step = PermissionChangeFailure.TellingTheGrantee;
                 try
                 {
-                    await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
+                    if (CalendarPermissionService.NoGranteeNotified(user) is null) // a built-in entry or a well-known principal is no person to tell
+                        await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
                 }
                 catch (Exception notifyEx)
                 {
@@ -908,7 +910,7 @@
                     target, user, level, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
                 said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                     action, target, user, level ?? "Remove", ticket, said, Logger),
-                Logger, target);
+                Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user) is null); // as SubmitSingle's
         }
         catch (Exception ex)
         {

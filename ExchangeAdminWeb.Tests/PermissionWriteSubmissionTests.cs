@@ -1212,6 +1212,31 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
             notice => Assert.Equal(PermissionChangeFailure.TellingTheAdministrators, notice));
     }
 
+    [Fact]
+    public void AGranteeThatIsNoPersonToTell_IsOwedNoNotice_WhileTheOwnerStillIs()
+    {
+        // A calendar's built-in entry, a well-known principal: the owner's notice is still owed, the grantee's never was.
+        var notSent = PermissionChangeFailure.NotSent(PermissionChangeFailure.AfterTheWrite, administrators: true, people: true, followUp: false, grantee: false);
+
+        Assert.Equal([PermissionChangeFailure.TellingTheAdministrators, PermissionChangeFailure.TellingTheOwner], notSent);
+    }
+
+    [Fact]
+    public void WhatAnOnPremisesChangesPeopleAreToldOf_IsOneAnswer_EmptyForASendAsAlreadyInPlaceOnBothSides()
+    {
+        var inPlace = new PermissionResult
+        {
+            Success = true,
+            AppliedRights = ["SendAs"],
+            SendAsSides = [new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged), new SendAsSide(SendAsSide.ExchangeOnline, SendAsSideState.Unchanged)],
+        };
+        var fullAccess = new PermissionResult { Success = true, AppliedRights = ["FullAccess"] };
+
+        Assert.Equal("", MailboxPermissionService.PeopleToTellOf(inPlace, "SendAs", grant: true));
+        Assert.Equal("FullAccess", MailboxPermissionService.PeopleToTellOf(fullAccess, "FullAccess", grant: true));
+        Assert.Equal("", MailboxPermissionService.PeopleToTellOf(PermissionResult.Fail("refused"), "FullAccess", grant: true));
+    }
+
     [Theory]
     [InlineData(PermissionChangeFailure.AfterTheWrite, true)]
     [InlineData(PermissionChangeFailure.TellingTheAdministrators, true)]

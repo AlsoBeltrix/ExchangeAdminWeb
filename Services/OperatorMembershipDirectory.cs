@@ -42,34 +42,25 @@ namespace ExchangeAdminWeb.Services;
 /// rest of it: where the route's controller is of the account's domain, it is asked for the account too.
 /// </para>
 /// <para>
-/// <b>The controller asked first is the one believed.</b> Whatever the first attempt ends with while the caller is
-/// still waiting is the read's result: a membership, or the controller's own failure - no such account, an attribute
-/// it would not give, a value that cannot be read - said as that controller's answer. A failure
-/// <see cref="DirectoryFailure"/> does not recognise is taken as its answer too, and said as that. Nothing a second
-/// controller answers takes its place, even one that answered earlier: a controller that has not yet heard of a
-/// deletion must never be the one that answers for a deleted account while the first can still say so. A session
-/// that cannot be used at all is said as that and ends the read.
+/// <b>One attempt at a time, and at most two.</b> The first attempt has the whole of the read's time. Whatever it
+/// ends with is the read's result - a membership, or the controller's own failure (no such account, an attribute
+/// it would not give, a value that cannot be read), said as that controller's answer; a failure
+/// <see cref="DirectoryFailure"/> does not recognise is taken as its answer too, and said as that; a session that
+/// cannot be used is said as that - with one exception: a call to its controller that failed to be answered (the
+/// server could not be contacted, the connection failed, the command itself timed out; read from the failure's
+/// structure). Then, and only then, a second attempt asks another controller in what is left of the read's time,
+/// and its result is the read's. A controller that is slow, or silent until the caller's time runs out, is not
+/// evidence that it is down: it is waited for, and nothing else is asked or rediscovered.
 /// </para>
 /// <para>
-/// <b>A second controller is asked in two cases, and there are never more than two attempts.</b> At once, where the
-/// first did not answer - the server could not be contacted, the connection failed, the request timed out
-/// (<see cref="DirectoryFailure"/>, read from the failure's structure) - and then the second's result is the read's.
-/// And as well as the first, where the first attempt has not ended <see cref="SecondControllerAfter"/> into the
-/// read: the first goes on for as long as the caller waits, and what the second answers meanwhile is held, not
-/// returned (<see cref="MembershipReadReport.HeldAnswer"/>). A held answer becomes the read's only if the first then
-/// ends without having answered, or if the caller - who alone knows when the read's time is up - takes it because
-/// the first is still silent then. A second attempt that can ask no other controller concludes nothing: the first
-/// goes on.
-/// </para>
-/// <para>
-/// <b>The second attempt</b> goes round what the first was asking. Where that is a controller the locator named, the
-/// locator is asked again for the same domain, once, through <see cref="ForcedRediscoveryLimit"/>: told to discard
-/// what it remembers (<c>-ForceDiscover</c>) unless a forced discovery of that domain named a controller less than
+/// <b>The second attempt</b> goes round the controller that did not answer. The locator is asked again for the same
+/// domain, once, through <see cref="ForcedRediscoveryLimit"/>: told to discard what it remembers
+/// (<c>-ForceDiscover</c>) unless a forced discovery of that domain named a controller less than
 /// <see cref="RediscoveryWindow"/> ago - the memory is the operating system's, shared by every program on the server
 /// - and handed the result of one that is under way for another read rather than beginning a second. A locator that
 /// names the same controller again, or none, ends the attempt, and that controller is asked by no later step of it
-/// either. Where the first was asking a domain's own name, the locator is asked again as it was, never forced: it
-/// had named no controller to discard. A domain whose controller has answered is not rediscovered.
+/// either. This is the only place a rediscovery is forced. A domain whose controller has answered is not
+/// rediscovered.
 /// </para>
 /// <para>
 /// <b>The domain's own name</b> - where Windows picks the controller - is asked for a step only when the locator can
@@ -78,16 +69,15 @@ namespace ExchangeAdminWeb.Services;
 /// to be another than that controller's.
 /// </para>
 /// <para>
-/// <b>Time.</b> The caller's token bounds the whole read, and both attempts with it: nothing here ends the first
-/// attempt sooner. <see cref="SecondControllerAfter"/> only decides when a second controller is sought beside it.
-/// Each attempt runs on a worker of its own, in a session of its own that its worker closes when its command
-/// returns.
+/// <b>Time.</b> The caller's token bounds the whole read, and both attempts with it. Each attempt runs on a worker of
+/// its own, in a session of its own that its worker closes when its command returns.
 /// </para>
 /// <para>
-/// <b>When the read ends</b> - with a result, a failure or the caller's cancel - whichever attempt is still running
-/// is asked to stop and is not waited for, because a directory command that has been asked to stop is not known to
-/// return. From that moment it writes nothing: the report, the route mapping and the log take nothing from an
-/// attempt of a read that has ended, whatever its command returns later.
+/// <b>When the read ends</b> - with a result, a failure or the caller's cancel - an attempt still running is asked to
+/// stop and is not waited for, because a directory command that has been asked to stop is not known to return; a
+/// forced discovery it began is counted as under way until its command returns. From that moment it writes nothing:
+/// the report, the route mapping and the log take nothing from an attempt of a read that has ended, whatever its
+/// command returns later.
 /// </para>
 /// <para>
 /// <b>One slot.</b> A read holds one of <see cref="MaxConcurrentLookups"/> slots from its admission until the read
@@ -160,16 +150,6 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     /// </summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
-    /// <summary>
-    /// How far into a read a second domain controller is sought beside a first attempt that has not ended: half of
-    /// the re-check's bound. A read that answers takes a second or two, so an attempt still running then is out of
-    /// the ordinary; and the second controller has the same work to do with a discovery before it, which can itself
-    /// take most of a minute, so it is given the other half. The first attempt is not ended by it: sooner would
-    /// replace the controller Windows remembers, for every program on the server, on account of a read that is
-    /// merely slow, and later would leave the second no time to answer.
-    /// </summary>
-    internal TimeSpan SecondControllerAfter { get; init; } = CircuitRevalidationSettings.LookupTimeout / 2;
-
     /// <summary>How many of the <see cref="MaxConcurrentLookups"/> slots are free right now, for a test to see what is held.</summary>
     internal int FreeSlots => _admission.CurrentCount;
 
@@ -212,20 +192,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         try
         {
             report.Begin();
-            var membership = await ReadAsync(read, cancellationToken).ConfigureAwait(false);
-            report.DropHeldAnswer();
-            return membership;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // The caller gave the read up. What a second controller answered meanwhile stays in the report: the
-            // caller knows whether it was the read's time that ran out.
-            throw;
-        }
-        catch
-        {
-            report.DropHeldAnswer();
-            throw;
+            return await ReadAsync(read, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -463,14 +430,15 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
     // the domain the locator said the controller is of, where it said.
     private sealed record Controller(string Host, string? AskedDomain, string? Domain);
 
-    // What a second attempt goes round: the controller the first attempt was asking, or - with no host - the domain
-    // whose own name it was asking. Request is what the locator had been asked for it (null: the host's own domain).
-    private sealed record Avoid(string? Host, string? Request, string? Domain, MembershipAskPurpose Purpose)
+    // What a second attempt goes round: the controller the first attempt was asking when a call to it was not
+    // answered. Request is what the locator had been asked for it (null: the host's own domain).
+    private sealed record Avoid(string Host, string? Request, string? Domain, MembershipAskPurpose Purpose)
     {
-        // What a forced rediscovery of this controller's domain is counted under: the domain's name as the locator
-        // gave it. Where the locator gives none, every domain is counted as one, since the host's own domain and the
-        // same domain asked by its name could not be told apart and would be counted twice.
-        public string Key => Domain ?? string.Empty;
+        // What a forced rediscovery of this controller's domain is counted under, and so which reads share one: the
+        // domain's name as the locator gave it, or - where it gave none - the domain it was asked for, the host's own
+        // being the empty name. Never one key for two domains, so no read is handed a controller discovered for
+        // another. The host's own domain asked by its name and asked as the host's own may then be counted twice.
+        public string Key => Domain ?? Request ?? string.Empty;
 
         // Whether a domain asked by name is known to be another than this controller's. A controller located for a
         // named domain is of that domain; the host's own domain has no name here unless the locator gave one.
@@ -479,10 +447,6 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
             var own = Domain ?? Request;
             return own is not null && request is not null && !string.Equals(own, request, StringComparison.OrdinalIgnoreCase);
         }
-
-        public static Avoid? From(Doing doing) => doing.Stage != Stage.Asking ? null
-            : doing.Controller is { } controller ? Of(controller, doing.Purpose)
-            : new Avoid(null, doing.Request, null, doing.Purpose);
 
         public static Avoid Of(Controller controller, MembershipAskPurpose purpose) =>
             new(controller.Host, controller.AskedDomain, controller.Domain, purpose);
@@ -514,190 +478,63 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         Ending Ending, OperatorDirectoryMembership? Membership, Controller? Controller, MembershipAskPurpose Purpose,
         string Said, string Shape, Exception? Error, bool Unrecognised = false);
 
-    // What an attempt is doing.
-    private enum Stage
-    {
-        // Nothing yet, or between two steps.
-        Between,
+    // What an attempt is doing right now: the controller being asked (null where none is, or where the domain's own
+    // name is), for what, and the ask's place in the report while one is open.
+    private readonly record struct Doing(Controller? Controller, MembershipAskPurpose Purpose, int? Ask);
 
-        // Waiting for the locator to name a controller.
-        Locating,
-
-        // Waiting for a controller, or for a domain's own name, to answer.
-        Asking,
-    }
-
-    // What an attempt is doing right now. Request is what the locator is, or was, asked for: null, the host's own
-    // domain.
-    private readonly record struct Doing(Stage Stage, Controller? Controller, string? Request, MembershipAskPurpose Purpose, int? Ask);
-
-    // What an attempt is doing right now, shared by its worker and by the read, which looks when it seeks a second
-    // controller.
+    // What an attempt is doing right now, kept by its worker for how the attempt ended.
     private sealed class Progress
     {
-        private readonly object _sync = new();
-        private Doing _doing = new(Stage.Between, null, null, MembershipAskPurpose.Route, null);
+        private Doing _doing = new(null, MembershipAskPurpose.Route, null);
 
-        public void Locating(string? request, MembershipAskPurpose purpose)
-        {
-            lock (_sync)
-                _doing = new Doing(Stage.Locating, null, request, purpose, null);
-        }
+        public void Locating(MembershipAskPurpose purpose) => _doing = new Doing(null, purpose, null);
 
-        public void Asking(Controller? controller, string? request, MembershipAskPurpose purpose, int ask)
-        {
-            lock (_sync)
-                _doing = new Doing(Stage.Asking, controller, request, purpose, ask);
-        }
+        public void Asking(Controller? controller, MembershipAskPurpose purpose, int ask) => _doing = new Doing(controller, purpose, ask);
 
-        public void Done()
-        {
-            lock (_sync)
-                _doing = _doing with { Stage = Stage.Between, Ask = null };
-        }
+        public void Done() => _doing = _doing with { Ask = null };
 
-        public Doing Current
-        {
-            get
-            {
-                lock (_sync)
-                    return _doing;
-            }
-        }
+        public Doing Current => _doing;
     }
 
-    // An attempt under way: its worker, and what it is doing.
-    private sealed record Running(Task<Attempt> Worker, Progress Progress);
-
-    // The whole read. The first attempt runs for as long as the caller waits. A second is started when the first
-    // ends with its controller not having answered, or beside the first when that has not ended some way into the
-    // read - whichever comes first, and once. Whatever the first ends with, other than its controller not having
-    // answered, is the read's result; only then, or never, does the second's count.
+    // The whole read: one attempt at a time. The first has the whole of the caller's time, and whatever it ends with
+    // is the read's result - unless a call to its controller failed to be answered. Only then is a second attempt
+    // made, round that controller, and its result is the read's. Silence is not that: a first attempt still running
+    // when the caller's time is up ends the read as the caller's cancel, and nothing else is asked.
     private async Task<OperatorDirectoryMembership> ReadAsync(Read read, CancellationToken cancellationToken)
     {
-        var first = Start(read, avoid: null, cancellationToken);
-        Running? second = null;
-        Attempt? secondEnd = null;
+        var first = await Start(read, avoid: null, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (first.Ending != Ending.DidNotAnswer)
+            return first.Membership ?? throw Failure(read, first, second: null);
 
-        // Whether the report already says how the second attempt ended, as it does for one that ended while the
-        // first was still running.
-        var secondSaid = false;
+        // An attempt ends as not answered only while asking a controller the locator named.
+        if (first.Controller is not { } silent)
+            throw Failure(read, first, second: null);
 
-        using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var soughtAfter = Task.Delay(SecondControllerAfter, Clock, timer.Token);
-        try
-        {
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
+        _logger.LogWarning(
+            "Membership read: domain controller {Controller}, asked for {Purpose}, did not answer ({Shape}); a second domain controller is asked",
+            silent.Host, Said(first.Purpose), first.Shape);
 
-                var awaited = second is null ? new Task[] { first.Worker, soughtAfter }
-                    : secondEnd is null ? new Task[] { first.Worker, second.Worker }
-                    : new Task[] { first.Worker };
-                await Task.WhenAny(awaited).WaitAsync(cancellationToken).ConfigureAwait(false);
-
-                if (first.Worker.IsCompleted)
-                {
-                    // Throws for the caller's cancel, the only thing that cancels an attempt of a read still open.
-                    var firstEnd = await first.Worker.ConfigureAwait(false);
-                    if (firstEnd.Ending != Ending.DidNotAnswer)
-                        return Conclude(read, firstEnd, secondEnd, secondSaid);
-
-                    if (second is null)
-                    {
-                        _logger.LogWarning(
-                            "Membership read: domain controller {Controller}, asked for {Purpose}, did not answer ({Shape}); a second domain controller is asked",
-                            firstEnd.Controller?.Host, Said(firstEnd.Purpose), firstEnd.Shape);
-                        second = Start(read, firstEnd.Controller is { } silent ? Avoid.Of(silent, firstEnd.Purpose) : null, cancellationToken);
-                    }
-                    else
-                    {
-                        _logger.LogWarning(
-                            "Membership read: domain controller {Controller}, asked for {Purpose}, did not answer ({Shape}); the second domain controller, sought {Seconds:0} seconds into the read, decides it",
-                            firstEnd.Controller?.Host, Said(firstEnd.Purpose), firstEnd.Shape, SecondControllerAfter.TotalSeconds);
-                    }
-
-                    secondEnd ??= await second.Worker.WaitAsync(cancellationToken).ConfigureAwait(false);
-                    if (secondEnd.Membership is { } retried)
-                    {
-                        _logger.LogInformation(
-                            "Membership read: {First} did not answer and domain controller {Second} answered; the read succeeded and no failed read is counted",
-                            firstEnd.Controller?.Host ?? "the first attempt", secondEnd.Controller?.Host ?? "the one Windows picked");
-                        return retried;
-                    }
-
-                    throw Failure(read, firstEnd, secondEnd, secondSaid);
-                }
-
-                if (second is null)
-                {
-                    if (!soughtAfter.IsCompletedSuccessfully)
-                        continue;
-
-                    var doing = first.Progress.Current;
-                    var said = SaidOf(doing, read.Report);
-                    read.Report.Remark($"{said}, so a second domain controller was sought as well.");
-                    _logger.LogWarning(
-                        "Membership read: {Doing}; a second domain controller is sought as well, and the first attempt is still waited for",
-                        said);
-                    second = Start(read, Avoid.From(doing), cancellationToken);
-                    continue;
-                }
-
-                if (secondEnd is null && second.Worker.IsCompleted)
-                {
-                    secondEnd = await second.Worker.ConfigureAwait(false);
-                    secondSaid = true;
-                    if (secondEnd.Membership is { } held)
-                    {
-                        // Held, not returned: the controller asked first may still answer, and is the one believed.
-                        read.Report.Hold(held);
-                        _logger.LogInformation(
-                            "Membership read: domain controller {Second} answered while the first attempt has not ended; its answer is held, and is the read's only if the first does not answer",
-                            secondEnd.Controller?.Host ?? "the one Windows picked");
-                    }
-                    else
-                    {
-                        // Nothing is concluded from it: the first attempt goes on.
-                        read.Report.Remark(secondEnd.Said);
-                        LogSecond(secondEnd, "the first attempt is still waited for");
-                    }
-                }
-            }
-        }
-        finally
-        {
-            timer.Cancel();
-        }
-    }
-
-    // The first attempt ended with something other than its controller not having answered: that is the read's
-    // result, whatever a second controller has answered meanwhile.
-    private OperatorDirectoryMembership Conclude(Read read, Attempt first, Attempt? second, bool secondSaid)
-    {
-        if (first.Membership is not { } answered)
-            throw Failure(read, first, second, secondSaid);
-
-        if (second?.Membership is not null)
+        var second = await Start(read, Avoid.Of(silent, first.Purpose), cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (second.Membership is { } retried)
         {
             _logger.LogInformation(
-                "Membership read: domain controller {First} answered after domain controller {Second} had; the one asked first is the one believed, so what the second answered is not used",
-                first.Controller?.Host ?? "the one Windows picked", second.Controller?.Host ?? "the one Windows picked");
+                "Membership read: domain controller {First} did not answer and domain controller {Second} answered; the read succeeded and no failed read is counted",
+                silent.Host, second.Controller?.Host ?? "the one Windows picked");
+            return retried;
         }
 
-        return answered;
+        throw Failure(read, first, second);
     }
 
     // The read's failure: what was asked of whom, then each attempt's own account in full. The attempt that decided
     // the read is logged by its kind only: the full text goes where a failed read's text always went, to the caller.
-    private DirectoryUnavailableException Failure(Read read, Attempt first, Attempt? second, bool secondSaid)
+    private DirectoryUnavailableException Failure(Read read, Attempt first, Attempt? second)
     {
         // Closed first: from here an attempt still running writes nothing, the route it may yet read included.
         read.Close();
         Forget(read.NetBiosDomain);
 
-        var firstDecides = first.Ending != Ending.DidNotAnswer || second is null;
-        var unused = firstDecides && second?.Membership is not null;
+        var firstDecides = second is null;
         if (!firstDecides)
         {
             LogSecond(second!, "the read failed");
@@ -727,17 +564,8 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         }
 
         var parts = new List<string> { read.Report.Describe(), first.Said };
-        if (second is not null && !secondSaid && second.Said.Length > 0)
+        if (second is not null && second.Said.Length > 0)
             parts.Add(second.Said);
-
-        if (unused)
-        {
-            var other = second!.Controller?.Host ?? "the second domain controller";
-            _logger.LogWarning(
-                "Membership read: what domain controller {Second} answered is not used; the one asked first is the one believed",
-                other);
-            parts.Add($"What {other} answered is not used: the domain controller asked first is the one believed.");
-        }
 
         var message = string.Join(" ", parts);
         var cause = (firstDecides ? first : second!).Error;
@@ -770,32 +598,10 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         }
     }
 
-    // What the first attempt was doing when a second controller was sought beside it, and what had answered by then.
-    private string SaidOf(Doing doing, MembershipReadReport report)
-    {
-        var now = doing.Stage switch
-        {
-            Stage.Asking when doing.Controller is { } controller =>
-                $"{controller.Host}, asked for {Said(doing.Purpose)}, had not answered",
-            Stage.Asking =>
-                $"the domain's own name ({DomainSaid(doing.Request)}), where Windows picks the domain controller, asked for {Said(doing.Purpose)}, had not answered",
-            Stage.Locating =>
-                $"the locator had not yet named a domain controller of {DomainSaid(doing.Request)}",
-            _ => "no domain controller was being asked",
-        };
-
-        var answered = report.Asks
-            .Where(ask => ask.State == MembershipAskState.Answered)
-            .Select(ask => $"{ask.Controller ?? "the domain's own name"} had answered for {Said(ask.Purpose)}")
-            .ToList();
-        var by = answered.Count == 0 ? string.Empty : $" ({string.Join(" and ", answered)} by then)";
-        return $"{SecondControllerAfter.TotalSeconds:0} seconds into the read {now}{by}";
-    }
-
     // One attempt on a worker of its own, under a token of its own: the caller's cancel, or the read ending. The
     // attempt can outlive the read, so its token source is released when its worker ends, and its hold on the read's
     // slot with it.
-    private Running Start(Read read, Avoid? avoid, CancellationToken cancellationToken)
+    private Task<Attempt> Start(Read read, Avoid? avoid, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -833,7 +639,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
             source.Dispose();
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-        return new Running(worker, progress);
+        return worker;
     }
 
     // One attempt, in a command session of its own: where it goes round something, the locator's other controller
@@ -869,7 +675,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
                     return ended;
 
                 route = located.Controller;
-                progress.Asking(route, null, MembershipAskPurpose.Route, read.Asking(route?.Host, MembershipAskPurpose.Route, cancellationToken));
+                progress.Asking(route, MembershipAskPurpose.Route, read.Asking(route?.Host, MembershipAskPurpose.Route, cancellationToken));
                 domain = SectionAccessGroupDirectory.ResolveDomainServer(commands, netBiosDomain, cancellationToken, route?.Host);
                 read.Learn(domain, cancellationToken);
                 Settle(read, progress, MembershipAskState.Answered, cancellationToken);
@@ -892,7 +698,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
                 account = located.Controller;
             }
 
-            progress.Asking(account, domain, MembershipAskPurpose.Account, read.Asking(account?.Host, MembershipAskPurpose.Account, cancellationToken));
+            progress.Asking(account, MembershipAskPurpose.Account, read.Asking(account?.Host, MembershipAskPurpose.Account, cancellationToken));
             var membership = ReadAccount(commands, read.UserSid, account?.Host ?? domain, cancellationToken);
             Settle(read, progress, MembershipAskState.Answered, cancellationToken);
             return new Attempt(Ending.Answered, membership, account, MembershipAskPurpose.Account, string.Empty, string.Empty, null);
@@ -993,63 +799,61 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
         };
     }
 
-    // The controller a second attempt asks in place of what the first was asking, or the attempt's end where there
-    // is none. A controller the locator named is gone round by discovering its domain again - forced within the
-    // limit, shared with any read that is doing the same - and is never the answer. A domain's own name is gone
-    // round by asking the locator again as it was, never forced: it had named no controller to discard.
+    // The controller a second attempt asks in place of the one that did not answer, or the attempt's end where there
+    // is none. It is found by discovering that controller's domain again - forced within the limit, shared with any
+    // read that is doing the same - and is never that controller. The only forced discovery of a read.
     private (Controller? Controller, Attempt? Ended) Replace(
         Read read, ISectionAccessDirectoryCommands commands, Avoid avoid, Progress progress, CancellationToken cancellationToken)
     {
         var domainSaid = DomainSaid(avoid.Request);
-        progress.Locating(avoid.Request, avoid.Purpose);
+        progress.Locating(avoid.Purpose);
 
-        LocatedController answer;
-        string asked;
-        if (avoid.Host is null)
-        {
-            answer = DomainControllerLocator.Locate(commands, avoid.Request, rediscover: false, cancellationToken);
-            asked = $"The locator, asked again for a domain controller of {domainSaid},";
-        }
-        else
-        {
-            var (found, how) = _rediscovery.Rediscover(
-                avoid.Key, Clock,
-                force =>
+        var (answer, how) = _rediscovery.Rediscover(
+            avoid.Key, Clock,
+            force =>
+            {
+                read.Log(cancellationToken, log =>
                 {
-                    read.Log(cancellationToken, log =>
+                    if (force)
                     {
-                        if (force)
-                        {
-                            log.LogInformation(
-                                "Membership read: Windows is told to discard the domain controller it remembers for {Domain} and discover another, which affects every program on this server; done at most once in {Seconds:0} seconds for a domain",
-                                domainSaid, RediscoveryWindow.TotalSeconds);
-                        }
-                        else
-                        {
-                            log.LogInformation(
-                                "Membership read: Windows was told to discover another domain controller for {Domain} less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
-                                domainSaid, RediscoveryWindow.TotalSeconds);
-                        }
-                    });
-                    return DomainControllerLocator.Locate(commands, avoid.Request, force, cancellationToken);
-                },
-                cancellationToken);
+                        log.LogInformation(
+                            "Membership read: Windows is told to discard the domain controller it remembers for {Domain} and discover another, which affects every program on this server; done at most once in {Seconds:0} seconds for a domain",
+                            domainSaid, RediscoveryWindow.TotalSeconds);
+                    }
+                    else
+                    {
+                        log.LogInformation(
+                            "Membership read: Windows was told to discover another domain controller for {Domain} less than {Seconds:0} seconds ago, so the locator is asked without discarding what it remembers",
+                            domainSaid, RediscoveryWindow.TotalSeconds);
+                    }
+                });
+                return DomainControllerLocator.Locate(commands, avoid.Request, force, cancellationToken);
+            },
+            cancellationToken);
 
-            answer = found;
-            if (how == Rediscovery.Shared)
-            {
-                read.Log(cancellationToken, log => log.LogInformation(
-                    "Membership read: another read was already having Windows discover another domain controller for {Domain}; what that named is used, and nothing more is discarded",
-                    domainSaid));
-            }
-
-            asked = how switch
-            {
-                Rediscovery.Forced => $"The locator, told to discover again for {domainSaid},",
-                Rediscovery.Shared => $"The discovery another read had under way for {domainSaid}",
-                _ => $"The locator, asked again for {domainSaid} without discarding what it remembers,",
-            };
+        if (how == Rediscovery.Shared)
+        {
+            read.Log(cancellationToken, log => log.LogInformation(
+                "Membership read: another read was already having Windows discover another domain controller for {Domain}; what that named is used, and nothing more is discarded",
+                domainSaid));
         }
+
+        if (how == Rediscovery.Stalled)
+        {
+            // Not waited for, and no other begun: the read is one failed read, as it was before a second controller
+            // was ever asked.
+            return (null, new Attempt(
+                Ending.NoOtherController, null, null, avoid.Purpose,
+                $"A forced discovery of a domain controller for {domainSaid} had been under way for more than {RediscoveryWindow.TotalSeconds:0} seconds without ending, so it was not waited for, no other was begun, and no second domain controller was asked.",
+                "a forced discovery that has not ended", null));
+        }
+
+        var asked = how switch
+        {
+            Rediscovery.Forced => $"The locator, told to discover again for {domainSaid},",
+            Rediscovery.Shared => $"The discovery another read had under way for {domainSaid}",
+            _ => $"The locator, asked again for {domainSaid} without discarding what it remembers,",
+        };
 
         if (answer.Host is null)
         {
@@ -1067,7 +871,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
                 $"the locator named none: {shape}", answer.Cause));
         }
 
-        if (avoid.Host is not null && string.Equals(answer.Host, avoid.Host, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(answer.Host, avoid.Host, StringComparison.OrdinalIgnoreCase))
         {
             return (null, new Attempt(
                 Ending.NoOtherController, null, null, avoid.Purpose,
@@ -1091,7 +895,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
             return (other, null);
 
         var domainSaid = DomainSaid(request);
-        progress.Locating(request, purpose);
+        progress.Locating(purpose);
         var answer = DomainControllerLocator.Locate(commands, request, rediscover: false, cancellationToken);
         if (answer.Host is null)
         {
@@ -1106,7 +910,7 @@ public sealed class OperatorMembershipDirectory : IReportingOperatorMembershipDi
 
             if (avoid is not null && !avoid.IsOfAnotherDomainThan(request))
             {
-                var silent = avoid.Host ?? "the domain's own name";
+                var silent = avoid.Host;
                 return (null, new Attempt(
                     Ending.NoOtherController, null, null, purpose,
                     $"The locator named no domain controller of {domainSaid} ({why.TrimEnd('.')}), and {domainSaid} is not known to be another domain than that of {silent}, which had not answered: its own name, where Windows could pick the same domain controller, was not asked.",

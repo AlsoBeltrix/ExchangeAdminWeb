@@ -1005,28 +1005,17 @@ public class PermissionValidator
     /// <summary>
     /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string)"/> for a calendar permission. A calendar has two
     /// built-in entries, Default and Anonymous (<see cref="CalendarPermissionService.BuiltInEntry"/>), which are no
-    /// accounts: nothing is looked up for one. While self-grants are prevented a grant to one is refused - it grants to
-    /// everyone, the operator included - and when they are not, it is no self-grant to ask about. Every other grantee
-    /// is checked as a mailbox right's is.
+    /// accounts: a grant to one is not put to the self-grant check, whatever the setting, and nothing is looked up for
+    /// it (owner ruling 2026-12-01). Every other grantee is checked as a mailbox right's is.
     /// </summary>
     public Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser) =>
         ValidateCalendarSelfGrantAsync(actingUser, affectedUser, new SelfGrantRun());
 
     /// <summary><see cref="ValidateCalendarSelfGrantAsync(ClaimsPrincipal, string)"/> within <paramref name="run"/>, as a bulk file's rows share one.</summary>
-    internal Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser, SelfGrantRun run)
-    {
-        if (CalendarPermissionService.BuiltInEntry(affectedUser) is not { } builtIn)
-            return ValidateSelfGrantAsync(actingUser, affectedUser, run);
-        if (!GetPreventSelfGrant())
-            return Task.FromResult<string?>(null);
-
-        _logger.LogWarning("The self-grant check refused a grant to the calendar's built-in entry {Entry}: it grants to everyone, the operator included", builtIn);
-        return Task.FromResult<string?>(GrantToABuiltInCalendarEntry(builtIn));
-    }
-
-    /// <summary>The refusal of a calendar grant to a built-in entry while self-grants are prevented, as a grant to a group that holds the operator is refused.</summary>
-    internal static string GrantToABuiltInCalendarEntry(string entry) =>
-        $"Access denied: '{entry}' is a built-in entry of the calendar that stands for everyone, so a permission granted to it is granted to you.";
+    internal Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser, SelfGrantRun run) =>
+        CalendarPermissionService.BuiltInEntry(affectedUser) is null
+            ? ValidateSelfGrantAsync(actingUser, affectedUser, run)
+            : Task.FromResult<string?>(null);
 
     /// <summary>
     /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string)"/> within <paramref name="run"/> (aud-a61): a bulk file's
@@ -1038,6 +1027,14 @@ public class PermissionValidator
 
         if (!GetPreventSelfGrant())
             return null;
+
+        // A well-known principal stands for many accounts, or for the mailbox's own: a right granted to it is granted to
+        // the operator through it. Refused by what it is, before anything is asked.
+        if (ExchangeServiceBase.WellKnown(affectedUser) is { } wellKnown)
+        {
+            _logger.LogWarning("A grant to the well-known principal {Principal} was refused by Prevent Self-Grant", wellKnown.Name);
+            return WellKnownSelfGrantRefusal(wellKnown);
+        }
 
         // kd-88: timed and logged; inside the change's operation it shares that operation's credential fetch.
         using var check = DirectoryReadOperation.BeginCheck(_logger, SelfGrantCheckName, affectedUser);
@@ -1686,6 +1683,11 @@ public class PermissionValidator
     /// <summary>The refusal when the self-grant check could not put <paramref name="identity"/> to Exchange (aud-a28y).</summary>
     internal static string SelfGrantCheckIncomplete(string identity) =>
         SelfGrantCheckIncompleteBecause($"Exchange Online could not resolve '{identity}'");
+
+    /// <summary>The refusal of a grant to a well-known principal while Prevent Self-Grant is on: it says why.</summary>
+    internal static string WellKnownSelfGrantRefusal(ExchangeServiceBase.WellKnownPrincipal principal) =>
+        $"Access denied: '{principal.Name}' is a well-known principal that stands for {principal.StandsFor}, so a right granted "
+        + "to it can be granted to you through it, and Prevent Self-Grant refuses it; nothing was written.";
 
     /// <summary>The refusal when the self-grant check could not be completed, for <paramref name="reason"/> (aud-a43).</summary>
     internal static string SelfGrantCheckIncompleteBecause(string reason) =>
